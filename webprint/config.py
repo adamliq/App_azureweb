@@ -1,0 +1,651 @@
+"""Tunable settings and Azure web reference data. Everything in Config can be set from the CLI.
+
+The reference tables (sensitive routes, login routes, user-agent families, WAF and APIM error
+groups) are plain strings here; the modules that use them compile them once, into combined
+alternations behind cheap gates (DESIGN.md section 2.4), and cache the result. The helpers
+below sit on the hot path of every request, so each one is a pure function behind a bounded
+``lru_cache`` and returns interned strings.
+
+This module imports nothing from the package (entraprint's config imported its catalogue,
+which forced an import order).
+"""
+from __future__ import annotations
+
+import ipaddress
+import os
+import re
+import sys
+from dataclasses import asdict, dataclass, field
+from functools import lru_cache
+from typing import Iterable
+
+# ------------------------------------------------------------------------------ cache sizes
+NET_CACHE = 262_144     # client IPs repeat within sessions
+UA_CACHE = 65_536       # a few thousand distinct user agents a day
+CATEGORY_CACHE = 256    # distinct raw "category" spellings
+
+# ---------------------------------------------------------------------------- reference data
+
+CATEGORY_ALIASES: dict[str, str] = {          # lower-cased record "category" -> short category
+    "frontdooraccesslog": "afd",              # Std/Premium and classic ("FrontdoorAccessLog")
+    "frontdoorwebapplicationfirewalllog": "waf",
+    "gatewaylogs": "apim",
+    "appservicehttplogs": "app",
+    "httplogs": "app",                        # legacy alias [unverified]
+}
+WEB_CATEGORIES: tuple[str, ...] = ("afd", "waf", "apim", "app")
+
+STATIC_EXT = frozenset({".js", ".mjs", ".css", ".map", ".png", ".jpg", ".jpeg", ".gif", ".svg",
+                        ".webp", ".ico", ".woff", ".woff2", ".ttf", ".eot", ".otf", ".mp4",
+                        ".webm", ".avif"})
+WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+UNUSUAL_METHODS = frozenset({"TRACE", "TRACK", "PROPFIND", "PROPPATCH", "MKCOL", "CONNECT",
+                             "DEBUG", "SEARCH", "COPY", "MOVE", "LOCK", "UNLOCK"})
+
+# Sensitive route families: family name -> regex on the decoded, lower-cased path.
+SENSITIVE_ROUTES: dict[str, str] = {
+    "env": r"/\.env(\.[\w-]+)?$",
+    "git": r"/\.git(/|$)",
+    "svn": r"/\.(svn|hg|bzr)(/|$)",
+    "aws": r"/\.aws(/|$)",
+    "ds_store": r"/\.ds_store$",
+    "wordpress": r"/(wp-(admin|login\.php|content|includes|json)|xmlrpc\.php)",
+    "phpmyadmin": r"/(phpmyadmin|pma|myadmin|mysqladmin)(/|$)",
+    "actuator": r"/actuator(/|$)",
+    "server_status": r"/server-(status|info)(/|$)",
+    "api_docs": r"/(swagger(-ui)?(/|\.json|$)|api-docs(/|$)|openapi\.(json|ya?ml)$)",
+    "admin": r"/(admin|administrator|manager/html|console|_admin)(/|$)",
+    "config": r"/(web\.config|appsettings(\.\w+)?\.json|config\.(php|json|ya?ml)|\.htaccess|\.htpasswd)$",
+    "cgi": r"/cgi-bin/",
+    "phpinfo": r"/(phpinfo|info|test)\.php$",
+    "backup": r"\.(bak|old|orig|sql|sql\.gz|zip|tar|tar\.gz|tgz|7z|rar)$",
+    "shell": r"/(shell|cmd|c99|r57|wso|webshell)\.(php|aspx?|jsp)$",
+    "aspnet_diag": r"/(trace|elmah|glimpse)\.axd$",          # request traces and error logs
+    "aspnet_internal": r"/(bin/[^/]+\.dll|app_data(/|$)|app_code(/|$)|app_globalresources(/|$))",
+}
+SENSITIVE_EXCLUDE = (r"^/\.well-known/",)     # security.txt, acme-challenge: not probing
+# Literal stems of the families whose patterns contain no dot. A lower-cased path with neither
+# a dot nor one of these cannot match any family, so the combined regex is skipped (route.py).
+SENSITIVE_STEMS = ("wp-", "pma", "myadmin", "actuator", "server-", "swagger", "api-docs",
+                   "admin", "manager/html", "console", "cgi-bin", "app_data", "app_code",
+                   "app_globalresources")
+# Families whose mere *success* is a finding (a 2xx means a secret or internals were served).
+SECRET_FAMILIES = frozenset({"env", "git", "svn", "aws", "config", "backup", "phpinfo",
+                             "server_status", "shell", "aspnet_diag", "aspnet_internal"})
+# Login / token routes: regex on the lower-cased path; APIM operations on operation id.
+LOGIN_ROUTES = (r"/(log-?in|sign-?in|logon|auth(enticate)?|session|wp-login\.php)(/|$|\.)",
+                r"/(oauth2?/)?token(/|$)", r"/connect/token$", r"/account/(log-?in|sign-?in)")
+LOGIN_OPERATIONS = r"(log-?in|sign-?in|token|auth)"
+SCRIPT_EXT = frozenset({".aspx", ".ashx", ".asmx", ".asp", ".php", ".jsp", ".jspx", ".cgi", ".pl"})
+
+# APIM LastErrorReason values, grouped.
+APIM_KEY_ERRORS = frozenset({"SubscriptionKeyNotFound", "SubscriptionKeyInvalid"})
+APIM_TOKEN_ERRORS = frozenset({"TokenNotPresent", "TokenSignatureInvalid", "TokenExpired",
+                               "TokenInvalid", "TokenAudienceNotAllowed", "TokenIssuerNotAllowed",
+                               "ClientCertificateMissing"})
+APIM_QUOTA_ERRORS = frozenset({"RateLimitExceeded", "QuotaExceeded"})
+HOSTILE_APIM_ERRORS = APIM_KEY_ERRORS | APIM_TOKEN_ERRORS | APIM_QUOTA_ERRORS | {
+    "OperationNotFound", "IpAddressBlocked"}
+HOSTILE_AFD_ERRORS = frozenset({"InvalidRequest", "RestrictedIP", "ClientGeoBlocked"})
+ORIGIN_AFD_ERRORS_PREFIX = "Origin"          # OriginTimeout, OriginConnectionRefused, ...
+
+# User agents. SCRIPTED_UA is entraprint's pattern verbatim (HTTP libraries, AI SDKs, attack
+# tooling, headless browsers), matched as a token anywhere in the user agent.
+SCRIPTED_UA = re.compile(
+    r"(?:^|[\s(;,])("
+    r"python-requests|python-httpx|python-urllib|httpx|aiohttp|requests|urllib3|"
+    r"axios|node-fetch|undici|got|okhttp|go-http-client|reqwest|curl|wget|libwww-perl|"
+    r"java-http-client|apache-httpclient|powershell|windowspowershell|"
+    r"openai|anthropic|langchain|llamaindex|"
+    r"roadtools|roadrecon|aadinternals|graphrunner|tokentactics|msal-python|bav2ropc|"
+    r"node|headlesschrome|playwright|puppeteer|teamfiltration|artex(?:-[\w-]+)?|norma"
+    r")(?=[/\s;)]|$)", re.I)
+# Web scanners and attack-surface crawlers. The name is the family ("nuclei").
+SCANNER_UA = re.compile(
+    r"(sqlmap|nikto|nuclei|zgrab|masscan|wpscan|gobuster|ffuf|dirbuster|feroxbuster|"
+    r"nmap scripting engine|acunetix|nessus|openvas|wfuzz|whatweb|jaeles|censysinspect|"
+    r"expanse|xray)", re.I)
+GOOD_BOTS = re.compile(r"(googlebot|bingbot|duckduckbot|applebot|yandexbot|baiduspider)", re.I)
+HEALTH_PROBE_UA = re.compile(r"(edge health probe|healthcheck/|alwayson|readyforrequest|"
+                             r"azure traffic manager endpoint monitor)", re.I)
+
+DEFAULT_AFD_BACKEND = ("147.243.0.0/16",)    # part of the AzureFrontDoor.Backend service tag;
+                                              # load the full, current tag with --afd-backend-file
+SHARED_SUBSCRIPTIONS = ("unlimited", "master")  # APIM built-in all-access subscriptions
+
+# --- pattern identification (section 13) -------------------------------------------------
+# Generic ASP.NET / IIS exploitation indicators (no product- or CVE-specific rule), checked on
+# the decoded, lower-cased path and the query keys; each sets an aspnet:<kind> flag (route.py).
+ASPNET_KINDS = ("tilde", "axd", "diag", "wsdl", "bin", "viewstate")
+ASPNET_INDICATORS: dict[str, str] = {
+    "tilde": r"~\d",                                        # IIS 8.3 short-name enumeration
+    "axd": r"\.axd$",                                       # WebResource/ScriptResource/Telerik handlers
+    "diag": r"/(trace|elmah|glimpse)\.axd$",
+    "wsdl": r"\.(asmx|svc)(/js|/jsdebug)?$",
+    "bin": r"/(bin|app_data|app_code|app_globalresources|aspnet_client)(/|$)",
+}
+# "viewstate": one of these query keys, or (set in correlate) a WAF match variable naming one.
+VIEWSTATE_KEYS = frozenset({"__viewstate", "__eventvalidation", "__viewstategenerator"})
+WSDL_KEYS = frozenset({"wsdl", "disco", "singlewsdl", "xsd"})       # "wsdl" needs one of these
+STEP_SYMBOLS: tuple[str, ...] = ("X", "U", "C", "B", "M", "P", "A", "S", "l", "L", "K", "Q", "E",
+                                 "N", "D", "W", "I", "R", "F")     # section 13.2, precedence order
+STAGES = ("recon", "probe", "exploit", "post")
+KILL_CHAIN = ("recon", "probe", "credential_attack", "exploit", "foothold", "privilege",
+              "credential_access", "cloud_recon")
+HEALTH_ROUTES = r"/(health|healthz|healthcheck|ready|readyz|live|livez|status|ping)(/|$)"
+MONITOR_UA = re.compile(r"(uptimerobot|pingdom|statuscake|site24x7|newrelicpinger|"
+                        r"datadog synthetics|azure traffic manager|gomezagent|checkly)", re.I)
+DEFAULT_AGENT_UAS = ("artex", "norma/", "antifox")   # user threat intel; antifox's UA string is
+                                                     #   a guess from the fork's name [unverified]
+MOTIF_SHARDS = 16                                    # a format constant, not an execution setting
+PERIOD_BASE, PERIOD_RATIO = 0.01, 1.08               # edge interval histogram buckets (13.2)
+
+# --- optional extra sources (section 13.9) -----------------------------------------------
+EXTRA_CATEGORY_ALIASES: dict[str, str] = {
+    "advancedhunting-deviceprocessevents": "mde_proc",
+    "auditevent": "kv",                              # only with /VAULTS/ in resourceId
+    "auditlogs": "aad_audit",
+    "signinlogs": "aad_signin", "noninteractiveusersigninlogs": "aad_signin",
+    "serviceprincipalsigninlogs": "aad_signin", "managedidentitysigninlogs": "aad_signin",
+    "microsoftgraphactivitylogs": "graph",
+}
+EXTRA_CATEGORIES = ("mde_proc", "kv", "aad_audit", "aad_signin", "graph")
+WEB_SERVER_PROCS = ("w3wp.exe", "node", "node.exe", "java", "java.exe", "python", "python.exe",
+                    "python3", "dotnet", "dotnet.exe", "php-cgi.exe", "httpd", "tomcat*")
+SHELL_PROCS = frozenset({"cmd.exe", "powershell.exe", "pwsh.exe", "pwsh", "bash", "sh", "dash"})
+BENIGN_CHILDREN = frozenset({"csc.exe", "vbc.exe", "conhost.exe", "werfault.exe"})
+KV_READ_OPS = frozenset({"SecretGet", "SecretList", "SecretListVersions", "KeyGet", "KeyList",
+                         "KeyDecrypt", "KeyUnwrap", "CertificateGet", "CertificateList"})
+APP_CRED_OPS = frozenset({"Add service principal credentials",
+                          "Update application \u2013 Certificates and secrets management",
+                          "Add owner to application", "Add owner to service principal",
+                          "Add service principal"})
+PRIV_OPS = frozenset({"Add member to role", "Add eligible member to role",
+                      "Add app role assignment to service principal",
+                      "Add delegated permission grant", "Consent to application"})
+
+BROWSERS = frozenset({"Edge", "Chrome", "Firefox", "Safari", "Opera", "Mozilla"})
+# Mozilla/... user agents: the first marker present names the browser (order matters: Edge and
+# Opera also say Chrome and Safari; Chrome also says Safari).
+_BROWSER_MARKERS = (("Edg/", "Edge"), ("EdgA/", "Edge"), ("EdgiOS/", "Edge"), ("OPR/", "Opera"),
+                    ("Firefox/", "Firefox"), ("FxiOS/", "Firefox"), ("Chrome/", "Chrome"),
+                    ("CriOS/", "Chrome"), ("Safari/", "Safari"))
+_FIRST_TOKEN = re.compile(r"[/\s(;]")
+
+# ---------------------------------------------------------------------------------- helpers
+
+
+def _dotted_quad(ip: str) -> bool:
+    """Cheap test for an IPv4 address in dotted-quad form (no ipaddress object)."""
+    parts = ip.split(".")
+    if len(parts) != 4:
+        return False
+    for p in parts:
+        if not p.isdigit() or len(p) > 3 or int(p) > 255:
+            return False
+    return True
+
+
+@lru_cache(maxsize=NET_CACHE)
+def subnet_of(ip: str, v4: int = 24, v6: int = 64) -> str:
+    """'198.51.100.23' -> '198.51.100.0/24'; IPv6 -> /64; unparsable -> the input unchanged."""
+    if v4 == 24 and _dotted_quad(ip):
+        return sys.intern(ip[:ip.rfind(".")] + ".0/24")
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError:
+        return ip
+    prefix = v4 if a.version == 4 else v6
+    return sys.intern(str(ipaddress.ip_network(f"{a}/{prefix}", strict=False)))
+
+
+def strip_ip_port(ip: str | None) -> str:
+    """'1.2.3.4:443' -> '1.2.3.4'; '[2001:db8::1]:443' -> '2001:db8::1'; 'N/A', '-', '' -> ''."""
+    if not ip or not isinstance(ip, str):
+        return ""
+    ip = ip.strip()
+    if ip in ("-", "N/A", "n/a", "unknown"):
+        return ""
+    if ip[0] == "[":                      # [v6]:port or [v6]
+        end = ip.find("]")
+        return ip[1:end] if end > 0 else ip[1:]
+    if ip.count(":") == 1:                # v4:port (an IPv6 address has at least two colons)
+        return ip[:ip.find(":")]
+    return ip
+
+
+# Ranges that cannot be a public client. Documentation and other reserved ranges are NOT here:
+# the synthetic estate uses them as public addresses.
+_BOGON_V4 = tuple((int(n.network_address), int(n.netmask)) for n in map(ipaddress.ip_network, (
+    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16",
+    "100.64.0.0/10", "0.0.0.0/8", "240.0.0.0/4")))
+_BOGON_V6 = tuple(map(ipaddress.ip_network, ("::1/128", "fc00::/7", "fe80::/10")))
+
+
+def _v4_int(ip: str) -> int:
+    a, b, c, d = ip.split(".")
+    return (int(a) << 24) | (int(b) << 16) | (int(c) << 8) | int(d)
+
+
+@lru_cache(maxsize=NET_CACHE)
+def is_bogon(ip: str) -> bool:
+    """RFC1918, loopback, link-local, 100.64/10, 0/8, 240/4, ::1, fc00::/7, fe80::/10."""
+    if _dotted_quad(ip):
+        n = _v4_int(ip)
+        return any(n & mask == net for net, mask in _BOGON_V4)
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    if a.version == 4:
+        return is_bogon(str(a))
+    return any(a in net for net in _BOGON_V6)
+
+
+class NetClassifier:
+    """CIDR membership with a per-IP cache (fortiprint's NetClassifier, renamed methods).
+
+    Networks are grouped by (IP version, prefix length): a lookup masks the address once per
+    distinct prefix length and does one dict probe, so a miss costs a few integer operations
+    however many CIDRs there are. ``match`` returns the first CIDR *in the given order* that
+    contains the address (several may)."""
+
+    def __init__(self, cidrs: Iterable[str]) -> None:
+        self.cidrs: list[str] = []
+        # version -> [(prefix_len, mask, {network int: index of the first CIDR given})]
+        tables: dict[int, dict[int, dict[int, int]]] = {4: {}, 6: {}}
+        for entry in cidrs:
+            text = str(entry).strip()
+            if not text or text.startswith("#"):
+                continue
+            try:
+                net = ipaddress.ip_network(text, strict=False)
+            except ValueError as e:
+                raise ValueError(f"not an IP address or CIDR: {entry!r}") from e
+            idx = len(self.cidrs)
+            self.cidrs.append(text)
+            tables[net.version].setdefault(net.prefixlen, {}).setdefault(int(net.network_address), idx)
+        bits = {4: 32, 6: 128}
+        self._tables = {v: [(p, ((1 << bits[v]) - 1) ^ ((1 << (bits[v] - p)) - 1), nets)
+                            for p, nets in sorted(t.items())] for v, t in tables.items()}
+        # Bound per instance: the cache dies with the classifier.
+        self._match_idx = lru_cache(maxsize=NET_CACHE)(self._lookup)
+
+    def __bool__(self) -> bool:
+        return bool(self.cidrs)
+
+    def __len__(self) -> int:
+        return len(self.cidrs)
+
+    def _lookup(self, ip: str) -> int:
+        """Index of the first matching CIDR, or -1."""
+        if _dotted_quad(ip):
+            version, n = 4, _v4_int(ip)
+        else:
+            try:
+                a = ipaddress.ip_address(strip_ip_port(ip))
+            except ValueError:
+                return -1
+            version, n = a.version, int(a)
+        best = -1
+        for _, mask, nets in self._tables[version]:
+            i = nets.get(n & mask)
+            if i is not None and (best < 0 or i < best):
+                best = i
+        return best
+
+    def contains(self, ip: str) -> bool:
+        if not self.cidrs or not ip:
+            return False
+        return self._match_idx(ip) >= 0
+
+    def match(self, ip: str) -> str | None:
+        if not self.cidrs or not ip:
+            return None
+        i = self._match_idx(ip)
+        return self.cidrs[i] if i >= 0 else None
+
+
+def w3c_ua(ua: str) -> str:
+    """Undo W3C '+'-for-space encoding (App Service logs). Only when the user agent has no
+    space at all: a real space means '+' is literal ('Foo+Bar/1.0 (x)')."""
+    if "+" in ua and " " not in ua:
+        return ua.replace("+", " ")
+    return ua
+
+
+@lru_cache(maxsize=UA_CACHE)
+def ua_family(ua: str) -> str:
+    """Version-free client family: 'healthprobe', 'nuclei', 'Googlebot', 'python-requests',
+    'Edge', 'Chrome', ..., 'Mozilla', 'none', or the first token ('ContosoShop')."""
+    ua = w3c_ua((ua or "").strip())
+    if not ua or ua == "-":
+        return "none"
+    if HEALTH_PROBE_UA.search(ua):
+        return "healthprobe"
+    m = SCANNER_UA.search(ua)
+    if m:
+        return sys.intern(m.group(1).lower())
+    m = GOOD_BOTS.search(ua)
+    if m:
+        return sys.intern(m.group(1).capitalize())
+    m = SCRIPTED_UA.search(ua)
+    if m:
+        return sys.intern(m.group(1).lower())
+    if ua.startswith("Mozilla/"):
+        for marker, name in _BROWSER_MARKERS:
+            if marker in ua:
+                return name
+        return "Mozilla"
+    return sys.intern(_FIRST_TOKEN.split(ua, maxsplit=1)[0][:64] or "other")
+
+
+def is_scripted(family: str) -> bool:
+    return bool(SCRIPTED_UA.search(family))
+
+
+def is_scanner(family: str) -> bool:
+    return bool(SCANNER_UA.search(family))
+
+
+def is_browser(family: str) -> bool:
+    return family in BROWSERS
+
+
+def is_health_probe(ua: str) -> bool:
+    return bool(ua) and HEALTH_PROBE_UA.search(ua) is not None
+
+
+@lru_cache(maxsize=UA_CACHE)
+def is_agent_ua(ua: str, agent_uas: tuple[str, ...]) -> bool:
+    """True when the raw user agent contains one of `agent_uas` (case-insensitive substring):
+    the agentic-framework strings of the threat intel ('artex', 'norma/'). Cached per UA."""
+    if not ua or not agent_uas:
+        return False
+    low = ua.lower()
+    return any(a and a.lower() in low for a in agent_uas)
+
+
+# UA classes (section 13.4.2): a bit per class. `agent` is not a property of the family (it is
+# a match on the raw UA, is_agent_ua), so ua_classes never sets it; patterns OR it in.
+UA_CLASSES = ("browser", "scripted", "scanner", "goodbot", "agent", "headless", "app", "monitor",
+              "healthprobe", "none")
+UA_CLASS_BIT: dict[str, int] = {name: 1 << i for i, name in enumerate(UA_CLASSES)}
+HEADLESS_FAMILIES = frozenset({"headlesschrome", "playwright", "puppeteer"})
+
+
+@lru_cache(maxsize=UA_CACHE)
+def ua_classes(family: str) -> int:
+    """Bit set over UA_CLASSES for one family ('python-requests' -> scripted; 'headlesschrome'
+    -> scripted | headless; 'ContosoShop' -> app)."""
+    if family == "none" or not family:
+        return UA_CLASS_BIT["none"]
+    if family == "healthprobe":
+        return UA_CLASS_BIT["healthprobe"]
+    bits = 0
+    if family in BROWSERS:
+        bits |= UA_CLASS_BIT["browser"]
+    if SCANNER_UA.fullmatch(family):
+        bits |= UA_CLASS_BIT["scanner"]
+    if GOOD_BOTS.fullmatch(family):
+        bits |= UA_CLASS_BIT["goodbot"]
+    if is_scripted(family):
+        bits |= UA_CLASS_BIT["scripted"]
+    if family.lower() in HEADLESS_FAMILIES:
+        bits |= UA_CLASS_BIT["headless"]
+    if MONITOR_UA.search(family):
+        bits |= UA_CLASS_BIT["monitor"]
+    if not bits:
+        bits = UA_CLASS_BIT["app"]
+    return bits
+
+
+@lru_cache(maxsize=CATEGORY_CACHE)
+def web_category(raw: str) -> str:
+    """Raw record 'category' -> 'afd' | 'waf' | 'apim' | 'app', or '' (case-insensitive)."""
+    return CATEGORY_ALIASES.get(str(raw).strip().lower(), "") if raw else ""
+
+
+@lru_cache(maxsize=CATEGORY_CACHE)
+def extra_category(raw: str) -> str:
+    """Raw record 'category' -> an EXTRA_CATEGORIES source, or ''."""
+    return EXTRA_CATEGORY_ALIASES.get(str(raw).strip().lower(), "") if raw else ""
+
+
+# ----------------------------------------------------------------------------------- Config
+
+# Execution settings: they change speed and memory, never a result, so they are not saved.
+EXEC_FIELDS = frozenset({"workers", "partitions", "join_shards", "chunk_bytes", "spill_records",
+                         "merge_fanin", "spill_dir", "spill_compress", "score_block_cells"})
+KINDS = ("ip", "key", "user", "net", "origin")
+
+
+@lru_cache(maxsize=64)
+def _kinds_set(kinds: str) -> frozenset[str] | None:
+    """'all' -> None (everything); 'ip, key' -> frozenset({'ip', 'key'}). Called per view."""
+    k = kinds.strip().lower()
+    if k == "all":
+        return None
+    return frozenset(p.strip() for p in k.split(",") if p.strip())
+
+
+@dataclass
+class Config:
+    # --- sessionization ------------------------------------------------------------------
+    idle_gap: float = 1800.0          # seconds without requests that end an entity's session
+    max_session: float = 14400.0      # a session older than this is closed and a new one starts
+    window: float = 0.0               # analyse only the first N seconds of a session (0 = whole)
+    min_events_ip: int = 3            # ip: sessions with fewer requests are dropped (noise)
+    min_events: int = 1               # key:, user:, net:, origin: sessions
+    entity_mode: str = "ip"           # "ip" | "ip+ua": ip:<addr>|<ua_family> (NAT / CGNAT estates)
+    kinds: str = "all"                # "all" or a comma list of ip,key,user,net,origin
+    net_view: bool = True             # copy hostile requests into net: sessions
+    net_prefix_v4: int = 24           # net: key and cluster key when there is no ASN
+    net_prefix_v6: int = 64
+    lateness: float = 600.0           # streaming: watermark = newest event time - lateness
+    join_ttl: float = 900.0           # how long an AFD request waits for its WAF rows (and vice versa)
+    dedup_horizon: float = 1800.0     # streaming de-duplication memory, in event time (section 2.6);
+    dedup_bucket: float = 60.0        #   batch de-duplication is exact and needs neither
+    dedup_bucket_cap: int = 2_000_000  # digests per bucket; overflow keeps the record and counts it
+    join_buffer_max: int = 1_000_000  # streaming Correlator entries before early release
+    max_open_sessions: int = 2_000_000  # streaming sessions before the longest-idle close early
+    edge_cap: int = 2048              # edges per session; later new edges merge into "(other)"
+
+    # --- allow-lists and attribution -----------------------------------------------------
+    trusted_proxies: list[str] = field(default_factory=list)  # socketIp in these -> trust clientIp
+    afd_backend: list[str] = field(default_factory=lambda: list(DEFAULT_AFD_BACKEND))
+    apim_vips: list[str] = field(default_factory=list)        # APIM public VIPs (App Service CIp)
+    allow_cidrs: list[str] = field(default_factory=list)      # monitors, probes: never an ip:/net: entity
+    known_scanners: list[str] = field(default_factory=list)   # pentest / ASM ranges: findings suppressed
+    threat_ips: list[str] = field(default_factory=list)       # threat-intel IPs or CIDRs
+    fronted_sites: list[str] = field(default_factory=list)    # App Service sites that must only be
+                                                              #   reached through Front Door / APIM
+    apim_behind_afd: bool = False     # APIM callers outside afd_backend are origin-direct
+    shared_subscriptions: list[str] = field(default_factory=lambda: list(SHARED_SUBSCRIPTIONS))
+    sensitive_routes: list[str] = field(default_factory=list)  # extra regexes (family "custom")
+    login_routes: list[str] = field(default_factory=list)      # extra regexes
+    categories: list[str] = field(default_factory=lambda: list(WEB_CATEGORIES))
+    mmdb_asn: str = ""                # GeoLite2-ASN.mmdb path ([geo] extra)
+    mmdb_city: str = ""               # GeoLite2-City.mmdb or -Country.mmdb path
+
+    # --- novelty -------------------------------------------------------------------------
+    min_history: int = 3              # sessions before novelty is judged for an entity
+    warmup_days: float = 2.0          # store-wide rarity is judged only after this much history
+    rare_max_entities: int = 1        # a route/UA/JA4 used by <= N *other* entities is rare
+    rare_route_min_requests: int = 3  # ...and requested at least this often in the session
+    stable_max_networks: int = 8      # novel_network / ip_churn_key only for entities using <= N
+    profile_set_cap: int = 512        # per-entity set size; a full set stops novelty for it
+    popularity_cap: int = 64          # entities remembered per route/UA/JA4 (saturates = popular)
+    profile_ttl_days: float = 30.0    # entities idle this long are evicted from the profiles
+    profile_max_entities: int = 5_000_000  # and at most this many, oldest last_seen evicted first
+    popularity_keys: int = 1_000_000  # routes/UAs/JA4s tracked exactly; the rest in a count-min sketch
+    popular_route_entities: int = 5   # a route used by >= N other entities is popular (beacon rule)
+
+    # --- pace ----------------------------------------------------------------------------
+    burst_window: float = 10.0        # seconds
+    crawl_routes: int = 20            # distinct non-static routes within burst_window
+    crawl_window_routes: int = 100    # ... or within agentic_window (a sustained crawl)
+    flood_requests: int = 200         # requests within burst_window
+    flood_429_ratio: float = 0.30     # or this share of 429s...
+    flood_min_requests: int = 50      #   ...with at least this many requests
+    beacon_min: int = 6               # requests on one edge
+    beacon_min_iv: float = 5.0        # mean interval at least this (faster is a burst, not a beacon)
+    beacon_cv: float = 0.10           # coefficient of variation of intervals at most this
+    failure_window: float = 60.0
+    failure_burst: int = 10           # 401/403 within failure_window
+    volume_factor: float = 5.0        # requests >= factor x the entity's largest baseline session
+    volume_min: int = 200             #   ...and at least this many
+
+    # --- structure -----------------------------------------------------------------------
+    enum_404_routes: int = 15         # distinct non-static 404 routes
+    enum_404_ratio: float = 0.5       # or 404 share with...
+    enum_min_requests: int = 20       #   ...at least this many requests
+    sensitive_probe_routes: int = 3   # distinct sensitive routes
+    host_sweep_hosts: int = 5         # one route on this many hosts
+    waf_family_rules: int = 5         # distinct rule ids in one WAF group
+    stuffing_min: int = 10            # login attempts
+    stuffing_fail_ratio: float = 0.7
+    stuffing_small_body: int = 2048   # a 200 to a login POST smaller than this counts as a failure
+    key_guess_min: int = 5            # APIM key errors (also token and quota errors)
+    key_ip_churn: int = 6             # distinct client /24s for one key:/user: in a session
+    id_enum_ids: int = 25             # distinct {id} values on one route template
+    large_response_bytes: int = 50_000_000
+    large_response_factor: float = 10.0   # or this many times the entity's largest baseline session
+    large_upload_bytes: int = 20_000_000
+    upload_ratio: float = 10.0        # bytes in >= ratio x bytes out
+    backend_error_ratio: float = 0.3  # 5xx / status 0 / origin errors
+    backend_error_min: int = 3
+    cache_bust_ratio: float = 0.9     # AFD MISS share
+    cache_bust_min: int = 50
+    cache_bust_qkey_ratio: float = 0.5  # distinct query-key sets / requests
+    xff_rotate: int = 3               # distinct spoofed clientIps behind one socketIp
+    distributed_networks: int = 6     # thin hostile networks on one target within the window
+    distributed_max_targets: int = 3  # a thin net: session touches at most this many targets
+    distributed_window: float = 86400.0
+    waf_success_window: float = 3600.0  # blocked, then the same route succeeds elsewhere (COR-003)
+    fronted_share: float = 0.95       # a site is fronted when this share of its baseline traffic
+    fronted_min_requests: int = 50    #   (at least this many requests) came via Front Door / APIM
+
+    # --- detection -----------------------------------------------------------------------
+    outlier_threshold: float = 0.90   # NN cosine below this -> OUTLIER (re-run `tune`)
+    cluster_threshold: float = 0.97   # live-live similarity at or above this links two sessions
+    cluster_min_entities: int = 3     # distinct cluster keys (/24, /64, key, user) in a cluster
+    cluster_require_signals: bool = True  # every member carries a severity >= 2 signal
+    cluster_max_nn: float = 0.98      # ...and has no near-exact baseline match
+    stop_df: float = 0.5              # tokens in more than this share of baseline sessions are
+    stop_min_sessions: int = 200      #   stopped (learned once, at build, with >= this many sessions)
+    tune_max_queries: int = 5000      # sampled leave-one-out queries in `tune`
+    seed: int = 7                     # tune sampling seed
+    cluster_max_candidates: int = 200_000  # eligible sessions searched for clusters (section 2.5)
+    report_max_anomalies: int = 20_000     # anomalies kept in a report, highest heuristic risk first
+    segment_rows: int = 262_144       # rows per store segment
+    max_segments: int = 16            # compact when there are more segments than this
+
+    # --- pattern identification (section 13) --------------------------------------------
+    patterns: str = "library,motifs,archetypes,campaigns,extras"   # layers to run ("" = none)
+    pattern_file: str = ""            # JSON list of PatternDef dicts that add to or override LIBRARY
+    pattern_top_k: int = 3            # matches kept per session
+    pattern_min_score: float = 0.5
+    pattern_flag_score: float = 0.8   # attack match at/above this with high confidence -> PATTERN
+    flag_campaigns: bool = True       # sessions of multi-day / multi-network campaigns -> CAMPAIGN
+    proto_min_members: int = 20       # baseline matches (rule >= 0.8) needed to learn a prototype
+    motif_n: int = 3                  # class-motif length
+    route_motif_n: int = 2
+    motif_session_cap: int = 32       # Space-Saving counters per session and motif kind
+    motif_top_k: int = 8
+    motif_capacity: int = 65_536      # Space-Saving counters for a run, over MOTIF_SHARDS
+    motif_shared_entities: int = 5    # cluster keys sharing a motif before it is "shared"
+    motif_rare_max: int = 2           # baseline count at most this -> rare
+    motif_common_share: float = 0.01  # baseline share above this -> common-motif stop set
+    period_min_share: float = 0.6     # timing shape "periodic"
+    period_max_jitter: float = 0.15   #   jitter / period at most this
+    stage_slack: float = 60.0
+    stage_window: float = 3600.0
+    agentic_window: float = 300.0     # routes_window
+    agentic_routes: int = 100
+    agentic_think_s: float = 1.0
+    agentic_static_max: float = 0.05
+    agent_uas: list[str] = field(default_factory=lambda: list(DEFAULT_AGENT_UAS))
+    mutation_variants: int = 4
+    mutation_retries: int = 3
+    mutation_min_routes: int = 2
+    aspnet_min_routes: int = 3
+    tilde_min: int = 5
+    archetype_k: int = 48
+    archetype_sample: int = 200_000
+    archetype_init: int = 20_000
+    archetype_iters: int = 100        # mini-batches
+    archetype_batch: int = 4096
+    archetype_min_sim: float = 0.5    # below -> unassigned
+    archetype_merge_sim: float = 0.95
+    emerging_link: float = 0.9
+    emerging_min_entities: int = 5    # distinct cluster keys
+    emerging_max_base_days: int = 1
+    emerging_weak_sim: float = 0.6    # live rows assigned below this similarity are also
+                                      #   candidates for new-behaviour groups (13.5)
+    emerging_residual_max: int = 200_000
+    drift_z: float = 4.0
+    drift_min_sessions: int = 20
+    vanished_min_days: int = 5
+    vanished_min_sessions: int = 20
+    campaign_min_score: float = 0.6
+    campaign_min_keys: int = 2        # cluster keys for a new campaign (or 2 days, or one high match)
+    campaign_max: int = 50_000
+    campaign_ttl_days: float = 90.0
+    campaign_ips: int = 256
+    campaign_day_detail: int = 14
+    campaign_max_sessions: int = 1_000_000
+
+    # --- extra sources and kill chain (section 13.9) ------------------------------------
+    extra_categories: list[str] = field(default_factory=lambda: list(EXTRA_CATEGORIES))
+    killchain_window: float = 10800.0  # the intel's "under three hours"
+    killchain_lead: float = 600.0
+    killchain_slack: float = 600.0
+    killchain_min_stages: int = 4
+    device_map: dict[str, str] = field(default_factory=dict)        # Defender DeviceName -> site/host
+    site_identities: dict[str, list[str]] = field(default_factory=dict)  # site/host -> MI / app ids
+    web_server_procs: list[str] = field(default_factory=lambda: list(WEB_SERVER_PROCS))
+    proc_window: float = 300.0
+    proc_velocity: int = 10
+    kv_window: float = 300.0
+    kv_burst: int = 20
+    kv_distinct: int = 10
+    signin_window: float = 300.0
+    signin_fail_burst: int = 20
+    graph_burst_ops: int = 50
+    extras_max_events: int = 100_000
+    extras_hash_names: bool = False   # hash Key Vault object names before they are kept
+
+    # --- execution (EXEC_FIELDS: never saved, never change a result) -------------------
+    workers: int = 0                  # 0 -> os.cpu_count(); 1 -> in-process, no pool
+    partitions: int = 64              # entity partitions (section 2.3.2)
+    join_shards: int = 64             # join shards
+    chunk_bytes: int = 64 << 20       # input byte range per MAP task, cut at line boundaries
+    spill_records: int = 200_000      # wire tuples buffered per task (per destination and in all)
+    merge_fanin: int = 256            # runs merged at once; more runs -> an intermediate merge
+    spill_dir: str = ""               # "" -> a fresh private temp directory, removed afterwards
+    spill_compress: bool = False      # zlib level 1 on spill frames (less disk, more CPU)
+    score_block_cells: int = 1 << 23  # query block x segment rows per bincount (section 2.5)
+
+    def to_dict(self) -> dict:
+        """Every setting that can change a result (EXEC_FIELDS are left out)."""
+        return {k: v for k, v in asdict(self).items() if k not in EXEC_FIELDS}
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "Config":
+        """Unknown keys are ignored, so state files written by other versions still load."""
+        known = {k: v for k, v in (d or {}).items() if k in cls.__dataclass_fields__}
+        return cls(**known)
+
+    def wants(self, kind: str) -> bool:
+        """The kinds filter: 'all', or kind in the comma list."""
+        wanted = _kinds_set(self.kinds or "all")
+        return wanted is None or kind in wanted
+
+    def layer(self, name: str) -> bool:
+        """A pattern layer ('library', 'motifs', 'archetypes', 'campaigns', 'extras') is on."""
+        wanted = _kinds_set(self.patterns or "")
+        return wanted is None or name in wanted
+
+    def n_workers(self) -> int:
+        return self.workers if self.workers and self.workers > 0 else (os.cpu_count() or 1)

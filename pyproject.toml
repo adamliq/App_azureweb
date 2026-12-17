@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "webprint"
+version = "0.1.0"
+description = "Post-logon behaviour fingerprinting for Azure web logs (Front Door, WAF, API Management, App Service) from Event Hub (PLoB-style outlier/cluster hunting)"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.24"]
+
+[project.optional-dependencies]
+eventhub = ["azure-eventhub>=5.11", "azure-identity>=1.15", "azure-eventhub-checkpointstoreblob>=1.1"]
+claude = ["anthropic"]
+geo = ["maxminddb>=2.4"]
+fast = ["orjson"]
+dev = ["pytest"]
+
+[project.scripts]
+webprint = "webprint.cli:main"
+
+[tool.setuptools]
+packages = ["webprint"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

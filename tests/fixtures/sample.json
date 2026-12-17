@@ -1,0 +1,151 @@
+[
+  {
+    "time": "2020-06-09T22:32:17.8383427Z",
+    "resourceId": "/SUBSCRIPTIONS/00000000-0000-0000-0000-000000000000/RESOURCEGROUPS/myResourceGroup/PROVIDERS/MICROSOFT.CDN/PROFILES/myFrontDoorProfile",
+    "category": "FrontDoorAccessLog",
+    "operationName": "Microsoft.Cdn/Profiles/AccessLog/Write",
+    "properties": {
+      "trackingReference": "08Q3gXgAAAAAe0s71BET/QYwmqtpHO7uAU0pDRURHRTA1MDgANjMxNTAwZDAtOTRiNS00YzIwLTljY2YtNjFhNzMyOWQyYTgy",
+      "httpMethod": "GET",
+      "httpVersion": "2.0",
+      "requestUri": "https://wafdemofrontdoorwebapp.azurefd.net:443/?q=%27%20or%201=1",
+      "requestBytes": "715",
+      "responseBytes": "380",
+      "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/85.0.4157.0 Safari/537.36 Edg/85.0.531.1",
+      "clientIp": "203.0.113.45",
+      "socketIp": "203.0.113.45",
+      "clientPort": "52097",
+      "timeTaken": "0.003",
+      "securityProtocol": "TLS 1.2",
+      "routingRuleName": "WAFdemoWebAppRouting",
+      "rulesEngineMatchNames": [],
+      "backendHostname": "wafdemowebappuscentral.azurewebsites.net:443",
+      "sentToOriginShield": false,
+      "httpStatusCode": "403",
+      "httpStatusDetails": "403",
+      "pop": "SJC",
+      "cacheStatus": "CONFIG_NOCACHE",
+      "hostName": "wafdemofrontdoorwebapp.azurefd.net",
+      "endpoint": "wafdemofrontdoorwebapp.azurefd.net",
+      "errorInfo": "NoError",
+      "originUrl": "https://wafdemowebappuscentral.azurewebsites.net:443/",
+      "originIP": "13.88.123.45",
+      "originName": "wafdemowebappuscentral.azurewebsites.net"
+    }
+  },
+  {
+    "time": "2020-06-09T22:32:17.8376810Z",
+    "resourceId": "/SUBSCRIPTIONS/00000000-0000-0000-0000-000000000000/RESOURCEGROUPS/myResourceGroup/PROVIDERS/MICROSOFT.CDN/PROFILES/myFrontDoorProfile",
+    "category": "FrontDoorWebApplicationFirewallLog",
+    "operationName": "Microsoft.Cdn/Profiles/WebApplicationFirewallLog/Write",
+    "properties": {
+      "clientIP": "203.0.113.45",
+      "clientPort": "52097",
+      "socketIP": "203.0.113.45",
+      "requestUri": "https://wafdemofrontdoorwebapp.azurefd.net:443/?q=%27%20or%201=1",
+      "ruleName": "Microsoft_DefaultRuleSet-1.1-SQLI-942100",
+      "policy": "WafDemoCustomPolicy",
+      "action": "Block",
+      "host": "wafdemofrontdoorwebapp.azurefd.net",
+      "trackingReference": "08Q3gXgAAAAAe0s71BET/QYwmqtpHO7uAU0pDRURHRTA1MDgANjMxNTAwZDAtOTRiNS00YzIwLTljY2YtNjFhNzMyOWQyYTgy",
+      "policyMode": "prevention",
+      "details": {
+        "matches": [
+          {
+            "matchVariableName": "QueryParamValue:q",
+            "matchVariableValue": "' or 1=1"
+          }
+        ],
+        "msg": "",
+        "data": ""
+      }
+    }
+  },
+  {
+    "time": "2024-11-15T14:22:33.1234567Z",
+    "resourceId": "/SUBSCRIPTIONS/00000000-0000-0000-0000-000000000000/RESOURCEGROUPS/myResourceGroup/PROVIDERS/MICROSOFT.APIMANAGEMENT/SERVICE/myApimInstance",
+    "category": "GatewayLogs",
+    "operationName": "Microsoft.ApiManagement/GatewayLogs",
+    "properties": {
+      "ApiId": "echo-api",
+      "ApimSubscriptionId": "unlimited",
+      "ApiRevision": "1",
+      "BackendId": "echo-backend",
+      "BackendMethod": "GET",
+      "BackendProtocol": "HTTP/1.1",
+      "BackendRequestBody": null,
+      "BackendRequestHeaders": {
+        "Accept": "*/*",
+        "Host": "echo.azurewebsites.net"
+      },
+      "BackendResponseBody": "{\"message\":\"Hello from backend\"}",
+      "BackendResponseCode": 200,
+      "BackendResponseHeaders": {
+        "Content-Type": "application/json",
+        "Content-Length": "32"
+      },
+      "BackendTime": 45,
+      "BackendUrl": "https://echo.azurewebsites.net/api/resource",
+      "Cache": "none",
+      "CacheTime": 0,
+      "ClientProtocol": "HTTP/1.1",
+      "ClientTime": 12,
+      "ClientTlsVersion": "1.2",
+      "Errors": null,
+      "IsRequestSuccess": true,
+      "LastErrorElapsed": null,
+      "LastErrorMessage": null,
+      "LastErrorReason": null,
+      "LastErrorScope": null,
+      "LastErrorSection": null,
+      "LastErrorSource": null,
+      "Method": "GET",
+      "OperationId": "retrieve-resource",
+      "ProductId": "starter",
+      "RequestBody": null,
+      "RequestHeaders": {
+        "Accept": "*/*",
+        "User-Agent": "Mozilla/5.0",
+        "Ocp-Apim-Subscription-Key": "****"
+      },
+      "RequestSize": 128,
+      "ResponseBody": "{\"message\":\"Hello from backend\"}",
+      "ResponseCode": 200,
+      "ResponseHeaders": {
+        "Content-Type": "application/json",
+        "Content-Length": "32"
+      },
+      "ResponseSize": 256,
+      "TotalTime": 87,
+      "TraceRecords": null,
+      "Url": "https://myapim.azure-api.net/echo/resource",
+      "UserId": null
+    }
+  },
+  {
+    "time": "2024-11-15T14:25:10.9876543Z",
+    "resourceId": "/SUBSCRIPTIONS/00000000-0000-0000-0000-000000000000/RESOURCEGROUPS/myResourceGroup/PROVIDERS/MICROSOFT.WEB/SITES/myAppService",
+    "category": "AppServiceHTTPLogs",
+    "operationName": "Microsoft.Web/sites/AppServiceHTTPLogs/Write",
+    "properties": {
+      "CIp": "203.0.113.67",
+      "ComputerName": "RD00155D4A1B2C",
+      "Cookie": null,
+      "CsBytes": 512,
+      "CsHost": "myappservice.azurewebsites.net",
+      "CsMethod": "GET",
+      "CsUriQuery": "id=123&filter=active",
+      "CsUriStem": "/api/orders",
+      "CsUsername": "-",
+      "Referer": "https://example.com/dashboard",
+      "Result": "Success",
+      "ScBytes": 2048,
+      "ScStatus": 200,
+      "ScSubStatus": "0",
+      "ScWin32Status": "0",
+      "SPort": "443",
+      "TimeTaken": 45,
+      "UserAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    }
+  }
+]

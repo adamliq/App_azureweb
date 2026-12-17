@@ -1,0 +1,730 @@
+"""Command line (DESIGN.md section 19).
+
+    webprint synth | consume | watch | baseline | tune | detect | show | export | graph |
+             catalogue | patterns | bench
+
+Configuration precedence: defaults < the state's config < --config FILE < individual flags.
+List flags extend the list rather than replace it; file flags read one entry per line with `#`
+comments. Execution flags (--workers, --partitions, ...) change speed and memory, never a
+result, and are never saved.
+
+Exit codes: 0 success (detect/watch: nothing at or above --min-risk), 1 runtime error, 2 an
+unsuppressed anomaly at or above --min-risk, 64 usage error, 130 interrupted.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import time
+from collections import Counter
+from datetime import datetime, timezone
+from pathlib import Path
+
+from . import jsonio
+
+EXIT_OK, EXIT_ERROR, EXIT_FOUND, EXIT_USAGE, EXIT_INTERRUPTED = 0, 1, 2, 64, 130
+
+
+class UsageError(Exception):
+    pass
+
+
+class _Parser(argparse.ArgumentParser):
+    """argparse exits with 2 on a usage error; webprint keeps 2 for 'anomalies found'."""
+
+    def error(self, message: str) -> None:  # type: ignore[override]
+        self.print_usage(sys.stderr)
+        raise UsageError(f"{self.prog}: error: {message}")
+
+
+def _size(s: str) -> int:
+    s = s.strip().upper()
+    mult = {"K": 1 << 10, "M": 1 << 20, "G": 1 << 30}.get(s[-1:], 1)
+    try:
+        return int(float(s[:-1] if mult > 1 else s) * mult)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a size: {s}")
+
+
+def _lines(path: str) -> list[str]:
+    out = []
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        line = line.split("#", 1)[0].strip()
+        if line:
+            out.append(line)
+    return out
+
+
+# ----------------------------------------------------------------------------- arguments
+
+def _exec_flags(p: argparse.ArgumentParser) -> None:
+    g = p.add_argument_group("execution (speed and memory only, never a result)")
+    g.add_argument("--workers", type=int, default=None, help="processes (default: all cores)")
+    g.add_argument("--partitions", type=int, default=None)
+    g.add_argument("--join-shards", type=int, default=None)
+    g.add_argument("--chunk-bytes", type=_size, default=None)
+    g.add_argument("--spill-dir", default=None)
+    g.add_argument("--spill-compress", action="store_true")
+    g.add_argument("--no-orjson", action="store_true")
+    g.add_argument("--progress", action="store_true", help="progress lines on stderr")
+
+
+def _config_flags(p: argparse.ArgumentParser, entity_alias: bool = True) -> None:
+    g = p.add_argument_group("configuration")
+    g.add_argument("--config", help="JSON object of Config fields")
+    g.add_argument("--idle-gap", type=float)
+    g.add_argument("--max-session", type=float)
+    g.add_argument("--window", type=float)
+    # show/export/graph use --entity for the entity filter, so there only --entity-mode works
+    names = ("--entity-mode", "--entity") if entity_alias else ("--entity-mode",)
+    g.add_argument(*names, dest="entity_mode", choices=("ip", "ip+ua"))
+    g.add_argument("--kinds")
+    g.add_argument("--category")
+    g.add_argument("--allow-cidr", action="append", default=[])
+    g.add_argument("--allow-file")
+    g.add_argument("--trusted-proxy", action="append", default=[])
+    g.add_argument("--afd-backend", action="append", default=[])
+    g.add_argument("--afd-backend-file")
+    g.add_argument("--apim-vip", action="append", default=[])
+    g.add_argument("--apim-behind-afd", action="store_true", default=None)
+    g.add_argument("--fronted-site", action="append", default=[])
+    g.add_argument("--sensitive-route", action="append", default=[])
+    g.add_argument("--login-route", action="append", default=[])
+    g.add_argument("--known-scanner", action="append", default=[])
+    g.add_argument("--threat-ips")
+    g.add_argument("--mmdb-asn")
+    g.add_argument("--mmdb-city")
+
+
+def _pattern_flags(p: argparse.ArgumentParser) -> None:
+    g = p.add_argument_group("pattern identification")
+    g.add_argument("--patterns", dest="pattern_file")
+    g.add_argument("--pattern-layers")
+    g.add_argument("--pattern-min-score", type=float)
+    g.add_argument("--pattern-flag-score", type=float)
+    g.add_argument("--no-flag-patterns", action="store_true")
+    g.add_argument("--no-flag-campaigns", action="store_true")
+    g.add_argument("--agent-ua", action="append", default=[])
+    g.add_argument("--extra-category")
+    g.add_argument("--killchain-window", type=float)
+    g.add_argument("--device-map")
+    g.add_argument("--site-identity", action="append", default=[])
+
+
+def _consume_flags(p: argparse.ArgumentParser, out_default: str = "web") -> None:
+    p.add_argument("--eventhub", required=True)
+    g = p.add_mutually_exclusive_group(required=True)
+    g.add_argument("--namespace")
+    g.add_argument("--connection-string")
+    p.add_argument("--consumer-group", default="$Default")
+    p.add_argument("--out", default=out_default)
+    p.add_argument("--from", dest="start", choices=("latest", "earliest"), default="latest")
+    c = p.add_mutually_exclusive_group()
+    c.add_argument("--checkpoint-account-url")
+    c.add_argument("--checkpoint-connection-string")
+    p.add_argument("--checkpoint-container")
+    p.add_argument("--max-seconds", type=float)
+    p.add_argument("--gzip-after-hours", type=int, default=0)
+    p.add_argument("--retention-hours", type=int, default=0)
+    p.add_argument("--processes", type=int, default=1)
+    # events, not records: a diagnostic-settings event holds up to 1 MB of records, and the
+    # client buffers prefetch + batch events per partition (docs/PERFORMANCE.md section 11)
+    p.add_argument("--batch", type=int, default=300)
+    p.add_argument("--prefetch", type=int, default=600)
+    p.add_argument("--checkpoint-events", type=int, default=10_000)
+    p.add_argument("--checkpoint-seconds", type=float, default=10.0)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    ap = _Parser(prog="webprint", description="Post-logon behaviour fingerprinting for Azure "
+                 "web logs (Front Door, WAF, API Management, App Service).")
+    sub = ap.add_subparsers(dest="cmd", required=True, parser_class=_Parser)
+
+    p = sub.add_parser("synth", help="write the synthetic estate")
+    p.add_argument("--out", default="sample_data")
+    p.add_argument("--seed", type=int, default=7)
+    p.add_argument("--days", type=int, default=10)
+    p.add_argument("--scale", action="store_true")
+    p.add_argument("--records", type=int, default=5_000_000)
+    p.add_argument("--files", type=int, default=0)
+    p.add_argument("--gzip", action="store_true")
+    p.add_argument("--workers", type=int, default=1)
+    p.add_argument("--no-plant", action="store_true")
+
+    p = sub.add_parser("consume", help="Event Hub → redacted hourly JSONL files")
+    _consume_flags(p)
+
+    p = sub.add_parser("watch", help="consume and detect continuously")
+    _consume_flags(p)
+    p.add_argument("--state", required=True)
+    p.add_argument("--every", type=float, default=300.0)
+    p.add_argument("--report-dir")
+    p.add_argument("--analyst", choices=("heuristic", "claude"), default="heuristic")
+    p.add_argument("--model")
+    p.add_argument("--learn", action="store_true")
+    p.add_argument("--min-risk", type=int, default=0)
+    _exec_flags(p)
+    _config_flags(p)
+    _pattern_flags(p)
+
+    p = sub.add_parser("baseline", help="build (or with --append, extend) a baseline")
+    p.add_argument("logs", nargs="+")
+    p.add_argument("--state", required=True)
+    p.add_argument("--append", action="store_true")
+    _exec_flags(p)
+    _config_flags(p)
+    _pattern_flags(p)
+
+    p = sub.add_parser("tune", help="suggest an outlier threshold (leave-one-out)")
+    p.add_argument("--state", required=True)
+    p.add_argument("--outlier-pct", type=float, default=0.5)
+    p.add_argument("--margin", type=float, default=0.02)
+    p.add_argument("--apply", action="store_true")
+    _exec_flags(p)
+
+    p = sub.add_parser("detect", help="detect anomalous sessions")
+    p.add_argument("logs", nargs="+")
+    p.add_argument("--state", required=True)
+    p.add_argument("--report")
+    p.add_argument("--analyst", choices=("heuristic", "claude"), default="heuristic")
+    p.add_argument("--model")
+    p.add_argument("--learn", action="store_true")
+    p.add_argument("--outlier-threshold", type=float)
+    p.add_argument("--cluster-threshold", type=float)
+    p.add_argument("--min-risk", type=int, default=0)
+    p.add_argument("--detail", action="store_true")
+    p.add_argument("--pattern-readonly", action="store_true")
+    _exec_flags(p)
+    _config_flags(p)
+    _pattern_flags(p)
+
+    for name, hlp in (("show", "print fingerprints"), ("export", "write session aggregates"),
+                      ("graph", "write a Neo4j import script")):
+        p = sub.add_parser(name, help=hlp)
+        p.add_argument("logs", nargs="+")
+        p.add_argument("--entity", dest="only_entity")
+        if name == "show":
+            p.add_argument("--state")
+        else:
+            p.add_argument("--out", required=True)
+        if name == "graph":
+            p.add_argument("--report")
+        _exec_flags(p)
+        _config_flags(p, entity_alias=False)
+        if name == "show":
+            _pattern_flags(p)
+
+    p = sub.add_parser("catalogue", help="the detection catalogue as Markdown")
+    p.add_argument("--out")
+
+    p = sub.add_parser("patterns", help="the pattern library, archetypes and campaigns")
+    p.add_argument("action", choices=("list", "show", "explain", "refit", "export"))
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--patterns", dest="pattern_file")
+    p.add_argument("--state")
+    p.add_argument("--report")
+    p.add_argument("--session")
+    p.add_argument("--out")
+    p.add_argument("--k", type=int)
+    p.add_argument("--archetypes", action="store_true")
+    p.add_argument("--emerging", action="store_true")
+    p.add_argument("--campaigns", action="store_true")
+    p.add_argument("--campaign")
+    p.add_argument("--motifs", action="store_true")
+
+    p = sub.add_parser("bench", help="measure the pipeline (section 2.8)")
+    p.add_argument("--records", type=int, default=1_000_000)
+    p.add_argument("--input", nargs="+")
+    p.add_argument("--workers", default="1")
+    p.add_argument("--json", dest="json_mode", choices=("both", "orjson", "std"), default="std")
+    p.add_argument("--micro", action="store_true")
+    p.add_argument("--out")
+    p.add_argument("--keep", action="store_true")
+    p.add_argument("--json-out")
+    return ap
+
+
+# ----------------------------------------------------------------------------- config
+
+_LIST_FLAGS = (("allow_cidr", "allow_cidrs"), ("trusted_proxy", "trusted_proxies"),
+               ("afd_backend", "afd_backend"), ("apim_vip", "apim_vips"),
+               ("fronted_site", "fronted_sites"), ("sensitive_route", "sensitive_routes"),
+               ("login_route", "login_routes"), ("known_scanner", "known_scanners"),
+               ("agent_ua", "agent_uas"))
+_SCALARS = ("idle_gap", "max_session", "window", "entity_mode", "kinds", "mmdb_asn",
+            "mmdb_city", "pattern_file", "pattern_min_score", "pattern_flag_score",
+            "killchain_window", "outlier_threshold", "cluster_threshold")
+_EXEC = (("workers", "workers"), ("partitions", "partitions"), ("join_shards", "join_shards"),
+         ("chunk_bytes", "chunk_bytes"), ("spill_dir", "spill_dir"))
+
+
+def make_config(args, base: dict | None = None):
+    """defaults < base (the state's config) < --config < flags; list flags extend."""
+    from .config import Config
+    d = dict(base or {})
+    if getattr(args, "config", None):
+        try:
+            over = json.loads(Path(args.config).read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            raise RuntimeError(f"--config {args.config}: {e}")
+        if not isinstance(over, dict):
+            raise RuntimeError(f"--config {args.config}: not a JSON object")
+        d.update(over)
+    cfg = Config.from_dict(d)
+    for flag, name in _LIST_FLAGS:
+        vals = getattr(args, flag, None) or []
+        if vals:
+            setattr(cfg, name, list(getattr(cfg, name)) + [v for v in vals
+                                                           if v not in getattr(cfg, name)])
+    if getattr(args, "allow_file", None):
+        cfg.allow_cidrs = list(cfg.allow_cidrs) + _lines(args.allow_file)
+    if getattr(args, "afd_backend_file", None):
+        cfg.afd_backend = list(cfg.afd_backend) + _lines(args.afd_backend_file)
+    if getattr(args, "threat_ips", None):
+        cfg.threat_ips = list(cfg.threat_ips) + _lines(args.threat_ips)
+    for name in _SCALARS:
+        v = getattr(args, name, None)
+        if v is not None:
+            setattr(cfg, name, v)
+    if getattr(args, "category", None):
+        cfg.categories = [c.strip() for c in args.category.split(",") if c.strip()]
+    if getattr(args, "apim_behind_afd", None):
+        cfg.apim_behind_afd = True
+    if getattr(args, "pattern_layers", None):
+        cfg.patterns = "" if args.pattern_layers == "none" else args.pattern_layers
+    if getattr(args, "no_flag_patterns", False):
+        cfg.pattern_flag_score = 2.0            # no score reaches it: PATTERN never flagged
+    if getattr(args, "no_flag_campaigns", False):
+        cfg.flag_campaigns = False
+    if getattr(args, "extra_category", None):
+        ec = args.extra_category
+        cfg.extra_categories = [] if ec == "none" else [c.strip() for c in ec.split(",")]
+    if getattr(args, "device_map", None):
+        dm = dict(cfg.device_map)
+        for line in _lines(args.device_map):
+            parts = line.split(None, 1)
+            if len(parts) == 2:
+                dm[parts[0]] = parts[1].strip()
+        cfg.device_map = dm
+    for item in getattr(args, "site_identity", None) or []:
+        site, _, ident = item.partition("=")
+        if not ident:
+            raise UsageError(f"--site-identity {item}: expected SITE=ID")
+        si = {k: list(v) for k, v in cfg.site_identities.items()}
+        si.setdefault(site, [])
+        if ident not in si[site]:
+            si[site].append(ident)
+        cfg.site_identities = si
+    apply_exec(args, cfg)
+    return cfg
+
+
+def apply_exec(args, cfg) -> None:
+    for flag, name in _EXEC:
+        v = getattr(args, flag, None)
+        if v is not None:
+            setattr(cfg, name, v)
+    if getattr(args, "spill_compress", False):
+        cfg.spill_compress = True
+    if getattr(args, "no_orjson", False):
+        os.environ["WEBPRINT_NO_ORJSON"] = "1"
+
+
+def _prog(args, op: str):
+    from .progress import stderr
+    return stderr(op) if getattr(args, "progress", False) else None
+
+
+def _load_state(args, with_flags: bool = True):
+    from .engine import State
+    st = State.load(Path(args.state))
+    if with_flags:
+        st.cfg = make_config(args, st.cfg.to_dict())
+    else:
+        apply_exec(args, st.cfg)
+    st.store.block_cells = st.cfg.score_block_cells
+    return st
+
+
+# ----------------------------------------------------------------------------- commands
+
+def cmd_synth(args) -> int:
+    from . import synth
+    if args.scale:
+        days = 2 if args.days == 10 else args.days      # --scale defaults to two days
+        paths = synth.generate_scale(args.out, records=args.records, days=days, seed=args.seed,
+                                     files=args.files, gzip=args.gzip, workers=args.workers,
+                                     plant=not args.no_plant)
+    else:
+        paths = synth.generate(args.out, seed=args.seed, days=args.days)
+    for k, v in sorted(paths.items()):
+        print(f"{k}: {v}")
+    return EXIT_OK
+
+
+def _client_kwargs(args) -> dict:
+    return {"eventhub": args.eventhub, "consumer_group": args.consumer_group,
+            "namespace": args.namespace, "connection_string": args.connection_string,
+            "checkpoint_account_url": args.checkpoint_account_url,
+            "checkpoint_container": args.checkpoint_container,
+            "checkpoint_connection_string": args.checkpoint_connection_string}
+
+
+def _consume_kwargs(args) -> dict:
+    return {"starting_position": "earliest" if args.start == "earliest" else "@latest",
+            "max_seconds": args.max_seconds, "max_batch_size": args.batch,
+            "prefetch": args.prefetch, "checkpoint_events": args.checkpoint_events,
+            "checkpoint_seconds": args.checkpoint_seconds}
+
+
+def cmd_consume(args) -> int:
+    from . import eventhub
+    from .config import Config
+    cfg = Config()
+    sink_kw = {"out_dir": args.out, "cfg": cfg, "gzip_after_hours": args.gzip_after_hours,
+               "retention_hours": args.retention_hours}
+    if args.processes > 1:
+        stats = eventhub.consume_processes(args.processes, _client_kwargs(args), sink_kw,
+                                           **_consume_kwargs(args))
+    else:
+        client = eventhub.make_client(**_client_kwargs(args))
+        sink = eventhub.JsonlSink(**sink_kw)
+        try:
+            stats = eventhub.consume(client, sink, **_consume_kwargs(args))
+        finally:
+            sink.close()
+    print(json.dumps(dict(sorted(Counter(stats).items())), sort_keys=True))
+    return EXIT_OK
+
+
+def cmd_watch(args) -> int:
+    from . import eventhub
+    from .engine import LivePipeline
+    st = _load_state(args)
+    pipe = LivePipeline(st, analyst=args.analyst, model=args.model, learn=args.learn,
+                        workers=st.cfg.n_workers())
+    found = False
+    last = time.monotonic()
+    rdir = Path(args.report_dir) if args.report_dir else None
+    if rdir:
+        rdir.mkdir(parents=True, exist_ok=True)
+
+    def handle(report):
+        nonlocal found
+        if not report:
+            return
+        if rdir:
+            name = datetime.now(timezone.utc).strftime("report-%Y%m%dT%H%M%SZ.json")
+            jsonio.write_pretty(rdir / name, report, end="")   # streamed (section 11)
+        _print_report(report, args.min_risk)
+        found = found or _exit_for(report, args.min_risk) == EXIT_FOUND
+        if args.learn:
+            st.save(Path(args.state))
+
+    def on_records(recs):
+        nonlocal last
+        pipe.feed(recs)
+        if time.monotonic() - last >= args.every:
+            last = time.monotonic()
+            handle(pipe.poll())
+
+    client = eventhub.make_client(**_client_kwargs(args))
+    sink = eventhub.JsonlSink(args.out, st.cfg, gzip_after_hours=args.gzip_after_hours,
+                              retention_hours=args.retention_hours)
+    try:
+        eventhub.consume(client, sink, on_records=on_records, **_consume_kwargs(args))
+    finally:
+        sink.close()
+        handle(pipe.close())
+        st.save(Path(args.state))
+    return EXIT_FOUND if found else EXIT_OK
+
+
+def cmd_baseline(args) -> int:
+    from .engine import State, aggs_from_paths, build_baseline, extend_baseline
+    prog = _prog(args, "baseline")
+    if args.append:
+        st = _load_state(args)
+        with aggs_from_paths(args.logs, st.cfg, purpose="baseline", prog=prog) as run:
+            n = extend_baseline(st, run, prog)
+        v = st.save(Path(args.state))
+        print(f"extended baseline: {n} sessions added, {len(st.store)} in store (v{v:04d})")
+        return EXIT_OK
+    cfg = make_config(args)
+    with aggs_from_paths(args.logs, cfg, purpose="baseline", prog=prog) as run:
+        if run.sessions == 0:
+            raise RuntimeError("no sessions to build a baseline from")
+        st = build_baseline(run, cfg, prog)
+        stats = dict(sorted(run.parse_stats.items()))
+        reqs = run.requests
+    if prog:
+        prog.step("save", "saving the state")
+    v = State.save(st, Path(args.state))
+    if prog:
+        prog.finish()
+    print(f"baseline: {len(st.store)} sessions from {reqs} requests, "
+          f"{len(st.profiles.profiles)} profiles, {len(st.stop_tokens)} stop tokens (v{v:04d})")
+    print("parse: " + ", ".join(f"{k}={v}" for k, v in stats.items()))
+    return EXIT_OK
+
+
+def cmd_tune(args) -> int:
+    from .engine import tune
+    st = _load_state(args, with_flags=False)
+    res = tune(st, args.outlier_pct, args.margin, _prog(args, "tune"))
+    print(json.dumps(res, indent=1, sort_keys=True))
+    if args.apply:
+        st.cfg.outlier_threshold = res["suggested_outlier_threshold"]
+        v = st.save(Path(args.state))
+        print(f"applied outlier_threshold={st.cfg.outlier_threshold} (v{v:04d})")
+    return EXIT_OK
+
+
+def cmd_detect(args) -> int:
+    from .analyst import analyse_all
+    from .engine import aggs_from_paths, detect
+    st = _load_state(args)
+    prog = _prog(args, "detect")
+    detail_out = None
+    if args.detail and args.report:
+        detail_out = Path(args.report).with_suffix(".results.jsonl")
+    with aggs_from_paths(args.logs, st.cfg, prog=prog) as run:
+        report = detect(run, st, learn=args.learn, detail=args.detail, detail_out=detail_out,
+                        pattern_readonly=args.pattern_readonly, prog=prog)
+    if prog:
+        prog.step("triage", "analysing anomalies", len(report["anomalies"]))
+    analyse_all(report, args.analyst, args.model,
+                campaign_min_keys=st.cfg.campaign_min_keys)
+    if args.learn or (st.patterns_changed and not args.pattern_readonly):
+        st.save(Path(args.state))
+    if prog:
+        prog.finish()
+    if args.report:
+        # streamed item by item: the same bytes as json.dumps(indent=1, sort_keys=True), without
+        # two whole-report copies (text and its UTF-8) in memory
+        jsonio.write_pretty(args.report, report, ensure_ascii=False)
+    _print_report(report, args.min_risk)
+    return _exit_for(report, args.min_risk)
+
+
+def _exit_for(report: dict, min_risk: int) -> int:
+    for a in report.get("anomalies", ()):
+        if a.get("suppressed"):
+            continue
+        if a.get("analysis", {}).get("risk_score", 0) >= min_risk:
+            return EXIT_FOUND
+    return EXIT_OK
+
+
+def _fmt_ts(ts: float) -> str:
+    return datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def _print_report(report: dict, min_risk: int = 0, out=None) -> None:
+    out = out or sys.stdout
+    an = report.get("anomalies", [])
+    c = Counter(t for a in an for t in a.get("types", ()))
+    print(f"{report.get('sessions', 0)} sessions, {report.get('requests', 0)} requests: "
+          f"{c.get('OUTLIER', 0)} outliers, {len(report.get('clusters', []))} clusters "
+          f"({c.get('CLUSTER', 0)} sessions), {c.get('PATTERN', 0)} pattern and "
+          f"{c.get('CAMPAIGN', 0)} campaign anomalies", file=out)
+    shown = [a for a in an if not a.get("suppressed")
+             and a.get("analysis", {}).get("risk_score", 0) >= min_risk]
+    supp = [a for a in an if a.get("suppressed")]
+    for a in shown:
+        _print_anomaly(a, out)
+    if supp:
+        print("\nSuppressed:", file=out)
+        for a in supp:
+            _print_anomaly(a, out)
+    for cl in report.get("campaigns", ()) or ():
+        kc = cl.get("kill_chain")
+        if kc:
+            _print_kill_chain(cl, kc, out)
+    em = report.get("emerging", ()) or ()
+    if em:
+        print("\nEmerging behaviour:", file=out)
+    for e in em:
+        print(f"  {e.get('id')} ({e.get('kind')}): {e.get('sessions')} sessions from "
+              f"{e.get('cluster_keys')} networks, label {', '.join(e.get('label', [])[:4])}"
+              + (f", top pattern {e['top_pattern']}" if e.get("top_pattern") else ""), file=out)
+    van = report.get("vanished", ()) or ()
+    if van:
+        print("\nVanished behaviour:", file=out)
+    for v in van:
+        print(f"  {v.get('id')}: expected {v.get('expected')} sessions, observed "
+              f"{v.get('observed')}; e.g. {', '.join(v.get('sample_entities', [])[:3])}", file=out)
+    top = (report.get("drift") or {}).get("top") or ()
+    if top:
+        print(f"\nDrift (JSD {report['drift'].get('jsd')}): " + ", ".join(
+            f"{d['id']} z={d['z']:+.1f} ({d['observed']} vs {d['expected']})" for d in top[:5]),
+            file=out)
+
+
+def _print_kill_chain(cl: dict, kc: dict, out) -> None:
+    """One line per stage, in order of its offset from the campaign's first hostile request,
+    with the joined extra-source evidence for the stages beyond the web logs."""
+    flags = ["FULL CHAIN" if kc.get("full_chain") else "partial chain"]
+    if kc.get("machine_speed"):
+        flags.append("machine speed")
+    if cl.get("agentic"):
+        flags.append("agentic")
+    print(f"\nCampaign {cl['id']} kill chain ({', '.join(flags)}; "
+          f"{kc.get('elapsed_s', 0) / 60:.0f} min end to end; "
+          f"{', '.join(cl.get('sample_entities', [])[:3])}):", file=out)
+    evidence: dict[str, list[str]] = {}
+    for ev in kc.get("events", ()) or ():
+        evidence.setdefault(ev.get("stage", ""), []).append(
+            f"{ev.get('what', '')} [{ev.get('source')}, joined by {ev.get('join')}]")
+    tts = kc.get("time_to_stage") or {}
+    for st, off in sorted(tts.items(), key=lambda kv: (kv[1], kv[0])):
+        ev = evidence.get(st) or ["web logs"]
+        print(f"  +{_fmt_offset(off):>7}  {st:<18} {ev[0]}", file=out)
+        for more in ev[1:3]:
+            print(f"  {'':>8}  {'':<18} {more}", file=out)
+    if kc.get("missing_stages"):
+        print(f"  not seen: {', '.join(kc['missing_stages'])}", file=out)
+    if kc.get("missing_sources"):
+        print(f"  sources not connected: {', '.join(kc['missing_sources'])}", file=out)
+
+
+def _fmt_offset(s) -> str:
+    s = int(s or 0)
+    return f"{s // 3600}h{s % 3600 // 60:02d}m" if s >= 3600 else f"{s // 60}m{s % 60:02d}s"
+
+
+def _print_anomaly(a: dict, out) -> None:
+    an = a.get("analysis", {})
+    line = (f"\n[{'+'.join(a.get('types', []))}] {a.get('display')} [{a.get('entity')}] "
+            f"@{_fmt_ts(a.get('start', 0))}Z nn={a.get('nn_score')}")
+    cl = a.get("cluster")
+    if cl:
+        line += f" cluster={cl['id']}({cl.get('cluster_keys')} networks)"
+    mp = a.get("matched_patterns") or []
+    if mp:
+        line += f" pattern={mp[0]['id']} ({mp[0].get('score')}, {mp[0].get('confidence')})"
+    cp = a.get("campaign")
+    if cp:
+        line += f" campaign={cp['id']}({cp.get('days')}d/{cp.get('networks')} nets)"
+    if an:
+        line += f" risk={an.get('risk_score')}/10 {str(an.get('verdict', '')).upper()}"
+    print(line, file=out)
+    for s in a.get("signals", [])[:5]:
+        print(f"  - [{s['pillar']}/{s['severity']}] {s['text']}", file=out)
+    if an.get("summary"):
+        print(f"  {an['summary']}", file=out)
+    cat = an.get("catalogue") or sorted({c for s in a.get("signals", ()) for c in s.get("catalogue", ())})
+    if cat:
+        print(f"  catalogue: {', '.join(cat)}", file=out)
+
+
+def _iter_selected(run, only: str | None):
+    for a in run:
+        if only is None or a.entity == only:
+            yield a
+
+
+def cmd_show(args) -> int:
+    from .baseline import ProfileStore
+    from .engine import aggs_from_paths
+    from .fingerprint import fingerprint_agg
+    if args.state:
+        st = _load_state(args)
+        cfg, profiles = st.cfg, st.profiles
+    else:
+        cfg = make_config(args)
+        profiles = ProfileStore(cfg)
+    with aggs_from_paths(args.logs, cfg, prog=_prog(args, "show")) as run:
+        for a in _iter_selected(run, args.only_entity):
+            fp = fingerprint_agg(a, profiles, cfg, run.batch)
+            print(f"{fp.session_id}\n  {fp.text}\n")
+    return EXIT_OK
+
+
+def cmd_export(args) -> int:
+    from .aggregate import write_aggs
+    from .engine import aggs_from_paths
+    cfg = make_config(args)
+    with aggs_from_paths(args.logs, cfg, prog=_prog(args, "export")) as run:
+        n = write_aggs(Path(args.out), _iter_selected(run, args.only_entity), cfg)
+    print(f"{n} sessions written to {args.out}")
+    return EXIT_OK
+
+
+def cmd_graph(args) -> int:
+    from .engine import aggs_from_paths
+    from .graph import iter_cypher
+    cfg = make_config(args)
+    report = json.loads(Path(args.report).read_text()) if args.report else None
+    extra = None
+    if report:
+        extra = {a["session_id"]: {"types": "+".join(a.get("types", [])),
+                                   "risk": a.get("analysis", {}).get("risk_score")}
+                 for a in report.get("anomalies", ())}
+    n = 0
+    with aggs_from_paths(args.logs, cfg, prog=_prog(args, "graph")) as run, \
+            open(args.out, "w", encoding="utf-8") as fp:
+        for line in iter_cypher(_iter_selected(run, args.only_entity), extra, report):
+            fp.write(line + "\n")
+            n += 1
+    print(f"{n} statements written to {args.out}")
+    return EXIT_OK
+
+
+def cmd_catalogue(args) -> int:
+    from .catalogue import coverage_markdown
+    md = coverage_markdown()
+    if args.out:
+        Path(args.out).write_text(md, encoding="utf-8")
+        print(f"written {args.out}")
+    else:
+        sys.stdout.write(md)
+    return EXIT_OK
+
+
+def cmd_patterns(args) -> int:
+    try:
+        from . import patterns
+    except ImportError:
+        raise RuntimeError("the pattern library (webprint.patterns) is not available in this "
+                           "build")
+    handler = getattr(patterns, "cli_" + args.action, None)
+    if handler is None:
+        raise RuntimeError(f"patterns {args.action} is not available in this build")
+    return int(handler(args) or 0)
+
+
+def cmd_bench(args) -> int:
+    from .bench import run_bench
+    try:
+        workers = [int(x) for x in str(args.workers).split(",") if x.strip()]
+    except ValueError:
+        raise UsageError(f"--workers {args.workers}: expected a comma list of integers")
+    res = run_bench(records=args.records, inputs=args.input, workers=workers,
+                    json_mode=args.json_mode, micro_bench=args.micro, out=args.out, keep=args.keep,
+                    json_out=args.json_out)
+    return EXIT_OK if res.get("digests_equal", True) else EXIT_ERROR
+
+
+COMMANDS = {"synth": cmd_synth, "consume": cmd_consume, "watch": cmd_watch,
+            "baseline": cmd_baseline, "tune": cmd_tune, "detect": cmd_detect, "show": cmd_show,
+            "export": cmd_export, "graph": cmd_graph, "catalogue": cmd_catalogue,
+            "patterns": cmd_patterns, "bench": cmd_bench}
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = build_parser()
+    try:
+        args = ap.parse_args(argv)
+        return COMMANDS[args.cmd](args)
+    except UsageError as e:
+        print(str(e), file=sys.stderr)
+        return EXIT_USAGE
+    except KeyboardInterrupt:
+        print("interrupted", file=sys.stderr)
+        return EXIT_INTERRUPTED
+    except (OSError, ValueError, RuntimeError, ImportError, KeyError) as e:
+        print(f"webprint: error: {e}", file=sys.stderr)
+        return EXIT_ERROR

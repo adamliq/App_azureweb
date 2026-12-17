@@ -1,0 +1,12 @@
+__pycache__/
+*.egg-info/
+.pytest_cache/
+build/
+dist/
+.venv/
+sample_data/
+state/
+web/
+reports/*.json
+*.report.json
+*.cypher

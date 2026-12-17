@@ -1,0 +1,487 @@
+"""URLs -> hosts, paths, route templates, query keys, ids and request classes.
+
+A web session is described by the *routes* it touches, so ``/orders/1234`` and ``/orders/98``
+must be the same thing (``/orders/{id}``) while the concrete ids are kept, in a bounded sample,
+for the BOLA rule. Templating replaces whole path segments only, by the first rule that fits
+(guid, email, date, id, hex, b64); a segment with a dot is a file name and is never templated.
+
+Everything here runs once per request, so it is built for speed (DESIGN.md section 2.4):
+
+* ``template`` is cached on the whole path and, below that, ``_segment`` on each segment, so a
+  path with a fresh id costs one regex test on the id segment only;
+* the path-only part of ``classify`` is cached; the payload part (which reads the query, and
+  so rarely repeats) runs only when a cheap gate says a marker could be present;
+* the sensitive-route families are one combined alternation with a named group per family, run
+  only when the path contains a dot or one of the families' literal stems.
+
+The flag vocabulary (``FLAGS``/``FLAG_BIT``) lives here because this is the lowest module that
+sets flags; ``parser`` re-exports it.
+
+Query *values* never leave this module: only sorted keys survive, and ``redact_url`` replaces
+each value by "" (or, when it carries an attack marker, by a fixed exemplar of that marker, so
+a redacted record still classifies the same way; no user data survives).
+"""
+from __future__ import annotations
+
+import re
+import sys
+from functools import lru_cache
+from urllib.parse import quote, unquote, unquote_plus
+
+from .config import (ASPNET_INDICATORS, ASPNET_KINDS, LOGIN_OPERATIONS, LOGIN_ROUTES, SCRIPT_EXT,
+                     SENSITIVE_EXCLUDE, SENSITIVE_ROUTES, SENSITIVE_STEMS, SECRET_FAMILIES,
+                     STATIC_EXT, VIEWSTATE_KEYS, WRITE_METHODS, WSDL_KEYS)
+
+MAX_SEGMENTS = 12
+MAX_ROUTE_LEN = 200
+MAX_IDS = 4
+MAX_QUERY_KEYS = 16
+MAX_QUERY_KEY_LEN = 32
+ROUTE_CACHE = 131_072
+SEGMENT_CACHE = 65_536
+HOST_CACHE = 16_384
+
+_intern = sys.intern
+
+# ------------------------------------------------------------------------------------ flags
+
+PAYLOAD_KINDS = ("traversal", "sqli", "xss", "jndi", "cmd", "ssrf")
+FLAGS: tuple[str, ...] = (
+    "static", "secret", "login", "write", "script", "double_encoded",
+    *(f"payload:{k}" for k in PAYLOAD_KINDS),
+    *(f"aspnet:{k}" for k in ASPNET_KINDS),
+    "health_probe", "edge_shield", "waf_only", "via_afd", "via_apim", "direct", "xff_spoof",
+    "hostile", "sni_mismatch", "allow", "known_scanner",
+)
+FLAG_BIT: dict[str, int] = {name: 1 << i for i, name in enumerate(FLAGS)}
+PAYLOAD_MASK = 0
+for _k in PAYLOAD_KINDS:
+    PAYLOAD_MASK |= FLAG_BIT[f"payload:{_k}"]
+ASPNET_MASK = 0
+for _k in ASPNET_KINDS:
+    ASPNET_MASK |= FLAG_BIT[f"aspnet:{_k}"]
+B_TILDE, B_AXD, B_DIAG, B_WSDL, B_BIN, B_VIEWSTATE = (FLAG_BIT[f"aspnet:{k}"] for k in ASPNET_KINDS)
+B_STATIC, B_SECRET, B_LOGIN, B_WRITE, B_SCRIPT, B_DOUBLE = (
+    FLAG_BIT["static"], FLAG_BIT["secret"], FLAG_BIT["login"], FLAG_BIT["write"],
+    FLAG_BIT["script"], FLAG_BIT["double_encoded"])
+
+# ------------------------------------------------------------------------------ hosts, URLs
+
+
+@lru_cache(maxsize=HOST_CACHE)
+def strip_port(host: str) -> str:
+    """Lower-case, any port removed ('Shop.Contoso.com:443' -> 'shop.contoso.com')."""
+    h = host.strip().lower()
+    if not h or h in ("-", "n/a"):
+        return ""
+    if h[0] == "[":                                   # [v6]:port
+        end = h.find("]")
+        return _intern(h[1:end] if end > 0 else h[1:])
+    i = h.rfind(":")
+    if i >= 0 and h.count(":") == 1:
+        h = h[:i]
+    return _intern(h.rstrip("."))
+
+
+def split_url(url: str) -> tuple[str, str, str]:
+    """(host, raw path, raw query) of an absolute URL, '/path?q' or 'path'; 'N/A' -> ('', '', '').
+    The host has its port stripped and is lower-cased; path and query are left raw."""
+    if not url or not isinstance(url, str) or url in ("N/A", "-"):
+        return "", "", ""
+    s = url.strip()
+    host = ""
+    i = s.find("://")
+    if 0 < i < 12:                                    # scheme://authority...
+        rest = s[i + 3:]
+        j = len(rest)
+        for ch in "/?#":
+            k = rest.find(ch)
+            if 0 <= k < j:
+                j = k
+        auth = rest[:j]
+        at = auth.rfind("@")                          # user:pass@host: credentials dropped
+        host = strip_port(auth[at + 1:] if at >= 0 else auth)
+        s = rest[j:]
+    h = s.find("#")
+    if h >= 0:
+        s = s[:h]
+    q = s.find("?")
+    if q >= 0:
+        return host, s[:q], s[q + 1:]
+    return host, s, ""
+
+
+_PCT = re.compile(r"%[0-9a-fA-F]{2}")
+
+
+def normalise_path(raw: str) -> tuple[str, bool]:
+    """(path decoded once with '//' collapsed and '' -> '/', double_encoded)."""
+    p = raw
+    double = False
+    if "%" in p:
+        p = unquote(p, errors="replace")
+        double = "%" in p and _PCT.search(p) is not None
+    if "//" in p:
+        while "//" in p:
+            p = p.replace("//", "/")
+    if not p:
+        p = "/"
+    elif p[0] != "/":
+        p = "/" + p
+    return p, double
+
+
+# ------------------------------------------------------------------------------- templating
+
+_GUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+_EMAIL = re.compile(r"[^@]+@[^@]*\.[^@]*")
+_DATE = re.compile(r"\d{4}-\d{2}-\d{2}|(?:19|20)\d{6}")
+# All digits, or one leading letter and at least three digits ('u123'); 'v1' / 'v2' / 'v10' are
+# API versions, not ids, so a letter-prefixed id needs three digits.
+_ID = re.compile(r"\d+|[A-Za-z]\d{3,}")
+_HEX = re.compile(r"[0-9a-fA-F]{16,}")
+_B64 = re.compile(r"[A-Za-z0-9_\-+/=]{20,}")
+_HAS_DIGIT = re.compile(r"\d")
+_HAS_ALPHA = re.compile(r"[A-Za-z]")
+# Placeholders whose concrete value is kept (bounded) for the BOLA rule.
+KEEP_VALUE = frozenset({"{guid}", "{id}", "{hex}"})
+# Placeholders whose value is personal or secret-looking: redacted out of stored paths.
+REDACT_VALUE = frozenset({"{email}", "{b64}"})
+
+
+@lru_cache(maxsize=SEGMENT_CACHE)
+def _segment(seg: str) -> str:
+    """The placeholder for one path segment, or "" when it stays as it is."""
+    if not seg or len(seg) < 2 and not seg.isdigit():
+        return ""
+    if len(seg) == 36 and _GUID.fullmatch(seg):
+        return "{guid}"
+    if "@" in seg and _EMAIL.fullmatch(seg):
+        return "{email}"
+    if "." in seg:                                    # a file name: never templated
+        return ""
+    if _DATE.fullmatch(seg):
+        return "{date}"
+    if _ID.fullmatch(seg):
+        return "{id}"
+    if len(seg) >= 16 and _HEX.fullmatch(seg):
+        return "{hex}"
+    if len(seg) >= 20 and _B64.fullmatch(seg) and _HAS_DIGIT.search(seg) and _HAS_ALPHA.search(seg):
+        return "{b64}"
+    return ""
+
+
+@lru_cache(maxsize=ROUTE_CACHE)
+def template(path: str) -> tuple[str, tuple[str, ...]]:
+    """(lower-case route template, kept {guid}/{id}/{hex} values, at most MAX_IDS).
+
+    '/Orders/1234/items/9f1c...' -> ('/orders/{id}/items/{guid}', ('1234', '9f1c...'))."""
+    segs = path.split("/")
+    out = []
+    ids: list[str] = []
+    for seg in segs:
+        ph = _segment(seg) if seg else ""
+        if ph:
+            out.append(ph)
+            if ph in KEEP_VALUE and len(ids) < MAX_IDS:
+                ids.append(seg)
+        else:
+            out.append(seg.lower())
+    # segs[0] is the empty string before the leading slash
+    if len(out) > MAX_SEGMENTS + 1:
+        out = out[:MAX_SEGMENTS + 1] + ["…"]
+    route = "/".join(out) or "/"
+    if len(route) > MAX_ROUTE_LEN:
+        route = route[:MAX_ROUTE_LEN]
+    return _intern(route), tuple(ids)
+
+
+@lru_cache(maxsize=ROUTE_CACHE)
+def redacted_path(path: str) -> str:
+    """The path with {email} and {b64} segments replaced by their placeholder (section 5.2)."""
+    segs = path.split("/")
+    changed = False
+    for i, seg in enumerate(segs):
+        if seg and ("@" in seg or len(seg) >= 20):
+            ph = _segment(seg)
+            if ph in REDACT_VALUE:
+                segs[i] = ph
+                changed = True
+    return "/".join(segs) if changed else path
+
+
+def query_keys(query: str) -> tuple[str, ...]:
+    """Sorted, unique, lower-case query keys (<= 16 keys of <= 32 chars). Values are dropped."""
+    if not query or query == "-":
+        return ()
+    keys = set()
+    for k in {p.partition("=")[0] for p in query.split("&")}:
+        if "%" in k or "+" in k:
+            k = unquote_plus(k, errors="replace")
+        k = k.strip().lower()[:MAX_QUERY_KEY_LEN]
+        if k:
+            keys.add(k)
+    if not keys:
+        return ()
+    return tuple(_intern(k) for k in sorted(keys)[:MAX_QUERY_KEYS])
+
+
+def api_route(api: str, operation: str) -> str:
+    """'api:orders/get-order'; 'api:orders' without an operation; '' without an api."""
+    if not api:
+        return ""
+    return _api_route(api, operation or "")
+
+
+@lru_cache(maxsize=SEGMENT_CACHE)
+def _api_route(api: str, operation: str) -> str:
+    a = api.strip().lower()
+    o = operation.strip().lower()
+    return _intern(f"api:{a}/{o}" if o else f"api:{a}")
+
+
+_LOGIN_OP = re.compile(LOGIN_OPERATIONS, re.I)
+
+
+@lru_cache(maxsize=SEGMENT_CACHE)
+def is_login_operation(operation: str) -> bool:
+    return bool(operation) and _LOGIN_OP.search(operation) is not None
+
+
+# --------------------------------------------------------------------------- classification
+
+
+def _combined(families: list[tuple[str, str]]) -> re.Pattern:
+    """One alternation with a named group per family: one search returns the family of the
+    leftmost match (ties: the first family in table order)."""
+    return re.compile("|".join(f"(?P<{name}>{pat})" for name, pat in families))
+
+
+class _Tables:
+    """Compiled classification tables for one (custom sensitive routes, custom login routes)."""
+
+    __slots__ = ("sensitive", "exclude", "login", "gate_sensitive")
+
+    def __init__(self, custom_sensitive: tuple[str, ...], custom_login: tuple[str, ...]) -> None:
+        fams = list(SENSITIVE_ROUTES.items())
+        if custom_sensitive:
+            fams.append(("custom", "|".join(f"(?:{p})" for p in custom_sensitive)))
+        self.sensitive = _combined(fams)
+        self.exclude = re.compile("|".join(SENSITIVE_EXCLUDE))
+        self.login = re.compile("|".join(f"(?:{p})" for p in (*LOGIN_ROUTES, *custom_login)))
+        # Custom patterns can match anything, so the literal gate is only exact without them.
+        self.gate_sensitive = not custom_sensitive
+
+
+@lru_cache(maxsize=16)
+def tables(custom_sensitive: tuple[str, ...] = (), custom_login: tuple[str, ...] = ()) -> _Tables:
+    return _Tables(custom_sensitive, custom_login)
+
+
+def _ext(last: str) -> str:
+    i = last.rfind(".")
+    return last[i:] if i > 0 else ""
+
+
+_ASPNET = {k: re.compile(p) for k, p in ASPNET_INDICATORS.items()}
+# Sensitive-family gate: a path with neither a dot nor one of these stems matches no family.
+_STEMS_RE = re.compile("|".join(re.escape(x) for x in SENSITIVE_STEMS))
+_WSDL_JS = ("/js", "/jsdebug")
+
+
+def _aspnet_path(lp: str, gate: bool = True) -> int:
+    """aspnet:tilde/axd/diag/bin bits of a lower-cased path, plus B_WSDL when the path is an
+    .asmx/.svc endpoint (classify keeps it only with a WSDL_KEYS query key or a /js suffix).
+    Each regex runs behind a substring test that it needs in order to match."""
+    bits = 0
+    if not gate or "~" in lp:
+        if _ASPNET["tilde"].search(lp):
+            bits |= B_TILDE
+    if not gate or ".axd" in lp:
+        if _ASPNET["axd"].search(lp):
+            bits |= B_AXD
+        if _ASPNET["diag"].search(lp):
+            bits |= B_DIAG
+    if not gate or ".asmx" in lp or ".svc" in lp:
+        if _ASPNET["wsdl"].search(lp):
+            bits |= B_WSDL
+    if not gate or "/bin" in lp or "/app_" in lp or "/aspnet_client" in lp:
+        if _ASPNET["bin"].search(lp):
+            bits |= B_BIN
+    return bits
+
+
+@lru_cache(maxsize=ROUTE_CACHE)
+def _path_class(path: str, tabs: _Tables, gate: bool = True) -> tuple[int, str]:
+    """Flags and sensitive family from the path alone (cached): static, script, secret, login,
+    double_encoded, aspnet path kinds (B_WSDL provisional), sensitive family."""
+    lp = path.lower()
+    bits = 0
+    last = lp[lp.rfind("/") + 1:]
+    ext = _ext(last) if "." in last else ""
+    if ext:
+        if ext in STATIC_EXT:
+            bits |= B_STATIC
+        elif ext in SCRIPT_EXT:
+            bits |= B_SCRIPT
+    if "%" in path and _PCT.search(path):
+        bits |= B_DOUBLE
+    family = ""
+    if not gate or not tabs.gate_sensitive or "." in lp or _STEMS_RE.search(lp):
+        m = tabs.sensitive.search(lp)
+        if m and not tabs.exclude.search(lp):
+            family = _intern(m.lastgroup)
+            if family in SECRET_FAMILIES:
+                bits |= B_SECRET
+    if tabs.login.search(lp):
+        bits |= B_LOGIN
+    bits |= _aspnet_path(lp, gate)
+    return bits, family
+
+
+# Payload markers: on the decoded path, the raw query and the once-decoded query, lower-cased.
+_PAYLOAD = re.compile("|".join((
+    r"(?P<traversal>\.\./|\.\.\\|%2e%2e|/etc/passwd|win\.ini)",
+    r"(?P<sqli>'\s*or\s|union(?:\s|/\*.*?\*/)+(?:all\s+)?select|sleep\s*\(|benchmark\s*\(|'[^\n]{0,40}?--)",
+    r"(?P<xss><script|javascript:|onerror\s*=)",
+    r"(?P<jndi>\$\{jndi:)",
+    r"(?P<cmd>[;|]\s*(?:id\b|whoami|cat\s))",
+    r"(?P<ssrf>169\.254\.169\.254|metadata\.google)",
+)))
+_CMD_KEY = re.compile(r"(?:^|&)(?:cmd|exec|c)=", re.I)
+_GATE_CHARS = frozenset("'\"<>$;|()%\\")
+_GATE_WORDS = ("..", "passwd", "win.ini", "169.254.", "metadata.", "union", "select",
+               "javascript:", "onerror")
+# What a redacted query value becomes when it carried a marker: a fixed string that triggers the
+# same payload kind, so a record read back from the sink classifies as the original did.
+PAYLOAD_EXEMPLAR = {"traversal": "../", "sqli": "' or ", "xss": "<script", "jndi": "${jndi:",
+                    "cmd": ";id", "ssrf": "169.254.169.254"}
+
+
+# The gate as one C-level search: any gate character or gate word.
+_GATE_RE = re.compile("[" + re.escape("".join(sorted(_GATE_CHARS))) + "]|"
+                      + "|".join(re.escape(w) for w in _GATE_WORDS))
+
+
+def _gate(text: str) -> bool:
+    """Cheap test: can the payload alternation possibly match `text` (lower-cased)? Every
+    payload pattern needs one of the gate characters or words."""
+    return _GATE_RE.search(text) is not None
+
+
+def payload_kinds(path: str, query: str, *, gate: bool = True) -> frozenset[str]:
+    """The payload marker kinds present in a decoded path and a raw query."""
+    text = path.lower()
+    if query:
+        rq = query.lower()
+        text = f"{text}?{rq}"
+        if "%" in rq or "+" in rq:
+            text = f"{text}\n{unquote_plus(rq, errors='replace')}"
+    if gate and not _gate(text):
+        return frozenset()
+    kinds = {m.lastgroup for m in _PAYLOAD.finditer(text)}
+    return frozenset(kinds)
+
+
+def classify(method: str, path: str, query: str, cfg=None, *, operation: str = "",
+             qkeys: tuple[str, ...] | None = None, gate: bool = True) -> tuple[int, str]:
+    """(flag bits: static, secret, login, write, script, double_encoded, payload:<kind>,
+    aspnet:<kind>; sensitive family or ""). `path` is the decoded path; `query` the raw query;
+    `qkeys` its query_keys() when the caller has them already. `cfg` supplies custom sensitive
+    and login regexes. An APIM `operation` that looks like a login sets login. `gate=False` runs
+    every regex unconditionally (tests prove the gates change nothing).
+
+    The ASP.NET kinds that need the query: `wsdl` is kept only for an .asmx/.svc path with a
+    WSDL_KEYS query key (or the /js, /jsdebug proxy suffix, which is discovery on its own);
+    `viewstate` is a VIEWSTATE_KEYS query key (the WAF-variable form is set in correlate)."""
+    if cfg is not None and (cfg.sensitive_routes or cfg.login_routes):
+        tabs = tables(tuple(cfg.sensitive_routes), tuple(cfg.login_routes))
+    else:
+        tabs = tables()
+    if gate:
+        bits, family = _path_class(path, tabs)
+    else:
+        bits, family = _path_class.__wrapped__(path, tabs, False)
+    if method in WRITE_METHODS:
+        bits |= B_WRITE
+    if operation and is_login_operation(operation):
+        bits |= B_LOGIN
+    if query:
+        if qkeys is None:
+            qkeys = query_keys(query)
+        if bits & B_WSDL and not path.lower().endswith(_WSDL_JS) and WSDL_KEYS.isdisjoint(qkeys):
+            bits &= ~B_WSDL
+        if not VIEWSTATE_KEYS.isdisjoint(qkeys):     # a C-level test, no gate needed
+            bits |= B_VIEWSTATE
+    elif bits & B_WSDL and not path.lower().endswith(_WSDL_JS):
+        bits &= ~B_WSDL
+    kinds = payload_kinds(path, query, gate=gate)
+    if query and bits & B_SCRIPT and _CMD_KEY.search(query):
+        kinds = kinds | {"cmd"}
+    for k in kinds:
+        bits |= FLAG_BIT[f"payload:{k}"]
+    return bits, family
+
+
+# -------------------------------------------------------------------------------- redaction
+
+
+def redact_query(query: str) -> str:
+    """'id=123&q=%27%20or%201=1' -> 'id=&q=%27%20or%20': keys kept, values removed, except that a
+    value carrying an attack marker becomes the fixed exemplar of each marker kind."""
+    if not query or query == "-":
+        return query
+    out = []
+    for part in query.split("&"):
+        if not part:
+            continue
+        eq = part.find("=")
+        if eq < 0:
+            out.append(part)
+            continue
+        k, v = part[:eq], part[eq + 1:]
+        kinds = payload_kinds("", v) if v else frozenset()
+        out.append(f"{k}={quote(''.join(PAYLOAD_EXEMPLAR[x] for x in sorted(kinds)), safe='')}"
+                   if kinds else f"{k}=")
+    return "&".join(out)
+
+
+def redact_url(url: str, *, host_only: bool = False) -> str:
+    """A URL with {email}/{b64} path segments masked and query values removed (redact_query).
+    host_only: 'https://example.com/dashboard?x=1' -> 'https://example.com/' (Referer)."""
+    if not url or not isinstance(url, str) or url in ("N/A", "-"):
+        return url
+    i = url.find("://")
+    prefix, rest = "", url
+    if 0 < i < 12:
+        j = len(url)
+        for ch in "/?#":
+            k = url.find(ch, i + 3)
+            if 0 <= k < j:
+                j = k
+        prefix, rest = url[:j], url[j:]
+        at = prefix.rfind("@")
+        if at > i:                                     # drop user:pass@
+            prefix = prefix[:i + 3] + prefix[at + 1:]
+        if host_only:
+            return prefix + "/"
+    elif host_only:
+        return ""
+    h = rest.find("#")
+    if h >= 0:
+        rest = rest[:h]
+    q = rest.find("?")
+    path, query = (rest[:q], rest[q + 1:]) if q >= 0 else (rest, "")
+    if path and ("@" in path or len(path) >= 20):
+        path = redact_raw_path(path)
+    return prefix + path + ("?" + redact_query(query) if q >= 0 else "")
+
+
+def redact_raw_path(path: str) -> str:
+    segs = path.split("/")
+    for i, seg in enumerate(segs):
+        if seg and ("@" in seg or "%40" in seg or len(seg) >= 20):
+            dec = unquote(seg, errors="replace") if "%" in seg else seg
+            if _segment(dec) in REDACT_VALUE:
+                segs[i] = _segment(dec)
+    return "/".join(segs)

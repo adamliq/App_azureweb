@@ -1,0 +1,735 @@
+"""Optional extra sources for the kill chain (DESIGN.md section 13.9).
+
+The four web categories cannot see a web server spawning a shell, a burst of Key Vault reads or
+a new credential on an app registration. Those come from other diagnostic streams that may be
+routed into the same (or another) Event Hub:
+
+=============  ===============================================  =================================
+ source         category                                         kept (everything else dropped)
+=============  ===============================================  =================================
+ ``mde_proc``   Defender XDR ``AdvancedHunting-DeviceProcess     device, web-server ancestor,
+                Events``                                         child, account, verbs of the
+                                                                 command line (never the line)
+ ``kv``         Key Vault ``AuditEvent``                         vault, operation, caller IP,
+                                                                 identity, object name
+ ``aad_audit``  Entra ``AuditLogs``                              operation, initiator, targets
+ ``aad_signin`` the four Entra sign-in categories                IP, user/SP, app, result
+ ``graph``      ``MicrosoftGraphActivityLogs``                   IP, app/SP, method + route
+=============  ===============================================  =================================
+
+They are **never** sessionized, fingerprinted or embedded: they are parsed into compact
+``ExtraEvent`` tuples (with cheap rejects first: a process whose parent is not a web server, a
+Key Vault write, an unrelated directory change are counted and dropped), reduced per key into
+**episodes** (a velocity window, distinct targets, verbs) and only qualifying episodes reach the
+parent, where ``campaigns.kill_chain`` joins them to web campaigns by IP, /24, device and
+identity. Every field is optional; shapes not seen in the user's sample are [unverified].
+
+Identities are written ``oid:<guid>``, ``app:<appid>``, ``sp:<id>``, ``upn:<upn>``; an event
+that carries several (a Key Vault caller with an object id and an app id) lists them
+comma-separated in ``actor``, and a join matches any of them.
+"""
+from __future__ import annotations
+
+import hashlib
+import re
+import sys
+from collections import Counter, deque
+from functools import lru_cache
+from typing import Iterable, Iterator, NamedTuple
+
+from .config import (APP_CRED_OPS, BENIGN_CHILDREN, KV_READ_OPS, PRIV_OPS, SHELL_PROCS, Config,
+                     strip_ip_port, subnet_of, ua_family)
+
+_intern = sys.intern
+
+SOURCES = ("mde_proc", "kv", "aad_audit", "aad_signin", "graph")
+STAGE_OF = {"mde_proc": "foothold", "kv": "credential_access", "aad_audit": "privilege",
+            "aad_signin": "credential_attack", "graph": "cloud_recon"}
+TARGETS_CAP = 64
+EXAMPLES = 5
+PROFILE_NETS = 16
+PROFILE_CHILDREN = 32
+PROFILE_KEYS = 1_000_000
+_APP_CRED_LOWER = frozenset(x.lower().replace("\u2013", "-") for x in APP_CRED_OPS)
+_PRIV_LOWER = frozenset(x.lower() for x in PRIV_OPS)
+_KV_READ_LOWER = frozenset(x.lower() for x in KV_READ_OPS)
+_GUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
+_GRAPH_VERSION = re.compile(r"^/(v1\.0|beta)(?=/|$)", re.I)
+
+
+class ExtraEvent(NamedTuple):
+    id: str          # de-duplication key (ReportId / correlationId+operation / id), stable
+    source: str      # "mde_proc" | "kv" | "aad_audit" | "aad_signin" | "graph"
+    kind: str        # "proc_spawn" | "secret_read" | "secret_list" | "app_credential_added" |
+                     # "privilege_change" | "signin_failed" | "signin_ok" | "graph_call"
+    ts: float
+    ip: str = ""     # caller / initiator IP; "" for process events
+    actor: str = ""  # "oid:<guid>", "app:<appid>", "upn:<upn>", "sp:<id>" (comma-separated)
+    device: str = ""
+    target: str = ""  # child process, object name, target ids, Graph route, sign-in app
+    parent: str = ""  # the web-server ancestor of a process event
+    detail: str = ""  # verbs csv, operation name, error code
+    ok: bool = True
+
+
+# ----------------------------------------------------------------------- field access
+
+def _lower_map(d: dict) -> dict:
+    return {k.lower(): v for k, v in d.items() if type(k) is str}
+
+
+def _get(d: dict, low: list, *names: str):
+    """The first present field among `names` (exact spelling first, then case-insensitive
+    through a lower-cased copy built at most once per record, held in `low`)."""
+    for n in names:
+        v = d.get(n)
+        if v is not None:
+            return v
+    if not low:
+        low.append(_lower_map(d))
+    m = low[0]
+    for n in names:
+        v = m.get(n.lower())
+        if v is not None:
+            return v
+    return None
+
+
+def _s(v) -> str:
+    if v is None:
+        return ""
+    if type(v) is str:
+        return v.strip()
+    if type(v) in (int, float, bool):
+        return str(v)
+    return ""
+
+
+def _props(rec: dict) -> dict:
+    p = rec.get("properties")
+    if p is None:
+        p = rec.get("Properties")
+    if isinstance(p, str):
+        try:
+            from . import jsonio
+            p = jsonio.loads(p)
+        except ValueError:
+            return {}
+    return p if isinstance(p, dict) else {}
+
+
+def _time(rec: dict, props: dict) -> float | None:
+    from .parser import parse_time
+    for d, names in ((props, ("Timestamp", "timeGenerated", "TimeGenerated", "createdDateTime",
+                              "activityDateTime")), (rec, ("time", "Time", "TimeGenerated"))):
+        for n in names:
+            v = d.get(n)
+            if isinstance(v, str):
+                t = parse_time(v)
+                if t is not None:
+                    return t
+    return None
+
+
+@lru_cache(maxsize=4096)
+def _proc(name: str) -> str:
+    """Lower-case file name of a process ('C:\\Windows\\System32\\cmd.exe' -> 'cmd.exe')."""
+    n = name.replace("\\", "/").rsplit("/", 1)[-1].strip().lower()
+    return _intern(n)
+
+
+@lru_cache(maxsize=64)
+def _web_procs(procs: tuple[str, ...]) -> tuple[frozenset, tuple[str, ...]]:
+    exact = frozenset(p.lower() for p in procs if not p.endswith("*"))
+    prefixes = tuple(p[:-1].lower() for p in procs if p.endswith("*"))
+    return exact, prefixes
+
+
+def _is_web(name: str, procs: tuple[str, ...]) -> bool:
+    if not name:
+        return False
+    exact, prefixes = _web_procs(procs)
+    return name in exact or (bool(prefixes) and name.startswith(prefixes))
+
+
+@lru_cache(maxsize=16_384)
+def _device(name: str) -> str:
+    """Short lower-case device name ('WEB-IIS01.corp.contoso.test' -> 'web-iis01')."""
+    return _intern(name.strip().lower().split(".", 1)[0]) if name else ""
+
+
+# ------------------------------------------------------------------------------- verbs
+
+# One combined alternation behind a cheap gate (section 2.4); group names are the verbs.
+_VERB_RE = re.compile(
+    r"(?P<download>(?:\bcurl(?:\.exe)?|\bwget(?:\.exe)?|\binvoke-webrequest|\biwr|\bbitsadmin(?:\.exe)?)"
+    r"\b[^\n]*?https?://|\bcertutil(?:\.exe)?\b[^\n]*-urlcache)"
+    r"|(?P<imds>169\.254\.169\.254|/metadata/identity)"
+    r"|(?P<encoded>\s-(?:e|en|enc|enco|encodedcommand)\s+[A-Za-z0-9+/=]{16,}|[A-Za-z0-9+/]{120,}={0,2})"
+    r"|(?P<persistence>\bschtasks(?:\.exe)?\b[^\n]*/create|\breg(?:\.exe)?\s+add\b|\bsc(?:\.exe)?\s+create\b)"
+    r"|(?P<recon>\b(?:whoami|nltest|ipconfig|systeminfo|tasklist|quser|hostname|net1?)(?:\.exe)?\b)",
+    re.I)
+_RECON_CHILDREN = frozenset({"whoami.exe", "net.exe", "net1.exe", "nltest.exe", "ipconfig.exe",
+                             "systeminfo.exe", "tasklist.exe", "quser.exe", "hostname.exe",
+                             "whoami", "hostname", "id", "uname"})
+_DOWNLOAD_CHILDREN = frozenset({"certutil.exe", "bitsadmin.exe"})
+
+
+@lru_cache(maxsize=65_536)
+def verbs_of(child: str, cmd: str) -> tuple[str, ...]:
+    """Sorted verbs of a process event; the command line is only read here, never kept.
+    Cached per (child, command line): agents repeat the same commands."""
+    out = set()
+    if child in SHELL_PROCS:
+        out.add("shell")
+    if child in _RECON_CHILDREN:
+        out.add("recon")
+    if cmd:
+        for m in _VERB_RE.finditer(cmd[:8192]):
+            out.add(m.lastgroup)
+    if child in _DOWNLOAD_CHILDREN and "download" not in out and cmd and "http" in cmd.lower():
+        out.add("download")
+    return tuple(sorted(out))
+
+
+QUALIFYING_VERBS = frozenset({"shell", "download", "encoded", "imds", "persistence"})
+
+
+# ------------------------------------------------------------------------------ parsing
+
+def _name_hash(name: str) -> str:
+    return "h:" + hashlib.blake2b(name.encode("utf-8"), digest_size=6).hexdigest()
+
+
+def _identity(claim: dict) -> str:
+    """Identity claims of a Key Vault caller, in a fixed order."""
+    if not isinstance(claim, dict):
+        return ""
+    low = {k.lower(): v for k, v in claim.items() if type(k) is str}
+    parts = []
+    oid = _s(low.get("oid") or low.get("http://schemas.microsoft.com/identity/claims/objectidentifier"))
+    if oid:
+        parts.append("oid:" + oid.lower())
+    app = _s(low.get("appid") or low.get("azp"))
+    if app:
+        parts.append("app:" + app.lower())
+    upn = _s(low.get("upn") or low.get("http://schemas.xmlsoap.org/ws/2005/05/identity/claims/upn"))
+    if upn:
+        parts.append("upn:" + upn.lower())
+    return ",".join(parts)
+
+
+def _kv_object(oid: str, cfg: Config) -> str:
+    """'https://v.vault.azure.net/secrets/name/version' -> 'secrets/name' (version dropped)."""
+    if not oid:
+        return ""
+    p = oid.split("://", 1)[-1].split("?", 1)[0].split("/")
+    if len(p) >= 3:
+        kind, name = p[1].lower(), p[2]
+        if cfg.extras_hash_names:
+            name = _name_hash(name)
+        return f"{kind}/{name}"
+    return ""
+
+
+def _mde(rec, props, cfg, stats) -> ExtraEvent | None:
+    low: list = []
+    parent = _proc(_s(_get(props, low, "InitiatingProcessFileName")))
+    gparent = _proc(_s(_get(props, low, "InitiatingProcessParentFileName")))
+    procs = tuple(cfg.web_server_procs)
+    if _is_web(parent, procs):
+        web = parent
+    elif _is_web(gparent, procs):
+        web = gparent
+    else:
+        stats["extras_rejected_parent"] += 1
+        return None
+    child = _proc(_s(_get(props, low, "FileName")))
+    if not child or child in BENIGN_CHILDREN:
+        stats["extras_rejected_child"] += 1
+        return None
+    ts = _time(rec, props)
+    if ts is None:
+        stats["extras_bad_time"] += 1
+        return None
+    device = _device(_s(_get(props, low, "DeviceName")))
+    verbs = verbs_of(child, _s(_get(props, low, "ProcessCommandLine")))
+    rid = _s(_get(props, low, "ReportId"))
+    eid = (f"mde|{_s(_get(props, low, 'DeviceId'))}|{rid}" if rid else
+           f"mde|{device}|{ts}|{child}|{parent}")
+    acct = _s(_get(props, low, "AccountName")).lower()
+    via = parent if parent != web else ""
+    return ExtraEvent(eid, "mde_proc", "proc_spawn", ts, "", acct, device, child, web,
+                      ",".join(verbs) + (f";via={via}" if via else ""), True)
+
+
+def _kv(rec, props, cfg, stats) -> ExtraEvent | None:
+    rid = _s(rec.get("resourceId") or rec.get("ResourceId"))
+    if "/VAULTS/" not in rid.upper():
+        stats["extras_rejected_kv_resource"] += 1
+        return None
+    op = _s(rec.get("operationName") or rec.get("OperationName"))
+    lo = op.lower()
+    if lo not in _KV_READ_LOWER:
+        stats["extras_rejected_kv_op"] += 1
+        return None
+    ts = _time(rec, props)
+    if ts is None:
+        stats["extras_bad_time"] += 1
+        return None
+    low: list = []
+    code = _s(_get(props, low, "httpStatusCode")) or _s(rec.get("resultSignature"))
+    ok = code in ("", "OK", "200", "Success") or code.startswith("2")
+    vault = rid.rstrip("/").rsplit("/", 1)[-1].lower()
+    ip = strip_ip_port(_s(rec.get("callerIpAddress") or rec.get("CallerIPAddress")))
+    ident = rec.get("identity") or rec.get("Identity") or {}
+    actor = _identity(ident.get("claim") if isinstance(ident, dict) else {})
+    obj = _kv_object(_s(_get(props, low, "id")), cfg)
+    corr = _s(rec.get("correlationId") or rec.get("CorrelationId"))
+    kind = "secret_list" if "list" in lo else "secret_read"
+    eid = f"kv|{corr}|{op}|{obj}" if corr else f"kv|{vault}|{ts}|{op}|{obj}|{actor}"
+    return ExtraEvent(eid, "kv", kind, ts, ip, actor, vault, obj, "", op, ok)
+
+
+def _audit(rec, props, cfg, stats) -> ExtraEvent | None:
+    low: list = []
+    op = _s(_get(props, low, "activityDisplayName")) or _s(rec.get("operationName"))
+    lo = op.lower().replace("\u2013", "-")
+    if lo in _APP_CRED_LOWER:
+        kind = "app_credential_added"
+    elif lo in _PRIV_LOWER:
+        kind = "privilege_change"
+    else:
+        stats["extras_rejected_audit_op"] += 1
+        return None
+    ts = _time(rec, props)
+    if ts is None:
+        stats["extras_bad_time"] += 1
+        return None
+    by = _get(props, low, "initiatedBy") or {}
+    actor, ip = [], ""
+    if isinstance(by, dict):
+        u = by.get("user") if isinstance(by.get("user"), dict) else None
+        a = by.get("app") if isinstance(by.get("app"), dict) else None
+        if u:
+            if _s(u.get("id")):
+                actor.append("oid:" + _s(u["id"]).lower())
+            if _s(u.get("userPrincipalName")):
+                actor.append("upn:" + _s(u["userPrincipalName"]).lower())
+            ip = _s(u.get("ipAddress"))
+        if a:
+            if _s(a.get("servicePrincipalId")):
+                actor.append("sp:" + _s(a["servicePrincipalId"]).lower())
+                actor.append("oid:" + _s(a["servicePrincipalId"]).lower())
+            if _s(a.get("appId")):
+                actor.append("app:" + _s(a["appId"]).lower())
+            ip = ip or _s(a.get("ipAddress"))
+    targets = []
+    for t in (_get(props, low, "targetResources") or ())[:4]:
+        if not isinstance(t, dict):
+            continue
+        tid = _s(t.get("id")).lower()
+        ttype = _s(t.get("type")).lower()
+        if not tid:
+            continue
+        if ttype == "application":
+            targets.append("app:" + tid)
+        else:
+            targets.append("sp:" + tid)
+            targets.append("oid:" + tid)
+    res = _s(_get(props, low, "result")).lower()
+    pid = _s(_get(props, low, "id")) or _s(_get(props, low, "correlationId"))
+    eid = f"audit|{pid}|{op}" if pid else f"audit|{ts}|{op}|{','.join(targets)}"
+    return ExtraEvent(eid, "aad_audit", kind, ts, strip_ip_port(ip), ",".join(actor), "",
+                      ",".join(targets), "", op, res in ("", "success"))
+
+
+def _signin(rec, props, cfg, stats) -> ExtraEvent | None:
+    ts = _time(rec, props)
+    if ts is None:
+        stats["extras_bad_time"] += 1
+        return None
+    low: list = []
+    ip = strip_ip_port(_s(_get(props, low, "ipAddress")) or _s(rec.get("callerIpAddress")))
+    status = _get(props, low, "status")
+    code = 0
+    if isinstance(status, dict):
+        try:
+            code = int(status.get("errorCode") or 0)
+        except (TypeError, ValueError):
+            code = 0
+    else:
+        try:
+            code = int(_s(rec.get("resultType")) or 0)
+        except ValueError:
+            code = 0
+    upn = _s(_get(props, low, "userPrincipalName")).lower()
+    sp = _s(_get(props, low, "servicePrincipalId")).lower()
+    actor = ",".join(x for x in (("upn:" + upn) if upn else "", ("sp:" + sp) if sp else "") if x)
+    app = _s(_get(props, low, "appId")).lower()
+    pid = _s(_get(props, low, "id"))
+    eid = f"signin|{pid}" if pid else f"signin|{ts}|{ip}|{actor}"
+    fam = ua_family(_s(_get(props, low, "userAgent")))
+    return ExtraEvent(eid, "aad_signin", "signin_failed" if code else "signin_ok", ts, ip, actor,
+                      "", app, "", f"{code};{fam}", code == 0)
+
+
+def _graph(rec, props, cfg, stats) -> ExtraEvent | None:
+    ts = _time(rec, props)
+    if ts is None:
+        stats["extras_bad_time"] += 1
+        return None
+    low: list = []
+    from .route import split_url, template
+    uri = _s(_get(props, low, "requestUri", "RequestUri"))
+    path = split_url(uri)[1] if uri else ""
+    path = _GRAPH_VERSION.sub("", path) or "/"
+    method = _s(_get(props, low, "requestMethod", "RequestMethod")).upper() or "GET"
+    route = template(path)[0]
+    try:
+        status = int(_s(_get(props, low, "responseStatusCode", "ResponseStatusCode")) or 0)
+    except ValueError:
+        status = 0
+    ip = strip_ip_port(_s(_get(props, low, "ipAddress", "IPAddress")))
+    app = _s(_get(props, low, "appId", "AppId")).lower()
+    sp = _s(_get(props, low, "servicePrincipalId", "ServicePrincipalId")).lower()
+    uid = _s(_get(props, low, "userId", "UserId")).lower()
+    actor = ",".join(x for x in (("app:" + app) if app else "", ("sp:" + sp) if sp else "",
+                                 ("oid:" + uid) if uid else "") if x)
+    rid = _s(_get(props, low, "requestId", "RequestId"))
+    eid = f"graph|{rid}" if rid else f"graph|{ts}|{ip}|{method} {route}"
+    # parent: a short digest of the concrete resource (template plus its ids), so the velocity
+    # rule counts distinct resources read, not only distinct templates
+    res = hashlib.blake2b(path.lower().encode("utf-8"), digest_size=6).hexdigest()
+    return ExtraEvent(eid, "graph", "graph_call", ts, ip, actor, "", f"{method} {route}", res,
+                      str(status), 200 <= status < 400 or status == 0)
+
+
+_PARSERS = {"mde_proc": _mde, "kv": _kv, "aad_audit": _audit, "aad_signin": _signin,
+            "graph": _graph}
+
+
+def parse_extra(rec: dict, cat: str, cfg: Config, stats: Counter) -> ExtraEvent | None:
+    """One extra-source record -> ExtraEvent, or None (the reason counted in `stats`)."""
+    fn = _PARSERS.get(cat)
+    if fn is None:
+        stats["extras_unknown_source"] += 1
+        return None
+    props = _props(rec) if cat != "kv" else (_props(rec) or {})
+    try:
+        return fn(rec, props, cfg, stats)
+    except (TypeError, AttributeError, KeyError):
+        stats["extras_bad_record"] += 1
+        return None
+
+
+# ----------------------------------------------------------------------------- redaction
+
+def redact_extra(rec: dict, cat: str, cfg: Config) -> dict:
+    """A copy of an extra-source record safe to write to disk (eventhub.JsonlSink): command
+    lines replaced by their verbs, Key Vault object versions and request queries removed
+    (names hashed with extras_hash_names), audit modifiedProperties dropped (they can hold key
+    ids), Graph and sign-in query strings removed. The shape is kept, so parse_extra reads the
+    redacted record the same way."""
+    out = dict(rec)
+    props = _props(rec)
+    p = dict(props)
+    if cat == "mde_proc":
+        child = _proc(_s(p.get("FileName")))
+        for k in ("ProcessCommandLine", "InitiatingProcessCommandLine"):
+            if k in p:
+                v = verbs_of(child if k == "ProcessCommandLine" else "", _s(p[k]))
+                p[k] = "[redacted; verbs: " + ",".join(v) + "]"
+    elif cat == "kv":
+        if isinstance(p.get("id"), str):
+            obj = _kv_object(p["id"], cfg)
+            base = p["id"].split("://", 1)
+            host = base[1].split("/", 1)[0] if len(base) == 2 else ""
+            p["id"] = f"https://{host}/{obj}" if obj else ""
+        if "requestUri" in p:
+            p["requestUri"] = _s(p["requestUri"]).split("?", 1)[0]
+            if cfg.extras_hash_names and p.get("id"):
+                p["requestUri"] = p["id"]
+        p.pop("clientInfo", None)
+    elif cat == "aad_audit":
+        trs = []
+        for t in p.get("targetResources") or ():
+            if isinstance(t, dict):
+                t = {k: v for k, v in t.items() if k != "modifiedProperties"}
+            trs.append(t)
+        if "targetResources" in p:
+            p["targetResources"] = trs
+        p.pop("additionalDetails", None)
+    elif cat == "graph":
+        for k in ("requestUri", "RequestUri"):
+            if k in p:
+                p[k] = _s(p[k]).split("?", 1)[0]
+    if "properties" in out or "Properties" in out:
+        out["properties" if "properties" in out else "Properties"] = p
+    return out
+
+
+# ------------------------------------------------------------------------------ episodes
+
+def episode_key(ev: ExtraEvent) -> str:
+    """The reduce key of an extra event (section 13.9): mde_proc by (device, web parent), kv by
+    (vault, actor, ip), aad_signin by ip, graph by (actor, ip); audit events are their own."""
+    s = ev.source
+    if s == "mde_proc":
+        return f"x:mde_proc|{ev.device}|{ev.parent}"
+    if s == "kv":
+        return f"x:kv|{ev.device}|{ev.actor}|{ev.ip}"
+    if s == "aad_signin":
+        return f"x:aad_signin|{ev.ip}"
+    if s == "graph":
+        return f"x:graph|{ev.actor}|{ev.ip}"
+    return f"x:aad_audit|{ev.id}"
+
+
+class EpisodeAcc:
+    """One episode of one key: first/last, counts, a sliding-window maximum, distinct targets
+    (<= 64), verbs and identities. Closed after cfg.idle_gap without events."""
+    __slots__ = ("source", "key", "first", "last", "n", "ok", "fail", "win", "peak", "fwin",
+                 "fpeak", "after_burst_ok", "targets", "verbs", "ips", "actors", "device",
+                 "parent", "ops", "rwin", "rcnt", "rpeak", "window", "ids")
+
+    def __init__(self, source: str, key: str, window: float) -> None:
+        self.source, self.key, self.window = source, key, window
+        self.first = self.last = None
+        self.n = self.ok = self.fail = self.peak = self.fpeak = self.rpeak = 0
+        self.after_burst_ok = 0
+        self.win: deque = deque()
+        self.fwin: deque = deque()
+        self.rwin: deque = deque()
+        self.rcnt: dict = {}
+        self.targets: dict = {}
+        self.verbs: set = set()
+        self.ips: dict = {}
+        self.actors: dict = {}
+        self.device = self.parent = ""
+        self.ops: Counter = Counter()
+        self.ids: list = []
+
+    def add(self, ev: ExtraEvent, cfg: Config) -> None:
+        ts = ev.ts
+        if self.first is None:
+            self.first = ts
+            self.device = ev.device
+            self.parent = ev.parent if ev.source == "mde_proc" else ""
+        self.last = ts if self.last is None or ts > self.last else self.last
+        self.n += 1
+        if len(self.ids) < 3:
+            self.ids.append(ev.id)
+        w = self.window
+        dq = self.win
+        dq.append(ts)
+        while ts - dq[0] > w:
+            dq.popleft()
+        if len(dq) > self.peak:
+            self.peak = len(dq)
+        if ev.ok:
+            self.ok += 1
+            if self.source == "aad_signin" and self.fpeak >= cfg.signin_fail_burst:
+                self.after_burst_ok += 1
+        else:
+            self.fail += 1
+            fq = self.fwin
+            fq.append(ts)
+            while ts - fq[0] > w:
+                fq.popleft()
+            if len(fq) > self.fpeak:
+                self.fpeak = len(fq)
+        t = ev.target
+        if t:
+            if t in self.targets:
+                self.targets[t] += 1
+            elif len(self.targets) < TARGETS_CAP:
+                self.targets[t] = 1
+            if self.source == "graph":
+                self._routes(ts, ev.parent or t, cfg.agentic_window)
+        if ev.source == "mde_proc" and ev.detail:
+            for v in ev.detail.split(";", 1)[0].split(","):
+                if v:
+                    self.verbs.add(v)
+        if ev.ip and len(self.ips) < 8:
+            self.ips[ev.ip] = self.ips.get(ev.ip, 0) + 1
+        if ev.actor and len(self.actors) < 8:
+            self.actors[ev.actor] = self.actors.get(ev.actor, 0) + 1
+        if ev.source in ("kv", "aad_audit") and ev.detail and len(self.ops) < 16:
+            self.ops[ev.detail] += 1
+
+    def _routes(self, ts: float, route: str, window: float) -> None:
+        dq, c = self.rwin, self.rcnt
+        dq.append((ts, route))
+        c[route] = c.get(route, 0) + 1
+        while ts - dq[0][0] > window:
+            _, k = dq.popleft()
+            n = c[k] - 1
+            if n:
+                c[k] = n
+            else:
+                del c[k]
+        if len(c) > self.rpeak:
+            self.rpeak = len(c)
+
+    def qualifies(self, cfg: Config) -> tuple[bool, bool]:
+        """(qualifies on its own, worth a novelty check against the extras profile)."""
+        s = self.source
+        if s == "mde_proc":
+            return (bool(self.verbs & QUALIFYING_VERBS) or self.peak >= cfg.proc_velocity,
+                    bool(self.targets))
+        if s == "kv":
+            return (self.peak >= cfg.kv_burst or len(self.targets) >= cfg.kv_distinct,
+                    self.n >= 3)
+        if s == "aad_audit":
+            return True, False
+        if s == "aad_signin":
+            return self.fpeak >= cfg.signin_fail_burst, False
+        if s == "graph":
+            return self.rpeak >= cfg.graph_burst_ops, False
+        return False, False
+
+    def to_dict(self) -> dict:
+        tg = sorted(self.targets.items(), key=lambda kv: (-kv[1], kv[0]))
+        return {"source": self.source, "key": self.key, "stage": STAGE_OF[self.source],
+                "first": self.first, "last": self.last, "n": self.n, "peak": self.peak,
+                "fail_peak": self.fpeak, "route_peak": self.rpeak, "ok": self.ok,
+                "fail": self.fail, "success_after_burst": self.after_burst_ok,
+                "targets": len(self.targets), "examples": [t for t, _ in tg[:EXAMPLES]],
+                "children": sorted(self.targets)[:PROFILE_CHILDREN] if self.source == "mde_proc" else [],
+                "verbs": sorted(self.verbs),
+                "ips": sorted(self.ips, key=lambda k: (-self.ips[k], k)),
+                "actors": sorted(self.actors, key=lambda k: (-self.actors[k], k)),
+                "device": self.device, "parent": self.parent,
+                "ops": dict(sorted(self.ops.items())), "ids": list(self.ids)}
+
+
+def _window(source: str, cfg: Config) -> float:
+    return {"mde_proc": cfg.proc_window, "kv": cfg.kv_window,
+            "aad_signin": cfg.signin_window}.get(source, cfg.agentic_window)
+
+
+def episodes(events: Iterable[ExtraEvent], cfg: Config, stats: Counter | None = None
+             ) -> Iterator[dict]:
+    """Episodes of events sorted by (key, ts, id): an episode of a key closes after idle_gap
+    without events. Yields every episode as a dict with "qualified" and "novelty" marks;
+    adjacent duplicates (the same id redelivered) are dropped and counted."""
+    if stats is None:
+        stats = Counter()
+    acc: EpisodeAcc | None = None
+    key = None
+    prev_id = None
+    gap = cfg.idle_gap
+    for ev in events:
+        k = episode_key(ev)
+        if ev.id == prev_id and k == key:
+            stats["extras_duplicates"] += 1
+            continue
+        prev_id = ev.id
+        if acc is not None and (k != key or ev.ts - acc.last > gap):
+            yield _close(acc, cfg)
+            acc = None
+        if acc is None:
+            acc = EpisodeAcc(ev.source, k, _window(ev.source, cfg))
+            key = k
+        acc.add(ev, cfg)
+    if acc is not None:
+        yield _close(acc, cfg)
+
+
+def _close(acc: EpisodeAcc, cfg: Config) -> dict:
+    d = acc.to_dict()
+    q, nov = acc.qualifies(cfg)
+    d["qualified"], d["novelty"] = q, nov
+    return d
+
+
+def reduce_events(events: Iterable[ExtraEvent], cfg: Config, stats: Counter, *,
+                  presorted: bool = False) -> list[dict]:
+    """The reduce step of one partition: sort, build episodes, keep the qualifying ones and the
+    novelty candidates (the parent checks those against the extras profile), earliest first,
+    at most extras_max_events. `presorted`: `events` already come in (key, ts, id) order (the
+    X-REDUCE merge), so they are streamed instead of collected and sorted."""
+    if not presorted:
+        events = sorted(events, key=lambda e: (episode_key(e), e.ts, e.id))
+    out = []
+    for d in episodes(events, cfg, stats):
+        stats[f"episodes_{d['source']}"] += 1
+        if d["qualified"] or d["novelty"]:
+            out.append(d)
+    out.sort(key=lambda d: (d["first"], d["key"]))
+    if len(out) > cfg.extras_max_events:
+        stats["extras_truncated"] += len(out) - cfg.extras_max_events
+        out = out[:cfg.extras_max_events]
+    return out
+
+
+# --------------------------------------------------------------------------- the profile
+
+def _kv_actor(d: dict) -> str:
+    return f"{d['device']}|{d['actors'][0] if d['actors'] else ''}"
+
+
+def learn_profile(profile: dict, eps: Iterable[dict], cfg: Config) -> dict:
+    """The extras profile (section 13.9): KV (vault, actor) -> known /24s (<= 16), (device,
+    parent) -> known children (<= 32), Graph actor -> known /24s (<= 16). At most
+    PROFILE_KEYS keys per table; insertion order is kept and the oldest dropped."""
+    kvt = profile.setdefault("kv", {})
+    mde = profile.setdefault("mde", {})
+    gr = profile.setdefault("graph", {})
+    for d in eps:
+        s = d["source"]
+        if s == "kv":
+            nets = kvt.setdefault(_kv_actor(d), [])
+            for ip in d["ips"]:
+                n = subnet_of(ip) if ip else ""
+                if n and n not in nets and len(nets) < PROFILE_NETS:
+                    nets.append(n)
+        elif s == "mde_proc":
+            ch = mde.setdefault(f"{d['device']}|{d['parent']}", [])
+            for c in d["children"]:
+                if c not in ch and len(ch) < PROFILE_CHILDREN:
+                    ch.append(c)
+        elif s == "graph":
+            nets = gr.setdefault(d["actors"][0] if d["actors"] else "", [])
+            for ip in d["ips"]:
+                n = subnet_of(ip) if ip else ""
+                if n and n not in nets and len(nets) < PROFILE_NETS:
+                    nets.append(n)
+    for t in (kvt, mde, gr):
+        while len(t) > PROFILE_KEYS:
+            del t[next(iter(t))]
+    return profile
+
+
+def is_novel(d: dict, profile: dict) -> bool:
+    """A novelty candidate that the profile has not seen: a new child of a (device, parent), or
+    a KV (vault, actor) read from a /24 it never used. An empty profile never makes novelty
+    (nothing was learned, so nothing is 'new')."""
+    if not profile:
+        return False
+    if d["source"] == "mde_proc":
+        known = profile.get("mde", {}).get(f"{d['device']}|{d['parent']}")
+        if known is None:
+            return bool(profile.get("mde"))
+        return any(c not in known for c in d["children"])
+    if d["source"] == "kv":
+        known = profile.get("kv", {}).get(_kv_actor(d))
+        if known is None:
+            return bool(profile.get("kv")) and d["n"] >= 3
+        return d["n"] >= 3 and any(subnet_of(ip) not in known for ip in d["ips"] if ip)
+    return False
+
+
+def qualifying(eps: Iterable[dict], profile: dict) -> list[dict]:
+    """Episodes that qualify on their own or by novelty against the profile."""
+    out = []
+    for d in eps:
+        if d["qualified"]:
+            out.append(d)
+        elif d["novelty"] and is_novel(d, profile):
+            d = dict(d)
+            d["qualified"] = True
+            d["why"] = "novel"
+            out.append(d)
+    return out
