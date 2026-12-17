@@ -1,0 +1,51 @@
+// ir.run in the browser: the default flow exactly as the CLI runs it. Build the baseline from
+// the baseline IR, tune (apply the suggested outlier threshold), detect --detail on the live IR,
+// then the heuristic analyst. Returns {report, tune, results, ir}.
+
+import { Config } from "./config.js";
+import { recordsOf } from "./records.js";
+import { runPlan } from "./plan.js";
+import { buildBaseline, tune, detect } from "./pipeline.js";
+import { analyseAll } from "./analyst.js";
+import { cmpStr } from "./pystr.js";
+import "./extras.js";          // registers the extra-source parser with parser.js
+
+const sortedObj = (o) => Object.fromEntries(Object.entries(o).sort((a, b) => cmpStr(a[0], b[0])));
+
+/**
+ * cfg: a config dict (or Config). baseline / live: IR file texts (decompressed), in order.
+ * baselineWindow: [[a, b], ...] or null; liveWindow: [a, b] or null.
+ * runtime: optional compute ladder for the batch scoring; progress(stage): optional.
+ */
+export async function runIr({ cfg, baseline, live, baselineWindow = null, liveWindow = null, tuneApply = true,
+  learn = false, detail = true, runtime = null, progress = null } = {}) {
+  const base = cfg instanceof Config ? cfg : Config.fromDict(cfg || {});
+  const step = progress || (() => {});
+  const irstats = {}, lstats = {};
+  const bcfg = Config.fromDict(base.toDict());
+  step("baseline");
+  const brecs = [...recordsOf(baseline, { windows: baselineWindow, stats: irstats })];
+  const lrecs = [...recordsOf(live, { windows: liveWindow ? [liveWindow] : null, stats: lstats })];
+  const brun = runPlan(brecs, bcfg, { purpose: "baseline" });
+  brecs.length = 0;
+  if (brun.sessions === 0) throw new Error("no sessions to build a baseline from");
+  const st = buildBaseline(brun, bcfg);
+  st.settle();                                   // State.save + State.load
+  step("tune");
+  st.cfg = Config.fromDict(st.cfg.toDict());
+  const tres = await tune(st, 0.5, 0.02, { runtime });
+  if (tuneApply) {
+    st.cfg.outlier_threshold = tres.suggested_outlier_threshold;
+    st.settle();
+  }
+  step("detect");
+  st.cfg = Config.fromDict(st.cfg.toDict());
+  const lrun = runPlan(lrecs, st.cfg, { purpose: "detect" });
+  lrecs.length = 0;
+  const report = await detect(lrun, st, { learn, detail, runtime });
+  analyseAll(report, { campaignMinKeys: st.cfg.campaign_min_keys });
+  let results = null;
+  if (report.results_file) { results = report._results; delete report._results; }
+  return { report, tune: tres, results, state: st,
+    ir: { baseline: sortedObj(irstats), live: sortedObj(lstats) } };
+}

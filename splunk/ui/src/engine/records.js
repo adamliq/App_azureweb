@@ -1,0 +1,119 @@
+// IR rows -> the flat records parser.js reads, as ir.row_to_record builds them in Python, but
+// with Python's JSON types kept (pyLoads: integral floats and big ints stay distinguishable),
+// since the Python engine reads them back from JSON with those types.
+
+import { SCHEMA, DROP } from "./ir.js";
+import { pyLoads } from "./pyjson.js";
+import { lower } from "./pystr.js";
+
+const SLOTS = new Map();
+for (const [cat, d] of Object.entries(SCHEMA.web)) {
+  SLOTS.set(cat, { category: d.category, web: true,
+    slots: d.fields.map((f) => ({ name: f, level: "", type: d.types[f] || "" })) });
+}
+for (const [cat, d] of Object.entries(SCHEMA.extras)) {
+  SLOTS.set(cat, { category: d.category, web: false,
+    slots: d.slots.map((s) => ({ name: s.name, level: s.level, type: s.type || "" })) });
+}
+// fresh: the slot is the first of its level to write its key (and the key is not the record's
+// own "category"), so a plain store is setdefault's result without the own-property test
+for (const t of SLOTS.values()) {
+  const seen = new Set(["category", "__proto__"].map((k) => `:${k}`));
+  for (const sl of t.slots) {
+    const key = `${sl.level === "p" ? "p" : ""}:${sl.name}`;
+    sl.fresh = !seen.has(key) && sl.name !== "__proto__";
+    seen.add(key);
+  }
+}
+
+function setdefault(o, k, v) {
+  if (Object.hasOwn(o, k)) return;
+  // a plain store is the same own data property for every key but "__proto__" (the only
+  // accessor of Object.prototype), and much cheaper than defineProperty per slot
+  if (k === "__proto__") Object.defineProperty(o, k, { value: v, enumerable: true, writable: true, configurable: true });
+  else o[k] = v;
+}
+
+/** ir._decode with Python types */
+export function decodeTyped(type, s) {
+  if (type === "lastseg") return s;
+  if (type === "bool") {
+    const k = lower(s);
+    return Object.hasOwn(SCHEMA.bools, k) ? SCHEMA.bools[k] : s;
+  }
+  let v;
+  try { v = pyLoads(s[0] === "\ufeff" ? s.slice(1) : s); } catch { return s; }
+  if (type === "matches") return { matches: v };
+  if (type === "headers") {
+    if (!Array.isArray(v)) return v;
+    const h = {};
+    for (const pair of v) {
+      if (Array.isArray(pair) && pair.length === 2 && typeof pair[0] === "string") setdefault(h, pair[0], pair[1]);
+    }
+    return h;
+  }
+  return v;
+}
+
+/** ir.row_to_record with Python value types; null for the sentinel and unknown codes. */
+export function recordOf(row) {
+  const cat = row[0];
+  const t = SLOTS.get(cat);
+  if (t) {
+    const rec = { category: t.category };
+    const props = t.web ? null : {};
+    const sl = t.slots;
+    for (let k = 0; k < sl.length; k++) {
+      const s = row[k + 1];
+      if (!s) continue;
+      const slot = sl[k];
+      const v = slot.type ? decodeTyped(slot.type, s) : s;
+      if (slot.fresh) (slot.level === "p" ? props : rec)[slot.name] = v;
+      else setdefault(slot.level === "p" ? props : rec, slot.name, v);
+    }
+    if (props) rec.properties = props;
+    return rec;
+  }
+  if (cat === DROP) {
+    const key = row[SCHEMA.drop.key_slot + 1] || "";
+    const stub = Object.hasOwn(SCHEMA.drop.stubs, key) ? SCHEMA.drop.stubs[key] : null;
+    return stub ? { ...stub } : null;
+  }
+  return null;
+}
+
+import { IrReader, makeRowFilter } from "./ir.js";
+
+/**
+ * One IR file (or Splunk chunk) -> typed flat records, pushed as text pieces split anywhere:
+ * the streaming form of recordsOf (windows applied and counted as ir.read_ir does).
+ * `onRow(row)` (optional) sees every raw row first, for the IR diagnostics.
+ *
+ *   const rr = new RecordReader((rec) => ...);  rr.push(piece); ...; rr.end();
+ */
+export class RecordReader {
+  constructor(onRecord, { windows = null, stats = null, onRow = null } = {}) {
+    let filter = null;
+    const r = this.reader = new IrReader((row) => {
+      if (onRow) onRow(row);
+      filter ??= makeRowFilter({ windows, meta: r.meta, stats });
+      if (!filter(row)) return;
+      const rec = recordOf(row);
+      if (rec === null) { if (stats) stats.ir_unknown_rows = (stats.ir_unknown_rows || 0) + 1; return; }
+      onRecord(rec);
+    });
+  }
+  push(text) { this.reader.push(text); }
+  end() { this.reader.end(); }
+}
+
+/** IR text(s) -> typed flat records, windows applied and counted as ir.read_ir does. */
+export function recordsOf(texts, { windows = null, stats = null } = {}) {
+  const out = [];
+  for (const text of Array.isArray(texts) ? texts : [texts]) {
+    const rr = new RecordReader((rec) => out.push(rec), { windows, stats });
+    rr.push(text);
+    rr.end();
+  }
+  return out;
+}

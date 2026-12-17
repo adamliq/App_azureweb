@@ -1,0 +1,363 @@
+[
+ {
+  "category": "FrontDoorAccessLog",
+  "time": "2026-12-15T10:00:01.1234567Z",
+  "resourceid": "shop-fd",
+  "trackingreference": "ref-001",
+  "httpmethod": "GET",
+  "httpversion": "2.0",
+  "requesturi": "https://www.contoso-shop.test:443/search?q=%22a,b%22&x=1\u2028y",
+  "hostname": "www.contoso-shop.test",
+  "requestbytes": "715",
+  "responsebytes": "380",
+  "useragent": "Mozilla/5.0 (X11; \"quoted\", comma)\nnext line",
+  "clientip": "203.0.113.45",
+  "socketip": "203.0.113.45",
+  "timetaken": "0.003",
+  "securityprotocol": "TLS 1.2",
+  "httpstatuscode": "200",
+  "httpstatusdetails": "200",
+  "pop": "SJC",
+  "cachestatus": "CONFIG_NOCACHE",
+  "errorinfo": "NoError",
+  "originurl": "https://shop-web.azurewebsites.net:443/search",
+  "originname": "shop-web.azurewebsites.net",
+  "referer": "https://www.contoso-shop.test/a?b=c",
+  "isreceivedfromclient": true
+ },
+ {
+  "category": "FrontDoorAccessLog",
+  "time": "2026-12-15T10:00:02.1234567Z",
+  "resourceid": "shop-fd",
+  "trackingreference": "ref-002",
+  "httpmethod": "GET",
+  "httpversion": "2.0",
+  "requesturi": "https://www.contoso-shop.test:443/search?q=%22a,b%22&x=1\u2028y",
+  "hostname": "www.contoso-shop.test",
+  "requestbytes": "715",
+  "responsebytes": "380",
+  "useragent": "Mozilla/5.0 (X11; \"quoted\", comma)\nnext line",
+  "clientip": "203.0.113.45",
+  "socketip": "203.0.113.45",
+  "timetaken": "0.003",
+  "securityprotocol": "TLS 1.2",
+  "httpstatuscode": "200",
+  "httpstatusdetails": "200",
+  "pop": "SJC",
+  "cachestatus": "CONFIG_NOCACHE",
+  "errorinfo": "NoError",
+  "originurl": "https://shop-web.azurewebsites.net:443/search",
+  "originname": "shop-web.azurewebsites.net",
+  "referer": "https://www.contoso-shop.test/a?b=c",
+  "isreceivedfromclient": false
+ },
+ {
+  "category": "FrontDoorAccessLog",
+  "time": "2026-12-15T10:00:02.1234567Z",
+  "resourceid": "shop-fd",
+  "trackingreference": "ref-003",
+  "httpmethod": "GET",
+  "httpversion": "2.0",
+  "requesturi": "https://www.contoso-shop.test:443/search?q=%22a,b%22&x=1\u2028y",
+  "hostname": "www.contoso-shop.test",
+  "requestbytes": "715",
+  "responsebytes": "380",
+  "useragent": "Mozilla/5.0 (X11; \"quoted\", comma)\nnext line",
+  "clientip": "203.0.113.45",
+  "socketip": "203.0.113.45",
+  "timetaken": "0.003",
+  "securityprotocol": "TLS 1.2",
+  "httpstatuscode": "200",
+  "httpstatusdetails": "200",
+  "pop": "SJC",
+  "cachestatus": "CONFIG_NOCACHE",
+  "errorinfo": "NoError",
+  "originurl": "https://shop-web.azurewebsites.net:443/search",
+  "originname": "shop-web.azurewebsites.net",
+  "referer": "https://www.contoso-shop.test/a?b=c",
+  "isreceivedfromclient": false
+ },
+ {
+  "category": "FrontDoorAccessLog",
+  "time": "2026-12-15T10:00:03.1234567Z",
+  "resourceid": "shop-fd",
+  "httpmethod": "POST",
+  "requesturi": "https://admin.contoso-shop.test/login",
+  "requestbytes": "1200",
+  "responsebytes": "90",
+  "useragent": "curl/8.4.0",
+  "clientip": "198.51.100.7",
+  "socketip": "198.51.100.7",
+  "timetaken": "0.25",
+  "httpstatuscode": "401"
+ },
+ {
+  "category": "FrontDoorAccessLog",
+  "time": "2026-12-15T10:00:04.1234567Z",
+  "resourceid": "shop-fd",
+  "httpmethod": "GET",
+  "httpversion": "2.0",
+  "requesturi": "https://www.contoso-shop.test/p?id=7",
+  "hostname": "www.contoso-shop.test",
+  "requestbytes": "715",
+  "responsebytes": "380",
+  "useragent": "bad\ud800ua",
+  "clientip": "203.0.113.45",
+  "socketip": "203.0.113.45",
+  "timetaken": "0.003",
+  "securityprotocol": "TLS 1.2",
+  "httpstatuscode": "200",
+  "httpstatusdetails": "200",
+  "pop": "SJC",
+  "cachestatus": "CONFIG_NOCACHE",
+  "errorinfo": "NoError",
+  "originurl": "https://shop-web.azurewebsites.net:443/search",
+  "originname": "shop-web.azurewebsites.net",
+  "referer": "https://www.contoso-shop.test/a?b=c",
+  "isreceivedfromclient": true
+ },
+ {
+  "category": "FrontDoorWebApplicationFirewallLog",
+  "time": "2026-12-15T10:00:05.1234567Z",
+  "resourceid": "shop-fd",
+  "trackingreference": "ref-001",
+  "clientip": "203.0.113.45",
+  "socketip": "203.0.113.45",
+  "requesturi": "https://www.contoso-shop.test:443/search?q=x",
+  "host": "www.contoso-shop.test",
+  "policy": "shop-waf",
+  "policymode": "prevention",
+  "rulename": "Microsoft_DefaultRuleSet-2.1-XSS-941100",
+  "action": "AnomalyScoring",
+  "details": {
+   "matches": [
+    {
+     "matchVariableName": "QueryParamValue:q",
+     "matchVariableValue": "<script>AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    }
+   ]
+  }
+ },
+ {
+  "category": "FrontDoorWebApplicationFirewallLog",
+  "time": "2026-12-15T10:00:06.1234567Z",
+  "resourceid": "shop-fd",
+  "trackingreference": "ref-001",
+  "clientip": "203.0.113.45",
+  "socketip": "203.0.113.45",
+  "requesturi": "https://www.contoso-shop.test:443/search?q=y",
+  "host": "www.contoso-shop.test",
+  "policy": "shop-waf",
+  "policymode": "prevention",
+  "rulename": "Microsoft_DefaultRuleSet-2.1-Blocking-949110",
+  "action": "Block",
+  "details": {
+   "matches": [
+    {
+     "MatchVariableName": "RequestBody",
+     "MatchVariableValue": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+    }
+   ]
+  }
+ },
+ {
+  "category": "GatewayLogs",
+  "time": "2026-12-15T10:00:07.1234567Z",
+  "resourceid": "contoso-apim",
+  "method": "GET",
+  "url": "https://contoso-apim.azure-api.net/orders?since=1",
+  "responsecode": "401",
+  "requestsize": "420",
+  "responsesize": "0",
+  "durationms": "54",
+  "apiid": "orders",
+  "operationid": "list-orders",
+  "apimsubscriptionid": "partner-acme",
+  "cache": "none",
+  "clienttlsversion": "1.2",
+  "clientprotocol": "HTTP/1.1",
+  "calleripaddress": "198.51.100.40",
+  "requestheaders": {
+   "User-Agent": "AcmeSync/2.3",
+   "X-Forwarded-For": [
+    "203.0.113.9",
+    "10.0.0.1"
+   ],
+   "X-Azure-Ref": "ref-xyz"
+  },
+  "lasterror": {
+   "reason": "SubscriptionKeyInvalid",
+   "source": "authentication"
+  },
+  "correlationid": "c0ffee00-0000-4000-8000-000000000001"
+ },
+ {
+  "category": "GatewayLogs",
+  "time": "2026-12-15T10:00:08.1234567Z",
+  "resourceid": "contoso-apim",
+  "method": "POST",
+  "url": "https://contoso-apim.azure-api.net/orders",
+  "responsecode": "200",
+  "requestsize": "180",
+  "responsesize": "2000",
+  "totaltime": "90",
+  "apiid": "orders",
+  "operationid": "create-order",
+  "cache": "none",
+  "clienttlsversion": "1.2",
+  "clientprotocol": "HTTP/1.1",
+  "requestheaders": {
+   "user-agent": "ReportingService/1.0"
+  },
+  "lasterrorreason": "BackendConnectionFailure",
+  "lasterrorsource": "forward-request"
+ },
+ {
+  "category": "GatewayLogs",
+  "time": "2026-12-15T10:00:09.1234567Z",
+  "resourceid": "contoso-apim",
+  "method": "GET",
+  "url": "https://contoso-apim.azure-api.net/orders/12",
+  "responsecode": "200",
+  "durationms": "12.5",
+  "calleripaddress": "198.51.100.41",
+  "requestheaders": {
+   "user-agent": "Mobile/5",
+   "referer": "https://m.contoso-shop.test/x"
+  },
+  "correlationid": "c0ffee00-0000-4000-8000-000000000002"
+ },
+ {
+  "category": "AppServiceHTTPLogs",
+  "time": "2026-12-15T10:00:10.1234567Z",
+  "resourceid": "shop-web",
+  "cip": "147.243.49.237",
+  "cshost": "shop-web.azurewebsites.net",
+  "csmethod": "GET",
+  "csuristem": "/api/orders/123",
+  "csuriquery": "a=1&b=%2C",
+  "scstatus": "200",
+  "scsubstatus": "0",
+  "timetaken": "16",
+  "csbytes": "600",
+  "scbytes": "120",
+  "useragent": "Mozilla/5.0+(Windows+NT+10.0)",
+  "referer": "-",
+  "csusername": "-",
+  "result": "Success",
+  "computername": "RD0003FF4A1B2C",
+  "sport": "443"
+ },
+ {
+  "category": "AuditEvent",
+  "time": "2026-12-15T10:00:12.1234567Z",
+  "resourceId": "/SUBSCRIPTIONS/00000000-0000-0000-0000-000000000000/RESOURCEGROUPS/rg/PROVIDERS/MICROSOFT.KEYVAULT/VAULTS/kv-shop",
+  "operationName": "SecretGet",
+  "resultSignature": "OK",
+  "callerIpAddress": "203.0.113.45",
+  "identity": {
+   "claim": {
+    "oid": "11111111-2222-4333-8444-555555555555",
+    "appid": "app-1"
+   }
+  },
+  "correlationId": "k1",
+  "properties": {
+   "httpStatusCode": "200",
+   "id": "https://kv-shop.vault.azure.net/secrets/db-password/abc123"
+  }
+ },
+ {
+  "category": "AuditEvent",
+  "resourceId": "/VAULTS/"
+ },
+ {
+  "category": "AuditEvent"
+ },
+ {
+  "category": "AuditLogs"
+ },
+ {
+  "category": "AuditLogs",
+  "time": "2026-12-15T10:00:16.1234567Z",
+  "operationName": "Add service principal credentials",
+  "properties": {
+   "activityDateTime": "2026-12-15T10:00:16.1234567Z",
+   "activityDisplayName": "Update application \u2013 Certificates and secrets management",
+   "initiatedBy": {
+    "user": {
+     "id": "U1",
+     "userPrincipalName": "Admin@Contoso.test",
+     "ipAddress": "203.0.113.45"
+    }
+   },
+   "targetResources": [
+    {
+     "id": "T1",
+     "type": "Application",
+     "modifiedProperties": [
+      {
+       "newValue": "secret"
+      }
+     ]
+    },
+    "junk",
+    {
+     "id": "T2",
+     "type": "ServicePrincipal"
+    },
+    {
+     "id": "T3"
+    }
+   ],
+   "result": "success",
+   "id": "a2"
+  }
+ },
+ {
+  "category": "SignInLogs",
+  "time": "2026-12-15T10:00:17.1234567Z",
+  "callerIpAddress": "203.0.113.46",
+  "resultType": "50126",
+  "properties": {
+   "createdDateTime": "2026-12-15T10:00:17.1234567Z",
+   "ipAddress": "203.0.113.46",
+   "status": {
+    "errorCode": 50126,
+    "failureReason": "bad password"
+   },
+   "userPrincipalName": "Bob@Contoso.test",
+   "appId": "APP-2",
+   "id": "s1",
+   "userAgent": "python-requests/2.31"
+  }
+ },
+ {
+  "category": "MicrosoftGraphActivityLogs",
+  "time": "2026-12-15T10:00:18.1234567Z",
+  "properties": {
+   "TimeGenerated": "2026-12-15T10:00:18.1234567Z",
+   "requestUri": "https://graph.microsoft.com/v1.0/users/abc/memberOf?$top=5",
+   "requestMethod": "get",
+   "responseStatusCode": "200",
+   "ipAddress": "203.0.113.47",
+   "appId": "APP-3",
+   "userId": "UID",
+   "requestId": "g1"
+  }
+ },
+ {
+  "category": "AdvancedHunting-DeviceProcessEvents",
+  "time": "2026-12-15T10:00:19.1234567Z",
+  "properties": {
+   "Timestamp": "2026-12-15T10:00:19.1234567Z",
+   "InitiatingProcessFileName": "w3wp.exe",
+   "FileName": "cmd.exe",
+   "DeviceName": "web-iis01.contoso.test",
+   "ProcessCommandLine": "cmd /c whoami & net user",
+   "ReportId": "77",
+   "DeviceId": "d1",
+   "AccountName": "IIS APPPOOL\\shop"
+  }
+ }
+]

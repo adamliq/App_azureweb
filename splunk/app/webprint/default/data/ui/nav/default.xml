@@ -1,0 +1,5 @@
+<nav search_view="search" color="#1b64be">
+  <view name="webprint" default="true" />
+  <view name="webprint_classic" />
+  <view name="search" />
+</nav>

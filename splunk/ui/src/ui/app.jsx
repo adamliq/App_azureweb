@@ -1,0 +1,195 @@
+// The shell (DESIGN.md 13): header with status pills, capability banners, tabs, the job panel
+// with Cancel, toasts, light and dark themes. Views get everything through Ctx.
+import { useState, useEffect, useCallback, useRef, useMemo } from "preact/hooks";
+import { createContext } from "preact";
+import { fmtNum, rungLabel, storageLabel } from "./format.js";
+import { CapabilityBanner, bannerNotes } from "./components/CapabilityBanner.jsx";
+import { Progress } from "./components/Progress.jsx";
+import { OverviewView } from "./views/overview.jsx";
+import { AnomaliesView } from "./views/anomalies.jsx";
+import { PatternsView } from "./views/patterns.jsx";
+import { CampaignsView } from "./views/campaigns.jsx";
+import { GraphView } from "./views/graph.jsx";
+import { DataView } from "./views/data.jsx";
+import { SettingsView } from "./views/settings.jsx";
+import { RenderClient } from "../render/client.js";
+
+export const Ctx = createContext(null);
+
+export const TABS = [
+  ["overview", "Overview"], ["anomalies", "Anomalies"], ["patterns", "Patterns"], ["campaigns", "Campaigns"],
+  ["graph", "Graph"], ["data", "Data"], ["settings", "Settings"],
+];
+const SOURCE_LABEL = { splunk: "Splunk", demo: "demo", files: "files" };
+
+export function App({ api, env, boot = null }) {
+  const engine = api.engine;
+  const init = api.init || {};
+  const [run, setRun] = useState(api.run);
+  const [ladder, setLadder] = useState(init.ladder || null);
+  const [caps] = useState(init.caps || null);
+  const [gpuLost, setGpuLost] = useState(null);
+  const [tab, setTabState] = useState(() => {
+    const h = location.hash.slice(1);
+    return TABS.some(([k]) => k === h) ? h : null;
+  });
+  const [op, setOp] = useState(null);
+  const [toasts, setToasts] = useState([]);
+  const [focus, setFocus] = useState({ session: null, campaign: null, graph: null, pattern: null });
+  const [theme, setThemeState] = useState(() => {
+    let t = null;
+    try { t = localStorage.getItem("webprint:theme"); } catch { /* storage blocked */ }
+    t = t || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+    document.querySelector(".wp-root")?.setAttribute("data-theme", t);
+    return t;
+  });
+  const setTheme = useCallback((t) => { document.querySelector(".wp-root")?.setAttribute("data-theme", t); setThemeState(t); }, []);
+  const render = useMemo(() => new RenderClient(env.staticBase), [env.staticBase]);
+  const logs = useRef([]);
+  const top = useRef(null);
+  // The sticky header + tabs: its height (it grows when the header wraps) for sticky panels below.
+  useEffect(() => {
+    const el = top.current;
+    if (!el || typeof ResizeObserver === "undefined") return undefined;
+    const set = () => el.closest(".wp-root")?.style.setProperty("--wp-top-h", `${Math.ceil(el.getBoundingClientRect().height)}px`);
+    const ro = new ResizeObserver(set);
+    ro.observe(el);
+    set();
+    return () => ro.disconnect();
+  }, []);
+  const [badge, setBadge] = useState(boot?.badge || null);
+
+  // Toast timers pause while the pointer or keyboard focus is on the toast.
+  const timers = useRef(new Map());   // id → { timer, left, at }
+  const dropToast = useCallback((id) => {
+    const tm = timers.current.get(id);
+    if (tm) clearTimeout(tm.timer);
+    timers.current.delete(id);
+    setToasts((t) => t.filter((x) => x.id !== id));
+  }, []);
+  const armToast = useCallback((id, ms) => { timers.current.set(id, { timer: setTimeout(() => dropToast(id), ms), left: ms, at: Date.now() }); }, [dropToast]);
+  const pauseToast = (id) => { const tm = timers.current.get(id); if (tm && tm.timer) { clearTimeout(tm.timer); timers.current.set(id, { timer: 0, left: Math.max(1500, tm.left - (Date.now() - tm.at)), at: 0 }); } };
+  const resumeToast = (id) => { const tm = timers.current.get(id); if (tm && !tm.timer) armToast(id, tm.left); };
+  const toast = useCallback((message, level = "info") => {
+    const id = `${Date.now()}-${Math.random()}`;
+    setToasts((t) => [...t.slice(-2), { id, message, level }]);
+    armToast(id, level === "error" ? 9000 : level === "warn" ? 6000 : 3000);
+  }, [armToast]);
+
+  const setTab = useCallback((t) => { setTabState(t); try { history.replaceState(null, "", `#${t}`); } catch { /* sandboxed */ } }, []);
+  useEffect(() => { try { localStorage.setItem("webprint:theme", theme); } catch { /* storage blocked */ } }, [theme]);
+  useEffect(() => { if (!tab) setTab(run ? "overview" : "data"); }, []);
+
+  useEffect(() => {
+    if (!engine) return undefined;
+    return engine.on((ev) => {
+      if (ev.type === "progress") setOp((o) => (o ? { ...o, stage: ev.stage, done: ev.done, total: ev.total, unit: ev.unit, rate: ev.rate } : o));
+      else if (ev.type === "log") {
+        logs.current = [...logs.current.slice(-300), { at: Date.now(), ...ev }];
+        if (ev.level === "warn" || ev.level === "error") toast(ev.message, ev.level);
+      } else if (ev.type === "capsChanged") {
+        if (ev.reason) { setGpuLost(ev.reason); toast(ev.reason, "warn"); }
+        engine.call("status").then((s) => setLadder(s.ladder), () => {});
+      } else if (ev.type === "stateChanged") toast("Another tab saved a baseline; reload to use it.", "info");
+      else if (ev.type === "fatal") toast(`The engine stopped: ${ev.message}`, "error");
+    });
+  }, [engine]);
+
+  /** Run a long operation with the job panel and an error toast; fn(signal) → result. */
+  const runOp = useCallback(async (name, fn, { quiet = false } = {}) => {
+    const ctl = new AbortController();
+    setOp({ name, done: 0, total: 0, stage: "", ctl });
+    try {
+      return await fn(ctl.signal);
+    } catch (e) {
+      if (e.name === "AbortError") toast("Cancelled", "warn");
+      else if (!quiet) toast(e.message, "error");
+      throw e;
+    } finally {
+      setOp(null);
+      // the ladder's counters (GPU queries, CPU re-runs) and a rung change after a lost device
+      if (engine && api.has("status")) engine.call("status").then((st) => setLadder(st.ladder), () => {});
+    }
+  }, [toast]);
+
+  const cancel = useCallback(() => {
+    op?.ctl.abort();
+    if (engine && api.has("cancel")) engine.call("cancel", {}).catch(() => {});
+  }, [op, engine]);
+
+  const openRunSummary = useCallback((summary) => { setRun(summary); if (summary) setTab("overview"); }, []);
+  const openSession = useCallback((sid) => { setFocus((f) => ({ ...f, session: sid })); setTab("anomalies"); }, []);
+  const openCampaign = useCallback((id) => { setFocus((f) => ({ ...f, campaign: id })); setTab("campaigns"); }, []);
+  const showGraph = useCallback((g) => { setFocus((f) => ({ ...f, graph: g })); setTab("graph"); }, []);
+  const openPattern = useCallback((id) => { setFocus((f) => ({ ...f, pattern: id })); setTab("anomalies"); }, []);
+
+  // ARIA tabs: arrow keys, Home and End move between tabs (one tab stop for the bar).
+  const onTabKey = (e) => {
+    const i = TABS.findIndex(([k]) => k === tab);
+    const n = TABS.length;
+    const to = { ArrowRight: (i + 1) % n, ArrowLeft: (i - 1 + n) % n, Home: 0, End: n - 1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    const k = TABS[to][0];
+    setTab(k);
+    requestAnimationFrame(() => document.getElementById(`tab-${k}`)?.focus());
+  };
+  const notes = bannerNotes({ caps, storage: init.storage, ladder, jobs: init.jobs || [], wasDiscarded: !!document.wasDiscarded, gpuLost, readOnlyRun: !!run?.readOnly });
+  if (boot?.engineError) notes.unshift({ id: "engine", level: "error", text: `The browser engine did not start (${boot.engineError}). Imported reports still open read-only.` });
+  const ctx = { api, engine, env, run, setRun: openRunSummary, ladder, setLadder, caps, runOp, toast, openSession, openCampaign, openPattern,
+    showGraph, focus, setFocus, setTab, logs, theme, render, badge, setBadge, init };
+
+  return (
+    <Ctx.Provider value={ctx}>
+      <div class="wp-top" ref={top}>
+      <header class="wp-header">
+        <div class="wp-brand">webprint<small>Azure web sessions: outliers, clusters, patterns, campaigns</small></div>
+        <div class="wp-pills" data-testid="pills">
+          <span class="wp-pill" title="Where the data comes from">source <b>{SOURCE_LABEL[env.source] || env.source}</b></span>
+          {init.baselines?.length > 0 && <span class="wp-pill" title="Baselines in this browser">baseline <b>{init.baselines[0].name || init.baselines[0]}</b>{init.baselines[0].version ? ` ${init.baselines[0].version}` : ""}</span>}
+          {run && <span class="wp-pill" title={run.readOnly ? "An imported report (read-only)" : "The open analysis"}>run <b>{run.label || run.runId}</b>{run.readOnly ? " (read-only)" : ""}</span>}
+          <span class={`wp-pill ${ladder?.rung ? "" : "warn"}`} data-testid="rung" title="The compute rung chosen by the capability check and benchmark">compute <b>{ladder ? rungLabel(ladder.rung, ladder.P) : engine ? "starting" : "none"}</b></span>
+          <span class={`wp-pill ${init.storage === "memory" ? "warn" : ""}`} title="Where state and spills live">storage <b>{storageLabel(init.storage)}</b></span>
+          {badge && <span class={`wp-pill ${badge.ok ? "ok" : "err"}`} data-testid="parity" title={badge.detail || ""}>{badge.text}</span>}
+          <button class="wp-iconbtn" type="button" title="Light or dark theme" onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? "Light" : "Dark"}</button>
+          {env.inSplunk && !globalThis.WEBPRINT_MANUAL && <a class="wp-iconbtn" href={`${env.root}/${env.locale}/app/${env.app}/search`} title="Splunk search in this app">Search</a>}
+        </div>
+      </header>
+      <nav class="wp-tabs" role="tablist" aria-label="Views" onKeyDown={onTabKey}>
+        {TABS.map(([k, label]) => (
+          <button key={k} class="wp-tab" role="tab" type="button" id={`tab-${k}`} aria-selected={tab === k ? "true" : "false"} aria-controls="wp-panel"
+            tabIndex={tab === k ? 0 : -1} onClick={() => setTab(k)}>
+            {label}{k === "anomalies" && run?.anomalies ? <span class="count">{fmtNum(run.anomalies)}</span> : null}
+          </button>))}
+      </nav>
+      </div>
+      <CapabilityBanner notes={notes} onAction={setTab} runKey={run?.runId || ""} />
+      <main class="wp-main" id="wp-panel" role="tabpanel" aria-labelledby={`tab-${tab}`}>
+        {tab === "overview" && <OverviewView />}
+        {tab === "anomalies" && <AnomaliesView />}
+        {tab === "patterns" && <PatternsView />}
+        {tab === "campaigns" && <CampaignsView />}
+        {tab === "graph" && <GraphView />}
+        {tab === "data" && <DataView />}
+        {tab === "settings" && <SettingsView />}
+      </main>
+      <Progress op={op} onCancel={cancel} />
+      <div class="wp-toasts">{toasts.map((t) => (
+        <div key={t.id} class={`wp-toast ${t.level}`} role={t.level === "error" || t.level === "warn" ? "alert" : "status"} title="Click to dismiss"
+          onClick={() => dropToast(t.id)} onMouseEnter={() => pauseToast(t.id)} onMouseLeave={() => resumeToast(t.id)} onFocusIn={() => pauseToast(t.id)} onFocusOut={() => resumeToast(t.id)}>
+          <span>{t.message}</span>
+          <button class="wp-iconbtn x" type="button" aria-label="Dismiss notification" onClick={(e) => { e.stopPropagation(); dropToast(t.id); }}>{"\u2715"}</button>
+        </div>))}</div>
+      <footer class="wp-small wp-muted" style={{ padding: "0 20px 16px" }}>webprint {__WP_VERSION__} {"\u00b7"} {run?.window ? `window ${run.window.start} \u2013 ${run.window.end}` : "no run open"}</footer>
+    </Ctx.Provider>
+  );
+}
+
+/** The empty state for views that need an open run. */
+export function NoRun({ setTab, what = "This view" }) {
+  return (
+    <div class="wp-empty"><h2>No analysis is open</h2>
+      <div>{what} shows the open analysis. Build a baseline and analyse traffic on the{" "}
+        <button class="wp-link" type="button" onClick={() => setTab("data")}>Data</button> tab, or open a report file there.</div></div>
+  );
+}

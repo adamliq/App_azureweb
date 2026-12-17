@@ -1,0 +1,235 @@
+{
+ "machine": {
+  "cpus": 4,
+  "model": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+  "memGB": 16,
+  "node": "v22.23.5"
+ },
+ "browser": "158.0.8127.88",
+ "flags": [
+  "--enable-unsafe-webgpu",
+  "--enable-features=Vulkan",
+  "--use-angle=swiftshader",
+  "--use-webgpu-adapter=swiftshader"
+ ],
+ "command": "node bench/browser_bench.cjs --rows 200000 --queries 2000 --big 1000000 --links 20000",
+ "rungs": [
+  {
+   "rung": "gpu",
+   "search": {
+    "rung": "gpu",
+    "P": 3,
+    "kernel": "wasm",
+    "rows": 200000,
+    "queries": 2000,
+    "k": 5,
+    "nnz": 48,
+    "buildMs": 2379.7000000029802,
+    "warmMs": 38813.5,
+    "ms": 37518,
+    "qps": 53.30774561543792,
+    "digest": "ee42fdcd5d803797:370676",
+    "gpuStats": {
+     "queries": 4000,
+     "cpuFallback": 0,
+     "candidates": 20182
+    },
+    "storeBytes": 135850160
+   },
+   "links": {
+    "rung": "gpu",
+    "n": 20000,
+    "ms": 3805.39999999851,
+    "components": 40,
+    "linked": 20000,
+    "digest": "29e2268d11e0cbc5:355641"
+   }
+  },
+  {
+   "rung": "wasm",
+   "search": {
+    "rung": "wasm",
+    "P": 3,
+    "kernel": "wasm",
+    "rows": 200000,
+    "queries": 2000,
+    "k": 5,
+    "nnz": 48,
+    "buildMs": 2515.2000000029802,
+    "warmMs": 2171.8000000044703,
+    "ms": 1313.6999999955297,
+    "qps": 1522.4175991526267,
+    "digest": "ee42fdcd5d803797:370676",
+    "gpuStats": null,
+    "storeBytes": 135850160
+   },
+   "links": {
+    "rung": "wasm",
+    "n": 20000,
+    "ms": 209.10000000149012,
+    "components": 40,
+    "linked": 20000,
+    "digest": "29e2268d11e0cbc5:355641"
+   }
+  },
+  {
+   "rung": "js",
+   "search": {
+    "rung": "js",
+    "P": 3,
+    "kernel": "js",
+    "rows": 200000,
+    "queries": 2000,
+    "k": 5,
+    "nnz": 48,
+    "buildMs": 2492.2000000029802,
+    "warmMs": 2309.7999999970198,
+    "ms": 1697.1000000014901,
+    "qps": 1178.4809380697918,
+    "digest": "ee42fdcd5d803797:370676",
+    "gpuStats": null,
+    "storeBytes": 135850160
+   },
+   "links": {
+    "rung": "js",
+    "n": 20000,
+    "ms": 210.19999999552965,
+    "components": 40,
+    "linked": 20000,
+    "digest": "29e2268d11e0cbc5:355641"
+   }
+  },
+  {
+   "rung": "single",
+   "search": {
+    "rung": "single",
+    "P": 0,
+    "kernel": "wasm",
+    "rows": 200000,
+    "queries": 2000,
+    "k": 5,
+    "nnz": 48,
+    "buildMs": 2360,
+    "warmMs": 4021.7000000029802,
+    "ms": 3332.39999999851,
+    "qps": 600.1680470534433,
+    "digest": "ee42fdcd5d803797:370676",
+    "gpuStats": null,
+    "storeBytes": 135850160
+   },
+   "links": {
+    "rung": "single",
+    "n": 20000,
+    "ms": 203.20000000298023,
+    "components": 40,
+    "linked": 20000,
+    "digest": "29e2268d11e0cbc5:355641"
+   }
+  }
+ ],
+ "startup": {
+  "coldInitMs": 1496,
+  "coldWallMs": 1679,
+  "decision": {
+   "rung": "wasm",
+   "P": 3,
+   "timings": [
+    {
+     "name": "wasm",
+     "ok": true,
+     "ms": 20.400000000993412,
+     "warmMs": 55.399999998509884,
+     "error": null
+    },
+    {
+     "name": "js",
+     "ok": true,
+     "ms": 21.449999999254942,
+     "warmMs": 42.29999999701977,
+     "error": null
+    },
+    {
+     "name": "single",
+     "ok": true,
+     "ms": 37.75,
+     "warmMs": 60.100000001490116,
+     "error": null
+    },
+    {
+     "name": "gpu",
+     "ok": true,
+     "ms": 534.8999999985099,
+     "warmMs": 534.8999999985099,
+     "error": null
+    }
+   ],
+   "refMs": 83.5,
+   "benchMs": 1200,
+   "rows": 20000,
+   "queries": 256
+  },
+  "cachedInitMs": 283,
+  "cachedWallMs": 439,
+  "jit": {
+   "ms": 2.1,
+   "ok": true,
+   "sink": true
+  }
+ },
+ "identical": true,
+ "interactive": {
+  "rows": 1000000,
+  "queries": 200,
+  "p50": 20.700000002980232,
+  "p99": 27.700000002980232,
+  "max": 296.1000000014901
+ },
+ "reload": {
+  "rows": 1000000,
+  "bytes": 695037626,
+  "storage": "opfs-sync",
+  "saveMs": 1202.1000000014901,
+  "writeMs": 2560.2000000029802,
+  "loadMs": 1772.7999999970198,
+  "firstQueryMs": 69.5,
+  "searchableMs": 1842.2999999970198
+ },
+ "memory": {
+  "total": 0,
+  "budget": 6442450944,
+  "local": {},
+  "workers": {}
+ },
+ "reloads": [
+  {
+   "rows": 1000000,
+   "bytes": 695037626,
+   "storage": "opfs-sync",
+   "saveMs": 1202.1000000014901,
+   "writeMs": 2560.2000000029802,
+   "loadMs": 1772.7999999970198,
+   "firstQueryMs": 69.5,
+   "searchableMs": 1842.2999999970198
+  },
+  {
+   "rows": 1000000,
+   "bytes": 695037626,
+   "storage": "opfs",
+   "saveMs": 1233.3999999985099,
+   "writeMs": 2632.7000000029802,
+   "loadMs": 1540.3999999985099,
+   "firstQueryMs": 74.39999999850988,
+   "searchableMs": 1614.7999999970198
+  },
+  {
+   "rows": 1000000,
+   "bytes": 695037626,
+   "storage": "idb",
+   "saveMs": 1228,
+   "writeMs": 2613.6999999955297,
+   "loadMs": 2557.9000000059605,
+   "firstQueryMs": 36.79999999701977,
+   "searchableMs": 2594.7000000029802
+  }
+ ]
+}

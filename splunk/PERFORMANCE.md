@@ -1,0 +1,418 @@
+# webprint Splunk app: browser engine performance
+
+This document covers the in-browser pipeline at scale, measured on 2026-12-17:
+
+* ingest, the engine stages, the vector store, search, clustering, the views and the UI;
+* per stage and per rung of the compute ladder;
+* before and after a round of hot-path work.
+
+Every number here was measured on the machine below. Where something was not measured, or a
+target was missed, this document says so. Nothing is rounded up.
+
+The GPU rung ran on SwiftShader, which emulates a GPU on the CPU. Its numbers tell you nothing
+about a real GPU. See "What a real GPU would change".
+
+## Machine and commands
+
+| | |
+|---|---|
+| CPU | Intel Xeon @ 2.30 GHz, 4 vCPU (VM) |
+| RAM | 16 GB |
+| Browser | Chrome for Testing 158.0.8127.88, headless |
+| GPU | none. WebGPU ran through SwiftShader (`--enable-unsafe-webgpu --enable-features=Vulkan --use-angle=swiftshader --use-webgpu-adapter=swiftshader`), which gives a fallback adapter (`isFallback: true`) |
+| Node | v22.23.5 |
+| Pool | P = 3 (cores - 1) |
+
+Run these from `splunk/ui/`. The input is a synthetic estate (`webprint synth --scale`)
+projected to IR. Generated data goes in a scratch folder and is never committed.
+
+```
+bench/gen_ir.sh 1000000 /scratch/big --split          # baseline/live IR + config.json
+node build.mjs && node build.mjs --harness
+node --expose-gc bench/engine_bench.mjs --dir /scratch/big/1000000 --json out.json   # Node, no browser
+node bench/pipeline_bench.cjs --data /scratch/big/1000000 --rung js --json out.json  # Chromium, per stage + memory
+node bench/ui_bench.cjs --data /scratch/big/1000000 --json out.json                  # real page, analyst walk
+node bench/browser_bench.cjs --rows 200000 --queries 2000 --big 1000000 --links 20000  # store, search, reload
+node bench/kernel_bench.mjs
+```
+
+`--rung` accepts auto, gpu, wasm, js, single or main.
+
+`pipeline_bench.cjs` takes its stage times from the engine's own progress events and samples
+memory every 250 ms. It records:
+
+* the JS heap of every worker, through CDP `Runtime.getHeapUsage`;
+* the RSS of the renderer processes, from `/proc`;
+* long tasks, Long Animation Frames and a 50 ms heartbeat on the page thread.
+
+It loads the same bundle that ships in the `.spl`.
+
+`ui_bench.cjs` drives the real page (`test/browser/dist`, the same bundle as the app). It
+measures:
+
+* Event Timing per click, which is what INP is built from;
+* Long Animation Frames;
+* DOM size.
+
+The raw store results are in `splunk/ui/bench/results/2026-12-17.json`.
+
+## The data
+
+| Records (requests, both windows) | IR input (gzip) | Baseline window | Live window | Sessions (live) | Anomalies |
+|---|---|---|---|---|---|
+| 300 000 | 24 MB | ~150 000 requests | ~150 000 requests | 6 005 | 3 643 |
+| 1 000 000 | 73 MB | ~500 000 requests | ~500 000 requests | 16 801 | 10 382 |
+| 1 500 000 | 108 MB | ~750 000 requests | ~750 000 requests | 24 654 | 15 632 |
+| 2 000 000 | 143 MB | ~1 000 000 requests | ~1 000 000 requests | (did not finish in the browser) | |
+
+The synthetic estate averages about 30 requests per session. Real estates vary: crawlers and
+APIs make long sessions, and casual visitors make short ones. Size your windows by
+**requests**, because requests drive memory, and convert to sessions with your own ratio.
+
+## Before and after
+
+All runs are in Chromium, 1 000 000 records, on the js rung (forced so that the two runs are
+comparable), with the same harness and data.
+
+| Stage | Before | After | Change |
+|---|---|---|---|
+| buildBaseline: read + parse + MAP + JOIN + REDUCE | 27.7 s (read 4.3 + aggregate 23.4) | 12.8 s (streamed read+MAP 7.6 + JOIN/REDUCE 5.2) | -54% |
+| buildBaseline: fingerprint, embed, store, patterns | 4.1 s | 3.1 s | |
+| **buildBaseline total** | **31.9 s** | **15.9 s** | **-50%** |
+| tune (5 000 queries) | 0.3 s | 0.3 s | |
+| detect: read + parse + MAP + JOIN + REDUCE | 29.9 s (4.6 + 25.3) | 13.9 s (8.3 + 5.6) | -54% |
+| detect: fingerprint | 2.0 s | 1.7 s | |
+| detect: neighbours | 0.8 s | 0.9 s | |
+| detect: clusters (links) | 4.0 s | 1.8 s | -55% |
+| detect: patterns | 1.8 s | 1.3 s | |
+| **detect total** | **38.5 s** | **19.5 s** | **-49%** |
+| export canonical report (167 MB) | 5.3 s | 4.4 s | |
+| **Whole run (fetch to export)** | **76.4 s** | **40.4 s** | **-47%** |
+| Peak worker JS heap | 2 420 MB | 2 263 MB | -7% |
+| Peak renderer RSS | 4 085 MB | 3 060 MB | -25% |
+| Report sha256 | `9c43ffc4...` | `9c43ffc4...` | identical |
+
+The comparison was repeated on each side. The second runs gave a before total of 66.5 s and an
+after total of 47.3 s. The second after run was perturbed by a data generator running in
+parallel. Its peak heap was 1 623 MB and its RSS 2 692 MB. Expect run-to-run noise of about
+±10% on this VM.
+
+At 300 000 records (js rung):
+
+| | Before | After |
+|---|---|---|
+| buildBaseline | 9.5 s | 6.9 s |
+| detect | 14.2 s | 7.7 s |
+| Whole run | 26.0 s | 16.8 s |
+| Peak worker heap | 1 192 MB | 660 MB |
+| Peak renderer RSS | 2 206 MB | 1 427 MB |
+| Report sha256 | `358ff644...` | identical |
+
+At 1 500 000 records (about 750 000 requests per window), the before build crashed the
+renderer ("Target crashed") in the live window. The after build completes:
+
+* whole run: 63 s;
+* buildBaseline: 23.9 s;
+* detect: 30.9 s;
+* export: 7.5 s;
+* peak worker heap: 2 515 MB;
+* peak renderer RSS: 3 794 MB.
+
+The report sha256 at 1.5M is `40d79d44...`.
+
+Parity is checked by the sha256 of the canonical report export. It is identical on every run
+at each size: Node bench and browser, every rung, and before and after. Python parity was
+checked separately. The Docker end-to-end run (`splunk/docker/RESULTS.md`) compares the
+browser report byte for byte with the Python engine's report on the same SPL output, on all
+six rungs. All six match.
+
+## Per rung (after, 1 000 000 records)
+
+| Rung | buildBaseline | tune | detect | Whole run | Notes |
+|---|---|---|---|---|---|
+| gpu (SwiftShader) | 14.4 s | 2.1 s | 33.9 s (neighbours 7.0, clusters 10.6) | 54.7 s | peak heap 1 610 MB |
+| wasm | 17.7 s | 0.3 s | 22.1 s | 45.2 s | |
+| js | 15.3 s | 0.3 s | 19.0 s | 39.0 s | |
+| single | 15.3 s | 0.3 s | 21.9 s | 43.2 s | |
+| main | 16.3 s | 0.3 s | 21.6 s | 42.8 s | page thread busy, see "UI responsiveness" |
+| auto (chose wasm) | 19.0 s | 0.3 s | 21.8 s | 46.9 s | start-up benchmark: wasm 31.6 ms, js 33.9, single 38.7, gpu 765 |
+
+The rungs are within noise of each other for buildBaseline and most of detect. The reason is
+the stages each part runs:
+
+* Ingest, MAP, JOIN, REDUCE and fingerprinting run in the engine worker on every rung.
+* The rung only changes neighbour search, links and tune scoring.
+* At these sizes, neighbour search and links are a few seconds of a forty-second run.
+
+A rung changes **speed** on the search-heavy stages. It does not change **memory**: the
+aggregates live in the engine worker whatever the rung.
+
+The GPU rung is slower here for two reasons. SwiftShader runs the GPU code on the CPU. Every
+candidate is then re-scored exactly on the CPU. The fix in this round (see below) reduced the
+GPU rung's detect clusters stage from 16.7 s to 10.6 s, and its peak heap from 3 257 MB to
+1 610 MB.
+
+## Node engine (`engine_bench.mjs`, 1 000 000 records, after)
+
+| Stage | ms | Heap after |
+|---|---|---|
+| buildBaseline | 22 125 (read+MAP 11 508, aggregate 7 024, fingerprint 1 287, embed 546, store 64, patterns 1 695) | 257 MB |
+| tune | 592 | 257 MB |
+| detect | 29 845 (read+MAP 11 826, aggregate 7 884, fingerprint 2 201, neighbours 2 747, clusters 2 979, patterns 2 207) | 912 MB |
+| export | 6 191 | 1 207 MB |
+
+The run took 55-60 s in total. The report sha256 is `9c43ffc4...`, the same as the browser.
+
+Node is slower than Chromium here. Node decompresses gzip with `zlib` on one thread. The
+browser streams the input through `DecompressionStream`.
+
+A CPU profile of the remaining time breaks down as:
+
+* garbage collection: about 14%;
+* the CSV scanner;
+* network lookups;
+* the T-JOIN;
+* JSON dumps for the canonical report.
+
+With `--max-old-space-size=2500`, Node also completes 2 000 000 records in 124 s (detect
+60.7 s, export 20.2 s). The browser does not, as the next section explains.
+
+## Memory, and why there is a ceiling
+
+Chromium runs the page and all its workers in one renderer process. With pointer compression,
+**all the isolates in a renderer share one 4 GB heap reservation**. A test showed this:
+
+* one worker that allocates until it crashes dies at about 4 000 MB;
+* two such workers die at about 2 000 MB each.
+
+So the engine worker, the pool workers, the render worker and the page share about 4 GB of JS
+heap. Typed arrays and WASM memory are outside that limit, but the JS objects of the
+aggregates are inside it.
+
+Measured peaks (after):
+
+| Records (requests per window) | Peak worker heap | Peak renderer RSS | Outcome |
+|---|---|---|---|
+| 300 000 (~150 000) | 660 MB | 1.4 GB | completes |
+| 1 000 000 (~500 000) | 1.6-2.3 GB | 2.7-3.1 GB | completes |
+| 1 500 000 (~750 000) | 2.5 GB | 3.8 GB | completes (crashed before this round) |
+| 2 000 000 (~1 000 000) | | | renderer crashes late in detect (last stage "patterns"), before and after |
+
+The heap peaks during detect. At that point the baseline (store, fingerprints, patterns) and
+the live window's sessions, aggregates and report are all held at once. The analyst's own
+machine also needs memory for the OS, the other tabs and Splunk Web. A 16 GB laptop works at
+1M records. An 8 GB laptop should stay at half that.
+
+## Sizing guidance
+
+These are for one browser tab, at about 30 requests per session. Scale the session figures by
+your estate's own ratio.
+
+| Live window | Sessions (at ~30 req/session) | Analyst machine | Expect |
+|---|---|---|---|
+| up to 150 000 requests | ~6 000 | any, 8 GB | ~17 s for the whole run, ~1.5 GB renderer |
+| up to 500 000 requests | ~17 000 | 16 GB recommended | ~40-55 s, ~3 GB renderer |
+| up to 750 000 requests | ~25 000 | 16 GB, few other tabs | ~65 s, ~3.8 GB renderer, close to the limit |
+| over 750 000 requests | | | not supported in one tab: split the window (fewer hours), or filter in SPL first, or use the Python CLI |
+
+Each figure assumes a baseline of about the same size is loaded. A larger baseline costs
+little in detect, because its store is typed arrays. It does cost time in buildBaseline, and
+memory while the baseline is being built.
+
+* **Rung.** Any rung handles the sizes above. Rungs differ by a few seconds, not by
+  capacity. `auto` picks the fastest CPU rung on machines without a real GPU. Use `main` only
+  when workers are blocked, because it freezes the page for seconds at a time (see below).
+* **Baseline row budget.** The default budget is now **1 000 000 rows**. The old default was
+  20 000 000. `src/ingest/plan.js` and the Data view use the new default. A 20M-row baseline
+  cannot be held in a browser tab: it is about 13x the measured ceiling. The budget is still
+  adjustable. Raise it only with fewer, simpler fields.
+* **Store on disk.** A 1M-row store is 695 MB in OPFS. Browsers allow a site a share of free
+  disk; Chrome allows up to about 60%. Check `navigator.storage.estimate()` on locked-down
+  machines.
+
+## Vector store, search and reload (`browser_bench.cjs`)
+
+The batch search test uses 200 000 rows × 48 non-zeros, 2 000 queries, k = 5. The links test
+uses 20 000 near-identical sessions.
+
+| Rung | P | searchMany | Queries/s | Links 20 000 |
+|---|---|---|---|---|
+| gpu (SwiftShader) | 3 | 37 518 ms | 53 | 3 805 ms |
+| wasm | 3 | 1 314 ms | 1 522 | 209 ms |
+| js | 3 | 1 697 ms | 1 178 | 210 ms |
+| single | 0 | 3 332 ms | 600 | 203 ms |
+
+Every rung returned identical hits and links.
+
+Start-up:
+
+* cold: 1 496 ms init, of which the benchmark is 1 200 ms and the SwiftShader warm-up is
+  535 ms;
+* with a cached decision: 283 ms init, 439 ms wall.
+
+Interactive neighbour query at 1M rows:
+
+* p50: 20.7 ms;
+* p99: 27.7 ms;
+* max: 296 ms.
+
+The target was p50 ≤ 5 ms, so this target is still missed. The reason is the same as before:
+the synthetic store's Zipf columns have very long posting lists. The single-query path is not
+yet used by the UI. There is no "query by example" view.
+
+Reload of a 1M-row store (695 MB):
+
+| Storage | Save (serialise) | Write | Load | First query | Searchable |
+|---|---|---|---|---|---|
+| opfs-sync | 1 202 ms | 2 560 ms | 1 773 ms | 70 ms | **1.84 s** |
+| opfs | 1 233 ms | 2 633 ms | 1 540 ms | 74 ms | **1.62 s** |
+| idb | 1 228 ms | 2 614 ms | 2 558 ms | 37 ms | **2.60 s** |
+
+OPFS reloads about 1 s faster than IndexedDB. All three meet the 3 s target.
+
+## UI responsiveness (`ui_bench.cjs`, 1 000 000 records, after)
+
+The page runs the full demo flow (baseline, tune, detect) in the engine worker. A scripted
+analyst then walks the tabs.
+
+| What | Measured |
+|---|---|
+| Boot to first rendered report | 41.5 s (the whole pipeline) |
+| Tab switches | 36-127 ms to content |
+| Click to next paint (Event Timing, the INP input) | ≤ 16 ms for every click except the graph |
+| Anomalies table: 10 382 rows, 40 scroll steps | 1.5 s in total, about 40 rows in the DOM (virtualised), no long frames |
+| Sort a column | 224 ms |
+| Open a session | 51 ms |
+| Archetype map (PCA of 16 801 sessions in the render worker) | 332 ms |
+| Graph tab | 7.5 s to drawn (layout in the render worker), plus one 270 ms Long Animation Frame (219 ms blocking) when sigma first draws |
+| Page JS heap | 33 MB |
+
+Apart from the graph's first draw, no Long Animation Frames were recorded. On the worker rungs
+during the pipeline:
+
+* page long tasks: 0;
+* worst heartbeat lateness: 9 ms.
+
+The `main` rung runs the engine on the page thread. Before this round, its longest task was
+9.0 s. The engine now yields between pieces of input and between join shards, which brings the
+longest task down to 3.3 s. The heartbeat timer can still be late by about 9 s, because
+`scheduler.yield()` continuations run before timers. `main` is a fallback, not a mode to
+choose.
+
+**UMAP** is not in the app. The archetype map uses PCA. In Node, `umap-js` on dense
+2 048-dimensional vectors took:
+
+* 7.3 s for 2 000 sessions;
+* 17.6 s for 6 000 sessions.
+
+PCA took 69 ms for 6 005 sessions. At the session counts above, UMAP would take minutes. That
+is too slow to add without sampling.
+
+## What was changed, and why
+
+Each change keeps the output identical. Tests in `test/stream.test.mjs` check the new code
+against the old reference functions.
+
+1. **Fast-property objects.**
+   * Change: `webRequest` (parser), `wafHit` and `sessionAgg` are now built with one object
+     literal or `Object.fromEntries`, in the same key order as before.
+   * Why: they used to be built with a loop of keyed stores on `{}`. With 50 fields, V8 turned
+     these objects into dictionaries, so every later read in MAP and REDUCE was a hash lookup.
+   * Result: in this one change, `replace()` on 1M rows went from 5.2 s to 0.08 s. Aggregate
+     time fell by about 4x.
+2. **Streaming ingest.**
+   * Change: the engine now reads uploaded files as a stream: `Blob.stream()`, then
+     `DecompressionStream` for gzip, then `TextDecoderStream`. Each piece goes straight into
+     the record reader and the plan's MAP stage (`RecordReader`, `PlanBuilder`).
+   * Before: the engine decompressed and decoded each file to one string, split it, then
+     mapped it.
+   * Results:
+     * The whole text of a window is no longer held next to its records. This is most of the
+       saving in renderer RSS, and the reason 1.5M records now fits.
+     * The data quality checks are counted in the same pass.
+     * Progress now reports MB and rows during ingest.
+3. **Yielding.**
+   * Change: the JOIN/REDUCE stage (`PlanBuilder.finishAsync`) and ingest yield to the event
+     loop every 16 ms.
+   * Result: cancel requests and progress get through. On the `main` rung, the page can paint.
+4. **Smaller hot-path fixes.**
+   * **Plan cache:** plan lookup uses a trie of Maps instead of a joined string key.
+   * **Missing values:** the check is skipped for long values.
+   * **Context key:** cached by array identity.
+   * **CRC32:** has an ASCII fast path.
+   * **SHA-1:** reuses its buffers.
+   * **`str.strip()` emulation:** returns early when there is nothing to strip.
+   * **`setdefault`:** uses plain stores.
+5. **Links on the CPU rungs.**
+   * Change: each query row is scored and folded straight into the union-find. The full
+     candidate list is no longer built first.
+   * Result: on the captured 1M live window (10 159 rows, 35.5M candidate pairs), links went
+     from 3.55 s to 2.09 s.
+6. **Links on the GPU rung.**
+   * Change: candidate pairs from the GPU are now:
+     * packed into `Uint32Array` buffers (`PairBuf`);
+     * counting-sorted by query;
+     * re-scored exactly into growing typed arrays.
+   * Before: they were kept as arrays of small objects.
+   * Result: peak heap went from 3.3 GB to 1.6 GB, and clusters time fell by a third.
+7. **Default baseline budget.** The default went from 20M rows to 1M rows (see "Sizing").
+
+## What a real GPU would change
+
+SwiftShader runs WebGPU on the CPU. Under SwiftShader, the GPU rung is about 25-30x slower
+than wasm for batch search, so `auto` never picks it here. That is correct for this machine.
+On a real GPU, these are expectations only; none of them were measured:
+
+* **Batch search over a large store** (hundreds of thousands of rows, thousands of queries) is
+  the one stage likely to gain. The scoring is a wide, regular sparse dot product.
+* **Links on a near-duplicate flood** gain little. They are bound by:
+  * reading candidate pairs back from the GPU (35M pairs at 1M records);
+  * the exact CPU re-score and fold that keeps results identical across rungs.
+* **Ingest, MAP, JOIN, REDUCE and fingerprinting** gain nothing. They run in the engine worker
+  on every rung, and they are about 80% of the run.
+* **Memory** does not change, apart from GPU buffers. The 4 GB renderer limit still applies.
+
+So expect a real GPU to shorten detect by a few seconds at 1M records, not to change sizing.
+The start-up benchmark decides per machine, and the decision is cached.
+
+## Not done, and known misses
+
+* **Interactive query p50 at 1M rows:** 20.7 ms against a 5 ms target.
+* **MAP is single-threaded.** It runs in the engine worker and is not spread over the pool.
+  Read+MAP is now the largest stage (7.6-8.3 s at 1M). Spreading it would need the MAP output
+  sharded per worker and merged.
+* **Nothing spills to disk.** The aggregates of a window stay in the JS heap. This is what sets
+  the ceiling of about 750 000 requests per window. Spilling them to OPFS would raise the
+  ceiling but make the run slower.
+* **`main` rung:** the page still stalls for seconds.
+* **Graph:** the first draw has a 270 ms frame.
+* **UMAP:** not shipped; PCA is used instead.
+* **Not measured:** WebGPU on real hardware; Firefox and Safari; the 8 GB laptop figure, which
+  is extrapolated.
+
+## Kernels (Node, `bench/kernel_bench.mjs`, 100 000 rows, 200 queries, ms per query)
+
+| Non-zeros per row | JS inverted | WASM inverted | WASM rows (f64x2) | Mismatches |
+|---|---|---|---|---|
+| 12 | 0.182 | 0.101 | 0.838 | 0 |
+| 48 | 0.862 | 0.597 | 2.139 | 0 |
+| 120 | 2.396 | 1.256 | 11.092 | 0 |
+
+The inverted kernels win at every density. The rows kernel is kept for dense query blocks and
+as a cross-check. JS and WASM results are bitwise equal.
+
+## Other checks
+
+* **JIT probe** (16 passes over 64K):
+  * 2.1-2.4 ms with the JIT;
+  * 38 ms with `--js-flags=--jitless`, which emulates Edge "enhanced security". This mode shows
+    the banner, disables WASM and gives the same results digest (`esm.spec`).
+* **Device loss mid-run** (`ladder.spec`): the engine drops to `wasm` and gives the same
+  results.
+* **CSP `script-src 'self'` without `'wasm-unsafe-eval'`:** `wasmCompileAllowed = false`, so
+  the JS kernels run, with the same digest.
+* **Docker end-to-end** (`splunk/docker/run_e2e.sh` against the Splunk stand-in, with the new
+  `.spl`):
+  * 26 checks passed, 0 failed;
+  * the report is byte-identical to Python on gpu, wasm, js, single, main and auto;
+  * the AppInspect gate passed.

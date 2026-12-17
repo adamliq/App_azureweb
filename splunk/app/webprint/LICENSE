@@ -1,0 +1,9 @@
+webprint
+Copyright (c) 2026 webprint contributors. All rights reserved.
+
+The webprint repository does not yet carry an open-source licence. Until its owners choose one,
+this app is made available to you for evaluation and for use inside your own organisation only;
+you may not redistribute it. Replace this file with the repository's licence when one is chosen.
+
+Third-party components bundled in appserver/static/pages/ are distributed under their own
+licences, reproduced in THIRD-PARTY-NOTICES.txt.

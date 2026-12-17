@@ -1,0 +1,1107 @@
+{
+ "fields": [
+  {
+   "default": 1800.0,
+   "exec": false,
+   "name": "idle_gap",
+   "type": "float"
+  },
+  {
+   "default": 14400.0,
+   "exec": false,
+   "name": "max_session",
+   "type": "float"
+  },
+  {
+   "default": 0.0,
+   "exec": false,
+   "name": "window",
+   "type": "float"
+  },
+  {
+   "default": 3,
+   "exec": false,
+   "name": "min_events_ip",
+   "type": "int"
+  },
+  {
+   "default": 1,
+   "exec": false,
+   "name": "min_events",
+   "type": "int"
+  },
+  {
+   "default": "ip",
+   "exec": false,
+   "name": "entity_mode",
+   "type": "str"
+  },
+  {
+   "default": "all",
+   "exec": false,
+   "name": "kinds",
+   "type": "str"
+  },
+  {
+   "default": true,
+   "exec": false,
+   "name": "net_view",
+   "type": "bool"
+  },
+  {
+   "default": 24,
+   "exec": false,
+   "name": "net_prefix_v4",
+   "type": "int"
+  },
+  {
+   "default": 64,
+   "exec": false,
+   "name": "net_prefix_v6",
+   "type": "int"
+  },
+  {
+   "default": 600.0,
+   "exec": false,
+   "name": "lateness",
+   "type": "float"
+  },
+  {
+   "default": 900.0,
+   "exec": false,
+   "name": "join_ttl",
+   "type": "float"
+  },
+  {
+   "default": 1800.0,
+   "exec": false,
+   "name": "dedup_horizon",
+   "type": "float"
+  },
+  {
+   "default": 60.0,
+   "exec": false,
+   "name": "dedup_bucket",
+   "type": "float"
+  },
+  {
+   "default": 2000000,
+   "exec": false,
+   "name": "dedup_bucket_cap",
+   "type": "int"
+  },
+  {
+   "default": 1000000,
+   "exec": false,
+   "name": "join_buffer_max",
+   "type": "int"
+  },
+  {
+   "default": 2000000,
+   "exec": false,
+   "name": "max_open_sessions",
+   "type": "int"
+  },
+  {
+   "default": 2048,
+   "exec": false,
+   "name": "edge_cap",
+   "type": "int"
+  },
+  {
+   "default": [],
+   "exec": false,
+   "name": "trusted_proxies",
+   "type": "list"
+  },
+  {
+   "default": [
+    "147.243.0.0/16"
+   ],
+   "exec": false,
+   "name": "afd_backend",
+   "type": "list"
+  },
+  {
+   "default": [],
+   "exec": false,
+   "name": "apim_vips",
+   "type": "list"
+  },
+  {
+   "default": [],
+   "exec": false,
+   "name": "allow_cidrs",
+   "type": "list"
+  },
+  {
+   "default": [],
+   "exec": false,
+   "name": "known_scanners",
+   "type": "list"
+  },
+  {
+   "default": [
+    "66.249.64.0/19",
+    "157.55.39.0/24",
+    "207.46.13.0/24",
+    "40.77.167.0/24",
+    "2001:4860:4801::/48"
+   ],
+   "exec": false,
+   "name": "good_bot_cidrs",
+   "type": "list"
+  },
+  {
+   "default": [],
+   "exec": false,
+   "name": "threat_ips",
+   "type": "list"
+  },
+  {
+   "default": [],
+   "exec": false,
+   "name": "fronted_sites",
+   "type": "list"
+  },
+  {
+   "default": false,
+   "exec": false,
+   "name": "apim_behind_afd",
+   "type": "bool"
+  },
+  {
+   "default": [
+    "unlimited",
+    "master"
+   ],
+   "exec": false,
+   "name": "shared_subscriptions",
+   "type": "list"
+  },
+  {
+   "default": [],
+   "exec": false,
+   "name": "sensitive_routes",
+   "type": "list"
+  },
+  {
+   "default": [],
+   "exec": false,
+   "name": "login_routes",
+   "type": "list"
+  },
+  {
+   "default": [
+    "afd",
+    "waf",
+    "apim",
+    "app"
+   ],
+   "exec": false,
+   "name": "categories",
+   "type": "list"
+  },
+  {
+   "default": "",
+   "exec": false,
+   "name": "mmdb_asn",
+   "type": "str"
+  },
+  {
+   "default": "",
+   "exec": false,
+   "name": "mmdb_city",
+   "type": "str"
+  },
+  {
+   "default": 3,
+   "exec": false,
+   "name": "min_history",
+   "type": "int"
+  },
+  {
+   "default": 2.0,
+   "exec": false,
+   "name": "warmup_days",
+   "type": "float"
+  },
+  {
+   "default": 1,
+   "exec": false,
+   "name": "rare_max_entities",
+   "type": "int"
+  },
+  {
+   "default": 3,
+   "exec": false,
+   "name": "rare_route_min_requests",
+   "type": "int"
+  },
+  {
+   "default": 8,
+   "exec": false,
+   "name": "stable_max_networks",
+   "type": "int"
+  },
+  {
+   "default": 512,
+   "exec": false,
+   "name": "profile_set_cap",
+   "type": "int"
+  },
+  {
+   "default": 64,
+   "exec": false,
+   "name": "popularity_cap",
+   "type": "int"
+  },
+  {
+   "default": 30.0,
+   "exec": false,
+   "name": "profile_ttl_days",
+   "type": "float"
+  },
+  {
+   "default": 5000000,
+   "exec": false,
+   "name": "profile_max_entities",
+   "type": "int"
+  },
+  {
+   "default": 1000000,
+   "exec": false,
+   "name": "popularity_keys",
+   "type": "int"
+  },
+  {
+   "default": 5,
+   "exec": false,
+   "name": "popular_route_entities",
+   "type": "int"
+  },
+  {
+   "default": 10.0,
+   "exec": false,
+   "name": "burst_window",
+   "type": "float"
+  },
+  {
+   "default": 20,
+   "exec": false,
+   "name": "crawl_routes",
+   "type": "int"
+  },
+  {
+   "default": 100,
+   "exec": false,
+   "name": "crawl_window_routes",
+   "type": "int"
+  },
+  {
+   "default": 200,
+   "exec": false,
+   "name": "flood_requests",
+   "type": "int"
+  },
+  {
+   "default": 0.3,
+   "exec": false,
+   "name": "flood_429_ratio",
+   "type": "float"
+  },
+  {
+   "default": 50,
+   "exec": false,
+   "name": "flood_min_requests",
+   "type": "int"
+  },
+  {
+   "default": 6,
+   "exec": false,
+   "name": "beacon_min",
+   "type": "int"
+  },
+  {
+   "default": 5.0,
+   "exec": false,
+   "name": "beacon_min_iv",
+   "type": "float"
+  },
+  {
+   "default": 0.1,
+   "exec": false,
+   "name": "beacon_cv",
+   "type": "float"
+  },
+  {
+   "default": 60.0,
+   "exec": false,
+   "name": "failure_window",
+   "type": "float"
+  },
+  {
+   "default": 10,
+   "exec": false,
+   "name": "failure_burst",
+   "type": "int"
+  },
+  {
+   "default": 5.0,
+   "exec": false,
+   "name": "volume_factor",
+   "type": "float"
+  },
+  {
+   "default": 200,
+   "exec": false,
+   "name": "volume_min",
+   "type": "int"
+  },
+  {
+   "default": 15,
+   "exec": false,
+   "name": "enum_404_routes",
+   "type": "int"
+  },
+  {
+   "default": 0.5,
+   "exec": false,
+   "name": "enum_404_ratio",
+   "type": "float"
+  },
+  {
+   "default": 20,
+   "exec": false,
+   "name": "enum_min_requests",
+   "type": "int"
+  },
+  {
+   "default": 3,
+   "exec": false,
+   "name": "sensitive_probe_routes",
+   "type": "int"
+  },
+  {
+   "default": 5,
+   "exec": false,
+   "name": "host_sweep_hosts",
+   "type": "int"
+  },
+  {
+   "default": 5,
+   "exec": false,
+   "name": "waf_family_rules",
+   "type": "int"
+  },
+  {
+   "default": 10,
+   "exec": false,
+   "name": "stuffing_min",
+   "type": "int"
+  },
+  {
+   "default": 0.7,
+   "exec": false,
+   "name": "stuffing_fail_ratio",
+   "type": "float"
+  },
+  {
+   "default": 2048,
+   "exec": false,
+   "name": "stuffing_small_body",
+   "type": "int"
+  },
+  {
+   "default": 5,
+   "exec": false,
+   "name": "key_guess_min",
+   "type": "int"
+  },
+  {
+   "default": 6,
+   "exec": false,
+   "name": "key_ip_churn",
+   "type": "int"
+  },
+  {
+   "default": 25,
+   "exec": false,
+   "name": "id_enum_ids",
+   "type": "int"
+  },
+  {
+   "default": 50000000,
+   "exec": false,
+   "name": "large_response_bytes",
+   "type": "int"
+  },
+  {
+   "default": 10.0,
+   "exec": false,
+   "name": "large_response_factor",
+   "type": "float"
+  },
+  {
+   "default": 20000000,
+   "exec": false,
+   "name": "large_upload_bytes",
+   "type": "int"
+  },
+  {
+   "default": 10.0,
+   "exec": false,
+   "name": "upload_ratio",
+   "type": "float"
+  },
+  {
+   "default": 0.3,
+   "exec": false,
+   "name": "backend_error_ratio",
+   "type": "float"
+  },
+  {
+   "default": 3,
+   "exec": false,
+   "name": "backend_error_min",
+   "type": "int"
+  },
+  {
+   "default": 0.9,
+   "exec": false,
+   "name": "cache_bust_ratio",
+   "type": "float"
+  },
+  {
+   "default": 50,
+   "exec": false,
+   "name": "cache_bust_min",
+   "type": "int"
+  },
+  {
+   "default": 0.5,
+   "exec": false,
+   "name": "cache_bust_qkey_ratio",
+   "type": "float"
+  },
+  {
+   "default": 3,
+   "exec": false,
+   "name": "xff_rotate",
+   "type": "int"
+  },
+  {
+   "default": 6,
+   "exec": false,
+   "name": "distributed_networks",
+   "type": "int"
+  },
+  {
+   "default": 3,
+   "exec": false,
+   "name": "distributed_max_targets",
+   "type": "int"
+  },
+  {
+   "default": 86400.0,
+   "exec": false,
+   "name": "distributed_window",
+   "type": "float"
+  },
+  {
+   "default": 3600.0,
+   "exec": false,
+   "name": "waf_success_window",
+   "type": "float"
+  },
+  {
+   "default": 0.95,
+   "exec": false,
+   "name": "fronted_share",
+   "type": "float"
+  },
+  {
+   "default": 50,
+   "exec": false,
+   "name": "fronted_min_requests",
+   "type": "int"
+  },
+  {
+   "default": 0.9,
+   "exec": false,
+   "name": "outlier_threshold",
+   "type": "float"
+  },
+  {
+   "default": 0.97,
+   "exec": false,
+   "name": "cluster_threshold",
+   "type": "float"
+  },
+  {
+   "default": 3,
+   "exec": false,
+   "name": "cluster_min_entities",
+   "type": "int"
+  },
+  {
+   "default": true,
+   "exec": false,
+   "name": "cluster_require_signals",
+   "type": "bool"
+  },
+  {
+   "default": 0.98,
+   "exec": false,
+   "name": "cluster_max_nn",
+   "type": "float"
+  },
+  {
+   "default": 0.5,
+   "exec": false,
+   "name": "stop_df",
+   "type": "float"
+  },
+  {
+   "default": 200,
+   "exec": false,
+   "name": "stop_min_sessions",
+   "type": "int"
+  },
+  {
+   "default": 5000,
+   "exec": false,
+   "name": "tune_max_queries",
+   "type": "int"
+  },
+  {
+   "default": 7,
+   "exec": false,
+   "name": "seed",
+   "type": "int"
+  },
+  {
+   "default": 200000,
+   "exec": false,
+   "name": "cluster_max_candidates",
+   "type": "int"
+  },
+  {
+   "default": 20000,
+   "exec": false,
+   "name": "report_max_anomalies",
+   "type": "int"
+  },
+  {
+   "default": 262144,
+   "exec": false,
+   "name": "segment_rows",
+   "type": "int"
+  },
+  {
+   "default": 16,
+   "exec": false,
+   "name": "max_segments",
+   "type": "int"
+  },
+  {
+   "default": "library,motifs,archetypes,campaigns,extras",
+   "exec": false,
+   "name": "patterns",
+   "type": "str"
+  },
+  {
+   "default": "",
+   "exec": false,
+   "name": "pattern_file",
+   "type": "str"
+  },
+  {
+   "default": 3,
+   "exec": false,
+   "name": "pattern_top_k",
+   "type": "int"
+  },
+  {
+   "default": 0.5,
+   "exec": false,
+   "name": "pattern_min_score",
+   "type": "float"
+  },
+  {
+   "default": 0.8,
+   "exec": false,
+   "name": "pattern_flag_score",
+   "type": "float"
+  },
+  {
+   "default": true,
+   "exec": false,
+   "name": "flag_campaigns",
+   "type": "bool"
+  },
+  {
+   "default": 20,
+   "exec": false,
+   "name": "proto_min_members",
+   "type": "int"
+  },
+  {
+   "default": 3,
+   "exec": false,
+   "name": "motif_n",
+   "type": "int"
+  },
+  {
+   "default": 2,
+   "exec": false,
+   "name": "route_motif_n",
+   "type": "int"
+  },
+  {
+   "default": 32,
+   "exec": false,
+   "name": "motif_session_cap",
+   "type": "int"
+  },
+  {
+   "default": 8,
+   "exec": false,
+   "name": "motif_top_k",
+   "type": "int"
+  },
+  {
+   "default": 65536,
+   "exec": false,
+   "name": "motif_capacity",
+   "type": "int"
+  },
+  {
+   "default": 5,
+   "exec": false,
+   "name": "motif_shared_entities",
+   "type": "int"
+  },
+  {
+   "default": 2,
+   "exec": false,
+   "name": "motif_rare_max",
+   "type": "int"
+  },
+  {
+   "default": 0.01,
+   "exec": false,
+   "name": "motif_common_share",
+   "type": "float"
+  },
+  {
+   "default": 0.6,
+   "exec": false,
+   "name": "period_min_share",
+   "type": "float"
+  },
+  {
+   "default": 0.15,
+   "exec": false,
+   "name": "period_max_jitter",
+   "type": "float"
+  },
+  {
+   "default": 60.0,
+   "exec": false,
+   "name": "stage_slack",
+   "type": "float"
+  },
+  {
+   "default": 3600.0,
+   "exec": false,
+   "name": "stage_window",
+   "type": "float"
+  },
+  {
+   "default": 300.0,
+   "exec": false,
+   "name": "agentic_window",
+   "type": "float"
+  },
+  {
+   "default": 100,
+   "exec": false,
+   "name": "agentic_routes",
+   "type": "int"
+  },
+  {
+   "default": 1.0,
+   "exec": false,
+   "name": "agentic_think_s",
+   "type": "float"
+  },
+  {
+   "default": 0.05,
+   "exec": false,
+   "name": "agentic_static_max",
+   "type": "float"
+  },
+  {
+   "default": [
+    "artex",
+    "norma/",
+    "antifox"
+   ],
+   "exec": false,
+   "name": "agent_uas",
+   "type": "list"
+  },
+  {
+   "default": 4,
+   "exec": false,
+   "name": "mutation_variants",
+   "type": "int"
+  },
+  {
+   "default": 3,
+   "exec": false,
+   "name": "mutation_retries",
+   "type": "int"
+  },
+  {
+   "default": 2,
+   "exec": false,
+   "name": "mutation_min_routes",
+   "type": "int"
+  },
+  {
+   "default": 3,
+   "exec": false,
+   "name": "aspnet_min_routes",
+   "type": "int"
+  },
+  {
+   "default": 5,
+   "exec": false,
+   "name": "tilde_min",
+   "type": "int"
+  },
+  {
+   "default": 48,
+   "exec": false,
+   "name": "archetype_k",
+   "type": "int"
+  },
+  {
+   "default": 200000,
+   "exec": false,
+   "name": "archetype_sample",
+   "type": "int"
+  },
+  {
+   "default": 20000,
+   "exec": false,
+   "name": "archetype_init",
+   "type": "int"
+  },
+  {
+   "default": 100,
+   "exec": false,
+   "name": "archetype_iters",
+   "type": "int"
+  },
+  {
+   "default": 4096,
+   "exec": false,
+   "name": "archetype_batch",
+   "type": "int"
+  },
+  {
+   "default": 0.5,
+   "exec": false,
+   "name": "archetype_min_sim",
+   "type": "float"
+  },
+  {
+   "default": 0.95,
+   "exec": false,
+   "name": "archetype_merge_sim",
+   "type": "float"
+  },
+  {
+   "default": 0.9,
+   "exec": false,
+   "name": "emerging_link",
+   "type": "float"
+  },
+  {
+   "default": 5,
+   "exec": false,
+   "name": "emerging_min_entities",
+   "type": "int"
+  },
+  {
+   "default": 1,
+   "exec": false,
+   "name": "emerging_max_base_days",
+   "type": "int"
+  },
+  {
+   "default": 0.6,
+   "exec": false,
+   "name": "emerging_weak_sim",
+   "type": "float"
+  },
+  {
+   "default": 200000,
+   "exec": false,
+   "name": "emerging_residual_max",
+   "type": "int"
+  },
+  {
+   "default": 4.0,
+   "exec": false,
+   "name": "drift_z",
+   "type": "float"
+  },
+  {
+   "default": 20,
+   "exec": false,
+   "name": "drift_min_sessions",
+   "type": "int"
+  },
+  {
+   "default": 5,
+   "exec": false,
+   "name": "vanished_min_days",
+   "type": "int"
+  },
+  {
+   "default": 20,
+   "exec": false,
+   "name": "vanished_min_sessions",
+   "type": "int"
+  },
+  {
+   "default": 0.6,
+   "exec": false,
+   "name": "campaign_min_score",
+   "type": "float"
+  },
+  {
+   "default": 2,
+   "exec": false,
+   "name": "campaign_min_keys",
+   "type": "int"
+  },
+  {
+   "default": 50000,
+   "exec": false,
+   "name": "campaign_max",
+   "type": "int"
+  },
+  {
+   "default": 90.0,
+   "exec": false,
+   "name": "campaign_ttl_days",
+   "type": "float"
+  },
+  {
+   "default": 256,
+   "exec": false,
+   "name": "campaign_ips",
+   "type": "int"
+  },
+  {
+   "default": 14,
+   "exec": false,
+   "name": "campaign_day_detail",
+   "type": "int"
+  },
+  {
+   "default": 1000000,
+   "exec": false,
+   "name": "campaign_max_sessions",
+   "type": "int"
+  },
+  {
+   "default": [
+    "mde_proc",
+    "kv",
+    "aad_audit",
+    "aad_signin",
+    "graph"
+   ],
+   "exec": false,
+   "name": "extra_categories",
+   "type": "list"
+  },
+  {
+   "default": 10800.0,
+   "exec": false,
+   "name": "killchain_window",
+   "type": "float"
+  },
+  {
+   "default": 600.0,
+   "exec": false,
+   "name": "killchain_lead",
+   "type": "float"
+  },
+  {
+   "default": 600.0,
+   "exec": false,
+   "name": "killchain_slack",
+   "type": "float"
+  },
+  {
+   "default": 4,
+   "exec": false,
+   "name": "killchain_min_stages",
+   "type": "int"
+  },
+  {
+   "default": {},
+   "exec": false,
+   "name": "device_map",
+   "type": "dict"
+  },
+  {
+   "default": {},
+   "exec": false,
+   "name": "site_identities",
+   "type": "dict"
+  },
+  {
+   "default": [
+    "w3wp.exe",
+    "node",
+    "node.exe",
+    "java",
+    "java.exe",
+    "python",
+    "python.exe",
+    "python3",
+    "dotnet",
+    "dotnet.exe",
+    "php-cgi.exe",
+    "httpd",
+    "tomcat*"
+   ],
+   "exec": false,
+   "name": "web_server_procs",
+   "type": "list"
+  },
+  {
+   "default": 300.0,
+   "exec": false,
+   "name": "proc_window",
+   "type": "float"
+  },
+  {
+   "default": 10,
+   "exec": false,
+   "name": "proc_velocity",
+   "type": "int"
+  },
+  {
+   "default": 300.0,
+   "exec": false,
+   "name": "kv_window",
+   "type": "float"
+  },
+  {
+   "default": 20,
+   "exec": false,
+   "name": "kv_burst",
+   "type": "int"
+  },
+  {
+   "default": 10,
+   "exec": false,
+   "name": "kv_distinct",
+   "type": "int"
+  },
+  {
+   "default": 300.0,
+   "exec": false,
+   "name": "signin_window",
+   "type": "float"
+  },
+  {
+   "default": 20,
+   "exec": false,
+   "name": "signin_fail_burst",
+   "type": "int"
+  },
+  {
+   "default": 50,
+   "exec": false,
+   "name": "graph_burst_ops",
+   "type": "int"
+  },
+  {
+   "default": 100000,
+   "exec": false,
+   "name": "extras_max_events",
+   "type": "int"
+  },
+  {
+   "default": false,
+   "exec": false,
+   "name": "extras_hash_names",
+   "type": "bool"
+  },
+  {
+   "default": 0,
+   "exec": true,
+   "name": "workers",
+   "type": "int"
+  },
+  {
+   "default": 64,
+   "exec": true,
+   "name": "partitions",
+   "type": "int"
+  },
+  {
+   "default": 64,
+   "exec": true,
+   "name": "join_shards",
+   "type": "int"
+  },
+  {
+   "default": 67108864,
+   "exec": true,
+   "name": "chunk_bytes",
+   "type": "int"
+  },
+  {
+   "default": 200000,
+   "exec": true,
+   "name": "spill_records",
+   "type": "int"
+  },
+  {
+   "default": 256,
+   "exec": true,
+   "name": "merge_fanin",
+   "type": "int"
+  },
+  {
+   "default": "",
+   "exec": true,
+   "name": "spill_dir",
+   "type": "str"
+  },
+  {
+   "default": false,
+   "exec": true,
+   "name": "spill_compress",
+   "type": "bool"
+  },
+  {
+   "default": 8388608,
+   "exec": true,
+   "name": "score_block_cells",
+   "type": "int"
+  }
+ ],
+ "webprint": "0.1.0"
+}

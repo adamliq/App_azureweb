@@ -1,0 +1,400 @@
+// correlate.py: joins between the four web categories (DESIGN.md section 6.1): AFD <-> WAF
+// and AFD <-> APIM exactly by trackingReference, AFD/APIM -> App Service heuristically by
+// origin host + path in a time window, and the origin-direct marks. The streaming Correlator
+// is not ported (the browser runs batches).
+
+import { HOSTILE_AFD_ERRORS, HOSTILE_APIM_ERRORS, VIEWSTATE_KEYS, stripIpPort } from "./config.js";
+import { classifier as netClassifier } from "./net.js";
+import { webRequest, replace, inc } from "./parser.js";
+import { FLAG_BIT, PAYLOAD_MASK, classify, template, memo } from "./route.js";
+import { verdict } from "./waf.js";
+import { lower, cmpStr, sortedBy } from "./pystr.js";
+
+const B_STATIC = FLAG_BIT.static, B_HOSTILE = FLAG_BIT.hostile, B_WAF_ONLY = FLAG_BIT.waf_only;
+const B_VIA_AFD = FLAG_BIT.via_afd, B_VIA_APIM = FLAG_BIT.via_apim, B_DIRECT = FLAG_BIT.direct;
+const B_XFF = FLAG_BIT.xff_spoof, B_ALLOW = FLAG_BIT.allow, B_SCANNER = FLAG_BIT.known_scanner;
+const B_VIEWSTATE = FLAG_BIT["aspnet:viewstate"];
+const B_ASPNET_PROBE = FLAG_BIT["aspnet:tilde"] | FLAG_BIT["aspnet:diag"] | FLAG_BIT["aspnet:bin"];
+const HOSTILE_STATUS = new Set([401, 403, 405, 429]);
+const HOSTILE_ERRORS = new Set([...HOSTILE_APIM_ERRORS, ...HOSTILE_AFD_ERRORS]);
+export const LATENCY_CAP = 240.0, WINDOW_BEFORE = 5.0, WINDOW_AFTER = 2.0;
+export const B_HORIZON = LATENCY_CAP + WINDOW_BEFORE + WINDOW_AFTER;
+
+/** BFact: what the heuristic join needs from a forwarded front-tier request */
+export function bFactOf(key, ts, id, latency_ms, ua_family, side, group = "", entity = "") {
+  return { kind: "bfact", key, ts, id, latency_ms, ua_family, side, group, entity };
+}
+export const factRef = (f) => (f.side === "afd" && f.id.startsWith("afd|") ? f.id.slice(4) : f.id);
+
+/** Patch: a heuristic-join result for a front request that lives elsewhere */
+export function patchOf(group, entity, ts, id, origin_status, sub_status) {
+  return { kind: "patch", group, entity, ts, id, origin_status, sub_status };
+}
+
+/** One classifier per CIDR list (null when empty) */
+export const classifier = (cidrs) => netClassifier(cidrs);
+
+const CTX = new WeakMap();
+export function ctx(cfg) {
+  const key = JSON.stringify([cfg.afd_backend, cfg.apim_vips, cfg.trusted_proxies, cfg.allow_cidrs,
+    cfg.known_scanners, cfg.apim_behind_afd, cfg.join_ttl]);
+  let c = CTX.get(cfg);
+  if (c && c.key === key) return c;
+  c = {
+    key, cfg, afd: classifier(cfg.afd_backend), vips: classifier(cfg.apim_vips),
+    trusted: classifier(cfg.trusted_proxies), allow: classifier(cfg.allow_cidrs),
+    scanners: classifier(cfg.known_scanners), behind: !!cfg.apim_behind_afd, ttl: Number(cfg.join_ttl),
+  };
+  CTX.set(cfg, c);
+  return c;
+}
+
+const inNet = (nc, ip) => nc !== null && !!ip && nc.contains(ip);
+
+/** Section 7.3: is a request hostile */
+export function isHostileReq(r) {
+  const w = r.waf;
+  if (w && w.matched) return true;
+  const s = r.status;
+  if (HOSTILE_STATUS.has(s) || (s === 404 && !(r.flags & B_STATIC))) return true;
+  if (r.error && HOSTILE_ERRORS.has(r.error)) return true;
+  const f = r.flags;
+  if (f & PAYLOAD_MASK) return true;
+  return !!(f & B_ASPNET_PROBE) && !(s >= 200 && s < 300);
+}
+
+const namesViewstate = (mv) => mv.some((v) => {
+  const low = lower(v);
+  for (const k of VIEWSTATE_KEYS) if (low.includes(k)) return true;
+  return false;
+});
+
+/** Set the bits that need the WAF verdict (aspnet:viewstate, hostile). */
+export function finalize(r) {
+  let f = r.flags;
+  const w = r.waf;
+  if (w && w.match_vars.length && namesViewstate(w.match_vars)) f |= B_VIEWSTATE;
+  const r2 = f !== r.flags ? replace(r, { flags: f }) : r;
+  const h = isHostileReq(r2);
+  const f2 = h ? f | B_HOSTILE : f & ~B_HOSTILE;
+  return f2 !== f ? replace(r2, { flags: f2 }) : r2;
+}
+
+/** The join key of an item after premark ("t:", "w:", "b:" or "") */
+export function joinKey(r) {
+  if (r.kind === "waf") return r.tracking_ref ? "t:" + r.tracking_ref : "w:" + r.id;
+  const cat = r.category;
+  if (cat === "afd" || cat === "apim") return r.tracking_ref ? "t:" + r.tracking_ref : "";
+  if (cat === "app" && r.flags & (B_VIA_AFD | B_VIA_APIM)) return bKey(r.host, r.path);
+  return "";
+}
+
+const BK = new Map();
+export function bKey(host, path) {
+  const k = host + "\u0000" + path;
+  let v = BK.get(k);
+  if (v === undefined) {
+    v = `b:${lower(host)}|${lower(path)}`;
+    if (BK.size >= 131072) BK.clear();
+    BK.set(k, v);
+  }
+  return v;
+}
+
+function apimClient(c, caller, chain) {
+  const hops = chain.split(",").map(stripIpPort).filter(Boolean);
+  if (!hops.length) return ["", false];
+  if (caller && !(inNet(c.afd, caller) || inNet(c.trusted, caller))) {
+    return hops[0] !== caller ? [hops[0], true] : ["", false];
+  }
+  for (let i = hops.length - 1; i >= 0; i--) {
+    const h = hops[i];
+    if (!(inNet(c.afd, h) || inNet(c.trusted, h))) return [h, false];
+  }
+  return ["", false];
+}
+
+/** Map-time flags (join 4, xff_spoof, known_scanner) and, without a join, hostile. */
+export function premark(r, cfg) {
+  const c = ctx(cfg);
+  let f = r.flags;
+  const cat = r.category;
+  const cip = r.client_ip;
+  if (cat === "afd" || cat === "waf") {
+    const sip = r.socket_ip;
+    if (cip && sip && cip !== sip && !inNet(c.trusted, sip)) f |= B_XFF;
+  } else if (cat === "app") {
+    if (cip) {
+      if (inNet(c.afd, cip)) f |= B_VIA_AFD;
+      else if (inNet(c.vips, cip)) f |= B_VIA_APIM;
+      else if (!(f & B_ALLOW || inNet(c.trusted, cip) || inNet(c.allow, cip))) f |= B_DIRECT;
+    }
+  }
+  let xff = r.xff;
+  if (cat === "apim") {
+    if (cip && inNet(c.afd, cip)) f |= B_VIA_AFD;
+    else if (c.behind && cip && !r.tracking_ref && !(f & B_ALLOW) && !inNet(c.trusted, cip)) f |= B_DIRECT;
+    if (xff) {
+      let spoof;
+      [xff, spoof] = apimClient(c, cip, xff);
+      if (spoof) f |= B_XFF;
+    }
+  }
+  if (c.scanners !== null) {
+    const ip = r.socket_ip || (!(f & B_XFF) ? xff : "") || cip;
+    if (ip && c.scanners.contains(ip)) f |= B_SCANNER;
+  }
+  if (xff !== r.xff) r = replace(r, { flags: f, xff });
+  else if (f !== r.flags) r = replace(r, { flags: f });
+  if (!joinKey(r)) r = finalize(r);
+  return r;
+}
+
+/** The heuristic-join fact of a front request, or null */
+export function bFact(r, cfg, group = "", entity = "") {
+  if (r.category === "afd") {
+    if (!r.origin_forwarded || !r.backend_host) return null;
+    return bFactOf(bKey(r.backend_host, r.backend_path || r.path), r.ts, r.id, r.latency_ms,
+      r.ua_family, "afd", group, entity);
+  }
+  if (r.category === "apim" && r.backend_host && cfg.apim_vips.length) {
+    return bFactOf(bKey(r.backend_host, r.backend_path || "/"), r.ts, r.id, r.latency_ms,
+      r.ua_family, "apim", group, entity);
+  }
+  return null;
+}
+
+/** (ts, id) order */
+export const cmpTsId = (a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : cmpStr(a.id, b.id));
+
+function wafOnly(hits, cfg) {
+  const h0 = hits[0];
+  const v = verdict(hits);
+  let [route, ids] = template(h0.path || "/");
+  const [bits, family] = classify("-", h0.path || "/", "", cfg, { qkeys: h0.query_keys });
+  if (bits & B_STATIC) ids = [];
+  const rid = "wafonly|" + (h0.tracking_ref || h0.id);
+  const r = webRequest(rid, "waf", h0.ts, h0.resource, h0.host, "-", h0.path, route, h0.query_keys,
+    ids, v.blocked ? 403 : 0);
+  Object.assign(r, { client_ip: h0.client_ip, socket_ip: h0.socket_ip, tracking_ref: h0.tracking_ref,
+    waf: v, flags: bits | B_WAF_ONLY, sensitive: family });
+  return finalize(premark(r, cfg));
+}
+
+/** Joins 1 and 2 for one trackingReference; items in (ts, id) order, premarked. */
+export function joinTGroup(items, cfg, stats) {
+  const c = ctx(cfg);
+  let afd = [], apim = [];
+  const hits = [];
+  let prev = null;
+  for (const it of items) {
+    if (it.id === prev) { inc(stats, "duplicates"); continue; }
+    prev = it.id;
+    if (it.kind === "waf") hits.push(it);
+    else if (it.category === "afd") afd.push(it);
+    else apim.push(it);
+  }
+  const out = [];
+  let far = hits;
+  if (afd.length) {
+    let access = afd[0];
+    if (hits.length) {
+      const ttl = c.ttl;
+      const near = hits.filter((h) => Math.abs(h.ts - access.ts) <= ttl);
+      far = hits.filter((h) => Math.abs(h.ts - access.ts) > ttl);
+      if (near.length) {
+        const v = verdict(near);
+        afd = afd.map((a) => replace(a, { waf: v }));
+      }
+    }
+    if (apim.length) {
+      afd[0] = replace(afd[0], { origin_status: apim[0].status });
+      access = afd[0];
+      let fip = access.socket_ip;
+      if (fip && access.client_ip && inNet(c.trusted, fip)) fip = access.client_ip;
+      apim = apim.map((a) => replace(a, {
+        ref: access.tracking_ref, corr: "exact",
+        xff: fip || (!(a.flags & B_XFF) ? a.xff : ""),
+        flags: fip ? a.flags & ~(B_DIRECT | B_XFF) : a.flags & ~B_DIRECT,
+      }));
+    }
+    for (const a of afd) out.push(finalize(a));
+  } else if (apim.length && c.behind) {
+    apim = apim.map((a) => (a.client_ip && !(a.flags & (B_VIA_AFD | B_ALLOW)) && !inNet(c.trusted, a.client_ip)
+      ? replace(a, { flags: a.flags | B_DIRECT }) : a));
+  }
+  for (const a of apim) out.push(finalize(a));
+  if (far.length) {
+    out.push(wafOnly(far, cfg));
+    inc(stats, "waf_only");
+  }
+  return out.sort(cmpTsId);
+}
+
+/** The BFacts of one b: key in (ts, id) order, with a moving left edge */
+export class Facts {
+  constructor() { this.items = []; this.lo = 0; this.used = new Set(); }
+  add(f) {
+    const items = this.items;
+    if (!items.length || cmpTsId(items[items.length - 1], f) <= 0) items.push(f);
+    else {
+      // insort(items, f, lo=self.lo, key=(ts, id)): insert after equal keys
+      let a = this.lo, b = items.length;
+      while (a < b) {
+        const m = (a + b) >> 1;
+        if (cmpTsId(f, items[m]) < 0) b = m; else a = m + 1;
+      }
+      items.splice(a, 0, f);
+    }
+  }
+  get length() { return this.items.length - this.lo; }
+}
+
+function bisectTs(items, t, lo) {
+  let a = lo, b = items.length;
+  while (a < b) {
+    const m = (a + b) >> 1;
+    if (items[m].ts < t) a = m + 1; else b = m;
+  }
+  return a;
+}
+
+const cmpDist = (a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : cmpStr(a[1], b[1]));
+
+function match(a, F) {
+  const t = a.ts;
+  let items = F.items;
+  let lo = F.lo;
+  let n = items.length;
+  const edge = t - WINDOW_AFTER;
+  const used = F.used;
+  while (lo < n && items[lo].ts < edge) {
+    used.delete(items[lo].id);
+    lo++;
+  }
+  if (lo > 4096 && lo > Math.floor(n / 2)) {
+    items.splice(0, lo);
+    n -= lo;
+    lo = 0;
+  }
+  F.lo = lo;
+  if (lo >= n) return [a, null];
+  const side = a.flags & B_VIA_AFD ? "afd" : "apim";
+  const i = bisectTs(items, t, lo);
+  let j = i - 1, k = i;
+  let best = null, bestK = null;
+  for (;;) {
+    const dl = j >= lo ? t - items[j].ts : Infinity;
+    const dr = k < n ? items[k].ts - t : Infinity;
+    let d, f;
+    if (dl <= dr) {
+      d = dl; f = j >= lo ? items[j] : null;
+      j--;
+    } else {
+      d = dr; f = items[k];
+      k++;
+    }
+    if (f === null || d > B_HORIZON || (bestK !== null && d > bestK[0])) break;
+    if (f.side !== side || used.has(f.id)) continue;
+    let lat = f.latency_ms / 1000.0;
+    if (lat > LATENCY_CAP) lat = LATENCY_CAP;
+    if (!(f.ts - lat - WINDOW_BEFORE <= t && t <= f.ts + WINDOW_AFTER)) continue;
+    const key = [d, f.id];
+    if (bestK === null || cmpDist(key, bestK) < 0) { best = f; bestK = key; }
+  }
+  if (best === null) return [a, null];
+  used.add(best.id);
+  const corr = side === "afd" && a.ua_family === best.ua_family ? "strong" : "weak";
+  a = replace(a, { ref: factRef(best), corr });
+  return [a, patchOf(best.group, best.entity, best.ts, best.id, a.status, a.sub_status)];
+}
+
+/** Joins 3 and 5 for one b: key; items (App Service requests and BFacts) in (ts, id) order. */
+export function* joinBGroup(items, cfg, stats) {
+  const F = new Facts();
+  const pending = [];
+  let ph = 0;
+  let prev = null;
+  for (const it of items) {
+    if (it.id === prev && it.kind === "web") { inc(stats, "duplicates"); continue; }
+    prev = it.id;
+    const t = it.ts;
+    while (ph < pending.length && pending[ph].ts + B_HORIZON < t) {
+      const [a, p] = match(pending[ph++], F);
+      yield a;
+      if (p !== null) yield p;
+    }
+    if (it.kind === "bfact") F.add(it);
+    else pending.push(it);
+  }
+  while (ph < pending.length) {
+    const [a, p] = match(pending[ph++], F);
+    yield a;
+    if (p !== null) yield p;
+  }
+}
+
+/** origin_status always; sub_status only when the front request has none */
+export function applyPatch(r, p) {
+  if (r.sub_status || !p.sub_status) return replace(r, { origin_status: p.origin_status });
+  return replace(r, { origin_status: p.origin_status, sub_status: p.sub_status });
+}
+
+/** Small-input reference: all joins in memory, requests sorted by (ts, id). */
+export function correlate(items, cfg, stats = {}) {
+  const groups = new Map();
+  let plain = [];
+  for (let it of items) {
+    if (it.kind === "web") it = premark(it, cfg);
+    else if (it.kind !== "waf") continue;
+    const k = joinKey(it);
+    if (k) {
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(it);
+    } else plain.push(it);
+  }
+  const out = [];
+  plain = [...plain].sort(cmpTsId);
+  let prev = null;
+  for (const r of plain) {
+    if (r.id === prev) { inc(stats, "duplicates"); continue; }
+    prev = r.id;
+    out.push(r);
+  }
+  const bitems = new Map();
+  const addB = (k, x) => { if (!bitems.has(k)) bitems.set(k, []); bitems.get(k).push(x); };
+  for (const k of [...groups.keys()].sort(cmpStr)) {
+    const g = groups.get(k).sort(cmpTsId);
+    if (k[0] === "b") { for (const x of g) addB(k, x); continue; }
+    for (const r of joinTGroup(g, cfg, stats)) {
+      out.push(r);
+      const f = bFact(r, cfg);
+      if (f !== null) addB(f.key, f);
+    }
+  }
+  for (const r of plain) {
+    if (r.category === "apim") {
+      const f = bFact(r, cfg);
+      if (f !== null) addB(f.key, f);
+    }
+  }
+  const patches = new Map();
+  for (const k of [...bitems.keys()].sort(cmpStr)) {
+    const g = bitems.get(k).sort(cmpTsId);
+    for (const x of joinBGroup(g, cfg, stats)) {
+      if (x.kind === "patch") patches.set(x.id, x);
+      else out.push(x);
+    }
+  }
+  if (patches.size) {
+    for (let i = 0; i < out.length; i++) {
+      const p = patches.get(out[i].id);
+      if (p !== undefined) {
+        patches.delete(out[i].id);
+        out[i] = applyPatch(out[i], p);
+      }
+    }
+    inc(stats, "patch_orphans", patches.size);
+  }
+  return out.sort(cmpTsId);
+}

@@ -1,0 +1,48 @@
+# Docker Splunk end-to-end test (splunk/DESIGN.md section 17)
+
+```
+splunk/docker/run_e2e.sh                  # reuse the wp-https container, or create one
+RECREATE=1 splunk/docker/run_e2e.sh       # recreate it
+KEEP=1 SKIP_LOAD=1 SKIP_BROWSER=1 ...     # keep the work dir / data already indexed / no browser
+```
+
+Container `wp-https` (`splunk/splunk:latest`), admin / `Webprint-test-1` (override with
+`SPLUNK_PASSWORD`), Splunk Web on https://localhost:8000 and splunkd on https://localhost:8089.
+HEC (8088) is not published: `load.py --via-docker` posts from inside the container with
+`docker exec ... curl`.
+
+| Step | What | File |
+|---|---|---|
+| 1 | start or reuse the container; install the `webprint_test` helper app (index `azure`, `mscs:azure:eventhub` props as the Microsoft add-on sets them) | `run_e2e.sh`, `webprint_test/` |
+| 2 | synth estate (seed 7) through HEC in the three Event Hub shapes: A one record per event, B `{"body": record, x-opt-...}`, C a whole body (`{"records": [...]}`) per event; plus one 12 KB WAF record | `load.py` |
+| 3 | install `splunk/dist/webprint-*.spl` when D's package exists; otherwise the searches run with the generated macros inlined | `run_e2e.sh` |
+| 4 | the IR searches over REST export, in one-day slices padded by 3600 s, against `ir.project_record` on the same synth files (multiset of rows, typed JSON cells canonicalised); search timings; skew | `test_e2e.py` |
+| 5 | the Python engine (`ir.run`: baseline, tune --apply, detect --detail) on the SPL IR and on the projected IR: canonical reports and tune output byte-equal | `test_e2e.py` |
+| 5b | the browser ingest layer in Node: `SplunkSource` plan (census, skew), slices streamed by export and again by search jobs, records equal to the projection | `ingest_e2e.mjs` |
+| 6 | the installed app in Chromium (WebGPU on SwiftShader, logged in): for each rung `gpu, wasm, js, single, main, auto`, the Data view drives config, Plan, Build, Tune, Apply, Analyse from Splunk; the canonical report must equal step 5's byte for byte; GPU really used; "Copy LLM prompt" = `analyst.build_prompt`; screenshots of every view into `splunk/app/` (deviceScaleFactor 2); the classic view boots | `page_e2e.cjs` |
+| 7 | AppInspect gate (summary appended to `RESULTS.md`) | `splunk/ui/tools/appinspect.sh` |
+
+Results of the last run: `RESULTS.md` (steps 4-5 written by `test_e2e.py`; 5b, 6 and 7
+appended by `ingest_e2e.mjs`, `page_e2e.cjs` and `run_e2e.sh`).
+
+Notes:
+
+* `test_e2e.py` always inlines the generated macros: `webprint.ir fetch` searches through
+  `/services/` (the search app), where the app's macros are invisible (`export = none`). Steps 5b
+  and 6 search in the `webprint` namespace and so use the installed macros.
+* `page_e2e.cjs` bumps Splunk Web's static cache (`/en-US/_bump`) after logging in: a reinstall
+  of the same version otherwise keeps serving the old bundles.
+
+Manual pieces:
+
+```
+python3 splunk/docker/load.py --synth DIR --token TOKEN --via-docker wp-https [--big]
+python3 splunk/docker/test_e2e.py --work DIR --synth DIR/synth --inline-macros --results OUT.md
+node splunk/docker/ingest_e2e.mjs --work DIR --inline-macros
+REPORT_PY=DIR/report_spl_py.json CONFIG=DIR/synth/config.json RUNGS=gpu,js node splunk/docker/page_e2e.cjs
+SPLUNK_PASSWORD=... python -m webprint.ir fetch --url https://localhost:8089 --user admin --password-env SPLUNK_PASSWORD --insecure \
+    --inline-macros --earliest 2026-12-14T00:00:00Z --latest 2026-12-15T00:00:00Z --out DIR/ir
+```
+
+`ingest_e2e.mjs` sets `NODE_TLS_REJECT_UNAUTHORIZED=0` for its own process only (the container's
+self-signed certificate); nothing in the app does.

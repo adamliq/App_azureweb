@@ -1,0 +1,44 @@
+# Everyone with access to the app can read its views and macros; only admins change them.
+[]
+access = read : [ * ], write : [ admin, sc_admin ]
+export = none
+
+[macros/webprint_index]
+access = read : [ * ], write : [ admin, sc_admin ]
+export = none
+
+[macros/webprint_sourcetype]
+access = read : [ * ], write : [ admin, sc_admin ]
+export = none
+
+[macros/webprint_base]
+access = read : [ * ], write : [ admin, sc_admin ]
+export = none
+
+[macros/webprint_web_terms]
+access = read : [ * ], write : [ admin, sc_admin ]
+export = none
+
+[macros/webprint_extra_terms]
+access = read : [ * ], write : [ admin, sc_admin ]
+export = none
+
+[macros/webprint_records]
+access = read : [ * ], write : [ admin, sc_admin ]
+export = none
+
+[macros/webprint_ir_web]
+access = read : [ * ], write : [ admin, sc_admin ]
+export = none
+
+[macros/webprint_ir_extras]
+access = read : [ * ], write : [ admin, sc_admin ]
+export = none
+
+[macros/webprint_census]
+access = read : [ * ], write : [ admin, sc_admin ]
+export = none
+
+[macros/webprint_skew]
+access = read : [ * ], write : [ admin, sc_admin ]
+export = none

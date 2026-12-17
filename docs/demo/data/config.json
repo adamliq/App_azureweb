@@ -1,0 +1,22 @@
+{
+ "afd_backend": [
+  "147.243.0.0/16"
+ ],
+ "allow_cidrs": [
+  "192.0.2.240/28"
+ ],
+ "apim_vips": [
+  "20.50.10.10/32"
+ ],
+ "device_map": {
+  "web-iis01": "portal-origin.contoso-shop.test"
+ },
+ "known_scanners": [
+  "192.0.2.10/32"
+ ],
+ "site_identities": {
+  "portal.contoso-shop.test": [
+   "oid:11111111-2222-4333-8444-555555555555"
+  ]
+ }
+}

@@ -1,0 +1,909 @@
+{
+ "bools": {
+  "false": false,
+  "true": true
+ },
+ "drop": {
+  "code": "~drop",
+  "key_slot": 9,
+  "source_slot": 8,
+  "stubs": {
+   "extras_rejected_audit_op": {
+    "category": "AuditLogs"
+   },
+   "extras_rejected_kv_op": {
+    "category": "AuditEvent",
+    "resourceId": "/VAULTS/"
+   },
+   "extras_rejected_kv_resource": {
+    "category": "AuditEvent"
+   }
+  }
+ },
+ "extra_sources": [
+  "mde_proc",
+  "kv",
+  "aad_audit",
+  "aad_signin",
+  "graph"
+ ],
+ "extras": {
+  "aad_audit": {
+   "category": "AuditLogs",
+   "slots": [
+    {
+     "level": "p",
+     "lookup": "exact",
+     "name": "Timestamp",
+     "spellings": [
+      "Timestamp"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "exact",
+     "name": "timeGenerated",
+     "spellings": [
+      "timeGenerated"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "exact",
+     "name": "TimeGenerated",
+     "spellings": [
+      "TimeGenerated"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "exact",
+     "name": "createdDateTime",
+     "spellings": [
+      "createdDateTime"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "exact",
+     "name": "activityDateTime",
+     "spellings": [
+      "activityDateTime"
+     ]
+    },
+    {
+     "level": "r",
+     "lookup": "exact",
+     "name": "time",
+     "spellings": [
+      "time"
+     ]
+    },
+    {
+     "level": "r",
+     "lookup": "exact",
+     "name": "Time",
+     "spellings": [
+      "Time"
+     ]
+    },
+    {
+     "level": "r",
+     "lookup": "exact",
+     "name": "TimeGenerated",
+     "spellings": [
+      "TimeGenerated"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "get",
+     "name": "activityDisplayName",
+     "spellings": [
+      "activityDisplayName"
+     ]
+    },
+    {
+     "level": "r",
+     "lookup": "exact",
+     "name": "operationName",
+     "spellings": [
+      "operationName"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "get",
+     "name": "initiatedBy",
+     "spellings": [
+      "initiatedBy"
+     ],
+     "type": "json"
+    },
+    {
+     "level": "p",
+     "lookup": "get",
+     "name": "targetResources",
+     "spellings": [
+      "targetResources"
+     ],
+     "type": "targets"
+    },
+    {
+     "level": "p",
+     "lookup": "get",
+     "name": "result",
+     "spellings": [
+      "result"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "get",
+     "name": "id",
+     "spellings": [
+      "id"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "get",
+     "name": "correlationId",
+     "spellings": [
+      "correlationId"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "get",
+     "name": "additionalDetails",
+     "spellings": [
+      "additionalDetails"
+     ],
+     "type": "json"
+    }
+   ]
+  },
+  "aad_signin": {
+   "category": "SignInLogs",
+   "slots": [
+    {
+     "level": "p",
+     "lookup": "exact",
+     "name": "Timestamp",
+     "spellings": [
+      "Timestamp"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "exact",
+     "name": "timeGenerated",
+     "spellings": [
+      "timeGenerated"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "exact",
+     "name": "TimeGenerated",
+     "spellings": [
+      "TimeGenerated"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "exact",
+     "name": "createdDateTime",
+     "spellings": [
+      "createdDateTime"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "exact",
+     "name": "activityDateTime",
+     "spellings": [
+      "activityDateTime"
+     ]
+    },
+    {
+     "level": "r",
+     "lookup": "exact",
+     "name": "time",
+     "spellings": [
+      "time"
+     ]
+    },
+    {
+     "level": "r",
+     "lookup": "exact",
+     "name": "Time",
+     "spellings": [
+      "Time"
+     ]
+    },
+    {
+     "level": "r",
+     "lookup": "exact",
+     "name": "TimeGenerated",
+     "spellings": [
+      "TimeGenerated"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "get",
+     "name": "ipAddress",
+     "spellings": [
+      "ipAddress"
+     ]
+    },
+    {
+     "level": "r",
+     "lookup": "exact",
+     "name": "callerIpAddress",
+     "spellings": [
+      "callerIpAddress"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "get",
+     "name": "status",
+     "spellings": [
+      "status"
+     ],
+     "type": "json"
+    },
+    {
+     "level": "r",
+     "lookup": "exact",
+     "name": "resultType",
+     "spellings": [
+      "resultType"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "get",
+     "name": "userPrincipalName",
+     "spellings": [
+      "userPrincipalName"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "get",
+     "name": "servicePrincipalId",
+     "spellings": [
+      "servicePrincipalId"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "get",
+     "name": "appId",
+     "spellings": [
+      "appId"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "get",
+     "name": "id",
+     "spellings": [
+      "id"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "get",
+     "name": "userAgent",
+     "spellings": [
+      "userAgent"
+     ]
+    }
+   ]
+  },
+  "graph": {
+   "category": "MicrosoftGraphActivityLogs",
+   "slots": [
+    {
+     "level": "p",
+     "lookup": "exact",
+     "name": "Timestamp",
+     "spellings": [
+      "Timestamp"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "exact",
+     "name": "timeGenerated",
+     "spellings": [
+      "timeGenerated"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "exact",
+     "name": "TimeGenerated",
+     "spellings": [
+      "TimeGenerated"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "exact",
+     "name": "createdDateTime",
+     "spellings": [
+      "createdDateTime"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "exact",
+     "name": "activityDateTime",
+     "spellings": [
+      "activityDateTime"
+     ]
+    },
+    {
+     "level": "r",
+     "lookup": "exact",
+     "name": "time",
+     "spellings": [
+      "time"
+     ]
+    },
+    {
+     "level": "r",
+     "lookup": "exact",
+     "name": "Time",
+     "spellings": [
+      "Time"
+     ]
+    },
+    {
+     "level": "r",
+     "lookup": "exact",
+     "name": "TimeGenerated",
+     "spellings": [
+      "TimeGenerated"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "get",
+     "name": "requestUri",
+     "spellings": [
+      "requestUri",
+      "RequestUri"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "get",
+     "name": "requestMethod",
+     "spellings": [
+      "requestMethod",
+      "RequestMethod"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "get",
+     "name": "responseStatusCode",
+     "spellings": [
+      "responseStatusCode",
+      "ResponseStatusCode"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "get",
+     "name": "ipAddress",
+     "spellings": [
+      "ipAddress",
+      "IPAddress"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "get",
+     "name": "appId",
+     "spellings": [
+      "appId",
+      "AppId"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "get",
+     "name": "servicePrincipalId",
+     "spellings": [
+      "servicePrincipalId",
+      "ServicePrincipalId"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "get",
+     "name": "userId",
+     "spellings": [
+      "userId",
+      "UserId"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "get",
+     "name": "requestId",
+     "spellings": [
+      "requestId",
+      "RequestId"
+     ]
+    }
+   ]
+  },
+  "kv": {
+   "category": "AuditEvent",
+   "slots": [
+    {
+     "level": "p",
+     "lookup": "exact",
+     "name": "Timestamp",
+     "spellings": [
+      "Timestamp"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "exact",
+     "name": "timeGenerated",
+     "spellings": [
+      "timeGenerated"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "exact",
+     "name": "TimeGenerated",
+     "spellings": [
+      "TimeGenerated"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "exact",
+     "name": "createdDateTime",
+     "spellings": [
+      "createdDateTime"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "exact",
+     "name": "activityDateTime",
+     "spellings": [
+      "activityDateTime"
+     ]
+    },
+    {
+     "level": "r",
+     "lookup": "exact",
+     "name": "time",
+     "spellings": [
+      "time"
+     ]
+    },
+    {
+     "level": "r",
+     "lookup": "exact",
+     "name": "Time",
+     "spellings": [
+      "Time"
+     ]
+    },
+    {
+     "level": "r",
+     "lookup": "exact",
+     "name": "TimeGenerated",
+     "spellings": [
+      "TimeGenerated"
+     ]
+    },
+    {
+     "level": "r",
+     "lookup": "or",
+     "name": "resourceId",
+     "spellings": [
+      "resourceId",
+      "ResourceId"
+     ]
+    },
+    {
+     "level": "r",
+     "lookup": "or",
+     "name": "operationName",
+     "spellings": [
+      "operationName",
+      "OperationName"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "get",
+     "name": "httpStatusCode",
+     "spellings": [
+      "httpStatusCode"
+     ]
+    },
+    {
+     "level": "r",
+     "lookup": "exact",
+     "name": "resultSignature",
+     "spellings": [
+      "resultSignature"
+     ]
+    },
+    {
+     "level": "r",
+     "lookup": "or",
+     "name": "callerIpAddress",
+     "spellings": [
+      "callerIpAddress",
+      "CallerIPAddress"
+     ]
+    },
+    {
+     "level": "r",
+     "lookup": "or",
+     "name": "identity",
+     "spellings": [
+      "identity",
+      "Identity"
+     ],
+     "type": "json"
+    },
+    {
+     "level": "p",
+     "lookup": "get",
+     "name": "id",
+     "spellings": [
+      "id"
+     ]
+    },
+    {
+     "level": "r",
+     "lookup": "or",
+     "name": "correlationId",
+     "spellings": [
+      "correlationId",
+      "CorrelationId"
+     ]
+    }
+   ]
+  },
+  "mde_proc": {
+   "category": "AdvancedHunting-DeviceProcessEvents",
+   "slots": [
+    {
+     "level": "p",
+     "lookup": "exact",
+     "name": "Timestamp",
+     "spellings": [
+      "Timestamp"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "exact",
+     "name": "timeGenerated",
+     "spellings": [
+      "timeGenerated"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "exact",
+     "name": "TimeGenerated",
+     "spellings": [
+      "TimeGenerated"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "exact",
+     "name": "createdDateTime",
+     "spellings": [
+      "createdDateTime"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "exact",
+     "name": "activityDateTime",
+     "spellings": [
+      "activityDateTime"
+     ]
+    },
+    {
+     "level": "r",
+     "lookup": "exact",
+     "name": "time",
+     "spellings": [
+      "time"
+     ]
+    },
+    {
+     "level": "r",
+     "lookup": "exact",
+     "name": "Time",
+     "spellings": [
+      "Time"
+     ]
+    },
+    {
+     "level": "r",
+     "lookup": "exact",
+     "name": "TimeGenerated",
+     "spellings": [
+      "TimeGenerated"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "get",
+     "name": "InitiatingProcessFileName",
+     "spellings": [
+      "InitiatingProcessFileName"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "get",
+     "name": "InitiatingProcessParentFileName",
+     "spellings": [
+      "InitiatingProcessParentFileName"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "get",
+     "name": "FileName",
+     "spellings": [
+      "FileName"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "get",
+     "name": "DeviceName",
+     "spellings": [
+      "DeviceName"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "get",
+     "name": "ProcessCommandLine",
+     "spellings": [
+      "ProcessCommandLine"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "get",
+     "name": "ReportId",
+     "spellings": [
+      "ReportId"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "get",
+     "name": "DeviceId",
+     "spellings": [
+      "DeviceId"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "get",
+     "name": "AccountName",
+     "spellings": [
+      "AccountName"
+     ]
+    }
+   ]
+  }
+ },
+ "header": [
+  "cat",
+  "f00",
+  "f01",
+  "f02",
+  "f03",
+  "f04",
+  "f05",
+  "f06",
+  "f07",
+  "f08",
+  "f09",
+  "f10",
+  "f11",
+  "f12",
+  "f13",
+  "f14",
+  "f15",
+  "f16",
+  "f17",
+  "f18",
+  "f19",
+  "f20",
+  "f21",
+  "f22",
+  "f23",
+  "f24",
+  "f25",
+  "f26",
+  "f27",
+  "f28"
+ ],
+ "ir": 1,
+ "keep_headers": [
+  "user-agent",
+  "x-forwarded-for",
+  "x-azure-ref",
+  "referer"
+ ],
+ "known_differences": {
+  "parse_stats.records": "records of categories outside the IR never reach the IR (the raw-term prefilter and the category filter drop them in Splunk); raw.records - ir.records == raw.skipped_category",
+  "parse_stats.skipped_category": "the same records",
+  "parse_stats.string_properties": "the IR has no properties object to count"
+ },
+ "sentinel": "~end",
+ "slots": 29,
+ "time_slots": 8,
+ "types": {
+  "bool": "'true'/'false' in any case become booleans; other text stays text",
+  "headers": "[[name, value], ...] of the kept headers; decoded as an object, first spelling of a name wins",
+  "json": "JSON text, parsed",
+  "lasterror": "{\"reason\", \"source\"} of APIM lastError",
+  "lastseg": "the last segment of the resourceId (the parser keeps no more); text",
+  "matches": "the WAF details.matches array; decoded as {\"matches\": value}",
+  "targets": "the first four Entra audit targets (JSON array), as they are"
+ },
+ "web": {
+  "afd": {
+   "category": "FrontDoorAccessLog",
+   "fields": [
+    "time",
+    "resourceid",
+    "trackingreference",
+    "httpmethod",
+    "httpversion",
+    "requesturi",
+    "hostname",
+    "requestbytes",
+    "responsebytes",
+    "useragent",
+    "clientip",
+    "socketip",
+    "timetaken",
+    "securityprotocol",
+    "sslja4",
+    "sni",
+    "httpstatuscode",
+    "httpstatusdetails",
+    "pop",
+    "cachestatus",
+    "errorinfo",
+    "result",
+    "originurl",
+    "originname",
+    "backendhostname",
+    "referer",
+    "referrer",
+    "isreceivedfromclient",
+    "webprintquerydigest"
+   ],
+   "types": {
+    "isreceivedfromclient": "bool",
+    "resourceid": "lastseg"
+   }
+  },
+  "apim": {
+   "category": "GatewayLogs",
+   "fields": [
+    "time",
+    "resourceid",
+    "method",
+    "url",
+    "responsecode",
+    "backendresponsecode",
+    "requestsize",
+    "responsesize",
+    "durationms",
+    "totaltime",
+    "apiid",
+    "operationid",
+    "apimsubscriptionid",
+    "productid",
+    "userid",
+    "backendurl",
+    "cache",
+    "clienttlsversion",
+    "clientprotocol",
+    "calleripaddress",
+    "requestheaders",
+    "lasterror",
+    "lasterrorreason",
+    "lasterrorsource",
+    "correlationid",
+    "webprintquerydigest"
+   ],
+   "types": {
+    "lasterror": "lasterror",
+    "requestheaders": "headers",
+    "resourceid": "lastseg"
+   }
+  },
+  "app": {
+   "category": "AppServiceHTTPLogs",
+   "fields": [
+    "time",
+    "resourceid",
+    "cip",
+    "cshost",
+    "csmethod",
+    "csuristem",
+    "csuriquery",
+    "scstatus",
+    "scsubstatus",
+    "timetaken",
+    "csbytes",
+    "scbytes",
+    "useragent",
+    "referer",
+    "csusername",
+    "result",
+    "computername",
+    "sport",
+    "webprintquerydigest"
+   ],
+   "types": {
+    "resourceid": "lastseg"
+   }
+  },
+  "waf": {
+   "category": "FrontDoorWebApplicationFirewallLog",
+   "fields": [
+    "time",
+    "resourceid",
+    "trackingreference",
+    "clientip",
+    "socketip",
+    "requesturi",
+    "host",
+    "policy",
+    "policymode",
+    "rulename",
+    "action",
+    "details"
+   ],
+   "types": {
+    "details": "matches",
+    "resourceid": "lastseg"
+   }
+  }
+ },
+ "web_cats": [
+  "afd",
+  "waf",
+  "apim",
+  "app"
+ ]
+}

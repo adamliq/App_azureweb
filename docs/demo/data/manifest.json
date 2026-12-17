@@ -1,0 +1,68 @@
+{
+ "baseline": [
+  "baseline.wpir.csv.gz",
+  "baseline_extras.wpir.csv.gz"
+ ],
+ "config": "config.json",
+ "days": 10,
+ "files": {
+  "baseline.wpir.csv.gz": {
+   "rows": {
+    "afd": 43891,
+    "apim": 11932,
+    "app": 38101,
+    "waf": 8397
+   },
+   "sha256": "81aa428d4a5a13cd6395cf28d492799db015f44c83e6ce9df476562fb32905df"
+  },
+  "baseline_extras.wpir.csv.gz": {
+   "rows": {
+    "aad_signin": 50,
+    "graph": 4814,
+    "kv": 4331,
+    "mde_proc": 30,
+    "~drop": 10
+   },
+   "sha256": "c0d3d138f79d584d133b84fea5fa49ed4fadad6215a99a1d6cd7cdaf90da111b"
+  },
+  "live.wpir.csv.gz": {
+   "rows": {
+    "afd": 24449,
+    "apim": 2089,
+    "app": 16026,
+    "waf": 11886
+   },
+   "sha256": "1ba1e874cdb599bbea5c52c2d84ed4631ffb160714c3aff3c13ad8cdc6798f4e"
+  },
+  "live_extras.wpir.csv.gz": {
+   "rows": {
+    "aad_audit": 1,
+    "aad_signin": 45,
+    "graph": 798,
+    "kv": 586,
+    "mde_proc": 28,
+    "~drop": 1
+   },
+   "sha256": "21329a312991deb4f8f93232e5c14fb0cf3e4ccaa1d39e75fd72623c02b687df"
+  }
+ },
+ "flow": {
+  "detail": true,
+  "learn": false,
+  "tune_apply": true
+ },
+ "ir": 1,
+ "live": [
+  "live.wpir.csv.gz",
+  "live_extras.wpir.csv.gz"
+ ],
+ "report": {
+  "anomalies": 462,
+  "canonical_sha256": "ce86b5be3d760634391e2466cd9f5d21f3db8eab7eac6cad2136a013fc342d86",
+  "file": "report.py.json.gz",
+  "sessions": 1266
+ },
+ "seed": 7,
+ "tune": "{\"loo_p0_5\":0.7962,\"loo_p1\":0.8223,\"loo_p5\":0.8749,\"loo_p50\":0.9775,\"note\":\"cluster threshold is not tuned: benign cross-client similarity sits near 1.0; the signal requirement and cluster_max_nn gate clusters instead\",\"queries\":4156,\"sampled\":false,\"sessions\":4156,\"suggested_cluster_threshold\":null,\"suggested_outlier_threshold\":0.7762}",
+ "webprint": "0.1.0"
+}

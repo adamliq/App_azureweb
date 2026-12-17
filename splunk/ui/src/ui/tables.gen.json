@@ -1,0 +1,608 @@
+{
+ "extra_sources": [
+  "mde_proc",
+  "kv",
+  "aad_audit",
+  "aad_signin",
+  "graph"
+ ],
+ "kill_chain": [
+  "recon",
+  "probe",
+  "credential_attack",
+  "exploit",
+  "foothold",
+  "privilege",
+  "credential_access",
+  "cloud_recon"
+ ],
+ "library": [
+  {
+   "catalogue": [
+    "WEB-018",
+    "WEB-019",
+    "WEB-026"
+   ],
+   "family": "attack",
+   "id": "vuln_scanner",
+   "mitre": [
+    "T1595.002 Active Scanning: Vulnerability Scanning",
+    "T1595.003 Active Scanning: Wordlist Scanning"
+   ],
+   "name": "Vulnerability scanner",
+   "note": "Many paths, mostly 404, including well-known sensitive files: an automated scanner."
+  },
+  {
+   "catalogue": [
+    "WEB-018"
+   ],
+   "family": "attack",
+   "id": "forced_browsing",
+   "mitre": [
+    "T1595.003 Active Scanning: Wordlist Scanning"
+   ],
+   "name": "Forced browsing (wordlist)",
+   "note": "Guessing paths from a wordlist; most answers are 404."
+  },
+  {
+   "catalogue": [
+    "WEB-019"
+   ],
+   "family": "attack",
+   "id": "secret_harvest",
+   "mitre": [
+    "T1552.001 Unsecured Credentials: Credentials In Files",
+    "T1595.003 Active Scanning: Wordlist Scanning"
+   ],
+   "name": "Secret / config file harvested",
+   "note": "A .env, .git, web.config or backup file was answered 2xx: treat its contents as leaked."
+  },
+  {
+   "catalogue": [
+    "WAF-001",
+    "WEB-030"
+   ],
+   "family": "attack",
+   "id": "injection_probing",
+   "mitre": [
+    "T1190 Exploit Public-Facing Application"
+   ],
+   "name": "Injection probing (SQLi / XSS / LFI / RCE)",
+   "note": "Injection payloads in parameters, judged by the WAF or seen in the query."
+  },
+  {
+   "catalogue": [
+    "WAF-002",
+    "WAF-003",
+    "WEB-043"
+   ],
+   "family": "attack",
+   "id": "waf_evasion_tuning",
+   "mitre": [
+    "T1190 Exploit Public-Facing Application"
+   ],
+   "name": "WAF evasion tuning",
+   "note": "Blocked payloads retried with encodings and methods until one passes."
+  },
+  {
+   "catalogue": [
+    "WEB-021"
+   ],
+   "family": "attack",
+   "id": "credential_stuffing",
+   "mitre": [
+    "T1110.004 Brute Force: Credential Stuffing"
+   ],
+   "name": "Credential stuffing",
+   "note": "Leaked username/password pairs tried at a login form."
+  },
+  {
+   "catalogue": [
+    "WEB-016"
+   ],
+   "family": "attack",
+   "id": "password_spray",
+   "mitre": [
+    "T1110.003 Brute Force: Password Spraying"
+   ],
+   "name": "Password spray (slow)",
+   "note": "A few logins per source, slowly, mostly failing."
+  },
+  {
+   "catalogue": [
+    "COR-002"
+   ],
+   "family": "attack",
+   "id": "distributed_spray",
+   "mitre": [
+    "T1110.003 Brute Force: Password Spraying",
+    "T1090.002 Proxy: External Proxy"
+   ],
+   "name": "Distributed spray (one network of many)",
+   "note": "Logins spread thinly over many networks (residential proxies)."
+  },
+  {
+   "catalogue": [
+    "COR-001"
+   ],
+   "family": "attack",
+   "id": "distributed_scan",
+   "mitre": [
+    "T1595.003 Active Scanning: Wordlist Scanning",
+    "T1090.002 Proxy: External Proxy"
+   ],
+   "name": "Distributed scan",
+   "note": "Scanning spread over many networks so no one source looks busy."
+  },
+  {
+   "catalogue": [
+    "WEB-022"
+   ],
+   "family": "attack",
+   "id": "bola_enumeration",
+   "mitre": [
+    "T1119 Automated Collection",
+    "T1213 Data from Information Repositories"
+   ],
+   "name": "Object-id enumeration (BOLA)",
+   "note": "Walking object ids to read other users' records."
+  },
+  {
+   "catalogue": [
+    "APIM-005"
+   ],
+   "family": "attack",
+   "id": "api_key_leak",
+   "mitre": [
+    "T1078.004 Valid Accounts: Cloud Accounts",
+    "T1552 Unsecured Credentials"
+   ],
+   "name": "Leaked API key in use",
+   "note": "A subscription key used from new places by new software."
+  },
+  {
+   "catalogue": [
+    "APIM-002"
+   ],
+   "family": "attack",
+   "id": "api_key_guessing",
+   "mitre": [
+    "T1110 Brute Force"
+   ],
+   "name": "API key guessing",
+   "note": "Trying subscription keys until one works."
+  },
+  {
+   "catalogue": [
+    "APIM-003"
+   ],
+   "family": "attack",
+   "id": "token_replay",
+   "mitre": [
+    "T1550.001 Use Alternate Authentication Material: Application Access Token"
+   ],
+   "name": "Token replay",
+   "note": "Tokens are never logged, so a replay can only be suspected."
+  },
+  {
+   "catalogue": [
+    "WEB-013",
+    "WEB-023"
+   ],
+   "family": "abuse",
+   "id": "scraping",
+   "mitre": [
+    "T1119 Automated Collection"
+   ],
+   "name": "Scraping",
+   "note": "Bulk reading of pages or records by a program."
+  },
+  {
+   "catalogue": [
+    "WEB-014"
+   ],
+   "family": "attack",
+   "id": "l7_flood",
+   "mitre": [
+    "T1499.002 Endpoint Denial of Service: Service Exhaustion Flood"
+   ],
+   "name": "Layer-7 flood",
+   "note": "Requests at a rate meant to exhaust the service."
+  },
+  {
+   "catalogue": [
+    "WEB-015",
+    "APP-010"
+   ],
+   "family": "attack",
+   "id": "web_shell_c2",
+   "mitre": [
+    "T1505.003 Server Software Component: Web Shell",
+    "T1071.001 Application Layer Protocol: Web Protocols"
+   ],
+   "name": "Web shell command and control",
+   "note": "A script on the server polled on a timer: a web shell."
+  },
+  {
+   "catalogue": [
+    "APP-001",
+    "COR-004"
+   ],
+   "family": "attack",
+   "id": "origin_bypass",
+   "mitre": [
+    "T1190 Exploit Public-Facing Application (front-tier controls skipped)"
+   ],
+   "name": "Origin reached around Front Door",
+   "note": "The App Service was called directly, skipping the WAF."
+  },
+  {
+   "catalogue": [
+    "FD-001"
+   ],
+   "family": "attack",
+   "id": "xff_spoofing",
+   "mitre": [
+    "T1090 Proxy"
+   ],
+   "name": "X-Forwarded-For spoofing",
+   "note": "Fake client addresses in X-Forwarded-For, to dodge IP rules."
+  },
+  {
+   "catalogue": [
+    "FD-002"
+   ],
+   "family": "attack",
+   "id": "domain_fronting",
+   "mitre": [
+    "T1090.004 Proxy: Domain Fronting"
+   ],
+   "name": "Domain fronting",
+   "note": "One name in TLS, another in the Host header."
+  },
+  {
+   "catalogue": [
+    "WEB-046",
+    "APP-011",
+    "WEB-047"
+   ],
+   "family": "attack",
+   "id": "aspnet_iis_exploitation",
+   "mitre": [
+    "T1190 Exploit Public-Facing Application",
+    "T1505.003 Server Software Component: Web Shell"
+   ],
+   "name": "ASP.NET / IIS exploitation",
+   "note": "Generic ASP.NET/IIS exploitation indicators: ViewState, short names, handlers."
+  },
+  {
+   "catalogue": [
+    "WEB-042",
+    "WEB-043",
+    "WEB-044",
+    "WEB-045"
+   ],
+   "family": "attack",
+   "id": "agentic_attack",
+   "mitre": [
+    "T1595.002 Active Scanning: Vulnerability Scanning",
+    "T1595.003 Active Scanning: Wordlist Scanning",
+    "T1190 Exploit Public-Facing Application",
+    "T1110 Brute Force",
+    "T1505.003 Server Software Component: Web Shell",
+    "T1059 Command and Scripting Interpreter"
+   ],
+   "name": "AI-agentic attack (ARTEX-style)",
+   "note": "Machine-speed recon, adaptive retries and fast stage progression (ARTEX, AntiFox)."
+  },
+  {
+   "catalogue": [],
+   "family": "benign",
+   "id": "browser_user",
+   "mitre": [],
+   "name": "Person in a browser",
+   "note": "Pages with their assets at human speed."
+  },
+  {
+   "catalogue": [],
+   "family": "benign",
+   "id": "spa_polling",
+   "mitre": [],
+   "name": "Single-page app polling",
+   "note": "A browser tab refreshing data on a timer."
+  },
+  {
+   "catalogue": [],
+   "family": "benign",
+   "id": "mobile_app_sync",
+   "mitre": [],
+   "name": "Mobile app sync",
+   "note": "The product's own app syncing data."
+  },
+  {
+   "catalogue": [],
+   "family": "benign",
+   "id": "partner_cron",
+   "mitre": [],
+   "name": "Partner scheduled job",
+   "note": "A partner's job calling the same operations on a timer from the same place."
+  },
+  {
+   "catalogue": [],
+   "family": "benign",
+   "id": "search_crawler",
+   "mitre": [],
+   "name": "Search engine crawler",
+   "note": "Googlebot, Bingbot and friends."
+  },
+  {
+   "catalogue": [],
+   "family": "benign",
+   "id": "uptime_monitor",
+   "mitre": [],
+   "name": "Uptime monitor",
+   "note": "An external monitor; add its addresses to allow_cidrs."
+  },
+  {
+   "catalogue": [],
+   "family": "benign",
+   "id": "health_probe",
+   "mitre": [],
+   "name": "Health probe",
+   "note": "A load balancer or platform health check."
+  }
+ ],
+ "library_version": "e9d6d0b9e294",
+ "signal_catalogue": {
+  "adaptive_mutation": [
+   "WEB-043"
+  ],
+  "agent_ua": [
+   "WEB-045"
+  ],
+  "agentic_tempo": [
+   "WEB-042"
+  ],
+  "api_key_guessing": [
+   "APIM-002"
+  ],
+  "aspnet_probe": [
+   "WEB-046",
+   "APP-011"
+  ],
+  "backend_errors": [
+   "WEB-025"
+  ],
+  "bot_manager": [
+   "WAF-004"
+  ],
+  "cache_bust": [
+   "FD-004"
+  ],
+  "client_switch": [
+   "WEB-028"
+  ],
+  "credential_stuffing": [
+   "WEB-021"
+  ],
+  "distributed_scan": [
+   "COR-001"
+  ],
+  "distributed_stuffing": [
+   "COR-002"
+  ],
+  "failure_burst": [
+   "WEB-016"
+  ],
+  "host_sweep": [
+   "WEB-020"
+  ],
+  "id_enumeration": [
+   "WEB-022"
+  ],
+  "ip_churn_key": [
+   "APIM-005"
+  ],
+  "large_response": [
+   "WEB-023"
+  ],
+  "large_upload": [
+   "WEB-024"
+  ],
+  "machine_speed_crawl": [
+   "WEB-013"
+  ],
+  "new_client": [
+   "WEB-001"
+  ],
+  "novel_api_operation": [
+   "APIM-001"
+  ],
+  "novel_country": [
+   "WEB-008"
+  ],
+  "novel_host": [
+   "WEB-003"
+  ],
+  "novel_ja4": [
+   "WEB-006"
+  ],
+  "novel_method": [
+   "WEB-004"
+  ],
+  "novel_network": [
+   "WEB-007"
+  ],
+  "novel_route": [
+   "WEB-002"
+  ],
+  "novel_ua_family": [
+   "WEB-005"
+  ],
+  "origin_bypass": [
+   "APP-001",
+   "COR-004"
+  ],
+  "path_enumeration": [
+   "WEB-018"
+  ],
+  "payload_pattern": [
+   "WEB-030"
+  ],
+  "periodic_beacon": [
+   "WEB-015"
+  ],
+  "quota_exhaustion": [
+   "APIM-004"
+  ],
+  "rare_ja4": [
+   "WEB-012"
+  ],
+  "rare_route": [
+   "WEB-010"
+  ],
+  "rare_ua": [
+   "WEB-011"
+  ],
+  "request_flood": [
+   "WEB-014"
+  ],
+  "scanner_ua": [
+   "WEB-026"
+  ],
+  "scripted_client": [
+   "WEB-027"
+  ],
+  "sensitive_route_probe": [
+   "WEB-019"
+  ],
+  "sni_mismatch": [
+   "FD-002"
+  ],
+  "stage_progression": [
+   "WEB-044"
+  ],
+  "threat_intel_ip": [
+   "WEB-031"
+  ],
+  "tls_downgrade": [
+   "FD-003"
+  ],
+  "token_abuse": [
+   "APIM-003"
+  ],
+  "unusual_hour": [
+   "WEB-009"
+  ],
+  "unusual_method": [
+   "WEB-029"
+  ],
+  "volume_spike": [
+   "WEB-017"
+  ],
+  "waf_attack": [
+   "WAF-001"
+  ],
+  "waf_bypass_success": [
+   "WAF-002",
+   "COR-005"
+  ],
+  "waf_rule_family_spread": [
+   "WAF-003"
+  ],
+  "waf_then_success": [
+   "COR-003"
+  ],
+  "xff_mismatch": [
+   "FD-001"
+  ]
+ },
+ "signal_kinds": [
+  "new_client",
+  "novel_route",
+  "novel_host",
+  "novel_api_operation",
+  "novel_method",
+  "novel_ua_family",
+  "novel_ja4",
+  "novel_network",
+  "novel_country",
+  "unusual_hour",
+  "rare_route",
+  "rare_ua",
+  "rare_ja4",
+  "machine_speed_crawl",
+  "request_flood",
+  "periodic_beacon",
+  "failure_burst",
+  "volume_spike",
+  "path_enumeration",
+  "sensitive_route_probe",
+  "host_sweep",
+  "waf_attack",
+  "waf_bypass_success",
+  "waf_rule_family_spread",
+  "bot_manager",
+  "credential_stuffing",
+  "api_key_guessing",
+  "token_abuse",
+  "quota_exhaustion",
+  "ip_churn_key",
+  "id_enumeration",
+  "large_response",
+  "large_upload",
+  "backend_errors",
+  "scanner_ua",
+  "scripted_client",
+  "client_switch",
+  "xff_mismatch",
+  "sni_mismatch",
+  "origin_bypass",
+  "unusual_method",
+  "tls_downgrade",
+  "cache_bust",
+  "payload_pattern",
+  "distributed_scan",
+  "distributed_stuffing",
+  "waf_then_success",
+  "threat_intel_ip",
+  "agentic_tempo",
+  "adaptive_mutation",
+  "stage_progression",
+  "aspnet_probe",
+  "agent_ua"
+ ],
+ "stages": [
+  "recon",
+  "probe",
+  "exploit",
+  "post"
+ ],
+ "step_symbols": [
+  "X",
+  "U",
+  "C",
+  "B",
+  "M",
+  "P",
+  "A",
+  "S",
+  "l",
+  "L",
+  "K",
+  "Q",
+  "E",
+  "N",
+  "D",
+  "W",
+  "I",
+  "R",
+  "F"
+ ],
+ "web_sources": [
+  "afd",
+  "waf",
+  "apim",
+  "app"
+ ]
+}

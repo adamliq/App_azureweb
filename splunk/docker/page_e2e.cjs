@@ -1,0 +1,312 @@
+// Step 6 of the docker end-to-end test (splunk/DESIGN.md 17): the installed app in Splunk Web
+// over HTTPS, driven in headless Chromium with the WebGPU (SwiftShader) flags.
+//
+//   REPORT_PY=<work>/report_spl_py.json CONFIG=<work>/synth/config.json OUT=<dir> \
+//     node splunk/docker/page_e2e.cjs
+//
+// For every rung in RUNGS (default gpu,wasm,js,single,main,auto) the page is opened with
+// ?wp_rung=<rung> (auto: the start-up benchmark chooses) and driven through its own controls, as an analyst would: the synth config is
+// dropped on the Data view, the baseline window (2026-12-04 to 2026-12-14) is built from Splunk,
+// Tune and Apply set the OUTLIER threshold, and the live day (2026-12-14) is analysed. The run's
+// canonical report must equal REPORT_PY (the Python engine on the same SPL output) byte for
+// byte. On the first rung every view is opened and screenshotted (deviceScaleFactor 2) into
+// SHOTS (default splunk/app/). The classic Simple XML view must boot too. Any page error, error
+// toast or failed check fails the run (exit 1). Results: OUT/page_e2e.json and a markdown
+// section appended to RESULTS (when set).
+//
+// Environment: BASE (https://localhost:8000), SPLUNK_USER (admin), SPLUNK_PASSWORD
+// (Webprint-test-1), RUNGS, SHOTS, RESULTS, PLAYWRIGHT_MODULE.
+"use strict";
+const fs = require("node:fs");
+const path = require("node:path");
+
+const ROOT = path.join(__dirname, "..", "..");
+function loadPlaywright() {
+  for (const t of [process.env.PLAYWRIGHT_MODULE, path.join(ROOT, "splunk/ui/node_modules/playwright"), "playwright"].filter(Boolean)) {
+    try { return require(t); } catch { /* next */ }
+  }
+  return null;
+}
+const pw = loadPlaywright();
+if (!pw) { console.error("page_e2e: playwright is not installed (npm ci in splunk/ui)"); process.exit(2); }
+
+const BASE = process.env.BASE || "https://localhost:8000";
+const OUT = process.env.OUT || path.join(ROOT, "splunk/docker/out");
+const SHOTS = process.env.SHOTS || path.join(ROOT, "splunk/app");
+const REPORT_PY = process.env.REPORT_PY;
+const CONFIG = process.env.CONFIG;
+const RUNGS = (process.env.RUNGS || "gpu,wasm,js,single,main,auto").split(",").filter(Boolean);
+const GPU_FLAGS = ["--enable-unsafe-webgpu", "--enable-features=Vulkan", "--use-angle=swiftshader", "--use-webgpu-adapter=swiftshader"];
+const BASELINE = ["2026-12-04T00:00", "2026-12-14T00:00"];
+const LIVE = ["2026-12-14T00:00", "2026-12-15T00:00"];
+if (!REPORT_PY || !CONFIG) { console.error("set REPORT_PY and CONFIG"); process.exit(2); }
+fs.mkdirSync(OUT, { recursive: true });
+fs.mkdirSync(SHOTS, { recursive: true });
+const want = fs.readFileSync(REPORT_PY, "utf8");
+
+const checks = [];
+const check = (name, ok, detail = "") => {
+  checks.push({ name, ok: !!ok, detail: String(detail) });
+  console.log(`[page_e2e] ${ok ? "PASS" : "FAIL"} ${name}${detail ? ` - ${detail}` : ""}`);
+  return !!ok;
+};
+
+async function login(ctx) {
+  const page = await ctx.newPage();
+  await page.goto(`${BASE}/en-US/account/login`);
+  await page.fill("#username", process.env.SPLUNK_USER || "admin");
+  await page.fill("#password", process.env.SPLUNK_PASSWORD || "Webprint-test-1");
+  await Promise.all([page.waitForNavigation(), page.click("input[type=submit]")]);
+  // Splunk Web caches static files under /static/@<hash>:<app build>/. A reinstall of the same
+  // version keeps the old bundles there, so bump the cache (what an admin does at /_bump).
+  await page.goto(`${BASE}/en-US/_bump`);
+  if (await page.locator("input[type=submit]").count()) {
+    await Promise.all([page.waitForLoadState(), page.click("input[type=submit]")]);
+  }
+  await page.close();
+}
+
+function watch(page) {
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
+  page.on("console", (m) => { if (m.type() === "error" && !/favicon|Failed to load resource/i.test(m.text())) errors.push(`console: ${m.text()}`); });
+  return errors;
+}
+
+async function openApp(page, query = "") {
+  await page.goto(`${BASE}/en-US/app/webprint/webprint${query}#data`);
+  await page.waitForFunction(() => window.__webprintReady || window.__webprintError, null, { timeout: 180000 });
+  const err = await page.evaluate(() => window.__webprintError || null);
+  if (err) throw new Error(`the page did not start: ${err}`);
+}
+
+/** Wait for the job panel to go away; error toasts fail the step. */
+async function settle(page, label, timeout = 900000) {
+  await page.waitForTimeout(200);
+  await page.waitForFunction(() => !document.querySelector(".wp-progress"), null, { timeout });
+  const errs = await page.$$eval(".wp-toast.error", (ts) => ts.map((t) => t.textContent));
+  if (errs.length) throw new Error(`${label}: ${errs.join(" | ")}`);
+}
+
+const card = (page, title) => page.locator("section.wp-card", { has: page.locator("h2", { hasText: new RegExp(`^${title}$`) }) });
+
+async function flow(page) {
+  const t = {};
+  let t0 = Date.now();
+  await page.click("#tab-data");
+  await page.setInputFiles('[data-testid="file-input"]', { name: "webprint-config.json", mimeType: "application/json", buffer: fs.readFileSync(CONFIG) });
+  await page.waitForSelector(".wp-toast:has-text('Configuration from webprint-config.json applied')", { timeout: 30000 });
+  const base = card(page, "Baseline");
+  await base.locator("label:has-text('Name') input").fill("e2e");
+  await base.locator("label:has-text('From (UTC)') input").fill(BASELINE[0]);
+  await base.locator("label:has-text('To (UTC)') input").fill(BASELINE[1]);
+  await base.locator("button:has-text('Plan')").click();
+  await settle(page, "plan");
+  const planText = (await page.textContent('[data-testid="plan"]')).replace(/\s+/g, " ").trim();
+  t.plan_ms = Date.now() - t0;
+  t0 = Date.now();
+  await base.locator("button:has-text('Build')").click();
+  await settle(page, "build baseline");
+  t.baseline_ms = Date.now() - t0;
+  const an = card(page, "Analyse");
+  t0 = Date.now();
+  await an.locator("button", { hasText: /^Tune$/ }).click();
+  await settle(page, "tune");
+  await an.locator("button:has-text('Apply suggested threshold')").click();
+  await settle(page, "apply threshold");
+  t.tune_ms = Date.now() - t0;
+  await an.locator("label:has-text('From (UTC)') input").fill(LIVE[0]);
+  await an.locator("label:has-text('To (UTC)') input").fill(LIVE[1]);
+  t0 = Date.now();
+  await an.locator("button:has-text('Analyse')").click();
+  await settle(page, "analyse");
+  t.detect_ms = Date.now() - t0;
+  const out = await page.evaluate(async () => {
+    const c = window.__webprint.client;
+    const runs = await c.call("runs");
+    const runId = runs[0].runId;
+    const [canon, status, fetch, diag, store] = await Promise.all([c.call("exportRun", { runId, format: "canonical" }), c.call("status"),
+      c.call("lastFetch"), c.call("irDiagnostics"), c.call("storeStats")]);
+    return { runId, text: canon.text, ladder: status.ladder, storage: status.storage, fetch, diag, store };
+  });
+  return { t, planText, ...out };
+}
+
+async function screenshots(page, report) {
+  const shot = async (name) => {
+    // transient notifications are dismissed so they do not cover the view
+    await page.evaluate(() => document.querySelectorAll(".wp-toast").forEach((el) => el.click()));
+    await page.waitForTimeout(150);
+    const f = path.join(SHOTS, `screenshot-${name}.png`); await page.screenshot({ path: f }); return f;
+  };
+  const quiet = async (ms = 1200) => {
+    await page.waitForFunction(() => !document.querySelector("main")?.textContent.includes("Loading\u2026"), null, { timeout: 120000 });
+    await page.waitForTimeout(ms);
+  };
+  const files = [];
+  await page.click("#tab-overview"); await quiet(1500);
+  files.push(await shot("overview"));
+  await page.click("#tab-anomalies"); await quiet();
+  await page.locator(".wp-vt .wp-vt-row").first().click();
+  await page.waitForFunction(() => /Fingerprint|Signals|Recommended/.test(document.querySelector("main")?.textContent || ""), null, { timeout: 60000 });
+  await page.evaluate(() => document.querySelectorAll(".wp-vt").forEach((el) => { el.scrollLeft = 0; }));
+  await page.waitForTimeout(800);
+  files.push(await shot("anomalies"));
+  await page.click("#tab-patterns"); await quiet();
+  files.push(await shot("patterns"));
+  await page.click('.wp-seg button:has-text("Archetype map")');
+  await page.waitForSelector(".wp-mapwrap canvas", { timeout: 120000 });
+  await quiet(2500);
+  files.push(await shot("patterns-archetype-map"));
+  await page.click('.wp-seg button:has-text("Emerging, vanished, drift")'); await quiet();
+  files.push(await shot("patterns-emerging"));
+  // the campaign with the longest kill chain, then its kill chain card
+  const best = (report.campaigns || []).map((c) => ({ id: c.id, n: (c.kill_chain?.stages || []).length, full: !!c.kill_chain?.full_chain }))
+    .sort((a, b) => (b.full - a.full) || (b.n - a.n))[0];
+  await page.click("#tab-campaigns"); await quiet(1500);
+  files.push(await shot("campaigns"));
+  if (best) {
+    await page.locator(".wp-vt .wp-vt-row", { hasText: best.id }).first().click();
+    const kc = page.locator("section.wp-card", { has: page.locator("h2", { hasText: `Campaign ${best.id}` }) });
+    await kc.waitFor({ timeout: 30000 });
+    await kc.scrollIntoViewIfNeeded();
+    await page.evaluate(() => window.scrollBy(0, -80));
+    await page.waitForTimeout(800);
+    files.push(await shot("campaigns-kill-chain"));
+  }
+  await page.click("#tab-graph"); await quiet(1000);
+  await page.waitForFunction(() => document.querySelector("main canvas, main table"), null, { timeout: 120000 });
+  await page.waitForTimeout(4000);
+  files.push(await shot("graph"));
+  await page.click("#tab-data"); await quiet();
+  files.push(await shot("data"));
+  await page.click("#tab-settings"); await quiet();
+  // fill the benchmark column (a forced rung skips the start-up benchmark; the rung stays)
+  await page.locator("button:has-text('Re-run benchmark')").click();
+  await settle(page, "benchmark", 300000);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.waitForTimeout(800);
+  files.push(await shot("settings-capabilities"));
+  return files;
+}
+
+/** The page's "Copy LLM prompt" text for every anomaly against `python -m webprint.promptexport`. */
+async function promptParity(page) {
+  const { execFileSync } = require("node:child_process");
+  let want;
+  try {
+    want = JSON.parse(execFileSync(process.env.PYTHON || "python3", ["-m", "webprint.promptexport", "--vectors", REPORT_PY], { cwd: ROOT, maxBuffer: 1 << 30 }));
+  } catch (e) { console.log(`[page_e2e] prompt vectors unavailable: ${e.message}`); return false; }
+  const got = await page.evaluate(async (ids) => {
+    const out = [];
+    for (const id of ids) out.push((await window.__webprint.api.q("prompt", { sessionId: id })).user);
+    return out;
+  }, want.map((w) => w.session_id));
+  const bad = want.filter((w, i) => w.prompt !== got[i]).length;
+  if (bad) console.log(`[page_e2e] ${bad} of ${want.length} prompts differ`);
+  return bad === 0 && want.length > 0;
+}
+
+(async () => {
+  const browser = await pw.chromium.launch({ headless: true, args: GPU_FLAGS });
+  const ctx = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1440, height: 1000 }, deviceScaleFactor: 2 });
+  await login(ctx);
+  const result = { base: BASE, rungs: {}, screenshots: [], classic: null };
+  let ok = true;
+  for (const [i, rung] of RUNGS.entries()) {
+    const page = await ctx.newPage();
+    const errors = watch(page);
+    const r = { rung };
+    try {
+      // a fresh engine state per rung: nothing carried over in OPFS from the previous rung
+      await openApp(page, `?wp_rung=${rung}`);
+      const env = await page.evaluate(async () => {
+        let opfs = false;
+        try { await navigator.storage.getDirectory(); opfs = true; } catch { /* no OPFS */ }
+        const ad = navigator.gpu ? await navigator.gpu.requestAdapter().catch(() => null) : null;
+        return { secure: isSecureContext, gpu: !!navigator.gpu, adapter: !!ad, opfs, init: { ladder: window.__webprint.init.ladder, storage: window.__webprint.init.storage, caps: window.__webprint.init.caps } };
+      });
+      if (i === 0) {
+        ok &= check("Splunk Web is a secure context", env.secure);
+        ok &= check("navigator.gpu with a SwiftShader adapter", env.gpu && env.adapter);
+        ok &= check("OPFS available", env.opfs, env.init.storage);
+        result.caps = env.init.caps;
+      }
+      const t0 = Date.now();
+      const f = await flow(page);
+      r.ms = Date.now() - t0;
+      r.steps = f.t;
+      r.ladder = { rung: f.ladder.rung, P: f.ladder.P, kernel: f.ladder.kernel, gpuStats: f.ladder.gpuStats || null };
+      if (rung === "auto") r.label = `auto (${f.ladder.rung})`;
+      r.storage = f.storage;
+      r.fetch = { slices: f.fetch?.slices?.length, rows: f.fetch?.rows, bytes: f.fetch?.bytes };
+      r.plan = f.planText;
+      const equal = f.text === want;
+      r.equal = equal;
+      r.report_bytes = f.text.length;
+      if (!equal) fs.writeFileSync(path.join(OUT, `report-${rung}.json`), f.text);
+      if (rung === "auto") {
+        result.bench = f.ladder.decision || null;
+        ok &= check("auto: the benchmark chose a rung whose correctness check passed", f.ladder.decision && (f.ladder.decision.timings || []).some((t) => t.name === f.ladder.rung && t.ok), `${f.ladder.rung} P=${f.ladder.P}`);
+      } else ok &= check(`${rung}: the engine ran on the requested rung`, f.ladder.rung === rung, `${f.ladder.rung} P=${f.ladder.P}`);
+      if (rung === "gpu") ok &= check("gpu: detection scored queries on the GPU", (f.ladder.gpuStats?.queries || 0) > 0, JSON.stringify(f.ladder.gpuStats));
+      ok &= check(`${rung}: canonical report equals the Python engine's on the same SPL output`, equal, `${f.text.length} bytes, ${r.ms} ms`);
+      if (i === 0) {
+        result.irDiagnostics = f.diag;
+        result.store = f.store && { rows: f.store.rows, unique: f.store.unique, nnz: f.store.nnz, segments: f.store.segments, bytes: f.store.bytes };
+        result.screenshots = await screenshots(page, JSON.parse(f.text));
+        ok &= check("Copy LLM prompt equals analyst.build_prompt", await promptParity(page), "every anomaly of the run");
+        ok &= check("screenshots of every view", result.screenshots.length >= 9, result.screenshots.map((x) => path.basename(x)).join(", "));
+      }
+    } catch (e) {
+      r.error = String(e?.stack || e);
+      ok &= check(`${rung}: flow`, false, e.message);
+      await page.screenshot({ path: path.join(OUT, `failed-${rung}.png`) }).catch(() => {});
+    }
+    r.errors = errors;
+    ok &= check(`${rung}: no page errors`, errors.length === 0, errors.slice(0, 3).join(" | "));
+    result.rungs[rung] = r;
+    await page.close();
+  }
+  // the classic Simple XML fallback boots the same bundle
+  {
+    const page = await ctx.newPage();
+    const errors = watch(page);
+    try {
+      await page.goto(`${BASE}/en-US/app/webprint/webprint_classic`);
+      await page.waitForFunction(() => window.__webprintReady || window.__webprintError, null, { timeout: 180000 });
+      const s = await page.evaluate(() => ({ err: window.__webprintError || null, tabs: document.querySelectorAll(".wp-tab").length }));
+      result.classic = s;
+      ok &= check("the classic view boots", !s.err && s.tabs === 7, s.err || `${s.tabs} tabs`);
+      await page.screenshot({ path: path.join(OUT, "classic.png") });
+    } catch (e) { ok &= check("the classic view boots", false, e.message); }
+    ok &= check("classic: no page errors", errors.length === 0, errors.slice(0, 3).join(" | "));
+    await page.close();
+  }
+  await browser.close();
+  result.checks = checks;
+  result.ok = !!ok;
+  fs.writeFileSync(path.join(OUT, "page_e2e.json"), JSON.stringify(result, null, 1) + "\n");
+  if (process.env.RESULTS) fs.appendFileSync(process.env.RESULTS, markdown(result));
+  console.log(`[page_e2e] ${ok ? "PASS" : "FAIL"}`);
+  process.exit(ok ? 0 : 1);
+})().catch((e) => { console.error(e); process.exit(1); });
+
+function markdown(r) {
+  const s = (ms) => (ms === undefined ? "-" : (ms / 1000).toFixed(1));
+  const lines = ["", "## Step 6: the app in Splunk Web (`page_e2e.cjs`, Chromium, WebGPU on SwiftShader)", "",
+    "The installed app, opened at `/en-US/app/webprint/webprint?wp_rung=<rung>` and driven through its own controls: the synth",
+    "config dropped on the Data view, Plan, Build (2026-12-04 to 2026-12-14 from Splunk), Tune, Apply, Analyse (2026-12-14).",
+    "The run's canonical report is compared byte for byte with the Python engine's report on the same SPL output.", "",
+    "| rung | P | kernel | storage | slices (live) | plan s | baseline s | tune s | analyse s | GPU queries (CPU re-run) | report = Python |",
+    "|---|---|---|---|---|---|---|---|---|---|---|"];
+  for (const [k, x] of Object.entries(r.rungs)) {
+    const g = x.ladder?.gpuStats;
+    lines.push(`| ${x.label || k} | ${x.ladder?.P ?? "-"} | ${x.ladder?.kernel ?? "-"} | ${x.storage ?? "-"} | ${x.fetch?.slices ?? "-"} | ${s(x.steps?.plan_ms)} | ${s(x.steps?.baseline_ms)} | ${s(x.steps?.tune_ms)} | ${s(x.steps?.detect_ms)} | ${x.ladder?.rung === "gpu" && g ? `${g.queries} (${g.cpuFallback})` : "-"} | ${x.error ? `error: ${x.error.split("\n")[0]}` : x.equal ? "**yes**" : "**no**"} |`);
+  }
+  lines.push("", `Start-up benchmark (auto pass): ${(r.bench?.timings || []).map((t) => `${t.name} ${t.ok ? t.ms.toFixed(1) + " ms" : "failed"}`).join(", ") || "-"}; chose ${r.bench?.rung || "-"}.`);
+  lines.push(`Classic view: ${r.classic && !r.classic.err ? "boots" : "FAILED"}. Screenshots: ${r.screenshots.map((x) => `\`${path.relative(path.join(ROOT, "splunk"), x)}\``).join(", ")}.`);
+  const failed = r.checks.filter((c) => !c.ok);
+  lines.push(`Checks: ${r.checks.length - failed.length} passed, ${failed.length} failed${failed.length ? `: ${failed.map((c) => c.name).join("; ")}` : ""}.`, "");
+  return lines.join("\n");
+}

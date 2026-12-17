@@ -1,0 +1,144 @@
+#!/usr/bin/env bash
+# The webprint Splunk app end to end on Splunk Enterprise over HTTPS (splunk/DESIGN.md 17).
+#
+#   splunk/docker/run_e2e.sh            # reuse the wp-https container, or create one
+#   RECREATE=1 splunk/docker/run_e2e.sh # recreate the container (publishes 8088 for HEC)
+#   KEEP=1 ...                          # keep the work directory (data, IR, reports)
+#   SKIP_LOAD=1 ...                     # the estate is already indexed
+#   SKIP_BROWSER=1 ...                  # steps 1-5 only
+#   SKIP_BUILD=1 ...                    # install the existing splunk/dist package as it is
+#   RUNGS=gpu,js ...                    # the rungs step 6 drives (default: all, then auto)
+#
+# Steps: 1 container, 2 data (synth seed 7 through HEC in the three Event Hub shapes), 3 app
+# (installed from splunk/dist/webprint-*.spl when D's package exists), 4-5 SPL fidelity and the
+# Python engine on the SPL output (test_e2e.py), 5b the JS ingest layer (ingest_e2e.mjs), 6 the page in Chromium (page_e2e.cjs), 7 the
+# AppInspect gate (D's tools/appinspect.sh), 8 RESULTS.md. Exit 1 on any failed check.
+# Needs docker, python3 (with webprint importable) and, for step 6, node with playwright.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+ROOT=$(pwd)
+NAME=${NAME:-wp-https}
+IMAGE=${IMAGE:-splunk/splunk:latest}
+export SPLUNK_PASSWORD=${SPLUNK_PASSWORD:-Webprint-test-1}
+API=https://localhost:8089
+WEB=https://localhost:8000
+WORK=${WORK:-$(mktemp -d /tmp/webprint-e2e.XXXXXX)}
+SEED=${SEED:-7}
+mkdir -p "$WORK"
+rest() { curl -sk -u "admin:$SPLUNK_PASSWORD" "$@"; }
+up() { rest -o /dev/null -w '%{http_code}' "$API/services/server/info" 2>/dev/null | grep -q 200; }
+log() { echo "[e2e] $*"; }
+status=0
+
+# 1. container ---------------------------------------------------------------------------
+if [ -n "${RECREATE:-}" ] && docker ps -a --format '{{.Names}}' | grep -qx "$NAME"; then
+  docker rm -f "$NAME" >/dev/null
+fi
+if ! docker ps --format '{{.Names}}' | grep -qx "$NAME"; then
+  if docker ps -a --format '{{.Names}}' | grep -qx "$NAME"; then
+    docker start "$NAME" >/dev/null
+  else
+    log "creating $NAME from $IMAGE"
+    docker run -d --name "$NAME" -p 8000:8000 -p 8088:8088 -p 8089:8089 \
+      -e SPLUNK_GENERAL_TERMS=--accept-sgt-current-at-splunk-com \
+      -e SPLUNK_START_ARGS=--accept-license -e SPLUNK_HTTP_ENABLESSL=true \
+      -e SPLUNK_PASSWORD "$IMAGE" >/dev/null
+  fi
+fi
+log "waiting for splunkd"
+for _ in $(seq 1 120); do up && break; sleep 5; done
+up || { docker logs --tail 30 "$NAME"; exit 1; }
+curl -sk -o /dev/null -w '%{http_code}' "$WEB/en-US/account/login" | grep -q 200 \
+  || { log "Splunk Web is not answering on $WEB"; exit 1; }
+
+# the test-only index and sourcetype settings (restart once when newly installed)
+if ! rest "$API/services/apps/local/webprint_test" -o /dev/null -w '%{http_code}' | grep -q 200; then
+  log "installing webprint_test (index azure, sourcetype settings) and restarting"
+  docker cp splunk/docker/webprint_test "$NAME:/opt/splunk/etc/apps/webprint_test"
+  docker exec -u root "$NAME" chown -R splunk:splunk /opt/splunk/etc/apps/webprint_test
+  rest -X POST "$API/services/server/control/restart" -o /dev/null || true
+  sleep 20
+  for _ in $(seq 1 120); do up && break; sleep 5; done
+fi
+
+# HEC token (created once; HEC through docker exec unless 8088 is published)
+TOKEN=$(rest "$API/servicesNS/nobody/splunk_httpinput/data/inputs/http/http%3A%2F%2Fwebprint_e2e?output_mode=json" \
+  | python3 -c 'import json,sys
+try: print(json.load(sys.stdin)["entry"][0]["content"]["token"])
+except Exception: print("")')
+if [ -z "$TOKEN" ]; then
+  rest -X POST "$API/servicesNS/nobody/splunk_httpinput/data/inputs/http" -d name=webprint_e2e \
+    -d index=azure -d indexes=azure -d sourcetype=mscs:azure:eventhub -o /dev/null
+  rest -X POST "$API/servicesNS/nobody/splunk_httpinput/data/inputs/http/http/enable" -o /dev/null || true
+  TOKEN=$(rest "$API/servicesNS/nobody/splunk_httpinput/data/inputs/http/http%3A%2F%2Fwebprint_e2e?output_mode=json" \
+    | python3 -c 'import json,sys; print(json.load(sys.stdin)["entry"][0]["content"]["token"])')
+fi
+VIA=()
+if ! docker port "$NAME" 8088 >/dev/null 2>&1; then VIA=(--via-docker "$NAME"); fi
+
+# 2. data ------------------------------------------------------------------------------
+python3 -m webprint synth --out "$WORK/synth" --seed "$SEED" >/dev/null
+INDEXED=$(rest "$API/services/search/v2/jobs/export" -d output_mode=csv -d earliest_time=0 \
+  --data-urlencode 'search=| tstats count where index=azure source="webprint:e2e*"' | tail -1 | tr -d '"\r')
+if [ -z "${SKIP_LOAD:-}" ] && [ "${INDEXED:-0}" = "0" ]; then
+  log "loading the estate through HEC"
+  python3 splunk/docker/load.py --token "$TOKEN" "${VIA[@]}" --big \
+    "$WORK/synth/baseline.jsonl" "$WORK/synth/baseline_extras.jsonl" \
+    "$WORK/synth/live.jsonl" "$WORK/synth/live_extras.jsonl" | tee "$WORK/load.json"
+  sleep 30
+else
+  log "estate already indexed ($INDEXED events)"
+fi
+
+# 3. app -------------------------------------------------------------------------------
+if [ -z "${SKIP_BUILD:-}" ] && command -v node >/dev/null && [ -d splunk/ui/node_modules ]; then
+  log "building and packaging the app"
+  (cd splunk/ui && npm run --silent package) >/dev/null
+fi
+PKG=$(ls -t splunk/dist/webprint-*.spl 2>/dev/null | head -1 || true)
+if [ -n "$PKG" ]; then
+  log "installing $PKG"
+  docker cp "$PKG" "$NAME:/tmp/webprint.spl"
+  docker exec -u root "$NAME" chmod 644 /tmp/webprint.spl
+  rest "$API/services/apps/local" -d name=/tmp/webprint.spl -d filename=true -d update=true \
+    -o /dev/null -w "app install: HTTP %{http_code}\n"
+  # (page_e2e.cjs bumps Splunk Web's static cache: a reinstall of the same version would
+  # otherwise keep serving the old bundles)
+else
+  log "no splunk/dist/webprint-*.spl yet: the SPL runs inline (generated macros)"
+fi
+
+# 4-5. SPL fidelity, Python on the SPL output ----------------------------------------------
+# Always with the generated macros inlined: `webprint.ir fetch` searches through /services/
+# (the search app's namespace), where the app's macros are not visible because default.meta
+# exports nothing system-wide. The installed macros are exercised by steps 5b and 6, which
+# search in the webprint namespace as the page does.
+python3 splunk/docker/test_e2e.py --work "$WORK" --synth "$WORK/synth" --inline-macros \
+  --results splunk/docker/RESULTS.md || status=1
+
+# 5b. the browser's ingest layer (Node) on the same Splunk: export and job paths --------------
+INGEST_ARGS=()
+[ -n "$PKG" ] || INGEST_ARGS=(--inline-macros)
+RESULTS=splunk/docker/RESULTS.md node splunk/docker/ingest_e2e.mjs --work "$WORK" "${INGEST_ARGS[@]}" | tee "$WORK/ingest.log" || status=1
+
+# 6. the page in Chromium ----------------------------------------------------------------
+if [ -z "${SKIP_BROWSER:-}" ] && [ -n "$PKG" ] && [ -f splunk/docker/page_e2e.cjs ] && (cd splunk/ui && node -e 'require("playwright")') 2>/dev/null; then
+  REPORT_PY="$WORK/report_spl_py.json" CONFIG="$WORK/synth/config.json" OUT="$WORK/page" \
+    SHOTS=splunk/app RESULTS=splunk/docker/RESULTS.md node splunk/docker/page_e2e.cjs \
+    | tee "$WORK/page.log" || status=1
+else
+  log "browser step skipped (no package, no page_e2e.cjs or no playwright)"
+fi
+
+# 7. AppInspect gate (D's script) ---------------------------------------------------------
+if [ -n "$PKG" ] && [ -f splunk/ui/tools/appinspect.sh ]; then
+  if sh splunk/ui/tools/appinspect.sh "$PKG" > "$WORK/appinspect.log" 2>&1; then gate=PASS; else gate=FAIL; status=1; fi
+  cat "$WORK/appinspect.log"
+  { printf '\n## Step 7: AppInspect gate (%s, `%s`)\n\n```\n' "$gate" "$(basename "$PKG")"
+    grep -E '^(cloud|private_victoria):|WARNING|ERROR|FAILURE' "$WORK/appinspect.log" || true
+    printf '```\n'; } >> splunk/docker/RESULTS.md
+fi
+
+log "work directory: $WORK"
+[ -n "${KEEP:-}" ] || [ "$status" != 0 ] || rm -rf "$WORK"
+exit "$status"

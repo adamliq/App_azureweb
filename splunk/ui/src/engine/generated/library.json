@@ -1,0 +1,2027 @@
+[
+ {
+  "against": [
+   {
+    "arg": "goodbot",
+    "text": "a known search crawler",
+    "weight": 2,
+    "what": "ua"
+   },
+   {
+    "arg": "agentic_tempo",
+    "text": "agent tempo (the agentic pattern describes it)",
+    "weight": 3,
+    "what": "sig"
+   }
+  ],
+  "any_of": [
+   {
+    "arg": "scanner_ua",
+    "text": "scanner user agent",
+    "what": "sig"
+   },
+   {
+    "arg": "sensitive_route_probe",
+    "text": "sensitive paths probed",
+    "what": "sig"
+   }
+  ],
+  "catalogue": [
+   "WEB-018",
+   "WEB-019",
+   "WEB-026"
+  ],
+  "family": "attack",
+  "id": "vuln_scanner",
+  "kinds": [
+   "ip",
+   "net"
+  ],
+  "max_confidence": "high",
+  "mitre": [
+   "T1595.002 Active Scanning: Vulnerability Scanning",
+   "T1595.003 Active Scanning: Wordlist Scanning"
+  ],
+  "motifs": [
+   "N\\+>S>N\\+",
+   "S>N\\+?>S",
+   "(^|>)M\\+(>|$)"
+  ],
+  "name": "Vulnerability scanner",
+  "note": "Many paths, mostly 404, including well-known sensitive files: an automated scanner.",
+  "prototype": [
+   [
+    "b:404:hi",
+    2.0
+   ],
+   [
+    "b:routes:hi",
+    2.0
+   ]
+  ],
+  "require": [
+   {
+    "arg": "distinct_routes",
+    "text": "{v:.0f} distinct paths",
+    "value": 15,
+    "what": "f"
+   }
+  ],
+  "support": [
+   {
+    "arg": "path_enumeration",
+    "text": "forced browsing (404 sweep)",
+    "weight": 2,
+    "what": "sig"
+   },
+   {
+    "arg": "r404",
+    "text": "404 on {v:.0%} of requests",
+    "value": 0.5,
+    "what": "f"
+   },
+   {
+    "arg": "machine_speed_crawl",
+    "text": "machine-speed crawl",
+    "what": "sig"
+   },
+   {
+    "arg": "host_sweep",
+    "text": "same path on many hosts",
+    "what": "sig"
+   },
+   {
+    "arg": "waf_attack",
+    "text": "WAF attack rules matched",
+    "what": "sig"
+   },
+   {
+    "arg": "sensitive_route_probe:success",
+    "text": "a sensitive path answered 2xx",
+    "weight": 2,
+    "what": "sig"
+   },
+   {
+    "arg": "scripted",
+    "text": "scripted client",
+    "what": "ua"
+   },
+   {
+    "arg": "bot_manager",
+    "text": "the WAF bot manager flagged it",
+    "what": "sig"
+   }
+  ],
+  "timing": "any"
+ },
+ {
+  "against": [
+   {
+    "arg": "scanner_ua",
+    "text": "a named scanner (the scanner pattern describes it)",
+    "what": "sig"
+   },
+   {
+    "arg": "agentic_tempo",
+    "text": "agent tempo (the agentic pattern describes it)",
+    "weight": 3,
+    "what": "sig"
+   }
+  ],
+  "any_of": [],
+  "catalogue": [
+   "WEB-018"
+  ],
+  "family": "attack",
+  "id": "forced_browsing",
+  "kinds": [
+   "ip",
+   "net"
+  ],
+  "max_confidence": "high",
+  "mitre": [
+   "T1595.003 Active Scanning: Wordlist Scanning"
+  ],
+  "motifs": [
+   "N\\+>R>N\\+"
+  ],
+  "name": "Forced browsing (wordlist)",
+  "note": "Guessing paths from a wordlist; most answers are 404.",
+  "prototype": [],
+  "require": [
+   {
+    "arg": "path_enumeration",
+    "text": "404 sweep over many paths",
+    "what": "sig"
+   }
+  ],
+  "support": [
+   {
+    "arg": "r404",
+    "text": "404 on {v:.0%} of requests",
+    "value": 0.7,
+    "what": "f"
+   },
+   {
+    "arg": "machine_speed_crawl",
+    "text": "machine-speed crawl",
+    "what": "sig"
+   },
+   {
+    "arg": "scripted",
+    "text": "scripted client",
+    "what": "ua"
+   },
+   {
+    "arg": "distinct_routes",
+    "text": "{v:.0f} distinct paths",
+    "value": 100,
+    "what": "f"
+   }
+  ],
+  "timing": "burst"
+ },
+ {
+  "against": [],
+  "any_of": [],
+  "catalogue": [
+   "WEB-019"
+  ],
+  "family": "attack",
+  "id": "secret_harvest",
+  "kinds": [
+   "ip"
+  ],
+  "max_confidence": "high",
+  "mitre": [
+   "T1552.001 Unsecured Credentials: Credentials In Files",
+   "T1595.003 Active Scanning: Wordlist Scanning"
+  ],
+  "motifs": [
+   "S>X",
+   "N\\+>X"
+  ],
+  "name": "Secret / config file harvested",
+  "note": "A .env, .git, web.config or backup file was answered 2xx: treat its contents as leaked.",
+  "prototype": [],
+  "require": [
+   {
+    "arg": "sensitive_route_probe:success",
+    "text": "a sensitive file was served (2xx)",
+    "what": "sig"
+   }
+  ],
+  "support": [
+   {
+    "arg": "scanner_ua",
+    "text": "scanner user agent",
+    "what": "sig"
+   },
+   {
+    "arg": "path_enumeration",
+    "text": "404 sweep",
+    "what": "sig"
+   },
+   {
+    "arg": "large_response",
+    "text": "large download",
+    "what": "sig"
+   }
+  ],
+  "timing": "any"
+ },
+ {
+  "against": [
+   {
+    "arg": "agentic_tempo",
+    "text": "agent tempo (the agentic pattern describes it)",
+    "weight": 3,
+    "what": "sig"
+   }
+  ],
+  "any_of": [
+   {
+    "arg": "waf_attack:sqli",
+    "text": "WAF SQL injection rules",
+    "what": "sig"
+   },
+   {
+    "arg": "waf_attack:xss",
+    "text": "WAF XSS rules",
+    "what": "sig"
+   },
+   {
+    "arg": "waf_attack:lfi",
+    "text": "WAF local file inclusion rules",
+    "what": "sig"
+   },
+   {
+    "arg": "waf_attack:rce",
+    "text": "WAF remote command execution rules",
+    "what": "sig"
+   },
+   {
+    "arg": "payload_pattern",
+    "text": "injection payload markers",
+    "what": "sig"
+   }
+  ],
+  "catalogue": [
+   "WAF-001",
+   "WEB-030"
+  ],
+  "family": "attack",
+  "id": "injection_probing",
+  "kinds": [
+   "ip",
+   "key",
+   "user"
+  ],
+  "max_confidence": "high",
+  "mitre": [
+   "T1190 Exploit Public-Facing Application"
+  ],
+  "motifs": [
+   "B\\+>R>B\\+",
+   "P\\+>E",
+   "M\\+"
+  ],
+  "name": "Injection probing (SQLi / XSS / LFI / RCE)",
+  "note": "Injection payloads in parameters, judged by the WAF or seen in the query.",
+  "prototype": [],
+  "require": [],
+  "support": [
+   {
+    "arg": "waf_rule_family_spread",
+    "text": "many rules of one family: payload variations",
+    "weight": 2,
+    "what": "sig"
+   },
+   {
+    "arg": "waf_bypass_success",
+    "text": "payloads reached the origin (detection mode or log-only rules)",
+    "weight": 2,
+    "what": "sig"
+   },
+   {
+    "arg": "backend_errors",
+    "text": "origin errors",
+    "what": "sig"
+   },
+   {
+    "arg": "scripted",
+    "text": "scripted client",
+    "what": "ua"
+   },
+   {
+    "arg": "waf_blocked",
+    "text": "{v:.0f} requests blocked",
+    "value": 10,
+    "what": "f"
+   }
+  ],
+  "timing": "any"
+ },
+ {
+  "against": [
+   {
+    "arg": "agentic_tempo",
+    "text": "agent tempo (the agentic pattern describes it)",
+    "weight": 3,
+    "what": "sig"
+   }
+  ],
+  "any_of": [
+   {
+    "arg": "adaptive_mutation",
+    "text": "retries with variations",
+    "what": "sig"
+   },
+   {
+    "arg": "waf_rule_family_spread",
+    "text": "many rules of one family",
+    "what": "sig"
+   }
+  ],
+  "catalogue": [
+   "WAF-002",
+   "WAF-003",
+   "WEB-043"
+  ],
+  "family": "attack",
+  "id": "waf_evasion_tuning",
+  "kinds": [
+   "ip"
+  ],
+  "max_confidence": "high",
+  "mitre": [
+   "T1190 Exploit Public-Facing Application"
+  ],
+  "motifs": [
+   "B\\+>M>B\\+",
+   "B\\+>M>R",
+   "B\\+>E"
+  ],
+  "name": "WAF evasion tuning",
+  "note": "Blocked payloads retried with encodings and methods until one passes.",
+  "prototype": [],
+  "require": [
+   {
+    "arg": "waf_attack",
+    "text": "WAF attack rules matched",
+    "what": "sig"
+   }
+  ],
+  "support": [
+   {
+    "arg": "waf_bypass_success",
+    "text": "an attack request reached the origin",
+    "weight": 3,
+    "what": "sig"
+   },
+   {
+    "arg": "mutation_through",
+    "text": "a mutated request got through ({v:.0f} paths)",
+    "weight": 2,
+    "what": "f"
+   },
+   {
+    "arg": "adaptive_mutation:encoding",
+    "text": "double-encoded variants",
+    "what": "sig"
+   },
+   {
+    "arg": "waf_blocked",
+    "text": "{v:.0f} requests blocked",
+    "value": 10,
+    "what": "f"
+   }
+  ],
+  "timing": "any"
+ },
+ {
+  "against": [
+   {
+    "arg": "browser",
+    "text": "an ordinary browser",
+    "what": "ua"
+   },
+   {
+    "arg": "static_share",
+    "text": "loads page assets like a person",
+    "value": 0.2,
+    "what": "f"
+   }
+  ],
+  "any_of": [],
+  "catalogue": [
+   "WEB-021"
+  ],
+  "family": "attack",
+  "id": "credential_stuffing",
+  "kinds": [
+   "ip",
+   "net"
+  ],
+  "max_confidence": "high",
+  "mitre": [
+   "T1110.004 Brute Force: Credential Stuffing"
+  ],
+  "motifs": [
+   "R>l\\+>L",
+   "l\\+>L>l\\+"
+  ],
+  "name": "Credential stuffing",
+  "note": "Leaked username/password pairs tried at a login form.",
+  "prototype": [],
+  "require": [
+   {
+    "arg": "credential_stuffing",
+    "text": "many failed logins",
+    "what": "sig"
+   }
+  ],
+  "support": [
+   {
+    "arg": "login_ok",
+    "text": "{v:.0f} logins succeeded",
+    "weight": 2,
+    "what": "f"
+   },
+   {
+    "arg": "periodic_beacon",
+    "text": "metronomic pacing",
+    "what": "sig"
+   },
+   {
+    "arg": "failure_burst",
+    "text": "burst of 401/403",
+    "what": "sig"
+   },
+   {
+    "arg": "scripted",
+    "text": "scripted client",
+    "what": "ua"
+   },
+   {
+    "arg": "headless",
+    "text": "headless browser",
+    "what": "ua"
+   },
+   {
+    "arg": "bot_manager",
+    "text": "the WAF bot manager flagged it",
+    "what": "sig"
+   }
+  ],
+  "timing": "burst"
+ },
+ {
+  "against": [
+   {
+    "arg": "login_ok",
+    "text": "a login then succeeded (a typo?)",
+    "what": "f"
+   }
+  ],
+  "any_of": [],
+  "catalogue": [
+   "WEB-016"
+  ],
+  "family": "attack",
+  "id": "password_spray",
+  "kinds": [
+   "ip",
+   "key",
+   "user"
+  ],
+  "max_confidence": "high",
+  "mitre": [
+   "T1110.003 Brute Force: Password Spraying"
+  ],
+  "motifs": [
+   "^l\\+$",
+   "l\\+"
+  ],
+  "name": "Password spray (slow)",
+  "note": "A few logins per source, slowly, mostly failing.",
+  "prototype": [],
+  "require": [
+   {
+    "arg": "login_attempts",
+    "text": "{v:.0f} login attempts",
+    "value": 3,
+    "what": "f"
+   },
+   {
+    "arg": "login_attempts",
+    "op": "<=",
+    "text": "only {v:.0f} attempts (slow)",
+    "value": 30,
+    "what": "f"
+   },
+   {
+    "arg": "login_fail_ratio",
+    "text": "{v:.0%} of logins failed",
+    "value": 0.8,
+    "what": "f"
+   }
+  ],
+  "support": [
+   {
+    "arg": "failure_burst",
+    "text": "burst of 401/403",
+    "what": "sig"
+   },
+   {
+    "arg": "new_client",
+    "text": "a client never seen before",
+    "what": "sig"
+   },
+   {
+    "arg": "nets",
+    "text": "from {v:.0f} networks",
+    "value": 2,
+    "what": "f"
+   }
+  ],
+  "timing": "sparse"
+ },
+ {
+  "against": [],
+  "any_of": [],
+  "catalogue": [
+   "COR-002"
+  ],
+  "family": "attack",
+  "id": "distributed_spray",
+  "kinds": [
+   "net"
+  ],
+  "max_confidence": "high",
+  "mitre": [
+   "T1110.003 Brute Force: Password Spraying",
+   "T1090.002 Proxy: External Proxy"
+  ],
+  "motifs": [
+   "l\\+"
+  ],
+  "name": "Distributed spray (one network of many)",
+  "note": "Logins spread thinly over many networks (residential proxies).",
+  "prototype": [],
+  "require": [
+   {
+    "arg": "distributed_stuffing",
+    "text": "one of many networks logging in at once",
+    "what": "sig"
+   }
+  ],
+  "support": [
+   {
+    "arg": "requests",
+    "op": "<=",
+    "text": "only {v:.0f} requests from this network",
+    "value": 5,
+    "what": "f"
+   },
+   {
+    "arg": "sparse",
+    "text": "sparse timing",
+    "what": "timing"
+   }
+  ],
+  "timing": "sparse"
+ },
+ {
+  "against": [],
+  "any_of": [],
+  "catalogue": [
+   "COR-001"
+  ],
+  "family": "attack",
+  "id": "distributed_scan",
+  "kinds": [
+   "net"
+  ],
+  "max_confidence": "high",
+  "mitre": [
+   "T1595.003 Active Scanning: Wordlist Scanning",
+   "T1090.002 Proxy: External Proxy"
+  ],
+  "motifs": [],
+  "name": "Distributed scan",
+  "note": "Scanning spread over many networks so no one source looks busy.",
+  "prototype": [],
+  "require": [
+   {
+    "arg": "distributed_scan",
+    "text": "one of many networks scanning one target",
+    "what": "sig"
+   }
+  ],
+  "support": [
+   {
+    "arg": "r404",
+    "text": "404 on {v:.0%} of requests",
+    "value": 0.8,
+    "what": "f"
+   }
+  ],
+  "timing": "any"
+ },
+ {
+  "against": [
+   {
+    "arg": "bot_good",
+    "text": "a verified search crawler reading public pages",
+    "weight": 3,
+    "what": "f"
+   }
+  ],
+  "any_of": [],
+  "catalogue": [
+   "WEB-022"
+  ],
+  "family": "attack",
+  "id": "bola_enumeration",
+  "kinds": [
+   "ip",
+   "key",
+   "user"
+  ],
+  "max_confidence": "high",
+  "mitre": [
+   "T1119 Automated Collection",
+   "T1213 Data from Information Repositories"
+  ],
+  "motifs": [
+   "I\\+>D>I\\+",
+   "I\\+>N\\+>I\\+"
+  ],
+  "name": "Object-id enumeration (BOLA)",
+  "note": "Walking object ids to read other users' records.",
+  "prototype": [],
+  "require": [
+   {
+    "arg": "id_enumeration",
+    "text": "many object ids on one route",
+    "what": "sig"
+   }
+  ],
+  "support": [
+   {
+    "arg": "ids_monotonic",
+    "text": "ids walked in order",
+    "weight": 2,
+    "what": "f"
+   },
+   {
+    "arg": "large_response",
+    "text": "large download",
+    "weight": 2,
+    "what": "sig"
+   },
+   {
+    "arg": "r4xx",
+    "text": "{v:.0%} client errors",
+    "value": 0.2,
+    "what": "f"
+   }
+  ],
+  "timing": "any"
+ },
+ {
+  "against": [
+   {
+    "arg": "new_client",
+    "text": "a brand-new key (a new partner?)",
+    "weight": 2,
+    "what": "sig"
+   }
+  ],
+  "any_of": [
+   {
+    "arg": "ip_churn_key",
+    "text": "the key used from many networks",
+    "what": "sig"
+   },
+   {
+    "arg": "novel_ua_family",
+    "text": "new client software for this key",
+    "what": "sig"
+   },
+   {
+    "arg": "novel_network",
+    "text": "a network this key never used",
+    "what": "sig"
+   }
+  ],
+  "catalogue": [
+   "APIM-005"
+  ],
+  "family": "attack",
+  "id": "api_key_leak",
+  "kinds": [
+   "key",
+   "user"
+  ],
+  "max_confidence": "high",
+  "mitre": [
+   "T1078.004 Valid Accounts: Cloud Accounts",
+   "T1552 Unsecured Credentials"
+  ],
+  "motifs": [],
+  "name": "Leaked API key in use",
+  "note": "A subscription key used from new places by new software.",
+  "prototype": [],
+  "require": [],
+  "support": [
+   {
+    "arg": "scripted_client",
+    "text": "scripted client",
+    "weight": 2,
+    "what": "sig"
+   },
+   {
+    "arg": "novel_api_operation",
+    "text": "operations this key never called",
+    "weight": 2,
+    "what": "sig"
+   },
+   {
+    "arg": "nets",
+    "text": "{v:.0f} networks",
+    "value": 3,
+    "what": "f"
+   },
+   {
+    "arg": "rare_ua",
+    "text": "rare user agent",
+    "what": "sig"
+   }
+  ],
+  "timing": "any"
+ },
+ {
+  "against": [],
+  "any_of": [],
+  "catalogue": [
+   "APIM-002"
+  ],
+  "family": "attack",
+  "id": "api_key_guessing",
+  "kinds": [
+   "ip",
+   "origin",
+   "net"
+  ],
+  "max_confidence": "high",
+  "mitre": [
+   "T1110 Brute Force"
+  ],
+  "motifs": [
+   "K\\+"
+  ],
+  "name": "API key guessing",
+  "note": "Trying subscription keys until one works.",
+  "prototype": [],
+  "require": [
+   {
+    "arg": "api_key_guessing",
+    "text": "many invalid or missing subscription keys",
+    "what": "sig"
+   }
+  ],
+  "support": [
+   {
+    "arg": "key_errors",
+    "text": "{v:.0f} key errors",
+    "value": 50,
+    "what": "f"
+   }
+  ],
+  "timing": "any"
+ },
+ {
+  "against": [
+   {
+    "arg": "new_client",
+    "text": "a brand-new identity",
+    "what": "sig"
+   }
+  ],
+  "any_of": [
+   {
+    "arg": "novel_network",
+    "text": "a network this identity never used",
+    "what": "sig"
+   },
+   {
+    "arg": "ip_churn_key",
+    "text": "many networks in one session",
+    "what": "sig"
+   }
+  ],
+  "catalogue": [
+   "APIM-003"
+  ],
+  "family": "attack",
+  "id": "token_replay",
+  "kinds": [
+   "key",
+   "user"
+  ],
+  "max_confidence": "medium",
+  "mitre": [
+   "T1550.001 Use Alternate Authentication Material: Application Access Token"
+  ],
+  "motifs": [],
+  "name": "Token replay",
+  "note": "Tokens are never logged, so a replay can only be suspected.",
+  "prototype": [],
+  "require": [],
+  "support": [
+   {
+    "arg": "token_abuse",
+    "text": "token errors",
+    "weight": 2,
+    "what": "sig"
+   },
+   {
+    "arg": "client_switch",
+    "text": "browser and script in one session",
+    "weight": 2,
+    "what": "sig"
+   },
+   {
+    "arg": "novel_ua_family",
+    "text": "new client software",
+    "weight": 2,
+    "what": "sig"
+   },
+   {
+    "arg": "nets",
+    "text": "{v:.0f} networks",
+    "value": 2,
+    "what": "f"
+   },
+   {
+    "arg": "token_errors",
+    "text": "{v:.0f} token errors",
+    "what": "f"
+   }
+  ],
+  "timing": "any"
+ },
+ {
+  "against": [
+   {
+    "arg": "bot_good",
+    "text": "a verified search crawler",
+    "weight": 3,
+    "what": "f"
+   }
+  ],
+  "any_of": [
+   {
+    "arg": "machine_speed_crawl",
+    "text": "machine-speed crawl",
+    "what": "sig"
+   },
+   {
+    "arg": "ids_max",
+    "text": "{v:.0f} object ids on one route",
+    "value": 100,
+    "what": "f"
+   },
+   {
+    "arg": "distinct_routes",
+    "text": "{v:.0f} distinct paths",
+    "value": 300,
+    "what": "f"
+   }
+  ],
+  "catalogue": [
+   "WEB-013",
+   "WEB-023"
+  ],
+  "family": "abuse",
+  "id": "scraping",
+  "kinds": [
+   "ip",
+   "key"
+  ],
+  "max_confidence": "high",
+  "mitre": [
+   "T1119 Automated Collection"
+  ],
+  "motifs": [
+   "I\\+>R>I\\+"
+  ],
+  "name": "Scraping",
+  "note": "Bulk reading of pages or records by a program.",
+  "prototype": [],
+  "require": [
+   {
+    "arg": "ok_ratio",
+    "text": "{v:.0%} answered OK",
+    "value": 0.8,
+    "what": "f"
+   }
+  ],
+  "support": [
+   {
+    "arg": "scripted",
+    "text": "scripted client",
+    "weight": 2,
+    "what": "ua"
+   },
+   {
+    "arg": "headless",
+    "text": "headless browser",
+    "weight": 2,
+    "what": "ua"
+   },
+   {
+    "arg": "static_share",
+    "op": "<=",
+    "text": "no page assets",
+    "value": 0.05,
+    "what": "f"
+   },
+   {
+    "arg": "large_response",
+    "text": "large download",
+    "what": "sig"
+   }
+  ],
+  "timing": "machine"
+ },
+ {
+  "against": [],
+  "any_of": [
+   {
+    "arg": "request_flood",
+    "text": "request flood",
+    "what": "sig"
+   },
+   {
+    "arg": "cache_bust",
+    "text": "cache busting",
+    "what": "sig"
+   }
+  ],
+  "catalogue": [
+   "WEB-014"
+  ],
+  "family": "attack",
+  "id": "l7_flood",
+  "kinds": [
+   "ip",
+   "net"
+  ],
+  "max_confidence": "high",
+  "mitre": [
+   "T1499.002 Endpoint Denial of Service: Service Exhaustion Flood"
+  ],
+  "motifs": [
+   "Q\\+>R>Q\\+",
+   "R>B\\+>R>B\\+"
+  ],
+  "name": "Layer-7 flood",
+  "note": "Requests at a rate meant to exhaust the service.",
+  "prototype": [],
+  "require": [],
+  "support": [
+   {
+    "arg": "r429",
+    "text": "{v:.0%} throttled (429)",
+    "value": 0.3,
+    "what": "f"
+   },
+   {
+    "arg": "tempo",
+    "text": "{v:.0f} requests in the burst window",
+    "value": 500,
+    "what": "f"
+   },
+   {
+    "arg": "cache_bust",
+    "text": "cache busting",
+    "what": "sig"
+   },
+   {
+    "arg": "requests_per_min",
+    "text": "{v:.0f} requests a minute",
+    "value": 30,
+    "what": "f"
+   }
+  ],
+  "timing": "any"
+ },
+ {
+  "against": [],
+  "any_of": [
+   {
+    "arg": "rare_route",
+    "text": "a path no one else uses",
+    "what": "sig"
+   },
+   {
+    "arg": "waf_attack:ms-threatintel-webshells",
+    "text": "WAF web-shell rules",
+    "what": "sig"
+   },
+   {
+    "arg": "C",
+    "text": "calls to an uploaded script",
+    "what": "motif"
+   }
+  ],
+  "catalogue": [
+   "WEB-015",
+   "APP-010"
+  ],
+  "family": "attack",
+  "id": "web_shell_c2",
+  "kinds": [
+   "ip"
+  ],
+  "max_confidence": "high",
+  "mitre": [
+   "T1505.003 Server Software Component: Web Shell",
+   "T1071.001 Application Layer Protocol: Web Protocols"
+  ],
+  "motifs": [
+   "C\\+",
+   "U>C\\+"
+  ],
+  "name": "Web shell command and control",
+  "note": "A script on the server polled on a timer: a web shell.",
+  "prototype": [],
+  "require": [
+   {
+    "arg": "periodic_beacon",
+    "text": "metronomic polling of one path",
+    "what": "sig"
+   }
+  ],
+  "support": [
+   {
+    "arg": "rare_route",
+    "text": "a path no one else uses",
+    "weight": 2,
+    "what": "sig"
+   },
+   {
+    "arg": "write_share",
+    "text": "{v:.0%} writes",
+    "value": 0.5,
+    "what": "f"
+   },
+   {
+    "arg": "waf_bypass_success",
+    "text": "attack requests reached the origin",
+    "what": "sig"
+   }
+  ],
+  "timing": "periodic"
+ },
+ {
+  "against": [],
+  "any_of": [],
+  "catalogue": [
+   "APP-001",
+   "COR-004"
+  ],
+  "family": "attack",
+  "id": "origin_bypass",
+  "kinds": [
+   "ip"
+  ],
+  "max_confidence": "high",
+  "mitre": [
+   "T1190 Exploit Public-Facing Application (front-tier controls skipped)"
+  ],
+  "motifs": [],
+  "name": "Origin reached around Front Door",
+  "note": "The App Service was called directly, skipping the WAF.",
+  "prototype": [],
+  "require": [
+   {
+    "arg": "origin_bypass",
+    "text": "the origin was reached directly",
+    "what": "sig"
+   }
+  ],
+  "support": [
+   {
+    "arg": "scripted_client",
+    "text": "scripted client",
+    "what": "sig"
+   },
+   {
+    "arg": "rare_route",
+    "text": "rare path",
+    "what": "sig"
+   }
+  ],
+  "timing": "any"
+ },
+ {
+  "against": [],
+  "any_of": [],
+  "catalogue": [
+   "FD-001"
+  ],
+  "family": "attack",
+  "id": "xff_spoofing",
+  "kinds": [
+   "ip"
+  ],
+  "max_confidence": "high",
+  "mitre": [
+   "T1090 Proxy"
+  ],
+  "motifs": [],
+  "name": "X-Forwarded-For spoofing",
+  "note": "Fake client addresses in X-Forwarded-For, to dodge IP rules.",
+  "prototype": [],
+  "require": [
+   {
+    "arg": "xff_mismatch",
+    "text": "forwarded client address spoofed",
+    "what": "sig"
+   }
+  ],
+  "support": [
+   {
+    "arg": "xff_mismatch:rotating",
+    "text": "rotating spoofed addresses",
+    "weight": 2,
+    "what": "sig"
+   },
+   {
+    "arg": "xff_mismatch:bogon",
+    "text": "private addresses claimed",
+    "what": "sig"
+   }
+  ],
+  "timing": "any"
+ },
+ {
+  "against": [],
+  "any_of": [],
+  "catalogue": [
+   "FD-002"
+  ],
+  "family": "attack",
+  "id": "domain_fronting",
+  "kinds": [
+   "ip"
+  ],
+  "max_confidence": "high",
+  "mitre": [
+   "T1090.004 Proxy: Domain Fronting"
+  ],
+  "motifs": [],
+  "name": "Domain fronting",
+  "note": "One name in TLS, another in the Host header.",
+  "prototype": [],
+  "require": [
+   {
+    "arg": "sni_mismatch",
+    "text": "TLS SNI and Host differ",
+    "what": "sig"
+   }
+  ],
+  "support": [
+   {
+    "arg": "scripted",
+    "text": "scripted client",
+    "what": "ua"
+   }
+  ],
+  "timing": "any"
+ },
+ {
+  "against": [
+   {
+    "arg": "agentic_tempo",
+    "text": "agent tempo (the agentic pattern describes it)",
+    "what": "sig"
+   }
+  ],
+  "any_of": [],
+  "catalogue": [
+   "WEB-046",
+   "APP-011",
+   "WEB-047"
+  ],
+  "family": "attack",
+  "id": "aspnet_iis_exploitation",
+  "kinds": [
+   "ip",
+   "net"
+  ],
+  "max_confidence": "high",
+  "mitre": [
+   "T1190 Exploit Public-Facing Application",
+   "T1505.003 Server Software Component: Web Shell"
+  ],
+  "motifs": [
+   "A\\+>B\\+>E",
+   "A>N\\+>A",
+   "M>E>R"
+  ],
+  "name": "ASP.NET / IIS exploitation",
+  "note": "Generic ASP.NET/IIS exploitation indicators: ViewState, short names, handlers.",
+  "prototype": [],
+  "require": [
+   {
+    "arg": "aspnet_probe",
+    "text": "ASP.NET / IIS probing",
+    "what": "sig"
+   }
+  ],
+  "support": [
+   {
+    "arg": "viewstate_500",
+    "text": "{v:.0f} ViewState posts answered 500",
+    "weight": 3,
+    "what": "f"
+   },
+   {
+    "arg": "backend_errors",
+    "text": "origin errors",
+    "weight": 2,
+    "what": "sig"
+   },
+   {
+    "arg": "adaptive_mutation",
+    "text": "retries with variations",
+    "weight": 2,
+    "what": "sig"
+   },
+   {
+    "arg": "waf_attack:rce",
+    "text": "WAF command execution rules",
+    "what": "sig"
+   },
+   {
+    "arg": "sensitive_route_probe:success",
+    "text": "an internal file was served",
+    "what": "sig"
+   },
+   {
+    "arg": "U",
+    "text": "a script was uploaded",
+    "what": "motif"
+   }
+  ],
+  "timing": "any"
+ },
+ {
+  "against": [
+   {
+    "arg": "goodbot",
+    "text": "a known search crawler",
+    "weight": 3,
+    "what": "ua"
+   },
+   {
+    "arg": "bot_good",
+    "text": "verified good bot",
+    "weight": 2,
+    "what": "f"
+   }
+  ],
+  "any_of": [
+   {
+    "arg": "agentic_tempo",
+    "text": "hundreds of paths in minutes",
+    "what": "sig"
+   },
+   {
+    "arg": "adaptive_mutation",
+    "text": "retries with variations, then moves on",
+    "what": "sig"
+   },
+   {
+    "arg": "stage_progression",
+    "text": "recon, probe, exploit in order",
+    "what": "sig"
+   }
+  ],
+  "catalogue": [
+   "WEB-042",
+   "WEB-043",
+   "WEB-044",
+   "WEB-045"
+  ],
+  "family": "attack",
+  "id": "agentic_attack",
+  "kinds": [
+   "ip",
+   "key",
+   "user"
+  ],
+  "max_confidence": "high",
+  "mitre": [
+   "T1595.002 Active Scanning: Vulnerability Scanning",
+   "T1595.003 Active Scanning: Wordlist Scanning",
+   "T1190 Exploit Public-Facing Application",
+   "T1110 Brute Force",
+   "T1505.003 Server Software Component: Web Shell",
+   "T1059 Command and Scripting Interpreter"
+  ],
+  "motifs": [
+   "[NSA]\\+?>[BMPl]\\+?>[XUEC]",
+   "B\\+>M>B\\+"
+  ],
+  "name": "AI-agentic attack (ARTEX-style)",
+  "note": "Machine-speed recon, adaptive retries and fast stage progression (ARTEX, AntiFox).",
+  "prototype": [
+   [
+    "timing:machine",
+    2.0
+   ],
+   [
+    "b:routes:hi",
+    1.0
+   ]
+  ],
+  "require": [
+   {
+    "arg": "distinct_routes",
+    "text": "{v:.0f} distinct paths or operations",
+    "value": 20,
+    "what": "f"
+   }
+  ],
+  "support": [
+   {
+    "arg": "agent_ua",
+    "text": "agentic framework user agent",
+    "weight": 3,
+    "what": "sig"
+   },
+   {
+    "arg": "agentic_tempo",
+    "text": "machine tempo",
+    "weight": 2,
+    "what": "sig"
+   },
+   {
+    "arg": "adaptive_mutation",
+    "text": "adaptive retries",
+    "weight": 2,
+    "what": "sig"
+   },
+   {
+    "arg": "stage_progression",
+    "text": "stage progression",
+    "weight": 2,
+    "what": "sig"
+   },
+   {
+    "arg": "scripted",
+    "text": "scripted client",
+    "what": "ua"
+   },
+   {
+    "arg": "headless",
+    "text": "headless browser",
+    "what": "ua"
+   },
+   {
+    "arg": "subsecond_share",
+    "text": "{v:.0%} of gaps under a second",
+    "value": 0.5,
+    "what": "f"
+   },
+   {
+    "arg": "static_share",
+    "op": "<=",
+    "text": "no page assets",
+    "value": 0.02,
+    "what": "f"
+   },
+   {
+    "arg": "r4xx",
+    "text": "{v:.0%} client errors",
+    "value": 0.5,
+    "what": "f"
+   },
+   {
+    "arg": "distinct_routes",
+    "text": "{v:.0f} distinct paths",
+    "value": 50,
+    "what": "f"
+   },
+   {
+    "arg": "aspnet_probe",
+    "text": "ASP.NET / IIS probing",
+    "weight": 2,
+    "what": "sig"
+   },
+   {
+    "arg": "failure_burst",
+    "text": "burst of failed logins",
+    "what": "sig"
+   },
+   {
+    "arg": "credential_stuffing",
+    "text": "many failed logins",
+    "what": "sig"
+   },
+   {
+    "arg": "waf_rule_family_spread",
+    "text": "payload variations",
+    "what": "sig"
+   },
+   {
+    "arg": "path_enumeration",
+    "text": "404 sweep",
+    "what": "sig"
+   },
+   {
+    "arg": "sensitive_route_probe",
+    "text": "sensitive paths probed",
+    "what": "sig"
+   },
+   {
+    "arg": "waf_bypass_success",
+    "text": "attack requests reached the origin",
+    "weight": 2,
+    "what": "sig"
+   },
+   {
+    "arg": "stages",
+    "text": "{v:.0f} attack stages",
+    "value": 3,
+    "weight": 2,
+    "what": "f"
+   },
+   {
+    "arg": "client_switch",
+    "text": "several client programs",
+    "what": "sig"
+   },
+   {
+    "arg": "periodic_beacon",
+    "text": "a post-exploitation beacon",
+    "what": "sig"
+   }
+  ],
+  "timing": "machine"
+ },
+ {
+  "against": [
+   {
+    "arg": "path_enumeration",
+    "text": "404 sweep",
+    "weight": 3,
+    "what": "sig"
+   },
+   {
+    "arg": "waf_attack",
+    "text": "WAF attack rules matched",
+    "weight": 2,
+    "what": "sig"
+   },
+   {
+    "arg": "scripted",
+    "text": "scripted client",
+    "weight": 2,
+    "what": "ua"
+   }
+  ],
+  "any_of": [],
+  "catalogue": [],
+  "family": "benign",
+  "id": "browser_user",
+  "kinds": [
+   "ip"
+  ],
+  "max_confidence": "high",
+  "mitre": [],
+  "motifs": [
+   "R>W>R"
+  ],
+  "name": "Person in a browser",
+  "note": "Pages with their assets at human speed.",
+  "prototype": [
+   [
+    "static",
+    2.0
+   ],
+   [
+    "timing:interactive",
+    2.0
+   ],
+   [
+    "ua:Chrome",
+    1.0
+   ],
+   [
+    "ua:Edge",
+    1.0
+   ],
+   [
+    "ua:Safari",
+    1.0
+   ],
+   [
+    "ua:Firefox",
+    1.0
+   ]
+  ],
+  "require": [
+   {
+    "arg": "browser",
+    "text": "ordinary browser",
+    "what": "ua"
+   },
+   {
+    "arg": "static_share",
+    "text": "loads page assets ({v:.0%})",
+    "value": 0.1,
+    "what": "f"
+   }
+  ],
+  "support": [
+   {
+    "arg": "interactive",
+    "text": "interactive timing",
+    "weight": 2,
+    "what": "timing"
+   },
+   {
+    "arg": "ok_ratio",
+    "text": "{v:.0%} answered OK",
+    "value": 0.9,
+    "what": "f"
+   },
+   {
+    "arg": "r404",
+    "op": "<=",
+    "text": "few 404s",
+    "value": 0.1,
+    "what": "f"
+   },
+   {
+    "arg": "requests",
+    "op": "<=",
+    "text": "{v:.0f} requests",
+    "value": 500,
+    "what": "f"
+   }
+  ],
+  "timing": "interactive"
+ },
+ {
+  "against": [
+   {
+    "arg": "rare_route",
+    "text": "a path no one else uses",
+    "weight": 2,
+    "what": "sig"
+   },
+   {
+    "arg": "write_share",
+    "text": "{v:.0%} writes",
+    "value": 0.5,
+    "weight": 2,
+    "what": "f"
+   }
+  ],
+  "any_of": [],
+  "catalogue": [],
+  "family": "benign",
+  "id": "spa_polling",
+  "kinds": [
+   "ip",
+   "user"
+  ],
+  "max_confidence": "high",
+  "mitre": [],
+  "motifs": [
+   "^R\\+$",
+   "R\\+"
+  ],
+  "name": "Single-page app polling",
+  "note": "A browser tab refreshing data on a timer.",
+  "prototype": [
+   [
+    "timing:periodic",
+    2.0
+   ],
+   [
+    "ua:Chrome",
+    1.0
+   ],
+   [
+    "ua:Edge",
+    1.0
+   ]
+  ],
+  "require": [
+   {
+    "arg": "browser",
+    "text": "ordinary browser",
+    "what": "ua"
+   },
+   {
+    "arg": "periodic",
+    "text": "periodic timing",
+    "what": "timing"
+   }
+  ],
+  "support": [
+   {
+    "arg": "distinct_routes",
+    "op": "<=",
+    "text": "{v:.0f} paths",
+    "value": 5,
+    "what": "f"
+   },
+   {
+    "arg": "ok_ratio",
+    "text": "{v:.0%} answered OK",
+    "value": 0.95,
+    "what": "f"
+   },
+   {
+    "arg": "static_share",
+    "op": "<=",
+    "text": "few assets",
+    "value": 0.2,
+    "what": "f"
+   }
+  ],
+  "timing": "periodic"
+ },
+ {
+  "against": [
+   {
+    "arg": "id_enumeration",
+    "text": "object id enumeration",
+    "weight": 3,
+    "what": "sig"
+   },
+   {
+    "arg": "ip_churn_key",
+    "text": "many networks",
+    "weight": 2,
+    "what": "sig"
+   }
+  ],
+  "any_of": [],
+  "catalogue": [],
+  "family": "benign",
+  "id": "mobile_app_sync",
+  "kinds": [
+   "key",
+   "user",
+   "ip"
+  ],
+  "max_confidence": "high",
+  "mitre": [],
+  "motifs": [
+   "R>I\\+>R"
+  ],
+  "name": "Mobile app sync",
+  "note": "The product's own app syncing data.",
+  "prototype": [
+   [
+    "cat:apim",
+    1.0
+   ],
+   [
+    "timing:steady",
+    1.0
+   ]
+  ],
+  "require": [
+   {
+    "arg": "app",
+    "text": "product client",
+    "what": "ua"
+   }
+  ],
+  "support": [
+   {
+    "arg": "ok_ratio",
+    "text": "{v:.0%} answered OK",
+    "value": 0.9,
+    "what": "f"
+   },
+   {
+    "arg": "distinct_routes",
+    "op": "<=",
+    "text": "{v:.0f} paths",
+    "value": 20,
+    "what": "f"
+   },
+   {
+    "arg": "api_share",
+    "text": "{v:.0%} via API Management",
+    "value": 0.5,
+    "what": "f"
+   },
+   {
+    "arg": "history",
+    "text": "{v:.0f} earlier sessions",
+    "value": 3,
+    "what": "f"
+   }
+  ],
+  "timing": "steady"
+ },
+ {
+  "against": [
+   {
+    "arg": "novel_ua_family",
+    "text": "new client software",
+    "weight": 2,
+    "what": "sig"
+   },
+   {
+    "arg": "novel_network",
+    "text": "a network never used before",
+    "weight": 2,
+    "what": "sig"
+   },
+   {
+    "arg": "ip_churn_key",
+    "text": "many networks",
+    "weight": 3,
+    "what": "sig"
+   }
+  ],
+  "any_of": [
+   {
+    "arg": "app",
+    "text": "product client",
+    "what": "ua"
+   },
+   {
+    "arg": "scripted",
+    "text": "scripted client",
+    "what": "ua"
+   }
+  ],
+  "catalogue": [],
+  "family": "benign",
+  "id": "partner_cron",
+  "kinds": [
+   "key",
+   "ip"
+  ],
+  "max_confidence": "high",
+  "mitre": [],
+  "motifs": [
+   "^R\\+$",
+   "R\\+"
+  ],
+  "name": "Partner scheduled job",
+  "note": "A partner's job calling the same operations on a timer from the same place.",
+  "prototype": [
+   [
+    "timing:periodic",
+    2.0
+   ],
+   [
+    "cat:apim",
+    1.0
+   ],
+   [
+    "sig:periodic_beacon",
+    2.0
+   ]
+  ],
+  "require": [
+   {
+    "arg": "periodic",
+    "text": "periodic timing",
+    "what": "timing"
+   }
+  ],
+  "support": [
+   {
+    "arg": "history",
+    "text": "{v:.0f} earlier sessions",
+    "value": 3,
+    "weight": 2,
+    "what": "f"
+   },
+   {
+    "arg": "nets",
+    "op": "<=",
+    "text": "one network",
+    "what": "f"
+   },
+   {
+    "arg": "ok_ratio",
+    "text": "{v:.0%} answered OK",
+    "value": 0.95,
+    "what": "f"
+   },
+   {
+    "arg": "distinct_routes",
+    "op": "<=",
+    "text": "{v:.0f} paths",
+    "value": 5,
+    "what": "f"
+   }
+  ],
+  "timing": "periodic"
+ },
+ {
+  "against": [
+   {
+    "arg": "path_enumeration",
+    "text": "404 sweep",
+    "weight": 3,
+    "what": "sig"
+   },
+   {
+    "arg": "bot_manager:bad",
+    "text": "the bot manager says bad bot",
+    "weight": 3,
+    "what": "sig"
+   }
+  ],
+  "any_of": [],
+  "catalogue": [],
+  "family": "benign",
+  "id": "search_crawler",
+  "kinds": [
+   "ip"
+  ],
+  "max_confidence": "high",
+  "mitre": [],
+  "motifs": [
+   "R\\+>I\\+"
+  ],
+  "name": "Search engine crawler",
+  "note": "Googlebot, Bingbot and friends.",
+  "prototype": [
+   [
+    "ua:Googlebot",
+    2.0
+   ],
+   [
+    "ua:Bingbot",
+    2.0
+   ],
+   [
+    "bot:good",
+    2.0
+   ]
+  ],
+  "require": [
+   {
+    "arg": "goodbot",
+    "text": "search crawler user agent",
+    "what": "ua"
+   }
+  ],
+  "support": [
+   {
+    "arg": "bot_good",
+    "text": "verified by the WAF bot manager",
+    "weight": 2,
+    "what": "f"
+   },
+   {
+    "arg": "ok_ratio",
+    "text": "{v:.0%} answered OK",
+    "value": 0.8,
+    "what": "f"
+   },
+   {
+    "arg": "static_share",
+    "op": "<=",
+    "text": "few assets",
+    "value": 0.3,
+    "what": "f"
+   }
+  ],
+  "timing": "burst"
+ },
+ {
+  "against": [
+   {
+    "arg": "distinct_routes",
+    "text": "{v:.0f} paths",
+    "value": 10,
+    "weight": 2,
+    "what": "f"
+   }
+  ],
+  "any_of": [
+   {
+    "arg": "monitor",
+    "text": "monitoring service user agent",
+    "what": "ua"
+   },
+   {
+    "arg": "health_share",
+    "text": "{v:.0%} health-check requests",
+    "value": 0.5,
+    "what": "f"
+   }
+  ],
+  "catalogue": [],
+  "family": "benign",
+  "id": "uptime_monitor",
+  "kinds": [
+   "ip"
+  ],
+  "max_confidence": "high",
+  "mitre": [],
+  "motifs": [
+   "^R\\+$"
+  ],
+  "name": "Uptime monitor",
+  "note": "An external monitor; add its addresses to allow_cidrs.",
+  "prototype": [
+   [
+    "timing:periodic",
+    2.0
+   ]
+  ],
+  "require": [],
+  "support": [
+   {
+    "arg": "ok_ratio",
+    "text": "{v:.0%} answered OK",
+    "value": 0.99,
+    "what": "f"
+   },
+   {
+    "arg": "distinct_routes",
+    "op": "<=",
+    "text": "{v:.0f} paths",
+    "value": 2,
+    "what": "f"
+   }
+  ],
+  "timing": "periodic"
+ },
+ {
+  "against": [],
+  "any_of": [],
+  "catalogue": [],
+  "family": "benign",
+  "id": "health_probe",
+  "kinds": [
+   "ip",
+   "origin"
+  ],
+  "max_confidence": "high",
+  "mitre": [],
+  "motifs": [
+   "^R\\+$"
+  ],
+  "name": "Health probe",
+  "note": "A load balancer or platform health check.",
+  "prototype": [
+   [
+    "timing:periodic",
+    2.0
+   ]
+  ],
+  "require": [
+   {
+    "arg": "health_share",
+    "text": "{v:.0%} health-check requests",
+    "value": 0.9,
+    "what": "f"
+   },
+   {
+    "arg": "distinct_routes",
+    "op": "<=",
+    "text": "{v:.0f} paths",
+    "value": 3,
+    "what": "f"
+   }
+  ],
+  "support": [
+   {
+    "arg": "healthprobe",
+    "text": "health probe user agent",
+    "weight": 2,
+    "what": "ua"
+   },
+   {
+    "arg": "periodic",
+    "text": "periodic timing",
+    "what": "timing"
+   }
+  ],
+  "timing": "periodic"
+ }
+]

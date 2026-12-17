@@ -1,0 +1,156 @@
+// Settings (DESIGN.md 13.7): the configuration (validated by the engine's config.js), and the
+// capabilities and compute ladder: the Caps table, every rung with its benchmark time,
+// correctness and reason, the rung override, the GPU adapter, storage, the ESM probe, the memory
+// ledger and the CSP status.
+import { useContext, useState } from "preact/hooks";
+import { Ctx } from "../app.jsx";
+import { Card, useAsync, ErrorNote } from "../components/basic.jsx";
+import { fmtNum, fmtBytes, fmtMs, rungLabel, storageLabel } from "../format.js";
+import { download } from "../download.js";
+import { esmBanner } from "../../app/esm.js";
+
+const RUNGS = ["gpu", "wasm", "js", "single", "main"];
+const RUNG_NOTE = {
+  gpu: "WebGPU tiles, then an exact CPU re-score of the candidates",
+  wasm: "WebAssembly SIMD kernels in the worker pool",
+  js: "JavaScript typed-array kernels in the worker pool",
+  single: "everything in the engine worker",
+  main: "the page thread (last resort)",
+};
+
+/** Rows of the ladder table: availability, benchmark, correctness, reason. Pure (tested). */
+export function ladderRows(ladder, caps) {
+  const timings = new Map((ladder?.decision?.timings || []).map((t) => [t.name, t]));
+  return RUNGS.map((r) => {
+    const t = timings.get(r);
+    const avail = ladder?.available ? !!ladder.available[r] : null;
+    let reason = ladder?.disabled?.[r] || null;
+    if (!reason && avail === false) {
+      reason = r === "gpu" ? (caps?.gpuReason || (caps && !caps.secure ? "the page is not a secure context (HTTPS)" : "no WebGPU adapter"))
+        : r === "wasm" ? (caps?.wasmCompileAllowed === false ? "WebAssembly blocked by the page's Content-Security-Policy" : "no WebAssembly SIMD")
+          : "no worker pool";
+    }
+    return { rung: r, note: RUNG_NOTE[r], available: avail, chosen: ladder?.rung === r, ms: t?.ms ?? null, ok: t ? t.ok : null, error: t?.error || null, reason };
+  });
+}
+
+const yesNo = (b) => (b === null || b === undefined ? "\u2013" : b ? "yes" : "no");
+
+function CapsTable({ caps }) {
+  if (!caps) return <p class="wp-muted">The engine has not reported its capabilities.</p>;
+  const g = caps.gpu;
+  const rows = [
+    ["Secure context (HTTPS)", yesNo(caps.secure)], ["Cross-origin isolated", yesNo(caps.coi)], ["Cores / memory", `${caps.cores ?? "\u2013"} / ${caps.memGB ?? "\u2013"} GB`],
+    ["Module workers / nested", `${yesNo(caps.workers)} / ${yesNo(caps.nestedWorkers)}`],
+    ["WebAssembly / compile allowed / SIMD", `${yesNo(caps.wasm)} / ${yesNo(caps.wasmCompileAllowed)} / ${yesNo(caps.wasmSimd)}`],
+    ["WebGPU adapter", g ? `${g.vendor || "?"} ${g.architecture || ""}${g.isFallback ? " (software fallback)" : ""}` : caps.gpuReason || "none"],
+    ...(g ? [["GPU limits", `binding ${fmtBytes(g.maxBinding)}, buffer ${fmtBytes(g.maxBuffer)}, workgroup storage ${fmtBytes(g.maxWorkgroupStorage)}`], ["GPU features", (g.features || []).join(", ") || "\u2013"]] : []),
+    ["OPFS / sync handles", `${yesNo(caps.opfs)} / ${yesNo(caps.opfsSync)}`], ["IndexedDB / Storage Buckets", `${yesNo(caps.idb)} / ${yesNo(caps.buckets)}`],
+    ["Storage persisted / usage / quota", `${yesNo(caps.persisted)} / ${fmtBytes(caps.usage)} / ${fmtBytes(caps.quota)}`],
+    ["gzip / brotli streams", `${yesNo(caps.gunzip)} / ${yesNo(caps.brotli)}`],
+    ["scheduler.yield / postTask / LoAF", `${yesNo(caps.yield)} / ${yesNo(caps.postTask)} / ${yesNo(caps.loaf)}`],
+    ["Web Locks", yesNo(caps.webLocks)], ["OffscreenCanvas + WebGL2", `${yesNo(caps.offscreen)} / ${yesNo(caps.webgl2)}`],
+    ["JIT probe (enhanced security mode)", caps.jit ? `${fmtMs(caps.jit.ms)} \u00b7 ${caps.jit.ok ? "JIT on" : "JIT off or slow"}` : "\u2013"],
+    ["Browser", caps.ua ? `${caps.ua.brand} ${caps.ua.major || ""}` : "\u2013"],
+  ];
+  return <table class="wp-table wp-caps" data-testid="caps"><tbody>{rows.map(([k, v]) => <tr key={k}><td>{k}</td><td>{v}</td></tr>)}</tbody></table>;
+}
+
+function Ladder() {
+  const { api, engine, ladder, setLadder, caps, runOp, toast, init } = useContext(Ctx);
+  const [override, setOverride] = useState(() => {
+    const fromUrl = new URLSearchParams(globalThis.location?.search || "").get("wp_rung");
+    if (fromUrl) return fromUrl;
+    try { return localStorage.getItem("webprint:rung") || "auto"; } catch { return "auto"; }
+  });
+  const status = useAsync(() => (engine && api.has("status") ? engine.call("status") : null), [ladder?.rung]);
+  const rows = ladderRows(ladder, caps);
+  const rerun = () => runOp("bench", async () => { const d = await engine.call("bench", { force: true }); const s = await engine.call("status"); setLadder(s.ladder); toast(s.ladder.rung === d.rung ? `Benchmark chose ${rungLabel(d.rung, s.ladder.P)}` : `Benchmark: ${rungLabel(d.rung, s.ladder.poolWorkers)} is fastest here; ${rungLabel(s.ladder.rung, s.ladder.P)} stays in use because it was chosen by hand`); }).catch(() => {});
+  const apply = (r) => {
+    setOverride(r);
+    try { if (r === "auto") localStorage.removeItem("webprint:rung"); else localStorage.setItem("webprint:rung", r); } catch { /* storage blocked */ }
+    toast(r === "auto" ? "The rung will be chosen by the benchmark at the next start" : `webprint will use ${rungLabel(r)} from the next start (reload the page)`, "info");
+  };
+  const persist = async () => {
+    try { const ok = await navigator.storage?.persist?.(); toast(ok ? "Storage is now persistent" : "The browser declined to make storage persistent", ok ? "info" : "warn"); }
+    catch (e) { toast(e.message, "error"); }
+  };
+  const mem = status.data?.memory;
+  return (
+    <div>
+      <div class="wp-table-wrap"><table class="wp-table" data-testid="ladder"><thead><tr><th>Rung</th><th>How</th><th>Available</th><th class="num">Benchmark</th><th>Correct</th></tr></thead>
+        <tbody>{rows.map((r) => <tr key={r.rung} aria-selected={r.chosen ? "true" : "false"}>
+          <td style={{ whiteSpace: "nowrap" }}><b>{rungLabel(r.rung, r.chosen ? ladder?.P : null)}</b>{r.chosen ? " (in use)" : ""}</td>
+          <td class="wp-small" style={{ minWidth: "200px" }}>{r.note}{(r.error || r.reason) && <div class="wp-muted">{r.error || r.reason}</div>}</td>
+          <td>{yesNo(r.available)}</td><td class="num">{fmtMs(r.ms)}</td><td>{r.ok === null ? "\u2013" : r.ok ? "identical" : "differs"}</td></tr>)}</tbody></table></div>
+      <p class="wp-small">
+        Chosen: <b>{rungLabel(ladder?.rung, ladder?.P)}</b>{ladder?.decision?.forced ? " (forced)" : ladder?.decision?.cached ? " (cached decision)" : ladder?.decision ? " (benchmark)" : ""}
+        {ladder?.kernel ? ` \u00b7 kernels ${ladder.kernel}` : ""} {"\u00b7"} pool workers {fmtNum(ladder?.poolWorkers)}
+        {ladder?.gpuStats ? ` \u00b7 GPU queries ${fmtNum(ladder.gpuStats.queries)}, CPU fallbacks ${fmtNum(ladder.gpuStats.cpuFallback)}` : ""}.
+        Every rung returns identical results; the choice only changes speed.
+      </p>
+      <div class="wp-row">
+        <label class="wp-field">Rung override<select value={override} onChange={(e) => apply(e.target.value)} aria-label="Rung override">
+          <option value="auto">auto (benchmark)</option>{RUNGS.map((r) => <option key={r} value={r}>{rungLabel(r)}</option>)}</select></label>
+        <button class="wp-btn" type="button" disabled={!api.has("bench")} onClick={rerun}>Re-run benchmark</button>
+        <button class="wp-btn" type="button" onClick={persist}>Persist storage</button>
+      </div>
+      <h3>Storage</h3>
+      <p class="wp-small">Backend <b>{storageLabel(init.storage)}</b>{caps?.quota ? `; ${fmtBytes(caps.usage)} of ${fmtBytes(caps.quota)} used` : ""}{caps?.persisted ? "; persistent" : "; may be evicted under storage pressure"}.</p>
+      {esmBanner(caps) && <div class="wp-banner">{esmBanner(caps)}</div>}
+      <p class="wp-small">WebAssembly: {caps?.wasmCompileAllowed === false ? "blocked by the page's Content-Security-Policy (no 'wasm-unsafe-eval'); the JavaScript kernels are used" : caps?.wasmCompileAllowed ? "allowed" : "\u2013"}.</p>
+      <h3>Memory ledger</h3>
+      {mem ? <div>
+        <div class="wp-row"><div class="wp-meter" style={{ flex: 1 }}><i style={{ width: `${Math.min(100, (100 * mem.total) / (mem.budget || 1))}%` }} /></div><span class="wp-small">{fmtBytes(mem.total)} of {fmtBytes(mem.budget)}</span></div>
+        <div class="wp-small wp-muted">{Object.entries(mem.local || {}).map(([k, v]) => `${k} ${fmtBytes(v)}`).join(", ") || "engine worker: nothing held"}
+          {Object.keys(mem.workers || {}).length ? ` \u00b7 ${Object.keys(mem.workers).length} pool workers reporting` : ""}</div>
+      </div> : <p class="wp-small wp-muted">{"\u2013"}</p>}
+    </div>
+  );
+}
+
+function Config() {
+  const { api, toast } = useContext(Ctx);
+  const cfg = useAsync(() => (api.has("getConfig") ? api.call("getConfig") : null), []);
+  const [text, setText] = useState(null);
+  const [errors, setErrors] = useState(null);
+  if (!api.has("getConfig")) return <p class="wp-small wp-muted">The configuration editor needs the browser engine, which this build does not include yet. The Python engine's <span class="wp-mono">webprint --config</span> JSON is the same format.</p>;
+  const value = text ?? (cfg.data ? JSON.stringify(cfg.data.config || cfg.data, null, 1) : "");
+  const save = async () => {
+    try {
+      const r = await api.call("setConfig", { config: JSON.parse(value) });
+      if (r?.errors && Object.keys(r.errors).length) { setErrors(r.errors); toast("Some settings were rejected", "warn"); } else { setErrors(null); setText(null); toast("Configuration saved"); }
+    } catch (e) { toast(e.message, "error"); }
+  };
+  return (
+    <div>
+      <ErrorNote error={cfg.error} />
+      <label class="wp-field"><span>Configuration (the JSON that <span class="wp-mono">webprint --config</span> reads)</span>
+        <textarea rows="18" value={value} onInput={(e) => setText(e.target.value)} spellcheck={false} /></label>
+      {errors && <ul class="wp-small">{Object.entries(errors).map(([k, v]) => <li key={k}><b>{k}</b>: {v}</li>)}</ul>}
+      <div class="wp-row" style={{ marginTop: "8px" }}>
+        <button class="wp-btn primary" type="button" onClick={save}>Save</button>
+        <button class="wp-btn" type="button" onClick={() => download("webprint-config.json", value, "application/json")}>Export</button>
+        <button class="wp-btn" type="button" disabled={!api.has("resetConfig")} onClick={() => api.call("resetConfig").then(() => { setText(null); toast("Defaults restored"); }, (e) => toast(e.message, "error"))}>Reset to defaults</button>
+      </div>
+    </div>
+  );
+}
+
+export function SettingsView() {
+  const { caps, api, toast } = useContext(Ctx);
+  return (
+    <div class="wp-grid cols-2">
+      <Card title="Capabilities and compute ladder" sub="What this browser offers, measured at start-up, and the rung the benchmark chose.">
+        <Ladder />
+      </Card>
+      <Card title="Browser capabilities"><CapsTable caps={caps} /></Card>
+      <Card title="Configuration" sub="Grouped as the Python Config: sessions, detection thresholds, entity mode, allow-lists, sensitive routes, threat intel, patterns and extra sources.">
+        <Config />
+      </Card>
+      <Card title="Privacy" sub="Data stays in this browser profile, under your Splunk user. Browser storage is shared by everyone who uses this profile on this Splunk site.">
+        <button class="wp-btn danger" type="button" disabled={!api.has("clear")} onClick={() => api.call("clear", { scope: "all" }).then(() => toast("Cleared this user's webprint data"), (e) => toast(e.message, "error"))}>Clear my data</button>
+      </Card>
+    </div>
+  );
+}

@@ -1,0 +1,460 @@
+// route.py: URLs -> hosts, paths, route templates, query keys, ids and request classes.
+//
+// A faithful port: Python's str methods (strip, lower, isdigit, len in code points), its
+// regex classes (pyre.js) and urllib.parse.unquote(errors="replace") are reproduced, so the
+// same request gives the same route, flags and family. The lru caches become bounded Maps.
+
+import {
+  ASPNET_INDICATORS, ASPNET_KINDS, LOGIN_OPERATIONS, LOGIN_ROUTES, SCRIPT_EXT, SENSITIVE_EXCLUDE,
+  SENSITIVE_ROUTES, SENSITIVE_STEMS, SECRET_FAMILIES, STATIC_EXT, VIEWSTATE_KEYS, WRITE_METHODS,
+  WSDL_KEYS,
+} from "./config.js";
+import { pyre, pyFull, lastgroup, escape } from "./pyre.js";
+import { pyStrip, lower, isDigit, cpLen, cpSlice, countOf, cmpStr } from "./pystr.js";
+
+export const MAX_SEGMENTS = 12, MAX_ROUTE_LEN = 200, MAX_IDS = 4;
+export const MAX_QUERY_KEYS = 16, MAX_QUERY_KEY_LEN = 32;
+
+/** A Map used as Python's lru_cache stand-in: cleared when full (results are pure). */
+export function memo(fn, max = 65536) {
+  const m = new Map();
+  return (k) => {
+    let v = m.get(k);
+    if (v === undefined) {
+      v = fn(k);
+      if (m.size >= max) m.clear();
+      m.set(k, v);
+    }
+    return v;
+  };
+}
+
+// ------------------------------------------------------------------------------------ flags
+
+export const PAYLOAD_KINDS = ["traversal", "sqli", "xss", "jndi", "cmd", "ssrf"];
+export const FLAGS = ["static", "secret", "login", "write", "script", "double_encoded",
+  ...PAYLOAD_KINDS.map((k) => `payload:${k}`), ...ASPNET_KINDS.map((k) => `aspnet:${k}`),
+  "health_probe", "edge_shield", "waf_only", "via_afd", "via_apim", "direct", "xff_spoof",
+  "hostile", "sni_mismatch", "allow", "known_scanner"];
+export const FLAG_BIT = Object.fromEntries(FLAGS.map((n, i) => [n, 2 ** i]));
+// 29 flags: bit 28 is the highest, so plain JS bit operators (32-bit) are exact.
+export let PAYLOAD_MASK = 0;
+for (const k of PAYLOAD_KINDS) PAYLOAD_MASK |= FLAG_BIT[`payload:${k}`];
+export let ASPNET_MASK = 0;
+for (const k of ASPNET_KINDS) ASPNET_MASK |= FLAG_BIT[`aspnet:${k}`];
+const [B_TILDE, B_AXD, B_DIAG, B_WSDL, B_BIN, B_VIEWSTATE] = ASPNET_KINDS.map((k) => FLAG_BIT[`aspnet:${k}`]);
+const B_STATIC = FLAG_BIT.static, B_SECRET = FLAG_BIT.secret, B_LOGIN = FLAG_BIT.login;
+const B_WRITE = FLAG_BIT.write, B_SCRIPT = FLAG_BIT.script, B_DOUBLE = FLAG_BIT.double_encoded;
+
+/** The sorted flag names of a bit set (WebRequest.flag_names without the sensitive part). */
+export function flagNames(flags) {
+  const out = [];
+  for (const n of FLAGS) if (flags & FLAG_BIT[n]) out.push(n);
+  return out;
+}
+
+// ------------------------------------------------------------------------- percent decoding
+
+const DEC = new TextDecoder("utf-8", { fatal: false, ignoreBOM: true });
+const HEX = (c) => (c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102);
+const hexv = (c) => (c <= 57 ? c - 48 : (c | 32) - 87);
+
+function unquoteAscii(s) {
+  // urllib.parse.unquote_to_bytes on an ASCII run, then .decode("utf-8", "replace")
+  const bytes = [];
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c === 37 && i + 2 < s.length + 0 && HEX(s.charCodeAt(i + 1)) && HEX(s.charCodeAt(i + 2))) {
+      bytes.push(hexv(s.charCodeAt(i + 1)) * 16 + hexv(s.charCodeAt(i + 2)));
+      i += 2;
+    } else bytes.push(c);
+  }
+  return DEC.decode(new Uint8Array(bytes));
+}
+
+/** urllib.parse.unquote(s, errors="replace") */
+export function unquote(s) {
+  if (!s.includes("%")) return s;
+  let out = "", i = 0;
+  const n = s.length;
+  while (i < n) {
+    let j = i;
+    while (j < n && s.charCodeAt(j) < 0x80) j++;
+    if (j > i) out += unquoteAscii(s.slice(i, j));
+    i = j;
+    while (j < n && s.charCodeAt(j) >= 0x80) j++;
+    out += s.slice(i, j);
+    i = j;
+  }
+  return out;
+}
+
+/** urllib.parse.unquote_plus(s, errors="replace") */
+export const unquotePlus = (s) => unquote(s.replaceAll("+", " "));
+
+const SAFE_QUOTE = /[A-Za-z0-9_.\-~]/;
+/** urllib.parse.quote(s, safe="") */
+export function quote(s) {
+  let out = "";
+  for (const b of new TextEncoder().encode(s)) {
+    const ch = String.fromCharCode(b);
+    out += b < 0x80 && SAFE_QUOTE.test(ch) ? ch : "%" + b.toString(16).toUpperCase().padStart(2, "0");
+  }
+  return out;
+}
+
+// ------------------------------------------------------------------------------ hosts, URLs
+
+/** 'Shop.Contoso.com:443' -> 'shop.contoso.com' */
+export const stripPort = memo((host) => {
+  let h = lower(pyStrip(host));
+  if (!h || h === "-" || h === "n/a") return "";
+  if (h[0] === "[") {
+    const end = h.indexOf("]");
+    return end > 0 ? h.slice(1, end) : h.slice(1);
+  }
+  const i = h.lastIndexOf(":");
+  if (i >= 0 && countOf(h, ":") === 1) h = h.slice(0, i);
+  return h.replace(/\.+$/, "");
+}, 16384);
+
+/** (host, raw path, raw query) of an absolute URL, '/path?q' or 'path'. */
+export function splitUrl(url) {
+  if (!url || typeof url !== "string" || url === "N/A" || url === "-") return ["", "", ""];
+  let s = pyStrip(url);
+  let host = "";
+  const i = s.indexOf("://");
+  if (i > 0 && i < 12) {
+    const rest = s.slice(i + 3);
+    let j = rest.length;
+    for (const ch of "/?#") {
+      const k = rest.indexOf(ch);
+      if (k >= 0 && k < j) j = k;
+    }
+    const auth = rest.slice(0, j);
+    const at = auth.lastIndexOf("@");
+    host = stripPort(at >= 0 ? auth.slice(at + 1) : auth);
+    s = rest.slice(j);
+  }
+  const h = s.indexOf("#");
+  if (h >= 0) s = s.slice(0, h);
+  const q = s.indexOf("?");
+  if (q >= 0) return [host, s.slice(0, q), s.slice(q + 1)];
+  return [host, s, ""];
+}
+
+const PCT = /%[0-9a-fA-F]{2}/;
+const CTRL = /[\x00-\x1f\x7f-\x9f]/;
+const CTRL_G = /[\x00-\x1f\x7f-\x9f]/g;
+
+/** [path decoded once with '//' collapsed and '' -> '/', double_encoded] */
+export function normalisePath(raw) {
+  let p = raw;
+  let double = false;
+  if (p.includes("%")) {
+    p = unquote(p);
+    double = p.includes("%") && PCT.test(p);
+  }
+  if (CTRL.test(p)) p = p.replace(CTRL_G, "");
+  if (p.includes("//")) while (p.includes("//")) p = p.replaceAll("//", "/");
+  if (!p) p = "/";
+  else if (p[0] !== "/") p = "/" + p;
+  return [p, double];
+}
+
+// ------------------------------------------------------------------------------- templating
+
+const GUID = pyFull("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
+const EMAIL = pyFull("[^@]+@[^@]*\\.[^@]*");
+const DATE = pyFull(String.raw`\d{4}-\d{2}-\d{2}|(?:19|20)\d{6}`);
+const ID = pyFull(String.raw`\d+|[A-Za-z]\d{3,}`);
+const HEXRE = pyFull("[0-9a-fA-F]{16,}");
+const B64 = pyFull(String.raw`[A-Za-z0-9_\-+/=]{20,}`);
+const JWT = pyFull(String.raw`[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]*`);
+export const MAX_HEX_ID = 32;
+const HAS_DIGIT = pyre(String.raw`\d`);
+const HAS_ALPHA = /[A-Za-z]/;
+export const KEEP_VALUE = new Set(["{guid}", "{id}", "{hex}"]);
+export const REDACT_VALUE = new Set(["{email}", "{b64}", "{jwt}", "{token}"]);
+
+/** The placeholder for one path segment, or "" when it stays as it is. */
+export const segment = memo((seg) => {
+  const n = cpLen(seg);
+  if (!seg || (n < 2 && !isDigit(seg))) return "";
+  if (n === 36 && GUID.test(seg)) return "{guid}";
+  if (seg.includes("@") && EMAIL.test(seg)) return "{email}";
+  if (seg.includes(".")) {
+    if (n >= 30 && countOf(seg, ".") === 2 && JWT.test(seg)) return "{jwt}";
+    return "";
+  }
+  if (DATE.test(seg)) return "{date}";
+  if (ID.test(seg)) return "{id}";
+  if (n >= 16 && HEXRE.test(seg)) return n <= MAX_HEX_ID ? "{hex}" : "{token}";
+  if (n >= 20 && B64.test(seg) && HAS_DIGIT.test(seg) && HAS_ALPHA.test(seg)) return "{b64}";
+  return "";
+});
+
+/** [lower-case route template, kept {guid}/{id}/{hex} values (at most MAX_IDS)] */
+export const template = memo((path) => {
+  const segs = path.split("/");
+  let out = [];
+  const ids = [];
+  for (const seg of segs) {
+    const ph = seg ? segment(seg) : "";
+    if (ph) {
+      out.push(ph);
+      if (KEEP_VALUE.has(ph) && ids.length < MAX_IDS) ids.push(seg);
+    } else out.push(lower(seg));
+  }
+  if (out.length > MAX_SEGMENTS + 1) out = [...out.slice(0, MAX_SEGMENTS + 1), "\u2026"];
+  let route = out.join("/") || "/";
+  if (cpLen(route) > MAX_ROUTE_LEN) route = cpSlice(route, 0, MAX_ROUTE_LEN);
+  return [route, ids];
+}, 131072);
+
+/** The path with {email}/{b64}/{jwt}/{token} segments replaced by their placeholder. */
+export const redactedPath = memo((path) => {
+  const segs = path.split("/");
+  let changed = false;
+  for (let i = 0; i < segs.length; i++) {
+    const seg = segs[i];
+    if (seg && (seg.includes("@") || cpLen(seg) >= 20)) {
+      const ph = segment(seg);
+      if (REDACT_VALUE.has(ph)) { segs[i] = ph; changed = true; }
+    }
+  }
+  return changed ? segs.join("/") : path;
+}, 131072);
+
+/** Sorted, unique, lower-case query keys (<= 16 keys of <= 32 chars). */
+export function queryKeys(query) {
+  if (!query || query === "-") return [];
+  const raw = new Set();
+  for (const p of query.split("&")) {
+    const e = p.indexOf("=");
+    raw.add(e < 0 ? p : p.slice(0, e));
+  }
+  const keys = new Set();
+  for (let k of raw) {
+    if (k.includes("%") || k.includes("+")) k = unquotePlus(k);
+    k = cpSlice(lower(pyStrip(k)), 0, MAX_QUERY_KEY_LEN);
+    if (k) keys.add(k);
+  }
+  if (!keys.size) return [];
+  return [...keys].sort(cmpStr).slice(0, MAX_QUERY_KEYS);
+}
+
+/** 'api:orders/get-order'; 'api:orders' without an operation; '' without an api. */
+export function apiRoute(api, operation) {
+  if (!api) return "";
+  const a = lower(pyStrip(api)), o = lower(pyStrip(operation || ""));
+  return o ? `api:${a}/${o}` : `api:${a}`;
+}
+
+const LOGIN_OP = pyre(LOGIN_OPERATIONS, "i");
+export const isLoginOperation = (op) => !!op && LOGIN_OP.test(op);
+
+// --------------------------------------------------------------------------- classification
+
+function combined(families) {
+  return pyre(families.map(([name, pat]) => `(?P<${name}>${pat})`).join("|"));
+}
+
+class Tables {
+  constructor(customSensitive, customLogin) {
+    const fams = Object.entries(SENSITIVE_ROUTES);
+    if (customSensitive.length) fams.push(["custom", customSensitive.map((p) => `(?:${p})`).join("|")]);
+    this.sensitive = combined(fams);
+    this.exclude = pyre(SENSITIVE_EXCLUDE.join("|"));
+    this.login = pyre([...LOGIN_ROUTES, ...customLogin].map((p) => `(?:${p})`).join("|"));
+    this.gateSensitive = !customSensitive.length;
+    this.pathCache = new Map();
+  }
+}
+const TABLES = new Map();
+export function tables(customSensitive = [], customLogin = []) {
+  const k = JSON.stringify([customSensitive, customLogin]);
+  let t = TABLES.get(k);
+  if (!t) {
+    if (TABLES.size >= 16) TABLES.clear();
+    t = new Tables(customSensitive, customLogin);
+    TABLES.set(k, t);
+  }
+  return t;
+}
+
+function ext(last) {
+  const i = last.lastIndexOf(".");
+  return i > 0 ? last.slice(i) : "";
+}
+
+const ASPNET = Object.fromEntries(Object.entries(ASPNET_INDICATORS).map(([k, p]) => [k, pyre(p)]));
+const STEMS_RE = new RegExp(SENSITIVE_STEMS.map(escape).join("|"), "u");
+const WSDL_JS = ["/js", "/jsdebug"];
+
+function aspnetPath(lp, gate = true) {
+  let bits = 0;
+  if (!gate || lp.includes("~")) if (ASPNET.tilde.test(lp)) bits |= B_TILDE;
+  if (!gate || lp.includes(".axd")) {
+    if (ASPNET.axd.test(lp)) bits |= B_AXD;
+    if (ASPNET.diag.test(lp)) bits |= B_DIAG;
+  }
+  if (!gate || lp.includes(".asmx") || lp.includes(".svc")) if (ASPNET.wsdl.test(lp)) bits |= B_WSDL;
+  if (!gate || lp.includes("/bin") || lp.includes("/app_") || lp.includes("/aspnet_client")) {
+    if (ASPNET.bin.test(lp)) bits |= B_BIN;
+  }
+  return bits;
+}
+
+function pathClassRaw(path, tabs, gate) {
+  const lp = lower(path);
+  let bits = 0;
+  const last = lp.slice(lp.lastIndexOf("/") + 1);
+  const e = last.includes(".") ? ext(last) : "";
+  if (e) {
+    if (STATIC_EXT.has(e)) bits |= B_STATIC;
+    else if (SCRIPT_EXT.has(e)) bits |= B_SCRIPT;
+  }
+  if (path.includes("%") && PCT.test(path)) bits |= B_DOUBLE;
+  let family = "";
+  if (!gate || !tabs.gateSensitive || lp.includes(".") || STEMS_RE.test(lp)) {
+    const m = tabs.sensitive.exec(lp);
+    if (m && !tabs.exclude.test(lp)) {
+      family = lastgroup(m);
+      if (SECRET_FAMILIES.has(family)) bits |= B_SECRET;
+    }
+  }
+  if (tabs.login.test(lp)) bits |= B_LOGIN;
+  bits |= aspnetPath(lp, gate);
+  return [bits, family];
+}
+
+function pathClass(path, tabs) {
+  let v = tabs.pathCache.get(path);
+  if (v === undefined) {
+    v = pathClassRaw(path, tabs, true);
+    if (tabs.pathCache.size >= 131072) tabs.pathCache.clear();
+    tabs.pathCache.set(path, v);
+  }
+  return v;
+}
+
+const PAYLOAD = pyre([
+  String.raw`(?P<traversal>\.\./|\.\.\\|%2e%2e|\.\.%2f|\.\.%5c|etc/passwd|boot\.ini|win\.ini)`,
+  String.raw`(?P<sqli>'\s*or\s|union(?:\s|/\*.*?\*/)+(?:all\s+)?select|sleep\s*\(|benchmark\s*\(|'[^\n]{0,40}?--)`,
+  String.raw`(?P<xss><script|javascript:|onerror\s*=)`,
+  String.raw`(?P<jndi>\$\{jndi:)`,
+  String.raw`(?P<cmd>[;|]\s*(?:id\b|whoami|cat\s))`,
+  String.raw`(?P<ssrf>169\.254\.169\.254|metadata\.google)`,
+].join("|"), "", "g");
+const CMD_KEY = /(?:^|&)(?:cmd|exec|c)=/i;
+const GATE_RE = /["$%'();<>\\|]|\.\.|passwd|win\.ini|boot\.ini|169\.254\.|metadata\.|union|select|javascript:|onerror/;
+export const PAYLOAD_EXEMPLAR = { traversal: "../", sqli: "' or ", xss: "<script", jndi: "${jndi:",
+  cmd: ";id", ssrf: "169.254.169.254" };
+export const MAX_DECODE = 3;
+const SQL_COMMENT = /\/\*[\s\S]*?\*\//g;
+
+function decoded(s, plus, rounds) {
+  const out = [];
+  for (let r = 0; r < rounds; r++) {
+    if (!s.includes("%") && !(plus && s.includes("+"))) break;
+    const d = plus ? unquotePlus(s) : unquote(s);
+    if (d === s) break;
+    out.push(d);
+    s = d;
+  }
+  return out;
+}
+
+/** The payload marker kinds (a Set) present in a decoded path and a raw query. */
+export function payloadKinds(path, query, gate = true) {
+  let text = lower(path);
+  if (text.includes("%")) text = [text, ...decoded(text, false, MAX_DECODE - 1)].join("\n");
+  if (query) {
+    const rq = lower(query);
+    text = `${text}?${rq}`;
+    if (rq.includes("%") || rq.includes("+")) text = [text, ...decoded(rq, true, MAX_DECODE)].join("\n");
+  }
+  if (text.includes("/*")) text = `${text}\n${text.replace(SQL_COMMENT, " ")}`;
+  const kinds = new Set();
+  if (gate && !GATE_RE.test(text)) return kinds;
+  PAYLOAD.lastIndex = 0;
+  for (const m of text.matchAll(PAYLOAD)) kinds.add(lastgroup(m));
+  return kinds;
+}
+
+const endsWithAny = (s, xs) => xs.some((x) => s.endsWith(x));
+const disjoint = (set, arr) => !arr.some((x) => set.has(x));
+
+/** [flag bits, sensitive family or ""] (route.classify). */
+export function classify(method, path, query, cfg = null, { operation = "", qkeys = null, gate = true } = {}) {
+  const tabs = cfg && (cfg.sensitive_routes?.length || cfg.login_routes?.length)
+    ? tables([...cfg.sensitive_routes], [...cfg.login_routes]) : tables();
+  let [bits, family] = gate ? pathClass(path, tabs) : pathClassRaw(path, tabs, false);
+  if (WRITE_METHODS.has(method)) bits |= B_WRITE;
+  if (operation && isLoginOperation(operation)) bits |= B_LOGIN;
+  if (query) {
+    if (qkeys === null) qkeys = queryKeys(query);
+    if (bits & B_WSDL && !endsWithAny(lower(path), WSDL_JS) && disjoint(WSDL_KEYS, qkeys)) bits &= ~B_WSDL;
+    if (!disjoint(VIEWSTATE_KEYS, qkeys)) bits |= B_VIEWSTATE;
+  } else if (bits & B_WSDL && !endsWithAny(lower(path), WSDL_JS)) bits &= ~B_WSDL;
+  let kinds = payloadKinds(path, query, gate);
+  if (query && query.includes("%25") && kinds.size) bits |= B_DOUBLE;
+  if (query && bits & B_SCRIPT && CMD_KEY.test(query)) kinds.add("cmd");
+  for (const k of kinds) bits |= FLAG_BIT[`payload:${k}`];
+  return [bits, family];
+}
+
+// -------------------------------------------------------------------------------- redaction
+
+/** Query keys kept, values removed, except a marker value becomes its exemplar. */
+export function redactQuery(query) {
+  if (!query || query === "-") return query;
+  const out = [];
+  for (const part of query.split("&")) {
+    if (!part) continue;
+    const eq = part.indexOf("=");
+    if (eq < 0) { out.push(part); continue; }
+    const k = part.slice(0, eq), v = part.slice(eq + 1);
+    const kinds = v ? [...payloadKinds("", v)].sort(cmpStr) : [];
+    out.push(kinds.length ? `${k}=${quote(kinds.map((x) => PAYLOAD_EXEMPLAR[x]).join(""))}` : `${k}=`);
+  }
+  return out.join("&");
+}
+
+export function redactRawPath(path) {
+  const segs = path.split("/");
+  for (let i = 0; i < segs.length; i++) {
+    const seg = segs[i];
+    if (seg && (seg.includes("@") || seg.includes("%40") || cpLen(seg) >= 20)) {
+      const dec = seg.includes("%") ? unquote(seg) : seg;
+      if (REDACT_VALUE.has(segment(dec))) segs[i] = segment(dec);
+    }
+  }
+  return segs.join("/");
+}
+
+/** A URL with {email}/{b64} segments masked and query values removed; host_only for Referer. */
+export function redactUrl(url, { hostOnly = false } = {}) {
+  if (!url || typeof url !== "string" || url === "N/A" || url === "-") return url;
+  const i = url.indexOf("://");
+  let prefix = "", rest = url;
+  if (i > 0 && i < 12) {
+    let j = url.length;
+    for (const ch of "/?#") {
+      const k = url.indexOf(ch, i + 3);
+      if (k >= 0 && k < j) j = k;
+    }
+    prefix = url.slice(0, j);
+    rest = url.slice(j);
+    const at = prefix.lastIndexOf("@");
+    if (at > i) prefix = prefix.slice(0, i + 3) + prefix.slice(at + 1);
+    if (hostOnly) return prefix + "/";
+  } else if (hostOnly) return "";
+  const h = rest.indexOf("#");
+  if (h >= 0) rest = rest.slice(0, h);
+  const q = rest.indexOf("?");
+  let [path, query] = q >= 0 ? [rest.slice(0, q), rest.slice(q + 1)] : [rest, ""];
+  if (path && (path.includes("@") || cpLen(path) >= 20)) path = redactRawPath(path);
+  return prefix + path + (q >= 0 ? "?" + redactQuery(query) : "");
+}

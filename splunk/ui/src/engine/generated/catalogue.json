@@ -1,0 +1,438 @@
+{
+ "COVERAGE_STATES": [
+  "covered",
+  "partial",
+  "gap"
+ ],
+ "EXTRA_SOURCES": [
+  "mde_proc",
+  "kv",
+  "aad_audit",
+  "aad_signin",
+  "graph"
+ ],
+ "PREFIXES": [
+  "FD",
+  "WAF",
+  "APIM",
+  "APP",
+  "COR",
+  "WEB",
+  "MDE",
+  "KV",
+  "AAD",
+  "GRAPH"
+ ],
+ "SIGNAL_IDS": {
+  "adaptive_mutation": [
+   "WEB-043"
+  ],
+  "agent_ua": [
+   "WEB-045"
+  ],
+  "agentic_tempo": [
+   "WEB-042"
+  ],
+  "api_key_guessing": [
+   "APIM-002"
+  ],
+  "aspnet_probe": [
+   "WEB-046",
+   "APP-011"
+  ],
+  "backend_errors": [
+   "WEB-025"
+  ],
+  "bot_manager": [
+   "WAF-004"
+  ],
+  "cache_bust": [
+   "FD-004"
+  ],
+  "client_switch": [
+   "WEB-028"
+  ],
+  "credential_stuffing": [
+   "WEB-021"
+  ],
+  "distributed_scan": [
+   "COR-001"
+  ],
+  "distributed_stuffing": [
+   "COR-002"
+  ],
+  "failure_burst": [
+   "WEB-016"
+  ],
+  "host_sweep": [
+   "WEB-020"
+  ],
+  "id_enumeration": [
+   "WEB-022"
+  ],
+  "ip_churn_key": [
+   "APIM-005"
+  ],
+  "large_response": [
+   "WEB-023"
+  ],
+  "large_upload": [
+   "WEB-024"
+  ],
+  "machine_speed_crawl": [
+   "WEB-013"
+  ],
+  "new_client": [
+   "WEB-001"
+  ],
+  "novel_api_operation": [
+   "APIM-001"
+  ],
+  "novel_country": [
+   "WEB-008"
+  ],
+  "novel_host": [
+   "WEB-003"
+  ],
+  "novel_ja4": [
+   "WEB-006"
+  ],
+  "novel_method": [
+   "WEB-004"
+  ],
+  "novel_network": [
+   "WEB-007"
+  ],
+  "novel_route": [
+   "WEB-002"
+  ],
+  "novel_ua_family": [
+   "WEB-005"
+  ],
+  "origin_bypass": [
+   "APP-001",
+   "COR-004"
+  ],
+  "path_enumeration": [
+   "WEB-018"
+  ],
+  "payload_pattern": [
+   "WEB-030"
+  ],
+  "periodic_beacon": [
+   "WEB-015"
+  ],
+  "quota_exhaustion": [
+   "APIM-004"
+  ],
+  "rare_ja4": [
+   "WEB-012"
+  ],
+  "rare_route": [
+   "WEB-010"
+  ],
+  "rare_ua": [
+   "WEB-011"
+  ],
+  "request_flood": [
+   "WEB-014"
+  ],
+  "scanner_ua": [
+   "WEB-026"
+  ],
+  "scripted_client": [
+   "WEB-027"
+  ],
+  "sensitive_route_probe": [
+   "WEB-019"
+  ],
+  "sni_mismatch": [
+   "FD-002"
+  ],
+  "stage_progression": [
+   "WEB-044"
+  ],
+  "threat_intel_ip": [
+   "WEB-031"
+  ],
+  "tls_downgrade": [
+   "FD-003"
+  ],
+  "token_abuse": [
+   "APIM-003"
+  ],
+  "unusual_hour": [
+   "WEB-009"
+  ],
+  "unusual_method": [
+   "WEB-029"
+  ],
+  "volume_spike": [
+   "WEB-017"
+  ],
+  "waf_attack": [
+   "WAF-001"
+  ],
+  "waf_bypass_success": [
+   "WAF-002",
+   "COR-005"
+  ],
+  "waf_rule_family_spread": [
+   "WAF-003"
+  ],
+  "waf_then_success": [
+   "COR-003"
+  ],
+  "xff_mismatch": [
+   "FD-001"
+  ]
+ },
+ "STAGE_IDS": {
+  "cloud_recon": [
+   "GRAPH-001"
+  ],
+  "credential_access": [
+   "KV-001",
+   "KV-002",
+   "MDE-003",
+   "COR-007",
+   "COR-008"
+  ],
+  "credential_attack": [
+   "WEB-016",
+   "WEB-021",
+   "COR-002",
+   "COR-009",
+   "AAD-003"
+  ],
+  "exploit": [
+   "WAF-002",
+   "COR-003",
+   "COR-005",
+   "WEB-025",
+   "WEB-044"
+  ],
+  "foothold": [
+   "MDE-001",
+   "MDE-002",
+   "COR-006",
+   "WEB-015"
+  ],
+  "privilege": [
+   "AAD-001",
+   "AAD-002",
+   "COR-008"
+  ],
+  "probe": [
+   "WAF-001",
+   "WAF-003",
+   "WEB-030",
+   "WEB-043",
+   "WEB-046"
+  ],
+  "recon": [
+   "WEB-013",
+   "WEB-018",
+   "WEB-019",
+   "WEB-026",
+   "WEB-042"
+  ]
+ },
+ "WEB_SOURCES": [
+  "afd",
+  "waf",
+  "apim",
+  "app"
+ ],
+ "_ALL": [
+  "afd",
+  "waf",
+  "apim",
+  "app"
+ ],
+ "_FRONT": [
+  "afd",
+  "waf"
+ ],
+ "_HEAD": {
+  "AAD": "Entra ID audit and sign-in logs (optional)",
+  "APIM": "API Management gateway log",
+  "APP": "App Service HTTP log",
+  "COR": "Correlation across sources",
+  "FD": "Front Door access log",
+  "GRAPH": "Microsoft Graph activity logs (optional)",
+  "KV": "Key Vault audit events (optional)",
+  "MDE": "Defender XDR process events (optional)",
+  "WAF": "Front Door WAF log",
+  "WEB": "Behaviour over any web category"
+ },
+ "_MARK": {
+  "covered": "yes",
+  "gap": "no",
+  "partial": "partly"
+ },
+ "_SORTED_IDS": {
+  "adaptive_mutation": [
+   "WEB-043"
+  ],
+  "agent_ua": [
+   "WEB-045"
+  ],
+  "agentic_tempo": [
+   "WEB-042"
+  ],
+  "api_key_guessing": [
+   "APIM-002"
+  ],
+  "aspnet_probe": [
+   "APP-011",
+   "WEB-046"
+  ],
+  "backend_errors": [
+   "WEB-025"
+  ],
+  "bot_manager": [
+   "WAF-004"
+  ],
+  "cache_bust": [
+   "FD-004"
+  ],
+  "client_switch": [
+   "WEB-028"
+  ],
+  "credential_stuffing": [
+   "WEB-021"
+  ],
+  "distributed_scan": [
+   "COR-001"
+  ],
+  "distributed_stuffing": [
+   "COR-002"
+  ],
+  "failure_burst": [
+   "WEB-016"
+  ],
+  "host_sweep": [
+   "WEB-020"
+  ],
+  "id_enumeration": [
+   "WEB-022"
+  ],
+  "ip_churn_key": [
+   "APIM-005"
+  ],
+  "large_response": [
+   "WEB-023"
+  ],
+  "large_upload": [
+   "WEB-024"
+  ],
+  "machine_speed_crawl": [
+   "WEB-013"
+  ],
+  "new_client": [
+   "WEB-001"
+  ],
+  "novel_api_operation": [
+   "APIM-001"
+  ],
+  "novel_country": [
+   "WEB-008"
+  ],
+  "novel_host": [
+   "WEB-003"
+  ],
+  "novel_ja4": [
+   "WEB-006"
+  ],
+  "novel_method": [
+   "WEB-004"
+  ],
+  "novel_network": [
+   "WEB-007"
+  ],
+  "novel_route": [
+   "WEB-002"
+  ],
+  "novel_ua_family": [
+   "WEB-005"
+  ],
+  "origin_bypass": [
+   "APP-001",
+   "COR-004"
+  ],
+  "path_enumeration": [
+   "WEB-018"
+  ],
+  "payload_pattern": [
+   "WEB-030"
+  ],
+  "periodic_beacon": [
+   "WEB-015"
+  ],
+  "quota_exhaustion": [
+   "APIM-004"
+  ],
+  "rare_ja4": [
+   "WEB-012"
+  ],
+  "rare_route": [
+   "WEB-010"
+  ],
+  "rare_ua": [
+   "WEB-011"
+  ],
+  "request_flood": [
+   "WEB-014"
+  ],
+  "scanner_ua": [
+   "WEB-026"
+  ],
+  "scripted_client": [
+   "WEB-027"
+  ],
+  "sensitive_route_probe": [
+   "WEB-019"
+  ],
+  "sni_mismatch": [
+   "FD-002"
+  ],
+  "stage_progression": [
+   "WEB-044"
+  ],
+  "threat_intel_ip": [
+   "WEB-031"
+  ],
+  "tls_downgrade": [
+   "FD-003"
+  ],
+  "token_abuse": [
+   "APIM-003"
+  ],
+  "unusual_hour": [
+   "WEB-009"
+  ],
+  "unusual_method": [
+   "WEB-029"
+  ],
+  "volume_spike": [
+   "WEB-017"
+  ],
+  "waf_attack": [
+   "WAF-001"
+  ],
+  "waf_bypass_success": [
+   "COR-005",
+   "WAF-002"
+  ],
+  "waf_rule_family_spread": [
+   "WAF-003"
+  ],
+  "waf_then_success": [
+   "COR-003"
+  ],
+  "xff_mismatch": [
+   "FD-001"
+  ]
+ }
+}

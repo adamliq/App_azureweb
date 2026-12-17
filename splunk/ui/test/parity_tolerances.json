@@ -1,0 +1,12 @@
+{
+ "about": "Tolerated differences between the Python and the JS engine (splunk/DESIGN.md 5.5). Default: none. T1: a value Python rounds to `decimals` places from a numpy.log2 / math.log / math.exp result may differ by one unit in the last place. T2: reserved. Every entry needs a written reason; `active: false` keeps a reviewed entry without applying it.",
+ "tolerances": [
+  {
+   "active": false,
+   "class": "T1",
+   "decimals": 6,
+   "path": "/drift/jsd",
+   "reason": "Jensen-Shannon divergence of archetype populations: np.log2 (numpy's own log2) in Python, Math.log2 (V8's fdlibm port) in JS. Both are within 1 ulp; the sum is rounded to 6 places. No difference has been observed on the synthetic estates (seeds 3 and 7), so the entry is inactive; it documents the one place a last-digit difference is acceptable."
+  }
+ ]
+}

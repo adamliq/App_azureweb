@@ -1,0 +1,36 @@
+{
+  "name": "webprint-splunk-app",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Browser engine and UI of the webprint Splunk Cloud app",
+  "license": "UNLICENSED",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "build": "node build.mjs",
+    "package": "node build.mjs && node package.mjs",
+    "check": "node tools/check_package.mjs",
+    "gate": "node build.mjs && node package.mjs && node tools/check_package.mjs && sh tools/appinspect.sh",
+    "parity": "cd ../.. && python -m pytest -q tests/test_js_parity.py",
+    "browser": "node --test test/browser/*.spec.cjs",
+    "bench": "node bench/browser_bench.cjs",
+    "demo": "node build.mjs --demo"
+  },
+  "dependencies": {
+    "echarts": "6.1.0",
+    "fflate": "0.8.2",
+    "graphology": "0.26.0",
+    "graphology-communities-louvain": "2.0.2",
+    "graphology-layout-forceatlas2": "0.10.1",
+    "graphology-layout-noverlap": "0.4.2",
+    "preact": "11.3.0",
+    "sigma": "4.1.0",
+    "umap-js": "1.4.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "playwright": "1.63.0",
+    "wabt": "1.0.39"
+  }
+}

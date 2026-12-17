@@ -1,0 +1,140 @@
+# Webprint for Splunk
+
+Webprint looks at the web traffic your Azure estate sends to Splunk through Event Hub and finds
+the sessions that do not look like the rest. It reads:
+
+* **Azure Front Door** access logs and **WAF** logs,
+* **API Management** gateway logs,
+* **App Service** HTTP logs,
+* and, if you have them, **Defender for Endpoint** process events, **Key Vault** audit events,
+  **Entra ID** audit and sign-in logs, and **Microsoft Graph** activity logs.
+
+For every client it builds sessions, describes each session as a fingerprint, and compares it with
+a baseline of normal behaviour. It flags sessions that are unlike anything before (**OUTLIER**),
+near-identical sessions from many clients (**CLUSTER**), sessions that match a known attack
+pattern (**PATTERN**) and sessions that belong to a multi-day campaign (**CAMPAIGN**). Where the
+extra sources join a campaign, it shows the kill chain from reconnaissance to cloud discovery,
+including AI-agent attacks that move at machine speed.
+
+All of this runs **in your browser**. Splunk runs only the searches that turn each Event Hub
+record into a short row; the analysis, the vector store and the charts live in the browser tab,
+in workers started from this app's own files. Nothing is sent anywhere else.
+
+## Requirements
+
+* Splunk Cloud, or Splunk Enterprise 10.4 or later, with Splunk Web on **HTTPS**. HTTPS makes
+  the page a secure context, which unlocks WebGPU, the Origin Private File System and Web Locks.
+  Over plain HTTP the app still works, more slowly, and says so in a banner.
+* The **Splunk Add-on for Microsoft Cloud Services** collecting the diagnostic logs from Event Hub
+  (sourcetype `mscs:azure:eventhub`).
+* Microsoft Edge or Google Chrome 120 or later. A computer with a GPU is faster but not needed.
+
+## Installing
+
+Install `webprint-<version>.spl` from *Apps > Manage Apps > Install app from file*, or ask
+Splunk Cloud support to install it. The app needs no setup page, no inputs, no indexes, no
+saved searches, no KV store and no server-side code.
+
+## Pointing it at your data
+
+The searches use two macros. Change them in *Settings > Advanced search > Search macros* (app
+`webprint`):
+
+| Macro | Default | Change it to |
+|---|---|---|
+| `webprint_index` | `index=azure` | the index (or indexes) that hold your Event Hub data |
+| `webprint_sourcetype` | `sourcetype="mscs:azure:eventhub"` | your sourcetype, if it differs |
+
+The other macros (`webprint_ir_web`, `webprint_ir_extras`, `webprint_census`, ...) are generated
+from the engine and should not be edited.
+
+## Using it
+
+1. Open **Webprint** and go to **Data**. Pick a baseline window (a week or more of normal
+   traffic) and press **Build**. Long windows are sampled as whole time blocks within a row
+   budget, so sessions stay whole.
+2. Pick a live window (by default the last hour) and press **Analyse**.
+3. Read the results:
+   * **Overview**: counts, the similarity histogram, a timeline, the riskiest entities and
+     which sources are connected.
+   * **Anomalies**: every flagged session with its verdict, risk, signals, matched patterns and
+     the reasons for and against each, timing, motifs, its nearest baseline sessions, a link to
+     its raw events in Search, and "Copy LLM prompt" for a second opinion from your own model.
+   * **Patterns**: the pattern library with how often each matched, a map of all sessions
+     coloured by archetype, emerging and vanished behaviour, drift, and shared request motifs.
+   * **Campaigns**: a timeline of campaigns across days and networks with the kill-chain events
+     from the extra sources, and the kill chain of each campaign stage by stage.
+   * **Graph**: clients, sessions, routes, hosts, campaigns and clusters as a network.
+4. **Settings** shows what your browser can do and which compute path was chosen, and holds the
+   engine configuration (the same JSON the Python `webprint --config` reads).
+
+The baseline and the runs live in the browser tab's memory. If the browser puts the tab to
+sleep, the work pauses and carries on when you come back. If the tab is reloaded or discarded,
+build the baseline again (the same window gives the same baseline).
+
+## What each source adds
+
+| Source | Adds |
+|---|---|
+| Front Door access | every request through Front Door: the backbone of sessions |
+| Front Door WAF | WAF verdicts and rule names, joined to the requests |
+| API Management | API operations, subscriptions and key errors |
+| App Service HTTP | requests that reached App Service, including ones that bypassed Front Door |
+| Defender process events | web-server child processes (web shells): the foothold stage |
+| Key Vault audit | secret reads: the credential-access stage |
+| Entra audit | credential and role changes: the privilege stage |
+| Entra sign-ins | password spraying against Entra ID |
+| Graph activity | directory enumeration: the cloud-recon stage |
+
+## Speed, and Microsoft Edge settings
+
+At start-up webprint checks what the browser offers and runs a short benchmark to choose the
+fastest of: WebGPU, WebAssembly SIMD workers, JavaScript workers, a single worker, or the page
+itself. Every path gives exactly the same results; only the speed differs.
+
+* **Enhanced security mode.** If Edge runs Splunk without its JavaScript compiler, webprint shows
+  a banner. Ask your administrator to add your Splunk site to the `JavaScriptJitAllowedForSites`
+  policy, or turn enhanced security off for the site from the padlock icon.
+* **Sleeping tabs.** Edge may put a background tab to sleep during a long build. The work pauses
+  and continues when the tab is shown again; a tab Edge discards loses its in-memory baseline.
+  Administrators can exempt the Splunk site with the sleeping-tabs
+  block-list policy (`SleepingTabsBlockedForUrls`; check the name in the Edge policy reference).
+* **Splunk permissions.** Analysts need the `search` capability, read access to the index named
+  in `webprint_index`, and a search time window long enough for the baseline.
+* **Virtual desktops without a GPU.** WebGPU is skipped; the CPU paths are used.
+
+## Privacy
+
+* The browser receives only the fields the engine reads: client IP, host, route, status, user
+  agent, timings, WAF and API Management fields and the like. Request bodies, the Cookie header
+  and request headers other than User-Agent, X-Forwarded-For, X-Azure-Ref and Referer are not
+  sent. Some fields that are sent can hold sensitive values as Azure logged them: the full
+  request URI with its query string, the full Referer, and the WAF match values, which can
+  contain a cookie value, a POST parameter such as a password, or a header such as
+  Authorization. These reach the browser's memory and are redacted there as each row is
+  parsed; only redacted values are stored or exported. When the app falls back to a search job,
+  the raw rows also sit in that job's results on the search head until the job is deleted or
+  expires (15 minutes). Give the app only to users who may read the underlying index.
+* Baselines and results stay in the tab's memory. The benchmark decision and scratch data are
+  kept in this browser profile's storage (OPFS or IndexedDB), in a folder per Splunk user. Browser storage is shared by everyone who uses the same browser
+  profile on the same Splunk site, so it is not an access-control boundary. Use
+  *Settings > Clear my data*, or an InPrivate window on shared machines.
+* The app makes no network calls except to this Splunk site. It has no telemetry and calls no
+  AI service; "Copy LLM prompt" only copies text.
+
+## Troubleshooting
+
+* *"webprint could not start"*: check that the app is enabled and that the browser is Edge or
+  Chrome 120 or later.
+* *No rows*: check the two macros, and that the add-on's sourcetype matches.
+* *An empty slot in Data > IR diagnostics*: your Event Hub data spells a field differently;
+  report it with a sample record.
+* *HTTP 401 or 403 during a build*: the Splunk session expired; log in again and reload.
+* *Slow analysis*: see Settings > Capabilities. Enhanced security mode and missing HTTPS are the
+  usual causes.
+
+## Licences and trademarks
+
+See `LICENSE`. Third-party licences are listed in `THIRD-PARTY-NOTICES.txt`. Microsoft, Azure,
+Entra, Edge and Defender are trademarks of the Microsoft group of companies; Splunk is a
+trademark of Splunk LLC. This app is not affiliated with either.

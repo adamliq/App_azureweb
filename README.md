@@ -54,6 +54,121 @@ Webprint is built for large estates. Parsing and aggregation run as a parallel
 map/shuffle/reduce over byte ranges of the input, with bounded memory and spills to disk.
 Results are deterministic and do not depend on `--workers`.
 
+## Contents
+
+* [Screenshots](#screenshots)
+* [Overview](#overview)
+* [How to use](#how-to-use): [in Splunk Cloud](#a-in-splunk-cloud-the-browser-app),
+  [from the command line](#b-from-the-command-line), [live from Event Hub](#c-live-from-event-hub)
+* [Command-line quick start](#quick-start), [Connecting to Event Hub](#connecting-to-event-hub),
+  [Splunk Cloud app](#splunk-cloud-app), [Command line](#command-line), [Tests](#tests),
+  [Known gaps](#known-gaps)
+
+## Screenshots
+
+The Splunk Cloud app running in Splunk Web (HTTPS, Chromium with WebGPU). It analyses one live
+day of the synthetic estate (`webprint synth`, seed 7) against a 10-day baseline that it built
+from Splunk itself. Every view below comes from that one run; its report matches the Python
+engine's byte for byte. Click an image for full size.
+
+| | |
+|---|---|
+| **Overview**: sessions, anomalies, likely malicious, clusters, campaigns, emerging behaviour; similarity to the baseline with the OUTLIER and CLUSTER thresholds; sessions over time by verdict; top entities by risk | **Anomalies**: every flagged session, sorted by risk, and the session panel with its verdict, the reasons, ATT&CK techniques, catalogue ids and recommended actions (here the ARTEX-style agent `198.51.100.160`) |
+| [![Overview](screenshots/01-overview.png)](screenshots/01-overview.png) | [![Anomalies](screenshots/02-anomalies.png)](screenshots/02-anomalies.png) |
+| **Campaign kill chain**: the AI-agent attack from `203.0.113.150`, all 8 stages in 75 minutes: failed Entra sign-ins, `w3wp.exe → cmd.exe`, Key Vault reads, a new service-principal credential, Graph reconnaissance | **Pattern library**: the 28 known patterns with how many sessions, entities and anomalies each matched, with ATT&CK and catalogue ids |
+| [![Kill chain](screenshots/07-campaigns-kill-chain.png)](screenshots/07-campaigns-kill-chain.png) | [![Patterns](screenshots/03-patterns.png)](screenshots/03-patterns.png) |
+| **Archetype map**: every session vector projected to 2-D (WebGL2 in a worker), coloured by archetype; anomalies outlined, emerging groups haloed | **Emerging, vanished, drift**: behaviour that is new today, behaviour that stopped, and how the mix shifted |
+| [![Archetype map](screenshots/04-patterns-archetype-map.png)](screenshots/04-patterns-archetype-map.png) | [![Emerging](screenshots/05-patterns-emerging.png)](screenshots/05-patterns-emerging.png) |
+| **Campaigns**: sessions linked across days and networks, with the extra-source events on the same timeline | **Graph**: clients, sessions, hosts, campaigns and clusters (ForceAtlas2 layout in a worker) |
+| [![Campaigns](screenshots/06-campaigns.png)](screenshots/06-campaigns.png) | [![Graph](screenshots/08-graph.png)](screenshots/08-graph.png) |
+| **Data**: build the baseline from Splunk, tune, analyse a live window, import or export state | **Settings**: what the browser offers, the compute path in use and its benchmark (every path gives identical results), storage, configuration |
+| [![Data](screenshots/09-data.png)](screenshots/09-data.png) | [![Settings](screenshots/10-settings-capabilities.png)](screenshots/10-settings-capabilities.png) |
+
+## Overview
+
+```
+ Azure diagnostic settings ──► Event Hub ──┬──► Splunk (MS Cloud Services add-on) ──► webprint app in the analyst's browser
+   Front Door access + WAF                 │                                          (Edge / Chrome; WebGPU, WASM, workers)
+   API Management GatewayLogs              │
+   App Service HTTPLogs                    └──► webprint consume / watch (Python) ──► reports, alerts, Neo4j graph
+   (+ Defender, Key Vault, Entra, Graph)
+```
+
+| Step | What happens |
+|---|---|
+| **Parse and redact** | Each record is read in any of the shapes Event Hub delivers (message bodies, split records, Log Analytics exports). Cookies, bodies, subscription keys, query values and secret-like WAF match values are removed at once. |
+| **Correlate** | Front Door access and WAF records are joined on `trackingReference`; APIM calls on `X-Azure-Ref`; App Service requests by timing; a direct hit on the origin is *origin bypass*. Spoofed `X-Forwarded-For` hops are not trusted. |
+| **Sessionise** | Requests are cut into activity sessions per client IP, API key, user, /24 network and origin site. |
+| **Fingerprint** | Each session gets a fingerprint of novelty, pace and structure signals (new routes, machine-speed crawling, forced browsing, failed logins, WAF matches that still reached the origin, beacons, agent user agents...). |
+| **Detect** | Fingerprints are embedded and compared with the baseline: **OUTLIER** = unlike anything seen before; **CLUSTER** = near-identical sessions from many networks. |
+| **Identify patterns** | A library of 28 known patterns, archetypes (emerging, vanished, drift), request motifs, **campaigns** across days and networks, and **kill chains** that follow an agentic attack from the web tier to the shell, Key Vault, Entra and Graph. |
+| **Triage** | A heuristic analyst scores risk 0–10 and gives a verdict (*likely malicious*, *suspicious*, *benign*) with reasons, ATT&CK techniques and recommended actions. Optionally Claude does the triage. |
+
+Two ways to run the same engine, with the same results:
+
+* **Splunk Cloud app** (`splunk/`): no server-side code. Splunk runs one search; the browser tab
+  does the rest, on the fastest correct path (WebGPU, WebAssembly SIMD, JavaScript workers). It
+  passes Splunk AppInspect for Splunk Cloud.
+* **Python** (`webprint/`): a command-line tool and Event Hub consumer, parallel and
+  memory-bounded for large estates.
+
+## How to use
+
+### A. In Splunk Cloud (the browser app)
+
+1. **Collect the logs.** Install the *Splunk Add-on for Microsoft Cloud Services* and add an
+   Event Hub input for the hub(s) your diagnostic settings stream to (sourcetype
+   `mscs:azure:eventhub`).
+2. **Install the app.** Build `splunk/dist/webprint-<version>.spl` (`cd splunk/ui && npm ci &&
+   npm run package`), then *Apps > Manage Apps > Install app from file* (Victoria) or the ACS
+   API (Classic). Splunk Cloud vets it on upload.
+3. **Point it at your data.** In the app's **Data** tab, *Edit the macros*: set `webprint_index`
+   (default `index=azure`) and, if needed, `webprint_sourcetype`.
+4. **Build a baseline.** In **Data**, choose one to four weeks of normal traffic, press **Plan**
+   (shows how many rows it will pull), then **Build**.
+5. **Tune** (optional): press **Tune**, then **Apply suggested threshold**.
+6. **Analyse** a live window (default: the last whole hour). Tick **learn** to fold it into the
+   baseline afterwards.
+7. **Read the results.** Start in **Overview**, then open **Anomalies** (click a row for the
+   session panel; **Open raw events in Search** jumps to the Splunk events). Use **Patterns**,
+   **Campaigns** (open a campaign for its kill chain) and **Graph** to see how sessions connect.
+8. **Configure** (optional): in **Settings**, or by dropping the config JSON on **Data**: your
+   Front Door backends, APIM VIPs, trusted proxies, known scanners, sensitive routes and
+   threat-intel ranges.
+
+Permissions, Edge settings, sizing and troubleshooting are in
+[splunk/README.md](splunk/README.md).
+
+### B. From the command line
+
+```bash
+pip install -e .[fast]
+webprint synth --out wp_demo                     # or use your own exported logs
+webprint baseline wp_demo/baseline.jsonl wp_demo/baseline_extras.jsonl \
+    --state wp_demo/state --config wp_demo/config.json
+webprint tune --state wp_demo/state --apply
+webprint detect wp_demo/live.jsonl wp_demo/live_extras.jsonl --state wp_demo/state \
+    --report wp_demo/live.report.json            # exit status 2 = anomalies found
+webprint patterns show --state wp_demo/state --campaigns   # campaigns and kill chains
+```
+
+Input can be Event Hub message bodies, NDJSON, JSON arrays, Log Analytics exports or the hourly
+`PT1H.json` files Azure archives to storage, gzipped or not. What the demo finds is in the
+[quick start](#quick-start) below.
+
+### C. Live from Event Hub
+
+```bash
+pip install -e .[eventhub,fast]
+webprint watch --namespace mynamespace.servicebus.windows.net --eventhub afd-logs \
+    --consumer-group webprint --state state --every 300 --report-dir reports
+```
+
+`watch` consumes, and every 5 minutes runs detection on what arrived and writes a report.
+Build the baseline first (`webprint consume` for two to four weeks, then `webprint baseline`).
+Set-up of diagnostic settings, consumer groups and roles is in
+[Connecting to Event Hub](#connecting-to-event-hub).
+
 ## Quick start
 
 ```bash
@@ -268,6 +383,30 @@ lists the five missing sources (`detect wp_demo/live.jsonl ...` without `live_ex
    `GoodBots` or every address is in `good_bot_cidrs` (Google and Bing crawler ranges by
    default).
 
+## Splunk Cloud app
+
+`splunk/` holds **webprint for Splunk Cloud**, a private app that runs this engine in the
+analyst's browser (Microsoft Edge or Chrome). Splunk runs one search, through the app's macros,
+that turns each Event Hub record (`mscs:azure:eventhub` from the Splunk Add-on for Microsoft
+Cloud Services) into a short row; the browser tab builds the baseline and runs detection,
+patterns, campaigns and kill chains, with views for the overview, anomalies, patterns,
+campaigns and a graph. It ships no server-side code and passes Splunk AppInspect for the
+`cloud` and `private_victoria` tag sets.
+
+The browser engine is a port of this one and gives **byte-identical reports** on the same rows.
+At start-up it picks the fastest correct compute path (WebGPU with an exact CPU re-score,
+WebAssembly SIMD workers, JavaScript workers, a single worker), and every path gives the same
+answer. The docker end-to-end run (Splunk on HTTPS, Chromium with WebGPU on SwiftShader) checks
+this on every path against `python -m webprint.ir run` on the same Splunk output.
+
+* Install, macros, permissions, usage, Edge settings and troubleshooting:
+  [splunk/README.md](splunk/README.md).
+* Design: [splunk/DESIGN.md](splunk/DESIGN.md); parity: [splunk/PARITY.md](splunk/PARITY.md);
+  vetting: [splunk/APPINSPECT.md](splunk/APPINSPECT.md).
+* `python -m webprint.ir` projects raw logs to the app's rows, fetches them from Splunk
+  (`ir fetch`), and runs the browser's flow in Python (`ir run`), so a result seen in the
+  browser can be reproduced here.
+
 ## Command line
 
 ```
@@ -317,8 +456,14 @@ DESIGN.md, section 19, has the full reference.
 ## Tests
 
 ```bash
-pip install -e .[dev] && pytest -q        # about 90 s
+pip install -e .[dev] && pytest -q        # about 90 s, plus the Splunk app's tests below
 ```
+
+With Node 22 and `npm ci` in `splunk/ui`, the suite also builds and vets the Splunk app
+(`tests/test_splunk_app.py`), checks the browser engine against this one stage by stage
+(`tests/test_js_parity.py`), and runs the app's Node and Chromium tests
+(`tests/test_splunk_e2e.py`; `WEBPRINT_BROWSER_TESTS=0` leaves the browser out,
+`WEBPRINT_DOCKER_E2E=1` adds the docker Splunk run). Without Node they are skipped.
 
 The tests parse the four categories and the extra sources, check that `--workers`,
 `--partitions` and `--chunk-bytes` never change a report or a state on raw logs

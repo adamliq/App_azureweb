@@ -1,0 +1,58 @@
+// Banners under the header (DESIGN.md 13): Edge enhanced security mode (JIT off), insecure page,
+// memory-only storage, no GPU adapter, a lost GPU device, a job to resume after a discarded tab.
+import { useState } from "preact/hooks";
+import { capabilityNotes } from "../../app/esm.js";
+
+/** All notes for the current state; pure, so it is tested without a DOM. */
+export function bannerNotes({ caps, storage, ladder, jobs = [], wasDiscarded = false, gpuLost = null, readOnlyRun = false }) {
+  const out = capabilityNotes(caps, storage);
+  if (gpuLost) out.push({ id: "gpulost", level: "warn", text: `The GPU device was lost (${gpuLost}); webprint continues on the next rung with identical results.` });
+  if (caps && caps.secure && caps.gpu === null && ladder && !ladder.available?.gpu) {
+    out.push({ id: "nogpu", level: "info", text: "No GPU acceleration here (virtual desktop or policy): same results, large analyses run slower." });
+  }
+  if (caps && caps.wasmCompileAllowed === false) {
+    out.push({ id: "csp", level: "info", text: "The page's Content-Security-Policy blocks WebAssembly, so the JavaScript kernels are used (same results, slower)." });
+  }
+  if (jobs.length) {
+    out.push({ id: "resume", level: "info", text: `${wasDiscarded ? "The browser discarded this tab while it was sleeping. " : ""}${jobs.length} unfinished job${jobs.length === 1 ? "" : "s"} can be resumed on the Data tab.` });
+  }
+  if (readOnlyRun) out.push({ id: "readonly", level: "info", text: "Imported report: read-only, answered from the report file, not a baseline in this browser." });
+  return out;
+}
+
+// Dismissed info notes stay dismissed (per browser profile); warnings and errors come back each load.
+const STORE = "webprint:banners";
+const keyOf = (n, runKey) => (n.id === "readonly" ? `readonly:${runKey}` : n.id);
+function loadDismissed() {
+  try { return new Set(JSON.parse(localStorage.getItem(STORE) || "[]")); } catch { return new Set(); }
+}
+
+export function CapabilityBanner({ notes, onAction, runKey = "" }) {
+  const [closed, setClosed] = useState(() => new Set());
+  const [kept, setKept] = useState(loadDismissed);
+  const shown = notes.filter((n) => !closed.has(n.id) && !(n.level === "info" && kept.has(keyOf(n, runKey))));
+  if (!shown.length) return null;
+  const info = shown.filter((n) => n.level === "info");
+  const loud = shown.filter((n) => n.level !== "info");
+  const dismissInfo = () => {
+    // an unfinished-jobs note depends on the jobs, so it is only hidden for this page load
+    setClosed((c) => new Set([...c, ...info.map((n) => n.id)]));
+    const next = new Set([...kept, ...info.filter((n) => n.id !== "resume").map((n) => keyOf(n, runKey))]);
+    try { localStorage.setItem(STORE, JSON.stringify([...next].slice(-50))); } catch { /* storage blocked */ }
+    setKept(next);
+  };
+  return (
+    <div class="wp-banners">
+      {loud.map((n) => (
+        <div key={n.id} class={`wp-banner ${n.level}`} role="alert" data-banner={n.id}>
+          <span>{n.text}</span>
+          <button class="wp-iconbtn x" type="button" aria-label="Dismiss" onClick={() => setClosed((s) => new Set([...s, n.id]))}>{"\u2715"}</button>
+        </div>))}
+      {info.length > 0 && <div class="wp-banner info compact" role="status">
+        <span class="msgs">{info.map((n) => <span key={n.id} data-banner={n.id}>{n.text}</span>)}</span>
+        {info.some((n) => n.id === "resume") && onAction && <button class="wp-btn sm" type="button" onClick={() => onAction("data")}>Open Data</button>}
+        <button class="wp-iconbtn x" type="button" aria-label={info.length > 1 ? "Dismiss these notes" : "Dismiss"} title="Dismiss (remembered in this browser)" onClick={dismissInfo}>{"\u2715"}</button>
+      </div>}
+    </div>
+  );
+}

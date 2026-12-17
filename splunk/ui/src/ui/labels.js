@@ -1,0 +1,73 @@
+// Labels for everything the views name: signal kinds, patterns, kill-chain stages, sources,
+// anomaly types and verdicts. The lists come from the Python engine (tables.gen.json, written by
+// tools/ui_tables.mjs); this file adds the plain-English labels. test/ui.test.mjs checks that every
+// kind, pattern and stage the engine knows has a label here.
+import T from "./tables.gen.json" with { type: "json" };
+
+export const TABLES = T;
+
+export const SIGNAL_LABEL = {
+  new_client: "New client", novel_route: "Novel route", novel_host: "Novel host", novel_api_operation: "Novel API operation",
+  novel_method: "Novel HTTP method", novel_ua_family: "Novel user-agent family", novel_ja4: "Novel TLS fingerprint (JA4)",
+  novel_network: "Novel network", novel_country: "Novel country", unusual_hour: "Unusual hour",
+  rare_route: "Rare route", rare_ua: "Rare user agent", rare_ja4: "Rare TLS fingerprint (JA4)",
+  machine_speed_crawl: "Machine-speed crawl", request_flood: "Request flood", periodic_beacon: "Periodic beacon",
+  failure_burst: "Failure burst", volume_spike: "Volume spike", path_enumeration: "Path enumeration",
+  sensitive_route_probe: "Sensitive route probe", host_sweep: "Host sweep", waf_attack: "WAF attack match",
+  waf_bypass_success: "WAF bypass success", waf_rule_family_spread: "WAF rule-family spread", bot_manager: "WAF Bot Manager",
+  credential_stuffing: "Credential stuffing", api_key_guessing: "API key guessing", token_abuse: "Token abuse",
+  quota_exhaustion: "Quota exhaustion", ip_churn_key: "API key used from many IPs", id_enumeration: "Object-id enumeration",
+  large_response: "Large response", large_upload: "Large upload", backend_errors: "Backend errors",
+  scanner_ua: "Scanner user agent", scripted_client: "Scripted client", client_switch: "Client switch",
+  xff_mismatch: "X-Forwarded-For mismatch", sni_mismatch: "SNI / Host mismatch", origin_bypass: "Origin bypass",
+  unusual_method: "Unusual method", tls_downgrade: "TLS downgrade", cache_bust: "Cache busting",
+  payload_pattern: "Attack payload in URL", distributed_scan: "Distributed scan", distributed_stuffing: "Distributed stuffing",
+  waf_then_success: "WAF block then success", threat_intel_ip: "Threat-intel IP", agentic_tempo: "AI-agent tempo",
+  adaptive_mutation: "Adaptive mutation", stage_progression: "Attack-stage progression", aspnet_probe: "ASP.NET / IIS probe",
+  agent_ua: "AI-agent user agent",
+};
+
+export const STAGE_LABEL = {
+  recon: "Recon", probe: "Probe", credential_attack: "Credential attack", exploit: "Exploit", foothold: "Foothold",
+  privilege: "Privilege", credential_access: "Credential access", cloud_recon: "Cloud recon", post: "Post-exploit",
+};
+
+export const SOURCE_LABEL = {
+  afd: "Front Door access", waf: "Front Door WAF", apim: "API Management", app: "App Service HTTP",
+  mde_proc: "Defender process events", kv: "Key Vault audit", aad_audit: "Entra audit", aad_signin: "Entra sign-ins",
+  graph: "Microsoft Graph activity",
+};
+
+// what each source adds (Overview coverage badges; README section "Sources")
+export const SOURCE_NOTE = {
+  afd: "every request through Front Door: the backbone of sessions",
+  waf: "WAF verdicts and rule names joined to requests",
+  apim: "API operations, subscriptions and key errors",
+  app: "requests that reached App Service, including ones that went around Front Door",
+  mde_proc: "web-server child processes (web shells): the foothold stage",
+  kv: "secret reads: the credential-access stage",
+  aad_audit: "credential and role changes: the privilege stage",
+  aad_signin: "password spraying against Entra ID",
+  graph: "directory enumeration: the cloud-recon stage",
+};
+
+export const TYPE_LABEL = { OUTLIER: "Outlier", CLUSTER: "Cluster", PATTERN: "Pattern", CAMPAIGN: "Campaign" };
+export const TYPES = ["OUTLIER", "CLUSTER", "PATTERN", "CAMPAIGN"];
+export const VERDICTS = ["likely_malicious", "suspicious", "benign"];
+export const VERDICT_LABEL = { likely_malicious: "Likely malicious", suspicious: "Suspicious", benign: "Benign" };
+/** The keys of a campaign signature (what its sessions share). */
+export const SIG_KEY = { H: "Host", J: "TLS fingerprint (JA4)", M: "Request motif", P: "Pattern", T: "Timing", U: "User agent", N: "Network", K: "API key", O: "Origin", R: "Routes", S: "Status mix" };
+export const KIND_LABEL = { ip: "Client IP", net: "Network (/24 or /64)", key: "API key", origin: "Origin", "ip+ua": "IP + user agent", user: "User" };
+
+const LIB = new Map(T.library.map((p) => [p.id, p]));
+export const library = () => T.library;
+export const patternInfo = (id) => LIB.get(id) || { id, name: humanize(id), family: "custom", mitre: [], catalogue: [], note: "" };
+
+export function humanize(s) {
+  const t = String(s ?? "").replace(/_/g, " ");
+  return t ? t[0].toUpperCase() + t.slice(1) : "";
+}
+export const sigLabel = (k) => SIGNAL_LABEL[k] || humanize(k);
+export const stageLabel = (k) => STAGE_LABEL[k] || humanize(k);
+export const sourceLabel = (k) => SOURCE_LABEL[k] || k;
+export const patternLabel = (id) => patternInfo(id).name;

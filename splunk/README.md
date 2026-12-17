@@ -1,0 +1,357 @@
+# webprint for Splunk Cloud
+
+This folder holds the Splunk Cloud app for webprint (app id `webprint`) and everything needed to
+build, vet and test it. The app runs the webprint engine **in the analyst's browser**: Splunk runs
+one search that turns each Azure Event Hub record into a short row, and the browser tab does the
+rest (sessions, fingerprints, vector store, OUTLIER and CLUSTER detection, pattern library,
+archetypes, motifs, campaigns, kill chains, triage and the charts). The browser engine gives
+**byte-identical reports** to the Python engine in `../webprint/` on the same rows.
+
+* Part 1 is for Splunk administrators and analysts: install, set up, use, tune Edge, fix problems.
+* Part 2 is for developers: build, package, vet and test.
+
+The design is in [`DESIGN.md`](DESIGN.md); parity with Python in [`PARITY.md`](PARITY.md); the
+vetting results in [`APPINSPECT.md`](APPINSPECT.md); speed in [`PERFORMANCE.md`](PERFORMANCE.md);
+the last docker end-to-end run in [`docker/RESULTS.md`](docker/RESULTS.md). The app's own
+user guide, shipped inside the package, is [`app/webprint/README.md`](app/webprint/README.md).
+
+![Overview](app/screenshot-overview.png)
+
+---
+
+# Part 1: Installing and using the app
+
+## 1. What you need
+
+| Need | Why |
+|---|---|
+| Splunk Cloud Platform (Victoria or Classic), or Splunk Enterprise 10.4 or later, with Splunk Web on **HTTPS** | HTTPS makes the page a *secure context*, which turns on WebGPU, the Origin Private File System (OPFS) and Web Locks. Splunk Cloud is always HTTPS. Over plain HTTP the app still works on the CPU paths and says so in a banner. |
+| The **Splunk Add-on for Microsoft Cloud Services** (Splunkbase 3110), collecting the Azure diagnostic logs from Event Hub | It writes the records with sourcetype `mscs:azure:eventhub`. On Splunk Cloud, install it from *Apps > Find more apps* (it is Cloud-vetted) and configure the Event Hub input on your Inputs Data Manager or a heavy forwarder. |
+| Azure diagnostic settings that stream to that Event Hub | Front Door access logs (`FrontDoorAccessLog`) and WAF logs (`FrontDoorWebApplicationFirewallLog`), API Management `GatewayLogs`, App Service `AppServiceHTTPLogs`. Optional, for the kill chain: Defender for Endpoint `DeviceProcessEvents` (streaming API), Key Vault `AuditEvent`, Entra `AuditLogs`, `SignInLogs`, `MicrosoftGraphActivityLogs`. |
+| Microsoft Edge or Google Chrome 120 or later on the analyst's computer | The engine uses module workers, WebAssembly SIMD, OPFS, `DecompressionStream`, and WebGPU when there is a GPU. |
+
+The app ships no inputs, indexes, saved searches, lookups, KV store collections, custom
+commands, REST handlers, scripts, binaries, `web.conf` or `server.conf`. It needs nothing on the
+server side beyond the add-on above.
+
+## 2. Install on Splunk Cloud
+
+Splunk Cloud only installs private apps that pass Splunk's vetting. The package passes the same
+checks locally (part 2, section 9: 0 errors, 0 failures, 0 future failures for the `cloud` and
+`private_victoria` tag sets; one justified warning).
+
+**Victoria Experience** (self-service):
+
+1. Get `webprint-<version>.spl` (build it with `npm run package`, or take the release file and
+   check it against its `.sha256`).
+2. In Splunk Web: *Apps > Manage Apps > Install app from file* (Victoria shows *Upload App*).
+   Choose the `.spl`, accept the terms and upload. Splunk Cloud runs AppInspect on it; the
+   upload page shows the report. Install after it passes. No restart is needed.
+
+**Classic Experience**: install it with the *Admin Config Service* (ACS) private-app endpoint
+for Classic stacks, `POST https://admin.splunk.com/<stack>/adminconfig/v2/apps`, sending the
+`.spl` with your ACS token in `Authorization` and an AppInspect token (from the login step
+below) in `X-Splunk-Authorization`; ACS runs the vetting and installs the app. Or open a request
+with Splunk Cloud Support and attach the `.spl`. (The `apps/victoria` endpoints are for Victoria
+stacks only.) Check the current ACS documentation for your stack before you start.
+
+**Pre-vetting** (optional): run the AppInspect API yourself before uploading:
+
+1. Log in with your splunk.com account to get a token:
+   `curl -u <splunk.com user> https://api.splunk.com/2.0/rest/login/splunk`.
+2. Submit the package: `curl -H "Authorization: bearer <token>" -F "app_package=@webprint-<version>.spl"
+   -F "included_tags=private_victoria" https://appinspect.splunk.com/v1/app/validate`.
+   Use `included_tags=private_classic` for a Classic stack.
+3. Poll `https://appinspect.splunk.com/v1/app/validate/status/<request_id>` until it is
+   `SUCCESS`, then read `.../report/<request_id>`.
+
+**Upgrades**: install the new `.spl` the same way. Every version has its own `[install] build`
+number in `app.conf`, so browsers load the new bundles at once. (If you ever reinstall the *same*
+version on Splunk Enterprise, visit `https://<splunk>/en-US/_bump` and press *Bump version*, or
+the old bundles stay cached.)
+
+## 3. Point it at your data (macros)
+
+The searches read the data through two macros. Edit them in *Settings > Advanced search > Search
+macros*, app **webprint** (or from the app's *Data* tab, link *Edit the macros*):
+
+| Macro | Default | Set it to |
+|---|---|---|
+| `webprint_index` | `index=azure` | the index or indexes that hold the Event Hub data, e.g. `(index=azure_web OR index=azure_sec)` |
+| `webprint_sourcetype` | `sourcetype="mscs:azure:eventhub"` | your sourcetype, if your add-on input renamed it |
+
+The other eight macros (`webprint_base`, `webprint_web_terms`, `webprint_extra_terms`,
+`webprint_records`, `webprint_ir_web`, `webprint_ir_extras`, `webprint_census`, `webprint_skew`)
+are generated from the engine (`python -m webprint.ir macros`) and must not be edited: they
+project every record into exactly the fields the engine reads, in the order it reads them. Edit
+them and the browser no longer matches the Python engine.
+
+The macros handle the three shapes in which Event Hub data arrives: one record per event, a
+record under `body` (the add-on's split records), and a whole `{"records": [...]}` message per
+event.
+
+## 4. Permissions
+
+* **The app.** `metadata/default.meta` makes the views and macros readable by every role that
+  can see the app and writable by `admin` and `sc_admin`. Nothing is exported to other apps. To
+  limit who sees webprint, change the app's permissions in *Apps > Manage Apps > webprint >
+  Permissions*.
+* **The analyst's role** needs: the `search` capability; read access to the index in
+  `webprint_index` (*Settings > Roles > Indexes*); a search time window that covers the baseline
+  you want (for example two weeks: `srchTimeWin` 0 or larger than 1209600); and a disk quota
+  and concurrent-search limit that allow two searches at a time (the app runs at most two
+  slices in parallel). The `rtsearch` and `schedule_search` capabilities are not needed.
+* **What leaves Splunk.** Only the projected fields: client IP, host, route, method, status,
+  user agent, sizes and times, WAF and API Management fields, and the identity, device and
+  resource fields of the optional sources. Request bodies, the Cookie header and every request
+  header other than User-Agent, X-Forwarded-For, X-Azure-Ref and Referer are not projected.
+  Some projected fields still carry sensitive values **as Azure logged them**, and these reach
+  the analyst's browser memory before the engine redacts them:
+  * the full request URI with its query string (`requestUri`, App Service `CsUriQuery`), and
+    the full Referer;
+  * the WAF `matchVariableValue` of every rule match. Azure logs the matched part of the
+    request there, which can be a cookie value, a POST parameter (a password, for example) or a
+    request header value (for example `Authorization`).
+
+  The engine's parser redacts these in memory as it reads each row (query values replaced,
+  WAF values of cookie, body and secret-looking variables replaced by `***`, the rest cut to
+  64 characters); only redacted values are kept in baselines, results, exports and browser
+  storage. The raw values are briefly in the tab's memory, and, when the search export is
+  blocked and the app falls back to a search job, in that job's results on the search head
+  until the app deletes the job or its time-to-live (15 minutes) ends. Treat access to the app
+  like access to the index itself. The browser stores results under a folder per Splunk user,
+  in the browser profile's own storage. The app makes no network call except to your Splunk
+  site, and calls no AI service.
+
+## 5. Using it
+
+Open **Webprint** from the app bar. The page starts the engine, checks what the browser can do
+and chooses a compute path (section 6). Then, in **Data**:
+
+1. **Baseline.** Choose a window of normal traffic (one to four weeks) and press **Plan** to see
+   how many rows it will pull, then **Build**. Large windows are sampled as whole time blocks
+   (6 to 24 h) within the row budget (default 1 million rows, what one browser tab holds; see
+   PERFORMANCE.md "Sizing"), so sessions stay whole. The rows
+   are fetched in time slices from Splunk's export endpoint (search jobs when a proxy blocks
+   streaming), checked for completeness, and analysed as they arrive.
+2. **Tune** shows the leave-one-out similarities of the baseline and suggests an OUTLIER
+   threshold; **Apply suggested threshold** uses it.
+3. **Analyse** a live window (default: the last whole hour). Tick **learn** to add the window to
+   the baseline afterwards. Keep one live window under about 750 000 requests (PERFORMANCE.md
+   "Sizing"); analyse a busy day hour by hour or in a few slices.
+4. Optional: drop the engine config JSON (the file `webprint --config` reads) on the Data view,
+   or edit it in **Settings**, to set your allow-lists (Front Door backends, APIM VIPs, known
+   scanners, trusted proxies), sensitive routes, threat-intel CIDRs and extra-source mappings.
+
+Then read the results:
+
+| View | Shows |
+|---|---|
+| **Overview** | sessions, anomalies by type, likely malicious, clusters, campaigns, emerging archetypes; the similarity histogram with the thresholds; sessions over time; top entities by risk; signals by entity |
+| **Anomalies** | a virtual table of every flagged session (filters by type, verdict, entity kind, pattern, campaign, text) and the session panel: verdict and risk factors, ATT&CK and catalogue ids, recommended actions, signals, fingerprint, edges, neighbours, matched patterns, timing, motifs, stages, **Open raw events in Search**, and **Copy LLM prompt** (the exact system and user prompt the Python Claude analyst would send, to paste into an LLM you are allowed to use) |
+| **Patterns** | the 28-pattern library with counts and explanations; the **archetype map** (PCA of every session vector, drawn with WebGL2 in a worker); emerging, vanished and drift; shared and novel request motifs |
+| **Campaigns** | the campaign timeline across days, networks and extra-source events; for a selected campaign, the **kill chain** stage by stage with the evidence and how each event was joined |
+| **Graph** | clients, sessions, routes, hosts, campaigns and clusters as a WebGL network (ForceAtlas2 layout in a worker); an adjacency table without WebGL2 |
+| **Settings** | the capability table and compute ladder with benchmark times, rung override, storage, memory ledger, the Edge JIT probe, and the engine configuration |
+
+![Anomalies](app/screenshot-anomalies.png)
+
+![Kill chain](app/screenshot-campaigns-kill-chain.png)
+
+## 6. The capability ladder
+
+At start-up the engine worker detects the browser's capabilities and, unless a rung is forced,
+times a short benchmark (20 000 rows, 256 queries) on each available rung. Every rung must first
+return the reference result exactly; the fastest correct one is used and remembered per browser
+(keyed by the capabilities and the app build).
+
+| Rung | How it scores | Needs |
+|---|---|---|
+| **WebGPU** | similarity tiles and top-k candidates on the GPU, then an exact CPU re-score of the candidates in float64; a query whose float32 error bound could change the answer is re-run on the CPU | HTTPS, a GPU adapter |
+| **WASM** | WebAssembly SIMD kernels in a pool of workers (cores - 1, at most 8), vector shards passed as transferable typed arrays | WebAssembly allowed by the page's CSP |
+| **JS** | the same kernels in JavaScript typed arrays in the pool | module workers |
+| **single worker** | everything in the engine worker | a module worker |
+| **page thread** | the last resort, if no worker starts | nothing |
+
+**All rungs return the same numbers** (the Python engine's): the docker run checks the full
+report byte for byte on every rung (part 2, section 10). Force a rung with the *Rung override*
+in Settings or with `?wp_rung=gpu|wasm|js|single|main` in the page URL; `?wp_pool=0` keeps the
+pool off. A lost GPU device mid-analysis drops one rung and repeats only the affected step.
+
+Storage: OPFS with synchronous access handles in the workers when available, else IndexedDB,
+else memory. Rows stream from Splunk through `fetch` + `ReadableStream`, are split at row ends
+and parsed in batches; gzip inputs go through `DecompressionStream`. Long loops yield with
+`scheduler.yield()`, tables are virtualised, and the archetype map and graph layout run on
+OffscreenCanvas / WebGL2 in a render worker.
+
+## 7. Microsoft Edge: admin guidance
+
+* **Enhanced security mode (ESM).** ESM turns off the JavaScript JIT for sites it considers
+  unfamiliar, which makes the CPU rungs 5 to 20 times slower. The page times a small loop at
+  start-up; when it looks interpreted it shows a banner, and Settings shows the probe result.
+  Fix it for your Splunk site with the Edge policy **`JavaScriptJitAllowedForSites`** (for
+  example `https://yourstack.splunkcloud.com`), or with the ESM exception list
+  (`EnhanceSecurityModeBypassListDomains`; check the name in the Microsoft Edge policy
+  reference for your Edge version). Users can also add an exception from the padlock icon,
+  *Enhance security for this site: Off*. The results do not change, only the speed.
+* **Sleeping tabs and efficiency mode.** Edge freezes background tabs after a while (2 hours by
+  default, 5 to 30 minutes with efficiency mode). A frozen tab pauses the engine and its
+  workers, and the analysis continues where it stopped when the tab is shown again. A tab Edge
+  *discards* to save memory reloads, and an in-memory baseline is lost (section 8). For long
+  builds, exempt the Splunk site with the policy **`SleepingTabsBlockedForUrls`** (verify the
+  name in the Edge policy reference), or keep the tab in the foreground.
+* **Virtual desktops without a GPU.** Edge reports no WebGPU adapter; the WebGPU rung is marked
+  unavailable and the benchmark chooses among the CPU rungs. With no WebGL2 either, the graph
+  view shows an adjacency table and the archetype map falls back to ECharts.
+* **Content Security Policy.** Splunk Web sends no CSP by default. If your proxy adds one, it
+  needs at least `script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'`.
+  Without `'wasm-unsafe-eval'` the WASM rung is disabled and the JS rung is used (same results).
+* **InPrivate windows** have a small storage quota; the app falls back to memory and says so.
+
+## 8. Troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| "webprint could not start" | The browser is older than Edge/Chrome 120, or an extension blocks module workers. Try another profile. The classic view (*Webprint (classic)* in the app bar) loads the same app inside a Simple XML dashboard. |
+| Build finds no rows / "no sessions to build a baseline from" | The macros do not match your data: run `` `webprint_base` | stats count by sourcetype `` over the window in Search. Check the role's index access and search time window. |
+| An empty slot in *Data > IR diagnostics* | A field spelling the IR search does not recognise. Every slot is matched case-insensitively, also under Log Analytics names; report it with a sample record. Some slots are empty by nature (for extra sources, only one of the eight time columns is set). |
+| "the stream ended without the ~end sentinel" or slices retried | A proxy cut a long export. The app retries the slice, then switches to search jobs for the rest of the session. |
+| HTTP 401/403 during a build | The Splunk session expired. Log in again and reload; build again. |
+| Slow analysis | Settings > Capabilities: ESM (JIT off), plain HTTP, or a VDI without a GPU. See section 7. |
+| A reload lost the baseline | Baselines and runs built in the page live in that tab's memory (see Known gaps). Rebuild, or build the baseline with the Python engine and analyse it there. |
+| A reinstall did not change anything (Splunk Enterprise) | Same version reinstalled: visit `/en-US/_bump` and press *Bump version*. |
+| Results differ from the Python engine | They must not. Compare with `python -m webprint.ir run` on the same rows (fetch them with `python -m webprint.ir fetch ... --inline-macros`), and report the first difference. |
+
+## 9. Known gaps
+
+* **Baselines are not saved yet.** The browser engine keeps its baseline and runs in the tab's
+  memory; the OPFS/IndexedDB state layer (export/import of the Python state directory) exists in
+  the runtime but the engine does not write to it yet. A reload or a discarded tab means a
+  rebuild. Building from the same window gives the same baseline.
+* **The plan runs in the engine worker.** Parsing, joining and sessionising run in-process in
+  the engine worker (exactly as Python's batch plan with one worker); the pool and the GPU do the
+  scoring, leave-one-out and cluster linking. On the docker estate (111 556 baseline rows, 55 910
+  live rows) a baseline takes about 18 s and an analysis about 14 s on every rung.
+* **UMAP** is offered only through the engine and not yet registered; the archetype map uses PCA.
+* **No checkpoint/resume for engine builds.** Jobs and checkpoints are implemented in the
+  runtime and tested with synthetic jobs; the engine's build and analyse are not yet split into
+  checkpointed steps.
+
+---
+
+# Part 2: Developing
+
+| Path | What |
+|---|---|
+| `app/webprint/` | The Splunk app tree, packaged as is plus the generated bundles in `appserver/static/pages/`. |
+| `app/screenshot-*.png` | Screenshots of every view from the last docker run (not packaged). |
+| `ui/src/` | Engine (`engine/`), runtime (`compute/`, `vdb/`, `gpu/`, `wasm/`, `worker/`, `app/`), ingest (`ingest/`), UI (`ui/`), render worker (`render/`). |
+| `ui/build.mjs` | Bundles the page script and the worker with esbuild; `--demo` writes the GitHub Pages demo, `--harness` the browser-test page. |
+| `ui/package.mjs` | Writes a reproducible `dist/webprint-<version>.spl` and its `.sha256`. |
+| `ui/tools/check_package.mjs` | Fast package checks (layout, conf files, scripts, workers, hosts, IPs, notices). |
+| `ui/tools/appinspect.sh` | The Splunk AppInspect gate. |
+| `docker/` | The HTTPS Splunk end-to-end harness (`run_e2e.sh`, `load.py`, `test_e2e.py`, `ingest_e2e.mjs`, `page_e2e.cjs`). |
+| `dist/` | Build outputs (not committed). |
+
+## 10. Build and package
+
+Node 22 or later (the engine reads JSON numbers with `JSON.parse` source text), Python 3.10 or
+later for the tests.
+
+```sh
+cd splunk/ui
+npm ci                      # exact versions from package-lock.json
+npm run build               # bundles into app/webprint/appserver/static/pages/
+npm run package             # build + dist/webprint-<version>.spl
+npm run check               # heuristic package checks
+npm run gate                # build, package, check, then AppInspect (cloud and private_victoria)
+npm run demo                # docs/demo/ for GitHub Pages
+```
+
+* **Build safety.** The build fails if a bundle contains dynamic code (`eval`, `new Function`,
+  string timers, `blob:`/`data:` scripts, `importScripts`, streaming WebAssembly compiles, remote
+  imports, absolute-URL fetches, workers other than the app's own `engine.worker.mjs`) or any
+  non-ASCII byte. The WASM kernels are embedded as base64 in `engine.host.mjs` and compiled at
+  run time. There are no CDN loads; every dependency is bundled.
+* **Notices.** `THIRD-PARTY-NOTICES.txt` is generated from the packages esbuild actually bundled;
+  `ui/licenses/` holds licence texts for packages that ship none.
+* **Reproducible packages.** Sorted entries, owner 0:0, files 644 and directories 755, mtimes from
+  `SOURCE_DATE_EPOCH` (else the last git commit, else 0), fixed gzip header.
+* **Generated tables.** `python -m webprint.jsexport` (engine tables and test vectors),
+  `python -m webprint.promptexport` (the analyst prompt tables), `python -m webprint.ir macros`
+  (`macros.conf`) and `node tools/ui_tables.mjs` (UI labels). Tests fail when one is stale.
+
+## 11. The AppInspect gate
+
+`sh ui/tools/appinspect.sh [dist/webprint-<version>.spl]` runs `splunk-appinspect inspect
+--mode precert` with `--included-tags cloud` and with `--included-tags private_victoria`. It
+passes when both have 0 error, 0 failure and 0 future_failure and every warning is justified in
+[`APPINSPECT.md`](APPINSPECT.md). It uses `splunk-appinspect` from `PATH`, else
+`WEBPRINT_APPINSPECT`, else it creates `splunk/.venv-appinspect` with version 4.4.1.
+
+Latest result (splunk-appinspect 4.4.1, `webprint-0.1.0.spl`):
+
+| Tag set | error | failure | future_failure | warning | success | not_applicable | skipped |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| cloud | 0 | 0 | 0 | 1 | 96 | 150 | 1 |
+| private_victoria | 0 | 0 | 0 | 1 | 94 | 148 | 1 |
+
+The warning is `check_hostnames_and_ips` on `169.254.169.254`, the SSRF detection signature;
+see APPINSPECT.md.
+
+## 12. Tests
+
+```sh
+cd splunk/ui
+npm test                    # every Node unit test (test/*.test.mjs): IR, ingest, engine, Python
+                            # behaviours, vector store, compute, UI model, packaging, integration
+npm run browser             # Playwright specs in Chromium (test/browser/*.spec.cjs)
+cd ../..
+pytest -q tests/test_splunk_app.py tests/test_js_parity.py tests/test_splunk_e2e.py
+WEBPRINT_DOCKER_E2E=1 pytest -q tests/test_splunk_e2e.py -k docker      # the docker run below
+```
+
+* `tests/test_js_parity.py` runs the JS engine and the Python engine on the same IR and compares
+  every stage (items, aggregates, fingerprints, vectors, report) on two estates in 11 variants.
+* `tests/test_splunk_e2e.py` runs `npm test`, the browser specs (skip with
+  `WEBPRINT_BROWSER_TESTS=0`), the prompt parity, and, with `WEBPRINT_DOCKER_E2E=1`, the docker
+  run. Each part skips cleanly without node 22, `npm ci`, Playwright's Chromium or docker.
+* The browser specs start Chromium with `--enable-unsafe-webgpu --enable-features=Vulkan
+  --use-angle=swiftshader --use-webgpu-adapter=swiftshader`, so WebGPU runs on SwiftShader
+  without a GPU. `rungs.spec.cjs` checks that the demo analysis gives the Python report's digest
+  on every rung (and that the GPU really scored), `ladder.spec.cjs` the benchmark, device loss,
+  no-adapter (VDI), CSP without `wasm-unsafe-eval` and storage fallbacks, `resume.spec.cjs`
+  freeze/resume and reloads, `esm.spec.cjs` the JIT probe under `--jitless`, `ui.spec.cjs` and
+  `demo.spec.cjs` every view and the demo.
+
+## 13. Docker end-to-end (a stand-in for Splunk Cloud)
+
+```sh
+splunk/docker/run_e2e.sh                 # reuse the wp-https container, or create it
+RECREATE=1 KEEP=1 RUNGS=gpu,js splunk/docker/run_e2e.sh
+```
+
+It starts (or reuses) `splunk/splunk:latest` as `wp-https` with Splunk Web on HTTPS
+(`admin` / `Webprint-test-1`, ports 8000 and 8089), loads the synthetic estate (seed 7) through
+HEC in all three Event Hub shapes, builds, packages and installs the app, and then:
+
+1. checks the SPL rows against the Python projection of the same files (`test_e2e.py`);
+2. runs the Python engine on the SPL rows (the reference report);
+3. streams the slices with the browser's ingest layer in Node (`ingest_e2e.mjs`);
+4. logs in with Chromium (WebGPU on SwiftShader), opens the app, and for each rung
+   (`gpu, wasm, js, single, main, auto`) drives the Data view (config, Plan, Build, Tune,
+   Apply, Analyse) and compares the page's canonical report with the Python report byte for
+   byte; checks that the GPU really scored on the GPU rung; checks "Copy LLM prompt" against
+   `analyst.build_prompt` for every anomaly; screenshots every view into `app/`
+   (deviceScaleFactor 2); boots the classic view (`page_e2e.cjs`);
+5. runs the AppInspect gate;
+
+and writes [`docker/RESULTS.md`](docker/RESULTS.md). Last run: every rung **identical** to the
+Python engine (1267 sessions, 462 anomalies, 13.7 MB canonical report).
+
+## 14. Demo
+
+`npm run demo` writes `docs/demo/` (served by GitHub Pages) with the bundles and the synthetic
+estate's IR. The demo page has a strict CSP (`script-src 'self' 'wasm-unsafe-eval'`), runs the
+real engine on the IR, and shows a badge when the report's SHA-256 equals the Python engine's
+(`manifest.json`).

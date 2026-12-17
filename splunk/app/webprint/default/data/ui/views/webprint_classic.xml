@@ -1,0 +1,11 @@
+<dashboard version="1.1" script="classic_boot.js" hideEdit="true" hideTitle="true" hideFilters="true">
+  <label>Webprint (classic)</label>
+  <description>The same browser app inside a Simple XML dashboard, for Splunk versions without the page template.</description>
+  <row>
+    <panel>
+      <html>
+        <div id="webprint-classic-root"></div>
+      </html>
+    </panel>
+  </row>
+</dashboard>

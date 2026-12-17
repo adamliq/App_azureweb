@@ -1,0 +1,135 @@
+// Everything about one session (DESIGN.md 13.2): triage, signals, patterns with their evidence,
+// timing, motifs, stages, campaign and cluster, fingerprint, edges, neighbours, related sessions.
+import { Card, Empty, Verdict, Risk, TypeBadges, CopyButton, FamilyTag } from "./basic.jsx";
+import { VirtualTable } from "./VirtualTable.jsx";
+import { PatternEvidence } from "./Explain.jsx";
+import { fmtNum, fmtScore, fmtTime, fmtBytes, fmtDur, plural } from "../format.js";
+import { sigLabel, stageLabel } from "../labels.js";
+import { rawEventsSpl } from "../env.js";
+
+function Neighbours({ title, hits, onOpen }) {
+  if (!hits?.length) return <div class="wp-small wp-muted">{title}: none</div>;
+  return (
+    <div>
+      <div class="wp-small" style={{ fontWeight: 600, marginTop: "6px" }}>{title}</div>
+      {hits.map((h) => (
+        <div class="wp-nb" key={h.session_id}>
+          <span class="wp-scorebar" style={{ width: `${Math.max(2, (h.score || 0) * 60)}px` }} />
+          <span class="score">{fmtScore(h.score)}</span>{" "}
+          <button class="wp-link wp-mono" type="button" onClick={() => onOpen?.(h.session_id)}>{h.session_id}</button>
+          <span class="wp-small wp-muted"> {fmtTime(h.start)}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+const EDGE_COLUMNS = [
+  { key: "host", label: "Host", width: 190, grow: true, render: (r) => <span class="wp-mono" title={r.host}>{r.host}</span> },
+  { key: "route", label: "Route", width: 220, render: (r) => <span class="wp-mono" title={`${r.method} ${r.route}`}>{r.method} {r.route}</span> },
+  { key: "category", label: "Src", width: 50 },
+  { key: "requests", label: "Req", width: 60, num: true, render: (r) => fmtNum(r.requests) },
+  { key: "s2xx", label: "2xx", width: 54, num: true },
+  { key: "s4xx", label: "4xx", width: 54, num: true },
+  { key: "s5xx", label: "5xx", width: 54, num: true },
+  { key: "waf_blocked", label: "WAF blk", width: 72, num: true },
+  { key: "bytes_out", label: "Out", width: 70, num: true, render: (r) => fmtBytes(r.bytes_out) },
+  { key: "sensitive", label: "Sensitive", width: 90, render: (r) => r.sensitive || "" },
+];
+
+export function SessionPanel({ detail, onOpen, env, toast, api, onCampaign, onGraph }) {
+  if (!detail) return <Empty title="Select a session">Pick a row to see its triage, signals, matched patterns and nearest baseline sessions.</Empty>;
+  const d = detail;
+  const a = d.analysis;
+  const sid = d.session_id;
+  const spl = rawEventsSpl(d);
+  const nb = d.neighbours;
+  const edges = (d.edges || []).filter((e) => !e.note);
+  const canPrompt = !!api?.can?.("prompt");
+  return (
+    <div>
+      <div class="wp-card-head">
+        <h2 class="wp-mono" style={{ fontSize: "13.5px", wordBreak: "break-all" }}>{sid}</h2>
+        <div class="wp-row">
+          {env?.inSplunk
+            ? <a class="wp-btn sm" href={env.searchUrl(spl, Math.floor(d.start) - 60, Math.ceil(d.end || d.start) + 60)} target="_blank" rel="noopener">Open raw events in Search</a>
+            : <button class="wp-btn sm" type="button" disabled title="Available inside Splunk">Open raw events in Search</button>}
+          {d.anomaly && <CopyButton label="Copy LLM prompt" toast={toast} disabled={!canPrompt}
+            title={canPrompt ? "The system and user prompt the Python Claude analyst would send, to paste into an LLM you are allowed to use (nothing leaves this browser)" : "This run cannot build the prompt"}
+            text={async () => (await api.q("prompt", { sessionId: sid })).prompt} />}
+          {onGraph && <button class="wp-btn sm" type="button" onClick={() => onGraph(d.entity)}>Show in graph</button>}
+        </div>
+      </div>
+      <p class="wp-small" style={{ margin: "2px 0 8px" }}>{d.display}</p>
+      <dl class="wp-kv" style={{ margin: "8px 0" }}>
+        <dt>Entity</dt><dd class="wp-mono">{d.entity} <span class="wp-muted">({d.kind})</span></dd>
+        <dt>Window</dt><dd>{fmtTime(d.start)} {"\u2192"} {fmtTime(d.end)} ({fmtDur((d.end || d.start) - d.start)})</dd>
+        <dt>Result</dt><dd><TypeBadges types={d.types} /></dd>
+        <dt>NN similarity</dt><dd>{fmtScore(d.nn_score)} (own history {fmtScore(d.own_history_score)}){d.nn_session ? <> to <button class="wp-link wp-mono" type="button" onClick={() => onOpen?.(d.nn_session)}>{d.nn_session}</button></> : ""}</dd>
+        {d.cluster && <><dt>Cluster</dt><dd>{d.cluster.id || d.cluster}{d.clusterInfo ? `: ${d.clusterInfo.size} sessions, similarity ${d.clusterInfo.min_similarity}\u2013${d.clusterInfo.max_similarity}` : ""}</dd></>}
+        {d.campaign && <><dt>Campaign</dt><dd><button class="wp-link" type="button" onClick={() => onCampaign?.(d.campaign.id)}>{d.campaign.id}</button>
+          {" "}{d.campaign.days ? `${plural(d.campaign.days, "day")}, ` : ""}{d.campaign.entities != null ? plural(d.campaign.entities, "entity", "entities") : "? entities"}, {d.campaign.networks != null ? plural(d.campaign.networks, "network") : "? networks"}
+          {d.campaign.agentic ? " \u00b7 agentic" : ""}{d.campaign.full_chain ? " \u00b7 FULL CHAIN" : ""}{d.campaign.new ? " \u00b7 new" : ""}</dd></>}
+        {d.archetype && <><dt>Archetype</dt><dd>{d.archetype.id} (similarity {fmtScore(d.archetype.sim)}{d.archetype.status ? `, ${d.archetype.status}` : ""})</dd></>}
+        {d.suppressed && <><dt>Suppressed</dt><dd>{String(d.suppressed)}</dd></>}
+      </dl>
+      {a && (
+        <>
+          <h3>Triage ({a.backend || "heuristic"})</h3>
+          <div class="wp-row"><Verdict verdict={a.verdict} /><Risk score={a.risk_score} /></div>
+          <p style={{ margin: "6px 0" }}>{a.summary}</p>
+          {a.risk_factors?.length > 0 && <ul style={{ margin: "4px 0 6px 18px", padding: 0 }}>{a.risk_factors.map((f, i) => <li key={i}><b>{f.score_modifier >= 0 ? "+" : ""}{f.score_modifier}</b> {f.explanation}</li>)}</ul>}
+          {a.attack_techniques?.length > 0 && <div class="wp-small"><span class="wp-muted">ATT&CK:</span> {a.attack_techniques.join("; ")}</div>}
+          {a.catalogue?.length > 0 && <div class="wp-small"><span class="wp-muted">Catalogue:</span> {a.catalogue.join(", ")}</div>}
+          {a.recommended_actions?.length > 0 && <details class="wp-details" open><summary>Recommended actions</summary><ul style={{ margin: "0 0 0 18px", padding: 0 }}>{a.recommended_actions.map((x, i) => <li key={i}>{x}</li>)}</ul></details>}
+        </>
+      )}
+      <h3>Key signals</h3>
+      {d.signals?.length ? d.signals.map((s, i) => (
+        <div class="wp-sig" key={i}><span class="sev">{s.pillar || "signal"} {"\u00b7"} sev {s.severity ?? "?"}</span><span><b>{sigLabel(s.kind)}</b>{s.text ? `: ${s.text}` : ""}</span></div>
+      )) : <div class="wp-muted wp-small">None: the session matched the baseline.</div>}
+      <h3>Matched patterns</h3>
+      {d.matched_patterns?.length ? d.matched_patterns.map((m) => <PatternEvidence key={m.id} m={m} />)
+        : <div class="wp-muted wp-small">No library pattern matched.</div>}
+      {d.timing && <>
+        <h3>Timing</h3>
+        <dl class="wp-kv"><dt>Shape</dt><dd>{d.timing.shape}</dd><dt>Think time (median)</dt><dd>{fmtNum(d.timing.think_p50, 2)} s</dd>
+          <dt>Period</dt><dd>{d.timing.period_s ? `${fmtNum(d.timing.period_s)} s \u00b1 ${fmtNum(d.timing.jitter_s)} s` : "none"}</dd></dl>
+      </>}
+      {(d.stages && Object.keys(d.stages).length > 0) && <>
+        <h3>Attack stages</h3>
+        <div class="wp-ev">{Object.entries(d.stages).map(([s, v]) => <span class="wp-tag" key={s}>{stageLabel(s)} {typeof v === "number" ? fmtNum(v, 1) : ""}</span>)}</div>
+      </>}
+      {d.motifs?.length > 0 && <>
+        <h3>Motifs</h3>
+        <div class="wp-table-wrap"><table class="wp-table"><thead><tr><th>Motif</th><th>Kind</th><th class="num">Count</th><th class="num">Shared by</th><th>Novel</th></tr></thead>
+          <tbody>{d.motifs.map((m, i) => <tr key={i}><td class="wp-mono" style={{ overflowWrap: "anywhere" }}>{m.motif}</td><td>{m.kind}</td><td class="num">{m.count}</td><td class="num">{m.shared_by}</td><td>{m.novel ? "yes" : ""}</td></tr>)}</tbody></table></div>
+      </>}
+      {d.related?.length > 0 && <>
+        <h3>Related sessions</h3>
+        <div class="wp-ev">{d.related.map((r) => <button key={r} class="wp-link wp-mono" type="button" onClick={() => onOpen?.(r)}>{r}</button>)}</div>
+      </>}
+      <h3>Fingerprint (what was embedded)</h3>
+      <pre class="wp-pre">{d.fingerprint || d.text || "\u2013"}</pre>
+      {nb && <>
+        <h3>Nearest baseline sessions</h3>
+        <Neighbours title="Any entity" hits={nb.any} onOpen={onOpen} />
+        <Neighbours title="Same entity (own history)" hits={nb.same_entity || nb.same} onOpen={onOpen} />
+        <Neighbours title="Other entities" hits={nb.other_entities || nb.other} onOpen={onOpen} />
+      </>}
+      {edges.length > 0 && <>
+        <h3>Requests by route ({fmtNum(edges.length)})</h3>
+        <VirtualTable columns={EDGE_COLUMNS} rows={edges} height={Math.min(320, 30 * (edges.length + 1) + 2)} rowKey={(r) => `${r.category}|${r.host}|${r.method}|${r.route}`} label="Requests by route" />
+      </>}
+      {d.features?.ua_families && <div class="wp-small wp-muted" style={{ marginTop: "8px" }}>User agents: {Object.entries(d.features.ua_families).map(([k, v]) => `${k} \u00d7${v}`).join(", ")}</div>}
+    </div>
+  );
+}
+
+export const SessionCard = (props) => (
+  <Card style={{ position: "sticky", top: "calc(var(--wp-top-h, 96px) + 8px)", maxHeight: "calc(100vh - var(--wp-top-h, 96px) - 16px)", overflow: "auto" }}>
+    {props.loading && !props.detail ? <div class="wp-muted">Loading{"\u2026"}</div> : <SessionPanel {...props} />}
+  </Card>
+);
+
+export { FamilyTag };

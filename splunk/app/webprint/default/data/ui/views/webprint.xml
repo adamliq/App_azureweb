@@ -1,0 +1,6 @@
+<?xml version="1.0"?>
+<!-- Full-page browser app. Splunk Web renders it with the built-in pages/splunk_ui_app.html
+     template, which loads appserver/static/pages/webprint.js. -->
+<view template="pages/splunk_ui_app.html" type="html" isDashboard="False" isVisible="true">
+  <label>Webprint</label>
+</view>

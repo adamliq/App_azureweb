@@ -1,0 +1,380 @@
+// parallel.py: MAP -> T-JOIN -> B-JOIN -> X-REDUCE -> REDUCE -> parent merge (DESIGN.md
+// section 2.3), run in memory. Every shuffle record keeps the Python tuple layout and is sorted
+// in the same tuple order; Python's seq (chunk, line, item) is the record's global index here,
+// which orders the same way. The result is an AggRun: the parts (one per partition, sorted by
+// (start, entity)) and the merged projections, with the cross-session marks applied on
+// iteration.
+
+import { crc } from "./hash.js";
+import { parseRecord, inc } from "./parser.js";
+import { Enricher } from "./enrich.js";
+import { premark, joinKey, bFact, joinTGroup, joinBGroup, applyPatch } from "./correlate.js";
+import { views, viewOf, Sessionizer } from "./sessionize.js";
+import { accFactory, NetGroupFilter, projections, distributedMarks, BlockIndex, applyMarks }
+  from "./aggregate.js";
+import { BatchAcc, BatchStats } from "./fingerprint.js";
+import { FirstUse } from "./baseline.js";
+import { episodeKey, reduceEvents } from "./extras.js";
+import { cmpStr } from "./pystr.js";
+
+const num = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
+/** (key, ts, id, seq, rank) order of the t and b shuffles */
+function cmpJoin(a, b) {
+  return cmpStr(a[0], b[0]) || num(a[1], b[1]) || cmpStr(a[2], b[2]) || num(a[3], b[3]) || num(a[4], b[4]);
+}
+
+/** (group, entity, ts, id, rank, seq, kind) order of the p shuffle */
+function cmpP(a, b) {
+  return cmpStr(a[0], b[0]) || cmpStr(a[1], b[1]) || num(a[2], b[2]) || cmpStr(a[3], b[3]) ||
+    num(a[4], b[4]) || num(a[5], b[5]) || cmpStr(a[6] ? a[6][1] : "", b[6] ? b[6][1] : "");
+}
+
+/** (episode key, ts, id, seq) order of the x shuffle */
+function cmpX(a, b) {
+  return cmpStr(a[0], b[0]) || num(a[1], b[1]) || cmpStr(a[2], b[2]) || num(a[3], b[3]);
+}
+
+class Shuffle {
+  constructor() { this.dest = { t: new Map(), b: new Map(), p: new Map(), x: new Map() }; }
+  add(stage, dest, rec) {
+    const m = this.dest[stage];
+    let l = m.get(dest);
+    if (l === undefined) m.set(dest, l = []);
+    l.push(rec);
+  }
+  /** the records of one stage destination, sorted, and dropped from the shuffle */
+  take(stage, dest, cmp) {
+    const m = this.dest[stage];
+    const l = m.get(dest);
+    m.delete(dest);
+    return l ? l.sort(cmp) : null;
+  }
+}
+
+function emitViews(sp, r, seq, cfg, vs = null) {
+  if (vs === null) vs = views(r, cfg);
+  const n = cfg.partitions;
+  for (let i = 0; i < vs.length; i++) {
+    const v = vs[i];
+    sp.add("p", crc(v.group) % n, [v.group, v.entity, r.ts, r.id, 1, seq,
+      [r, v.kind, v.display, v.target, v.peers, i === 0]]);
+  }
+}
+
+function emitFact(sp, r, cfg, seq, vs) {
+  const v = vs.length ? vs[0] : null;
+  const f = bFact(r, cfg, v ? v.group : "", v ? v.entity : "");
+  if (f !== null) sp.add("b", crc(f.key) % cfg.join_shards, [f.key, f.ts, f.id, seq, 1, f]);
+}
+
+function groupsOf(recs) {
+  const out = [];
+  let key = null, cur = [];
+  for (const rec of recs) {
+    if (rec[0] !== key) {
+      if (cur.length) out.push(cur);
+      key = rec[0]; cur = [];
+    }
+    cur.push(rec);
+  }
+  if (cur.length) out.push(cur);
+  return out;
+}
+
+/** MAP, one record at a time: `seq` is the record's global index in input order */
+class Mapper {
+  constructor(cfg, sp, stats) {
+    this.cfg = cfg; this.sp = sp; this.stats = stats;
+    this.enr = new Enricher(cfg);
+    this.seq = -1;
+  }
+
+  add(rec) {
+    const cfg = this.cfg, sp = this.sp, stats = this.stats;
+    const seq = ++this.seq;
+    const it = parseRecord(rec, cfg, stats);
+    if (it === null || it === undefined) return;
+    if (it.kind === "waf") {
+      const k = joinKey(it);
+      sp.add("t", crc(k) % cfg.join_shards, [k, it.ts, it.id, seq, 0, it]);
+      return;
+    }
+    if (it.kind !== "web") {
+      inc(stats, "extras_" + it.source);
+      const k = episodeKey(it);
+      sp.add("x", crc(k) % cfg.partitions, [k, it.ts, it.id, seq, it]);
+      return;
+    }
+    const r = this.enr.apply(premark(it, cfg));
+    const k = joinKey(r);
+    if (k) {
+      sp.add(k[0] === "b" ? "b" : "t", crc(k) % cfg.join_shards, [k, r.ts, r.id, seq, 0, r]);
+    } else {
+      const vs = views(r, cfg);
+      emitViews(sp, r, seq, cfg, vs);
+      if (r.category === "apim") emitFact(sp, r, cfg, seq, vs);
+    }
+  }
+}
+
+function tJoin(sp, cfg, shard, stats) {
+  const recs = sp.take("t", shard, cmpJoin);
+  if (!recs) return;
+  for (const grp of groupsOf(recs)) {
+    const items = grp.map((x) => x[5]);
+    const seqs = new Map();
+    for (const x of grp) if (!seqs.has(x[2])) seqs.set(x[2], x[3]);
+    const first = grp[0][3];
+    for (const r of joinTGroup(items, cfg, stats)) {
+      const seq = seqs.has(r.id) ? seqs.get(r.id) : first;
+      const vs = views(r, cfg);
+      emitViews(sp, r, seq, cfg, vs);
+      emitFact(sp, r, cfg, seq, vs);
+    }
+  }
+}
+
+function bJoin(sp, cfg, shard, stats) {
+  const recs = sp.take("b", shard, cmpJoin);
+  if (!recs) return;
+  const n = cfg.partitions;
+  for (const grp of groupsOf(recs)) {
+    const seqs = new Map();
+    const items = grp.map((x) => {
+      if (x[4] === 1) return x[5];
+      if (!seqs.has(x[2])) seqs.set(x[2], x[3]);
+      return x[5];
+    });
+    for (const x of joinBGroup(items, cfg, stats)) {
+      if (x.kind === "patch") {
+        sp.add("p", crc(x.group) % n, [x.group, x.entity, x.ts, x.id, 0, -1, null, x]);
+      } else {
+        const seq = seqs.has(x.id) ? seqs.get(x.id) : -1;
+        seqs.delete(x.id);
+        emitViews(sp, x, seq, cfg);
+      }
+    }
+  }
+}
+
+function reduceExtras(sp, cfg, stats) {
+  let eps = [];
+  for (let p = 0; p < cfg.partitions; p++) {
+    const recs = sp.take("x", p, cmpX);
+    if (!recs) continue;
+    const st = {};
+    eps.push(...reduceEvents(recs.map((x) => x[4]), cfg, st, { presorted: true }));
+    for (const [k, v] of Object.entries(st)) inc(stats, k, v);
+  }
+  eps.sort((a, b) => num(a.first, b.first) || cmpStr(a.key, b.key));
+  if (eps.length > cfg.extras_max_events) {
+    inc(stats, "extras_truncated", eps.length - cfg.extras_max_events);
+    eps = eps.slice(0, cfg.extras_max_events);
+  }
+  return eps;
+}
+
+function reducePart(sp, cfg, part, purpose) {
+  const stats = {};
+  const out = { part, aggs: [], sessions: 0, requests: 0, first: null, last: null, stats,
+    thins: [], blocks: [], batch: null, first_use: null, site_via: new Map(), sources: new Map() };
+  const sz = new Sessionizer(cfg, accFactory(cfg));
+  let aggs = [];
+  const flt = new NetGroupFilter(cfg);
+  const batch = new BatchAcc(cfg.popularity_cap);
+  const fu = purpose === "baseline" ? new FirstUse(cfg.popularity_cap, cfg.popularity_keys) : null;
+  const emit = (sessions) => {
+    for (const s of sessions) {
+      const kept = flt.feed(s.finish(cfg));
+      if (kept !== null) aggs.push(kept);
+    }
+  };
+  const recs = sp.take("p", part, cmpP) || [];
+  let group = null, patch = null, prev = null, requests = 0;
+  for (const rec of recs) {
+    const [g, ent, ts, rid, rank] = rec;
+    if (rank === 0) {
+      if (patch !== null) inc(stats, "patch_orphans");
+      patch = [ent, ts, rid, rec[7]];
+      continue;
+    }
+    if (g !== group) {
+      emit(sz.close());
+      aggs.push(...flt.endGroup());
+      group = g;
+    }
+    const [w, kind, display, target, peers, primary] = rec[6];
+    if (prev !== null && prev[0] === ent && prev[1] === ts && prev[2] === rid) {
+      if (primary) inc(stats, "duplicates");
+      continue;
+    }
+    prev = [ent, ts, rid];
+    let r = w;
+    if (patch !== null) {
+      if (patch[0] === ent && patch[1] === ts && patch[2] === rid) r = applyPatch(r, patch[3]);
+      else inc(stats, "patch_orphans");
+      patch = null;
+    }
+    if (primary) {
+      requests++;
+      out.sources.set(r.category, (out.sources.get(r.category) || 0) + 1);
+    }
+    const closed = sz.feedOne(viewOf(kind, ent, display, target, g, peers), r);
+    if (closed !== null) emit([closed]);
+  }
+  if (patch !== null) inc(stats, "patch_orphans");
+  emit(sz.close());
+  aggs.push(...flt.endGroup());
+  aggs.sort((a, b) => num(a.start, b.start) || cmpStr(a.entity, b.entity));
+  for (const a of aggs) {
+    const pr = projections(a, cfg);
+    if (pr.thin !== null) out.thins.push(pr.thin);
+    out.blocks.push(...pr.blocks);
+    batch.add(a.kind, a.entity, pr.batch_routes, pr.batch_uas);
+    if (fu !== null) for (const [t, k] of pr.first_use) fu.add(t, k, a.start, a.entity);
+    for (const [site, via, total] of pr.site_via) {
+      let c = out.site_via.get(site);
+      if (c === undefined) out.site_via.set(site, c = [0, 0]);
+      c[0] += via; c[1] += total;
+    }
+    out.first = out.first === null ? a.start : Math.min(out.first, a.start);
+    out.last = out.last === null ? a.end : Math.max(out.last, a.end);
+  }
+  out.aggs = aggs.filter((a) => a.requests);
+  out.sessions = out.aggs.length;
+  out.requests = requests;
+  out.batch = batch.stats();
+  out.first_use = fu;
+  return out;
+}
+
+/** The result of the plan: parts in partition order, merged projections */
+export class AggRun {
+  constructor(cfg, res) { this.cfg = cfg; Object.assign(this, res); }
+  /** every aggregate, merged by (start, entity) over the parts, marks applied */
+  *[Symbol.iterator]() {
+    const all = [];
+    for (const p of this.parts) for (const a of p) all.push(a);
+    all.sort((a, b) => num(a.start, b.start) || cmpStr(a.entity, b.entity));
+    for (const a of all) yield applyMarks(a, this.marks, this.blocks, this.cfg);
+  }
+  *iterPart(part) {
+    for (const a of part) yield applyMarks(a, this.marks, this.blocks, this.cfg);
+  }
+}
+
+/** parallel.merge_outputs */
+export function mergeOutputs(outs, cfg, purpose) {
+  const stats = {};
+  const thins = [];
+  const blocks = new BlockIndex();
+  const batch = new BatchStats(new Map(), new Map(), cfg.popularity_cap);
+  const fu = purpose === "baseline" ? new FirstUse(cfg.popularity_cap, cfg.popularity_keys) : null;
+  const siteVia = new Map();
+  const sources = new Map();
+  let first = null, last = null;
+  for (const o of outs) {
+    for (const [k, v] of Object.entries(o.stats)) inc(stats, k, v);
+    thins.push(...o.thins);
+    for (const b of o.blocks) blocks.add(b);
+    if (o.batch) batch.merge(o.batch);
+    if (fu !== null && o.first_use) fu.merge(o.first_use);
+    for (const [s, [v, t]] of o.site_via) {
+      let c = siteVia.get(s);
+      if (c === undefined) siteVia.set(s, c = [0, 0]);
+      c[0] += v; c[1] += t;
+    }
+    for (const [k, n] of o.sources) sources.set(k, (sources.get(k) || 0) + n);
+    if (o.first !== null) {
+      first = first === null ? o.first : Math.min(first, o.first);
+      last = last === null ? o.last : Math.max(last, o.last);
+    }
+  }
+  thins.sort((a, b) => num(a.start, b.start) || cmpStr(a.session_id, b.session_id));
+  const marks = new Map();
+  for (const [sid, d] of distributedMarks(thins, cfg)) marks.set(sid, { distributed: d });
+  let sessions = 0, requests = 0;
+  for (const o of outs) { sessions += o.sessions; requests += o.requests; }
+  return { parts: outs.filter((o) => o.sessions).map((o) => o.aggs), sessions, requests,
+    window: first !== null ? [first, last] : null, parse_stats: stats, marks, blocks, batch,
+    first_use: fu, site_via: new Map([...siteVia].sort((a, b) => cmpStr(a[0], b[0]))), sources,
+    episodes: [] };
+}
+
+/**
+ * engine.aggs_from_paths over flat records (parser input), in memory, fed one record at a time
+ * so the records need not be held (the streaming ingest of engine/index.js parses IR chunks
+ * straight into add()). `purpose`: "detect" | "baseline"; `progress(stage)`: optional.
+ *
+ *   const pb = new PlanBuilder(cfg, { purpose });  for (const rec of ...) pb.add(rec);  pb.finish()
+ */
+export class PlanBuilder {
+  constructor(cfg, { purpose = "detect", progress = null } = {}) {
+    this.cfg = cfg; this.purpose = purpose;
+    this.step = progress || (() => {});
+    this.sp = new Shuffle();
+    this.stats = {};
+    this.mapper = new Mapper(cfg, this.sp, this.stats);
+    this.done = false;
+    this.step("map");
+  }
+
+  /** MAP one flat record (input order) */
+  add(rec) { this.mapper.add(rec); }
+
+  /** how many records were added */
+  get records() { return this.mapper.seq + 1; }
+
+  /** JOIN, REDUCE and the parent merge: the AggRun */
+  finish() {
+    const it = this._steps();
+    let r = it.next();
+    while (!r.done) r = it.next();
+    return r.value;
+  }
+
+  /** finish(), yielding to the event loop between join shards and partitions (`tick()` returns
+   * a promise; compute/sched.js Ticker.maybe): the same result, without one task of seconds on
+   * the page-thread rung, and with cancel and freeze seen between the units. */
+  async finishAsync(tick) {
+    const it = this._steps();
+    let r = it.next();
+    while (!r.done) { await tick(); r = it.next(); }
+    return r.value;
+  }
+
+  *_steps() {
+    if (this.done) throw new Error("PlanBuilder.finish called twice");
+    this.done = true;
+    const { cfg, sp, stats, step, purpose } = this;
+    step("join");
+    for (let s = 0; s < cfg.join_shards; s++) { tJoin(sp, cfg, s, stats); yield; }
+    for (let s = 0; s < cfg.join_shards; s++) { bJoin(sp, cfg, s, stats); yield; }
+    let episodes = [];
+    if (sp.dest.x.size) {
+      step("extras");
+      episodes = reduceExtras(sp, cfg, stats);
+      yield;
+    }
+    step("reduce");
+    const outs = [];
+    for (let p = 0; p < cfg.partitions; p++) { outs.push(reducePart(sp, cfg, p, purpose)); yield; }
+    step("cross");
+    const res = mergeOutputs(outs, cfg, purpose);
+    for (const [k, v] of Object.entries(stats)) inc(res.parse_stats, k, v);
+    res.episodes = episodes;
+    return new AggRun(cfg, res);
+  }
+}
+
+/**
+ * engine.aggs_from_paths over flat records (parser input), in memory.
+ * `records`: iterable of plain record objects in input order. `purpose`: "detect" | "baseline".
+ * `progress(stage)`: optional callback.
+ */
+export function runPlan(records, cfg, { purpose = "detect", progress = null } = {}) {
+  const pb = new PlanBuilder(cfg, { purpose, progress });
+  for (const rec of records) pb.add(rec);
+  return pb.finish();
+}
