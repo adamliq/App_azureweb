@@ -41,6 +41,8 @@ import sys
 import tempfile
 import zlib
 from collections import Counter
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from itertools import groupby, islice
 from operator import itemgetter
 from dataclasses import dataclass, field
@@ -238,13 +240,57 @@ class PlanResult:
     episodes: list = field(default_factory=list)    # qualifying extra-source episodes (13.9)
 
 
-def _pool(n: int, tasks: int):
+class WorkerDied(RuntimeError):
+    """A worker process ended without returning its task (OOM-killed, crashed, os._exit)."""
+
+
+def _noop() -> None:
+    return None
+
+
+class WorkerPool:
+    """The part of multiprocessing.Pool the stages use (imap, close, join, terminate), on a
+    ProcessPoolExecutor: when a worker process dies, multiprocessing.Pool.imap waits for its
+    result forever, while the executor fails every pending task with BrokenProcessPool, which
+    imap raises as WorkerDied so the caller's clean-up (spill directories) runs and the run
+    stops with an error instead of hanging. Workers are started (forked) at construction, as
+    multiprocessing.Pool does, so they inherit the parent's state as of that moment."""
+
+    def __init__(self, n: int, ctx) -> None:
+        self.n = n
+        self._ex = ProcessPoolExecutor(max_workers=n, mp_context=ctx)
+        if ctx.get_start_method() == "fork":
+            self._ex.submit(_noop).result()       # fork every worker now
+
+    def imap(self, fn: Callable, args: Iterable, chunksize: int = 1) -> Iterator:
+        try:
+            yield from self._ex.map(fn, args, chunksize=max(1, chunksize))
+        except BrokenProcessPool as e:
+            self.terminate()
+            raise WorkerDied("a worker process died before finishing its task (out of memory? "
+                             "try fewer --workers or a smaller --chunk-bytes)") from e
+
+    def close(self) -> None:
+        pass
+
+    def join(self) -> None:
+        self._ex.shutdown(wait=True)
+
+    def terminate(self) -> None:
+        procs = list((getattr(self._ex, "_processes", None) or {}).values())
+        for p in procs:
+            if p.is_alive():
+                p.terminate()
+        self._ex.shutdown(wait=False, cancel_futures=True)
+
+
+def _pool(n: int, tasks: int) -> WorkerPool | None:
     """A process pool for one stage, or None to run in-process (workers 1, or one task)."""
     n = min(n, tasks)
     if n <= 1:
         return None
     ctx = mp.get_context("fork" if sys.platform.startswith("linux") else "spawn")
-    return ctx.Pool(n)
+    return WorkerPool(n, ctx)
 
 
 def run_tasks(fn: Callable, args: Sequence, workers: int, *, needs_fork: bool = False) -> list:
@@ -256,11 +302,17 @@ def run_tasks(fn: Callable, args: Sequence, workers: int, *, needs_fork: bool = 
     pool = _pool(workers, len(args))
     if pool is None:
         return [fn(a) for a in args]
+    ok = False
     try:
-        return list(pool.imap(fn, args, chunksize=1))
+        out = list(pool.imap(fn, args, chunksize=1))
+        ok = True
+        return out
     finally:
-        pool.close()
-        pool.join()
+        if ok:
+            pool.close()
+            pool.join()
+        else:
+            pool.terminate()
 
 
 def chunks_of(paths: Sequence[Path], chunk_bytes: int) -> list:

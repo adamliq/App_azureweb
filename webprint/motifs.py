@@ -21,7 +21,7 @@ Symbol rules, first match wins (``step_symbol``):
  X      2xx on a secret-bearing sensitive route                     exploit
  U      2xx write to a script route (an upload)                     exploit
  C      write to a route this session uploaded to, or ``cmd`` /     post
-        ``exec`` query key on a script route
+        ``exec`` query key on a script route (not WAF-blocked)
  B      WAF blocked                                                 probe
  M      WAF matched, not blocked                                    probe (exploit on 2xx/5xx)
  P      payload marker without a WAF verdict                        probe
@@ -65,6 +65,7 @@ B_SECRET = FLAG_BIT["secret"]
 B_LOGIN = FLAG_BIT["login"]
 B_SCRIPT = FLAG_BIT["script"]
 B_DOUBLE = FLAG_BIT["double_encoded"]
+B_WAF_ONLY = FLAG_BIT["waf_only"]    # a WAF-only request's status 0 is "unknown", not a failure
 B_VIEWSTATE = FLAG_BIT["aspnet:viewstate"]
 _ASPNET_BITS = tuple((FLAG_BIT[f], _intern(f.split(":", 1)[1])) for f in
                      (x for x in FLAG_BIT if x.startswith("aspnet:")))
@@ -123,8 +124,9 @@ def step_symbol(r: "WebRequest", probed: bool = False) -> int:
     if f & B_SCRIPT:
         if ok and m in _UPLOAD_METHODS:
             return S_U
-        if r.query_keys and not _SHELL_KEYS.isdisjoint(r.query_keys):
-            return S_C
+        if (r.query_keys and not _SHELL_KEYS.isdisjoint(r.query_keys)
+                and not (w is not None and w.blocked)):
+            return S_C          # a blocked shell call never ran: it is a probe (B)
     if w is not None:
         if w.blocked:
             return S_B
@@ -146,7 +148,7 @@ def step_symbol(r: "WebRequest", probed: bool = False) -> int:
         return S_K
     if s == 429:
         return S_Q
-    if s >= 500 or s == 0:
+    if s >= 500 or (s == 0 and not f & B_WAF_ONLY):
         return S_E
     if s == 401 or s == 403:
         return S_D
@@ -239,7 +241,7 @@ class MotifAcc:
     __slots__ = ("prev", "run", "win", "rwin", "cm", "rm", "head", "gaps", "sub", "last_ts",
                  "routes", "uploads", "stg", "aspnet", "vs500", "cfg", "nreq", "last_route",
                  "asp_routes", "asp_over", "shell", "vs_routes", "vs_ok", "probed", "ecap",
-                 "origins")
+                 "origins", "chain")
 
     def __init__(self, cfg: Config) -> None:
         self.cfg = cfg
@@ -254,6 +256,7 @@ class MotifAcc:
         self.routes: dict = {}          # (host, route) -> route retry state (a list)
         self.uploads: dict = {}         # (host, route) -> "METHOD route"
         self.stg: list = [None] * len(STAGES)     # [first ts, count]
+        self.chain: list = [None] * len(STAGES)   # progression times (_chain)
         self.aspnet: dict = {}
         self.asp_routes: set = set()
         self.asp_over = 0
@@ -317,6 +320,7 @@ class MotifAcc:
                     x[0] = ts
             if st == R_PROBE:
                 self.probed = True
+            self._chain(st, ts)
         # ASP.NET / IIS indicators
         if f & ASPNET_MASK:
             for bit, kind in _ASPNET_BITS:
@@ -335,7 +339,7 @@ class MotifAcc:
         self.nreq += 1
         w = r.waf
         blocked = w is not None and w.blocked
-        failed = blocked or s in _FAILED or s >= 500 or s == 0
+        failed = blocked or s in _FAILED or s >= 500 or (s == 0 and not f & B_WAF_ONLY)
         variant = (r.query_keys, f & PAYLOAD_MASK, bool(f & B_DOUBLE), r.bytes_in.bit_length() // 2)
         mb = _METHOD_BIT.get(m, _METHOD_BIT["OTHER"])
         rs = self.routes.get(host_route)
@@ -364,6 +368,27 @@ class MotifAcc:
                 rs[6] = True
             rs[7], rs[8] = s, self.nreq
         self.last_route = host_route
+
+    def _chain(self, st: int, ts: float) -> None:
+        """Stage progression: chain[i] is the first time of stage i seen once every lower
+        stage seen so far has its own chain time at or before it (stage_slack allowed). A
+        lower stage that starts later moves the bar: higher chain times before it are dropped
+        and must be seen again. The stages are in order when every stage seen has a chain
+        time, so a secret read during reconnaissance (an early 'exploit') does not hide a
+        recon > probe > exploit progression that follows, while stages that only ever occur
+        out of order still fail. Requests arrive in time order within a session."""
+        ch = self.chain
+        if ch[st] is not None:
+            return
+        slack = self.cfg.stage_slack
+        stg = self.stg
+        for j in range(st):
+            if stg[j] is not None and (ch[j] is None or ch[j] > ts + slack):
+                return
+        ch[st] = ts
+        for k in range(st + 1, len(ch)):
+            if ch[k] is not None and ch[k] < ts - slack:
+                ch[k] = None
 
     @staticmethod
     def _viewstate(r: "WebRequest") -> bool:
@@ -406,9 +431,9 @@ class MotifAcc:
             for k, rs, nv in ex]
         # stages
         agg.stages = {STAGES[i]: [x[0], x[1]] for i, x in enumerate(self.stg) if x is not None}
-        firsts = [x[0] for x in self.stg if x is not None]
-        slack = cfg.stage_slack
-        agg.stage_order_ok = bool(firsts) and all(b >= a - slack for a, b in zip(firsts, firsts[1:]))
+        agg.stage_order_ok = (any(x is not None for x in self.stg)
+                              and all(c is not None for x, c in zip(self.stg, self.chain)
+                                      if x is not None))
         agg.uploads = sorted(self.uploads.values())
         agg.shell_calls = self.shell
         agg.aspnet = dict(sorted(self.aspnet.items()))

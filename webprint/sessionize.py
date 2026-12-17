@@ -45,6 +45,7 @@ if TYPE_CHECKING:  # pragma: no cover
 
 _intern = sys.intern
 B_ALLOW = FLAG_BIT["allow"]
+B_XFF = FLAG_BIT["xff_spoof"]
 _B_HOSTILE = FLAG_BIT["hostile"]
 VIEW_CACHE = 65_536
 SID_CACHE = 65_536
@@ -162,8 +163,11 @@ def views(r: WebRequest, cfg: "Config") -> list[View]:
         out.append(("ip", ip) if ip else ("origin", "afd/" + (r.resource or r.host)))
     elif cat == "apim":
         if not allow:
-            ip = r.xff or r.client_ip
-            if ip and not r.xff and _proxy(c, ip):
+            # premark resolved X-Forwarded-For: a trusted hop, or (B_XFF) a spoofed claim that
+            # never names the client
+            xff = r.xff if not f & B_XFF else ""
+            ip = xff or r.client_ip
+            if ip and not xff and _proxy(c, ip):
                 ip = ""
         sub = r.subscription
         if sub and sub.lower() not in c.shared:

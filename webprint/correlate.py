@@ -37,6 +37,7 @@ from .config import (
     HOSTILE_APIM_ERRORS,
     VIEWSTATE_KEYS,
     NetClassifier,
+    strip_ip_port,
 )
 from .parser import WebRequest
 from .route import FLAG_BIT, PAYLOAD_MASK, classify, template
@@ -217,6 +218,25 @@ def b_key(host: str, path: str) -> str:
     return f"b:{host.lower()}|{path.lower()}"
 
 
+def _apim_client(c: _Ctx, caller: str, chain: str) -> tuple[str, bool]:
+    """(the client address an APIM request's X-Forwarded-For can be trusted for, spoofed).
+
+    The header is the client's to write: only a hop appended by a trusted proxy means anything.
+    When the caller (CallerIpAddress) is Front Door's backend or a trusted proxy (or unknown),
+    the client is the right-most hop that is not itself a trusted proxy. When the caller is
+    anyone else, the header is a claim the caller made about itself: the caller is the client,
+    and the claimed first hop is kept only for the xff_spoof evidence (spoofed=True)."""
+    hops = [h for h in (strip_ip_port(x) for x in chain.split(",")) if h]
+    if not hops:
+        return "", False
+    if caller and not (_in(c.afd, caller) or _in(c.trusted, caller)):
+        return (hops[0], True) if hops[0] != caller else ("", False)
+    for h in reversed(hops):
+        if not (_in(c.afd, h) or _in(c.trusted, h)):
+            return h, False
+    return "", False
+
+
 def premark(r: WebRequest, cfg: "Config") -> WebRequest:
     """Map-time flags (join 4, xff_spoof, known_scanner) and, for a request that needs no join,
     the hostile bit. Pure; returns r itself when nothing changes."""
@@ -236,17 +256,24 @@ def premark(r: WebRequest, cfg: "Config") -> WebRequest:
                 f |= B_VIA_APIM
             elif not (f & B_ALLOW or _in(c.trusted, cip) or _in(c.allow, cip)):
                 f |= B_DIRECT
-    elif cat == "apim":
+    xff = r.xff
+    if cat == "apim":
         if cip and _in(c.afd, cip):
             f |= B_VIA_AFD
         elif (c.behind and cip and not r.tracking_ref and not f & B_ALLOW
               and not _in(c.trusted, cip)):
             f |= B_DIRECT      # with an X-Azure-Ref the decision waits for join 2
+        if xff:
+            xff, spoof = _apim_client(c, cip, xff)
+            if spoof:
+                f |= B_XFF
     if c.scanners is not None:
-        ip = r.socket_ip or r.xff or cip
+        ip = r.socket_ip or (xff if not f & B_XFF else "") or cip
         if ip and c.scanners.contains(ip):
             f |= B_SCANNER
-    if f != r.flags:
+    if xff != r.xff:
+        r = r._replace(flags=f, xff=xff)
+    elif f != r.flags:
         r = r._replace(flags=f)
     if not join_key(r):
         r = finalize(r)
@@ -326,9 +353,15 @@ def join_t_group(items: Sequence[Item], cfg: "Config", stats: Counter) -> list[W
             # several access rows for one reference should not happen; the first one joins
             afd[0] = afd[0]._replace(origin_status=apim[0].status)
             access = afd[0]
+            # the Front Door socket IP is what the client cannot forge: it wins over any
+            # header the APIM row logged
+            fip = access.socket_ip
+            if fip and access.client_ip and _in(c.trusted, fip):
+                fip = access.client_ip
             apim = [a._replace(ref=access.tracking_ref, corr="exact",
-                               xff=a.xff or access.socket_ip,
-                               flags=a.flags & ~B_DIRECT) for a in apim]
+                               xff=fip or (a.xff if not a.flags & B_XFF else ""),
+                               flags=a.flags & ~(B_DIRECT | B_XFF) if fip
+                               else a.flags & ~B_DIRECT) for a in apim]
         out.extend(finalize(a) for a in afd)
     elif apim and c.behind:
         # X-Azure-Ref logged but no Front Door row: not reached through Front Door after all

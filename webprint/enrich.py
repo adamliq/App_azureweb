@@ -18,6 +18,9 @@ from typing import TYPE_CHECKING
 
 from .config import NetClassifier, subnet_of
 from .parser import WebRequest
+from .route import FLAG_BIT
+
+_B_XFF = FLAG_BIT["xff_spoof"]
 
 if TYPE_CHECKING:  # pragma: no cover
     from .config import Config
@@ -132,7 +135,7 @@ class Enricher:
         found nothing (or nothing is configured)."""
         if not self.active:
             return r
-        ip = r.socket_ip or r.xff or r.client_ip
+        ip = r.socket_ip or (r.xff if not r.flags & _B_XFF else "") or r.client_ip
         if not ip:
             return r
         asn, country, threat = self.lookup(ip)

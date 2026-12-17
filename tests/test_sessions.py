@@ -22,10 +22,6 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
-import _parser_standins
-
-_parser_standins.install()
-
 from webprint.aggregate import (
     OTHER,
     BlockIndex,

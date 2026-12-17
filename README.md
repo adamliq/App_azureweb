@@ -234,8 +234,9 @@ lists the five missing sources (`detect wp_demo/live.jsonl ...` without `live_ex
    `web/web-YYYYMMDDTHH-p<partition>.jsonl` for the web categories, and
    `web/x-YYYYMMDDTHH-p<partition>.jsonl` for the extra sources. Each batch is flushed and
    fsynced before it is checkpointed, so a crash can replay a batch but never loses one.
-   `--processes N` runs N consumers in the consumer group; `--gzip-after-hours` and
-   `--retention-hours` keep the folder bounded.
+   `--processes N` runs N consumers in the consumer group (if one dies or fails, the others
+   are stopped and the command exits with an error); `--gzip-after-hours` and
+   `--retention-hours` keep the folder bounded (applied about once a minute while consuming).
 5. **Build a baseline** from 2 to 4 weeks of files, then run `detect` on new files on a
    schedule, or run `watch` to consume and detect continuously:
 
@@ -249,9 +250,23 @@ lists the five missing sources (`detect wp_demo/live.jsonl ...` without `live_ex
        --consumer-group webprint --state state --every 300 --report-dir reports
    ```
 
-   Both commands also accept a directory or `.gz` files. `--learn` adds sessions that weren't
-   flagged to the baseline. Sessions end after 30 minutes without requests, so run `detect`
-   over whole hours or days.
+   Both commands also accept a directory or `.gz` files: JSON Lines, a JSON array or
+   `{"records": [...]}`, Azure Monitor's storage archive (`PT1H.json`, one record per line,
+   split across workers like `.jsonl`), Log Analytics exports (`TimeGenerated`, `Type`,
+   `_ResourceId`, and `AzureDiagnostics` columns with `_s`/`_d` suffixes), with or without a
+   UTF-8 byte-order mark. `--learn` adds sessions that weren't flagged to the baseline.
+   Sessions end after 30 minutes without requests, so run `detect` over whole hours or days.
+   On start, `watch` replays the last `idle_gap + lateness` of the sink files so sessions that
+   were open when it stopped are rebuilt (`--no-replay` skips this).
+
+   Trust rules worth knowing: a health-probe user agent (`Edge Health Probe`, `AlwaysOn`,
+   `HealthCheck/...`) drops a request only when it comes from Front Door's backend range,
+   a `--trusted-proxy` or an internal address; from anywhere else it is an ordinary client.
+   APIM's `X-Forwarded-For` is believed only when `CallerIpAddress` is Front Door or a trusted
+   proxy; otherwise the caller is the client and the header is `xff_spoof` evidence. A
+   good-bot user agent softens `machine_speed_crawl` only when the WAF classed the bot
+   `GoodBots` or every address is in `good_bot_cidrs` (Google and Bing crawler ranges by
+   default).
 
 ## Command line
 
@@ -305,15 +320,19 @@ DESIGN.md, section 19, has the full reference.
 pip install -e .[dev] && pytest -q        # about 90 s
 ```
 
-The tests parse the four categories and the extra sources, check that `--workers` never changes a
-report or a state, and test the Event Hub sink and consumer loop against a fake client.
+The tests parse the four categories and the extra sources, check that `--workers`,
+`--partitions` and `--chunk-bytes` never change a report or a state on raw logs
+(`tests/test_parallel.py`), and test the Event Hub sink and consumer loop against a fake client.
+`tests/test_regressions.py` pins one test to each defect fixed in review.
 `tests/test_end_to_end.py` runs the quick start above through the CLI and checks every planted
 scenario and every benign look-alike. It also runs the ARTEX web-only case and checks that
 ordinary traffic is not flagged. To check another seed:
 
 ```bash
 webprint synth --out /tmp/s3 --seed 3
-# baseline, tune and detect as above, with --report /tmp/s3/live.report.json
+# baseline and tune as above, then detect with --detail (the checker reads per-session results):
+webprint detect /tmp/s3/live.jsonl /tmp/s3/live_extras.jsonl --state /tmp/s3/state \
+    --report /tmp/s3/live.report.json --detail
 python tests/test_end_to_end.py /tmp/s3/expected.json /tmp/s3/live.report.json
 ```
 

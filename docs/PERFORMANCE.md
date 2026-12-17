@@ -350,3 +350,19 @@ These were also checked and found fine:
 * **The detect parent holds the report's anomalies.** At the 20,000 cap this is about 300 MB. Streaming them to disk would need `analyse_all` and the campaign summaries to work in two passes.
 * **FirstUse keeps every popularity key.** Its `max_keys` argument is documented as an approximation but is not enforced. A scan that requests hundreds of thousands of distinct routes (the agentic pattern this tool hunts) grows it in proportion. Bounding it changes baseline results once a run passes 1M keys, so it was left as is.
 * **The reduce partition's aggregates.** These are bounded by `--partitions`. See section 9, item 5.
+
+## 12. Cost of the December 2026 review fixes
+
+The correctness fixes touch hot paths: fallback ids hash more fields and the query digest, `redact_record` stores that digest, WAF match values are reduced to a shape or an exemplar, `payload_kinds` decodes until stable, and good-bot, probe and X-Forwarded-For checks were added. Measured on the same 4-core machine, before and after, `webprint bench --records 200000 --workers 1 --json orjson --micro`:
+
+| Measure | Before | After |
+|---|---|---|
+| baseline rec/s (1 worker) | 8,441 | 9,199 |
+| detect s | 13.38 | 13.67 |
+| map stage, baseline / detect | 26.1k / 26.7k rec/s | 26.2k / 27.0k rec/s |
+| `parse_record[appservicehttplogs]` | 92.9k/s | 82.0k/s |
+| `parse_record[frontdooraccesslog]` | 74.9k/s | 70.5k/s |
+| `parse_record[frontdoorwebapplicationfirewalllog]` | 98.4k/s | 125.6k/s |
+| `JsonlSink.write_bodies` (`WEBPRINT_BENCH=1 pytest -s -k bench_sink tests/test_perf.py`, 5 runs) | 62.6k–65.2k rec/s | 59.0k–64.0k rec/s |
+
+Content-hashed ids cost about 1 µs per App Service record. `redact_match_value` is memoised for values up to 512 characters, and `_store_qdigest` reads three fields through a cached key plan, so the sink path stays within a few percent. Whole stages are unchanged within noise. The report digest changed because detection changed, not because of the worker count: `tests/test_parallel.py` checks that.

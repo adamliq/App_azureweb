@@ -19,10 +19,6 @@ import numpy as np
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
-import _parser_standins  # noqa: E402
-
-_parser_standins.install()   # jsonio may not be written yet (modules are built in parallel)
-
 from webprint import archetypes as AR  # noqa: E402
 from webprint import campaigns as CP  # noqa: E402
 from webprint import engine, extras, patterns, synth  # noqa: E402

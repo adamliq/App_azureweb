@@ -5,9 +5,6 @@ from __future__ import annotations
 import sys
 import types
 
-import _parser_standins
-
-_parser_standins.install()
 
 from webprint.config import Config  # noqa: E402
 from webprint.enrich import Enricher, net_key, threat_match  # noqa: E402

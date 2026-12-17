@@ -287,7 +287,7 @@ LIBRARY: tuple[PatternDef, ...] = (
                  _sig("bot_manager", text="the WAF bot manager flagged it")),
         against=(_ua("goodbot", 2, text="a known search crawler"),
                  _sig("agentic_tempo", 3, text="agent tempo (the agentic pattern describes it)")),
-        motifs=(r"N\+>S>N\+", r"S>N\+>S", r"(^|>)M\+(>|$)"), mitre=_AA, catalogue=("WEB-018", "WEB-019", "WEB-026"),
+        motifs=(r"N\+>S>N\+", r"S>N\+?>S", r"(^|>)M\+(>|$)"), mitre=_AA, catalogue=("WEB-018", "WEB-019", "WEB-026"),
         prototype=(("b:404:hi", 2.0), ("b:routes:hi", 2.0)),
         note="Many paths, mostly 404, including well-known sensitive files: an automated scanner."),
     PatternDef(
@@ -486,6 +486,9 @@ LIBRARY: tuple[PatternDef, ...] = (
                  _sig("waf_attack:rce", text="WAF command execution rules"),
                  _sig("sensitive_route_probe:success", text="an internal file was served"),
                  _mo(r"U", text="a script was uploaded")),
+        # an agent working at machine tempo uses ASP.NET exploitation as one stage of a wider
+        # run: the agentic pattern describes the session (as for vuln_scanner)
+        against=(_sig("agentic_tempo", 1, text="agent tempo (the agentic pattern describes it)"),),
         motifs=(r"A\+>B\+>E", r"A>N\+>A", r"M>E>R"),
         mitre=(T1190, "T1505.003 Server Software Component: Web Shell"),
         catalogue=("WEB-046", "APP-011", "WEB-047"),

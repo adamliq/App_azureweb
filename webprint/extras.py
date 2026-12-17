@@ -106,9 +106,13 @@ def _s(v) -> str:
 
 
 def _props(rec: dict) -> dict:
+    """The record's properties: a dict, a JSON string (parsed), or, for a flat record (the
+    columns at the top level, as Log Analytics exports write it), the record itself."""
     p = rec.get("properties")
     if p is None:
         p = rec.get("Properties")
+        if p is None:
+            return rec
     if isinstance(p, str):
         try:
             from . import jsonio
@@ -116,6 +120,37 @@ def _props(rec: dict) -> dict:
         except ValueError:
             return {}
     return p if isinstance(p, dict) else {}
+
+
+def _unquote(v) -> str:
+    """'"abc"' / '["abc"]' (audit modifiedProperties values are JSON text) -> 'abc'."""
+    s = _s(v).strip()
+    for _ in range(2):
+        if len(s) >= 2 and s[0] in "[\"" and s[-1] in "]\"":
+            s = s[1:-1].strip()
+    return s
+
+
+def _detail_app_id(details) -> str:
+    """additionalDetails [{key: 'AppId', value: ...}] -> the application (client) id, or ''."""
+    for d in details or ():
+        if isinstance(d, dict) and _s(d.get("key")).lower() == "appid":
+            return _unquote(d.get("value"))
+    return ""
+
+
+def _target_app_id(t: dict) -> str:
+    """The application (client) id of an Application target: its own appId field (which
+    redact_extra keeps), else the AppId entry of its modifiedProperties."""
+    for k in ("appId", "AppId", "appid"):
+        if _s(t.get(k)):
+            return _s(t[k])
+    for mp in t.get("modifiedProperties") or ():
+        if isinstance(mp, dict) and _s(mp.get("displayName")).lower() == "appid":
+            v = _unquote(mp.get("newValue")) or _unquote(mp.get("oldValue"))
+            if v:
+                return v
+    return ""
 
 
 def _time(rec: dict, props: dict) -> float | None:
@@ -325,15 +360,21 @@ def _audit(rec, props, cfg, stats) -> ExtraEvent | None:
                 actor.append("app:" + _s(a["appId"]).lower())
             ip = ip or _s(a.get("ipAddress"))
     targets = []
-    for t in (_get(props, low, "targetResources") or ())[:4]:
-        if not isinstance(t, dict):
-            continue
+    trs = [t for t in (_get(props, low, "targetResources") or ())[:4] if isinstance(t, dict)]
+    rec_app = _detail_app_id(_get(props, low, "additionalDetails"))
+    n_apps = sum(1 for t in trs if _s(t.get("type")).lower() == "application")
+    for t in trs:
         tid = _s(t.get("id")).lower()
         ttype = _s(t.get("type")).lower()
         if not tid:
             continue
         if ttype == "application":
-            targets.append("app:" + tid)
+            # targetResources[].id of an Application is its *object* id; every other app:
+            # identity (Key Vault appid, Graph appId, initiatedBy.app.appId) is the client id
+            targets.append("appobj:" + tid)
+            app_id = _target_app_id(t) or (rec_app if n_apps == 1 else "")
+            if app_id:
+                targets.append("app:" + app_id.lower())
         else:
             targets.append("sp:" + tid)
             targets.append("oid:" + tid)
@@ -433,13 +474,14 @@ def redact_extra(rec: dict, cat: str, cfg: Config) -> dict:
     redacted record the same way."""
     out = dict(rec)
     props = _props(rec)
+    flat = props is rec
     p = dict(props)
     if cat == "mde_proc":
-        child = _proc(_s(p.get("FileName")))
-        for k in ("ProcessCommandLine", "InitiatingProcessCommandLine"):
-            if k in p:
-                v = verbs_of(child if k == "ProcessCommandLine" else "", _s(p[k]))
-                p[k] = "[redacted; verbs: " + ",".join(v) + "]"
+        child = _proc(_s(_get(p, [], "FileName")))
+        # every command-line column, in any spelling (the parser reads them case-insensitively)
+        for k in [k for k in p if type(k) is str and "commandline" in k.lower()]:
+            v = verbs_of(child if k.lower() == "processcommandline" else "", _s(p[k]))
+            p[k] = "[redacted; verbs: " + ",".join(v) + "]"
     elif cat == "kv":
         if isinstance(p.get("id"), str):
             obj = _kv_object(p["id"], cfg)
@@ -453,9 +495,17 @@ def redact_extra(rec: dict, cat: str, cfg: Config) -> dict:
         p.pop("clientInfo", None)
     elif cat == "aad_audit":
         trs = []
-        for t in p.get("targetResources") or ():
+        raw_trs = p.get("targetResources") or ()
+        rec_app = _detail_app_id(p.get("additionalDetails"))
+        n_apps = sum(1 for t in raw_trs if isinstance(t, dict)
+                     and _s(t.get("type")).lower() == "application")
+        for t in raw_trs:
             if isinstance(t, dict):
+                app_id = (_target_app_id(t) or (rec_app if n_apps == 1 else "")) \
+                    if _s(t.get("type")).lower() == "application" else ""
                 t = {k: v for k, v in t.items() if k != "modifiedProperties"}
+                if app_id:
+                    t["appId"] = app_id          # the client id the join needs, nothing else
             trs.append(t)
         if "targetResources" in p:
             p["targetResources"] = trs
@@ -464,6 +514,8 @@ def redact_extra(rec: dict, cat: str, cfg: Config) -> dict:
         for k in ("requestUri", "RequestUri"):
             if k in p:
                 p[k] = _s(p[k]).split("?", 1)[0]
+    if flat:
+        return p                       # a flat record: the redacted columns are the record
     if "properties" in out or "Properties" in out:
         out["properties" if "properties" in out else "Properties"] = p
     return out

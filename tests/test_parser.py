@@ -15,9 +15,6 @@ from pathlib import Path
 
 import pytest
 
-import _parser_standins
-
-_parser_standins.install()
 
 from webprint import parser  # noqa: E402
 from webprint.config import Config  # noqa: E402
@@ -91,7 +88,8 @@ def test_sample_waf(sample):
     assert h.host == "wafdemofrontdoorwebapp.azurefd.net" and h.path == "/"
     assert h.query_keys == ("q",)
     assert h.client_ip == h.socket_ip == "203.0.113.45"
-    assert h.match_vars == ("QueryParamValue:q",) and h.match_values == ("' or 1=1",)
+    # a match value is stored as the exemplar of its attack marker, never verbatim
+    assert h.match_vars == ("QueryParamValue:q",) and h.match_values == ("' or ",)
     v = verdict([h])
     assert v.blocked and v.matched and v.final_action == "block" and v.groups == ("SQLI",)
 
@@ -224,7 +222,12 @@ def test_native_apim_shape():
     assert r.route == "api:orders/get-order" and r.ids == ("1234",)   # BOLA ids from the Url
     assert (r.status, r.backend_status) == (401, 0)
     assert (r.error, r.error_source) == ("SubscriptionKeyInvalid", "authentication")
-    assert r.xff == "203.0.113.9" and r.tracking_ref == "0abcREF" and r.best_ip == "203.0.113.9"
+    # the parser keeps the whole chain; premark decides what it is worth: the caller is not a
+    # trusted proxy, so the header is the caller's claim (xff_spoof) and the caller is the client
+    assert r.xff == "203.0.113.9, 10.0.0.1" and r.tracking_ref == "0abcREF"
+    from webprint.correlate import premark
+    p = premark(r, Config())
+    assert p.xff == "203.0.113.9" and p.has("xff_spoof") and p.best_ip == "198.51.100.7"
     assert r.ua_family == "python-requests" and r.user == "1" and r.method == "GET"
     text = repr(r) + json.dumps(redact_record(rec))
     for secret in ("k3y", "eyJsecret", "hunter2", "Access denied", "items"):
@@ -302,7 +305,7 @@ def test_waf_secret_values_masked():
                               "data": "Matched Data: Hunter2 found within ARGS:password"}}}
     h = parse_record(rec, Config())
     assert h.match_values[0] == "***" and h.match_values[1] == "***"
-    assert h.match_values[2] == ("xy" + "z" * 100)[:64]
+    assert h.match_values[2] == "a" * 64          # only the shape of a value without a marker
     assert h.mode == "detection" and h.action == "anomalyscoring"
     red = json.dumps(redact_record(rec))
     assert "Hunter2" not in red and "abc" not in red
@@ -322,6 +325,7 @@ def test_rejects_counted_in_order(sample):
     st = Counter()
     probe = copy.deepcopy(sample[0])
     probe["properties"]["userAgent"] = "Edge Health Probe"
+    probe["properties"]["socketIp"] = "147.243.1.1"             # from Front Door's backend
     probe["properties"]["isReceivedFromClient"] = False        # shield is checked first
     assert parse_record(probe, cfg, st) is None
     assert st["edge_shield"] == 1 and st["health_probe"] == 0

@@ -261,7 +261,7 @@ def aggs_from_records(records: Iterable[dict], cfg: Config, *, purpose: str = "d
 
 def requests_from_records(records: Iterable[dict], cfg: Config,
                           stats: Counter | None = None) -> list[WebRequest]:
-    """Small inputs only (tests, `show --requests`): parse + correlate() + enrich."""
+    """Small inputs only (tests): parse + correlate() + enrich."""
     if stats is None:
         stats = Counter()
     items = [it for it in (parse_record(r, cfg, stats) for r in records)
@@ -299,7 +299,10 @@ class State:
         d = Path(d)
         d.mkdir(parents=True, exist_ok=True)
         cur = _current_version(d)
-        v = max(self.version, cur) + 1
+        # past every vNNNN/ on disk, not only CURRENT: a save that crashed after its rename
+        # and before CURRENT moved leaves a complete vN+1/ that CURRENT does not name, and
+        # os.replace onto that non-empty directory would fail every later save
+        v = max(self.version, cur, _highest_version(d)) + 1
         name = f"v{v:04d}"
         tmp = d / (name + ".tmp")
         shutil.rmtree(tmp, ignore_errors=True)
@@ -355,6 +358,19 @@ class State:
         if pat is not None and (vd / "patterns").exists() and hasattr(pat, "PatternState"):
             st.patterns = pat.PatternState.load(vd / "patterns", cfg)
         return st
+
+
+def _highest_version(d: Path) -> int:
+    """The highest N of the vNNNN/ directories in `d` (0 when none)."""
+    best = 0
+    try:
+        names = os.listdir(d)
+    except OSError:
+        return 0
+    for n in names:
+        if len(n) > 1 and n[0] == "v" and n[1:].isdigit():
+            best = max(best, int(n[1:]))
+    return best
 
 
 def _current_version(d: Path) -> int:

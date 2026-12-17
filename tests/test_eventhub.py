@@ -10,9 +10,6 @@ from pathlib import Path
 
 import pytest
 
-import _parser_standins
-
-_parser_standins.install()
 
 from webprint import eventhub  # noqa: E402
 from webprint.config import Config  # noqa: E402

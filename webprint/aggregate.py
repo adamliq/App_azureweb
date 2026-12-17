@@ -90,6 +90,7 @@ B_XFF = FLAG_BIT["xff_spoof"]
 B_DIRECT = FLAG_BIT["direct"]
 B_SNI = FLAG_BIT["sni_mismatch"]
 B_SCANNER = FLAG_BIT["known_scanner"]
+B_WAF_ONLY = FLAG_BIT["waf_only"]     # status 0 there means "no access row", not "no answer"
 _PAYLOADS = tuple((FLAG_BIT[f"payload:{k}"], _intern(k)) for k in PAYLOAD_KINDS)
 _PAYLOAD_MASK = 0
 for _b, _ in _PAYLOADS:
@@ -534,7 +535,7 @@ class EdgeAcc:
         self.req += 1
         if 200 <= s < 400 and not (r.waf is not None and r.waf.blocked):
             self.ok += 1
-        if s == 0 or s == 499:
+        if s == 499 or (s == 0 and not r.flags & B_WAF_ONLY):
             self.s0 += 1
         elif s < 300:
             if s >= 200:
@@ -796,7 +797,7 @@ class SessionAcc:
         method = r.method
         sc = r.status_class
         fam = r.ua_family
-        ip = r.socket_ip or r.xff or r.client_ip
+        ip = r.socket_ip or (r.xff if not f & B_XFF else "") or r.client_ip
         net = _net(ip, r.asn, p.v4, p.v6) if ip else ""
         api = _api_key(r.api, r.operation) if r.api else ""
         # The plain counters of a request go in as one signature tuple: most requests of a
@@ -856,12 +857,12 @@ class SessionAcc:
             for bit, kind in _PAYLOADS:
                 if f & bit:
                     cnt(F_PAYLOAD, kind)
-        if self.attack_seen and (s >= 500 or s == 0):
+        if self.attack_seen and (s >= 500 or (s == 0 and not f & B_WAF_ONLY)):
             self.s5xx_aa += 1
         # front tier
         if f & B_XFF:
             self.xff_n += 1
-            cip = r.client_ip
+            cip = r.xff if r.category == "apim" else r.client_ip     # the claimed address
             if len(self.xff_ips) < XFF_IPS:
                 self.xff_ips.add(cip)
             if _bogon(cip):
@@ -1170,46 +1171,76 @@ def _benign_net(agg: SessionAgg, cfg: Config) -> bool:
     return refused == agg.requests
 
 
+def _ip_subnet(agg: SessionAgg, cfg: Config) -> str:
+    """The /24 (/64) of an ip: session's address."""
+    return subnet_of(agg.entity[3:].split("|", 1)[0], cfg.net_prefix_v4, cfg.net_prefix_v6)
+
+
+def _net_subnets(agg: SessionAgg, cfg: Config) -> set[str]:
+    """The /24s (/64s) a net: session's requests came from. With ASN enrichment a net: session
+    is a whole ISP or cloud provider; its own subnets are what "the same network" means."""
+    v4, v6 = cfg.net_prefix_v4, cfg.net_prefix_v6
+    out = {subnet_of(ip, v4, v6) for ip in agg.ips if ip != OTHER}
+    out.discard("")
+    return out or {agg.entity[4:]}
+
+
+def _typo(agg: SessionAgg, latest: dict[str, float], cfg: Config) -> bool:
+    """A held net: session that a later OK request from its own subnet explains: one client
+    (one IP) mistyped a URL or a password, then carried on. Several clients failing together
+    are not a typo, even when one of them then gets in (a credential-stuffing kit's winner)."""
+    if not _benign_net(agg, cfg):
+        return False
+    ips = [ip for ip in agg.ips if ip != OTHER]
+    if len(ips) > 1 or OTHER in agg.ips:
+        return False
+    return any(latest.get(s, 0.0) > agg.start for s in _net_subnets(agg, cfg))
+
+
 class NetGroupFilter:
     """drop_benign_nets for one partition group, fed in (entity, start) order: ip: sessions
-    (which sort before net: ones) leave at once and record the group's latest ok time; net:
-    sessions are held until end_group(). O(1) memory per group besides the held sessions."""
+    (which sort before net: ones) leave at once and record the latest ok time of their /24
+    (/64); net: sessions are held until end_group(). Memory per group: the held sessions and
+    one float per /24 with an OK request."""
 
     def __init__(self, cfg: Config) -> None:
         self.cfg = cfg
-        self.latest_ok = 0.0
+        self.latest_ok: dict[str, float] = {}
         self.held: list[SessionAgg] = []
 
     def feed(self, agg: SessionAgg) -> SessionAgg | None:
         if agg.kind == "net":
             self.held.append(agg)
             return None
-        if agg.kind == "ip" and agg.last_ok > self.latest_ok:
-            self.latest_ok = agg.last_ok
+        if agg.kind == "ip" and agg.last_ok:
+            s = _ip_subnet(agg, self.cfg)
+            if agg.last_ok > self.latest_ok.get(s, 0.0):
+                self.latest_ok[s] = agg.last_ok
         return agg
 
     def end_group(self) -> list[SessionAgg]:
-        out = [a for a in self.held
-               if not (self.latest_ok > a.start and _benign_net(a, self.cfg))]
+        out = [a for a in self.held if not _typo(a, self.latest_ok, self.cfg)] \
+            if self.held else []
         self.held = []
-        self.latest_ok = 0.0
+        self.latest_ok = {}
         return out
 
 
 def drop_benign_nets(aggs: list[SessionAgg], cfg: Config) -> list[SessionAgg]:
     """entraprint's drop_typos for the web: a net: session is dropped when it touched at most
     distributed_max_targets targets, its requests were only 404/401/403 with no WAF match and no
-    payload, and an ip: session of the same network had an ok request after it started. (A user
-    mistypes a URL or a password, then carries on.) Order is kept."""
+    payload, they came from one IP, and an ip: session in its /24 (/64) had an ok request after
+    it started.
+    (A user mistypes a URL or a password, then carries on.) The /24 is used even with ASN
+    enrichment: one customer of an ISP browsing successfully says nothing about the others.
+    Order is kept."""
     latest: dict[str, float] = {}
     for a in aggs:
         if a.kind == "ip" and a.last_ok:
-            g = agg_group(a, cfg)
-            if a.last_ok > latest.get(g, 0.0):
-                latest[g] = a.last_ok
-    return [a for a in aggs
-            if not (a.kind == "net" and latest.get(a.entity[4:], 0.0) > a.start
-                    and _benign_net(a, cfg))]
+            s = _ip_subnet(a, cfg)
+            if a.last_ok > latest.get(s, 0.0):
+                latest[s] = a.last_ok
+    return [a for a in aggs if not (a.kind == "net" and _typo(a, latest, cfg))]
 
 
 class ThinNet(NamedTuple):
@@ -1219,6 +1250,7 @@ class ThinNet(NamedTuple):
     mode: str               # "stuffing" | "scan"
     targets: tuple[str, ...]
     ckey: str               # the network (cluster key)
+    subnets: tuple[str, ...] = ()   # its /24s (/64s): what is counted as distinct networks
 
 
 def thin_net(agg: SessionAgg, cfg: Config) -> ThinNet | None:
@@ -1227,12 +1259,14 @@ def thin_net(agg: SessionAgg, cfg: Config) -> ThinNet | None:
     attempts = sum(e.login_failed + e.login_ok for e in agg.edges)
     attempts += sum(n for k, n in agg.errors.items() if k in APIM_KEY_ERRORS or k in APIM_TOKEN_ERRORS)
     mode = "stuffing" if attempts * 2 > agg.requests else "scan"
-    return ThinNet(agg.session_id, agg.start, mode, tuple(sorted(agg.targets)), agg.entity[4:])
+    return ThinNet(agg.session_id, agg.start, mode, tuple(sorted(agg.targets)), agg.entity[4:],
+                   tuple(sorted(_net_subnets(agg, cfg))))
 
 
 def distributed_marks(thins: Iterable[ThinNet], cfg: Config) -> dict[str, dict]:
     """For each (mode, target): thin sessions in start order, a sliding window of
-    distributed_window over their starts, and the number of distinct networks in it. Every
+    distributed_window over their starts, and the number of distinct networks (/24s or /64s,
+    also inside one ASN-keyed net: session) in it. Every
     session of a window with >= distributed_networks networks is marked; a session in several
     qualifying windows or targets keeps the largest (ties: the smaller target)."""
     by: dict[tuple[str, str], list[ThinNet]] = {}
@@ -1245,19 +1279,20 @@ def distributed_marks(thins: Iterable[ThinNet], cfg: Config) -> dict[str, dict]:
     for (mode, target) in sorted(by):
         lst = sorted(by[(mode, target)], key=lambda t: (t.start, t.session_id))
         n = len(lst)
-        if n < need:
+        if sum(len(t.subnets) or 1 for t in lst) < need:
             continue
         lo = 0
         cnt: Counter = Counter()
         los = [0] * n
         ds = [0] * n
         for hi, t in enumerate(lst):
-            cnt[t.ckey] += 1
+            for k in t.subnets or (t.ckey,):
+                cnt[k] += 1
             while t.start - lst[lo].start > win:
-                k = lst[lo].ckey
-                cnt[k] -= 1
-                if not cnt[k]:
-                    del cnt[k]
+                for k in lst[lo].subnets or (lst[lo].ckey,):
+                    cnt[k] -= 1
+                    if not cnt[k]:
+                        del cnt[k]
                 lo += 1
             los[hi] = lo
             ds[hi] = len(cnt) if len(cnt) >= need else 0

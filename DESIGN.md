@@ -277,8 +277,10 @@ PARENT   k-way merge of rows by (start, entity) ─► store segment (baseline) 
 Inputs are expanded and sorted by path (section 5.1). A plain `.jsonl`/`.ndjson` file is cut into
 byte ranges of `chunk_bytes` (64 MiB) at line boundaries: a range `[start, end)` skips the
 partial line at `start` (it belongs to the previous range) and reads every line that *starts*
-before `end`. A `.gz` file or a `.json` file is one chunk (neither can be split without reading
-it). Chunks are numbered in path and offset order; the number depends on the input and
+before `end`. A `.gz` file, or a `.json` file holding an array or one object, is one chunk (neither can be
+split without reading it); a `.json` file whose first non-blank line is a complete JSON value is
+NDJSON (Azure Monitor's storage archive writes `PT1H.json` that way, often GBs an hour) and is
+split like a `.jsonl` file (`jsonio.json_kind`). Chunks are numbered in path and offset order; the number depends on the input and
 `chunk_bytes` only, never on `--workers`. Every item carries `seq = (chunk_no, line_no,
 item_no)`, its position in the input, which breaks all ties and decides which duplicate is kept.
 Event Hub capture through `consume` writes hourly JSONL files, one record per line, so a day of
@@ -406,14 +408,20 @@ and joins the kill chain on compact tuples only (section 13.11).
 * nothing in a report or state file records workers, timings, paths of spill files or hostnames;
   throughput goes to `--progress` and to `bench` only.
 
-`test_parallel.py` runs the synthetic estate with `workers` in {1, 3} and `partitions`/
-`join_shards` in {1, 7, 64}, with and without orjson (`WEBPRINT_NO_ORJSON=1`), and compares
-report and state bytes (pattern outputs and the `patterns/` state included). `bench` checks the report digest for every worker count it runs and
+`test_parallel.py` runs a 10 000-record synthetic estate through baseline + detect with
+`workers` in {1, 3}, `partitions`/`join_shards` in {1, 7} and a `chunk_bytes` that cuts files
+mid-way, and compares report and state bytes (pattern outputs and the `patterns/` state
+included); it also checks that an NDJSON `PT1H.json` split by byte ranges gives the same report
+as read whole. `bench` checks the report digest for every worker count it runs and
 fails loudly on a mismatch.
 
 Processes use `multiprocessing.get_context("fork")` on Linux and `"spawn"` elsewhere. Workers get
 the `Config` dict through the pool initializer, which compiles the regex tables and opens the
-broadcast and store files once per process; no result depends on inherited state.
+broadcast and store files once per process; no result depends on inherited state. The pool is
+a `ProcessPoolExecutor` behind a `multiprocessing.Pool`-like `WorkerPool` (`imap`, `close`,
+`join`, `terminate`): when a worker dies (OOM kill, crash, `os._exit`) every pending task fails
+with `BrokenProcessPool`, raised as `parallel.WorkerDied`, so the stage's clean-up runs and the
+command exits with an error instead of waiting forever.
 
 ### 2.4 Fast paths
 
@@ -620,9 +628,19 @@ million live sessions:
   `StreamingSessionizer`s with `SessionAcc`s; closed aggregates go to the parent, which
   fingerprints and detects each poll. Messages carry marshal-encoded batches of about 1 000 wire
   tuples plus the sender's watermark; each stage's watermark is the minimum over its senders.
-  `watch` always writes the sink and checkpoints after it; on restart it replays sink files newer
-  than the last checkpoint minus `idle_gap + lateness` to rebuild open sessions, and skips
-  sessions that end at or before `reported_until` (kept in the state).
+  `watch` always writes the sink and checkpoints after it. On start (unless `--no-replay`) it
+  replays the sink's records of the last `idle_gap + lateness` seconds of record time, before
+  the newest record in the sink (`eventhub.replay`, a time-ordered heap merge of the hourly
+  files), so sessions that were open only in memory when the previous run stopped are rebuilt;
+  records Event Hub delivers again after the checkpoint are removed by de-duplication (the
+  fallback ids survive redaction, 5.2). A session longer than that window is rebuilt from its
+  last `idle_gap + lateness` only, and a session that closed inside the window can be reported
+  a second time (at-least-once). The SDK calls back from one thread per partition; `consume`
+  calls `on_records` under a lock, so the live pipeline is fed one batch at a time.
+  `consume` also runs the sink's housekeeping (`--gzip-after-hours`, `--retention-hours`) about
+  once a minute; with `--processes N` each process only touches its own partitions' files, and
+  a process that dies or fails (a bad credential) stops the others with an error instead of
+  leaving the parent waiting.
 
 ### 2.8 Benchmark harness
 
@@ -845,11 +863,18 @@ SCANNER_UA: re.Pattern                        # sqlmap, nikto, nuclei, zgrab, ma
                                               # acunetix, nessus, openvas, wfuzz, whatweb, jaeles,
                                               # censysinspect, expanse, xray
 GOOD_BOTS = re.compile(r"(googlebot|bingbot|duckduckbot|applebot|yandexbot|baiduspider)", re.I)
-HEALTH_PROBE_UA = re.compile(r"(edge health probe|healthcheck/|alwayson|readyforrequest|"
+# Azure's own probe UAs, matched on the WHOLE trimmed UA (fullmatch): a client that adds one of
+# these words to its UA is not a probe. The parser also requires a probe source (section 5.6).
+HEALTH_PROBE_UA = re.compile(r"(?:edge health probe|alwayson|healthcheck/[\d.]+|"
+                             r"readyforrequest/[\d.]+(?: \([^()]*\))?|"
                              r"azure traffic manager endpoint monitor)", re.I)
 
 DEFAULT_AFD_BACKEND = ("147.243.0.0/16",)    # part of the AzureFrontDoor.Backend service tag;
                                               # load the full, current tag with --afd-backend-file
+# Published Googlebot / Bingbot crawler ranges (Config.good_bot_cidrs): a good-bot UA is believed
+# only from these, or when the WAF Bot Manager classed the request GoodBots (section 10).
+DEFAULT_GOOD_BOT_CIDRS = ("66.249.64.0/19", "157.55.39.0/24", "207.46.13.0/24",
+                          "40.77.167.0/24", "2001:4860:4801::/48")
 SHARED_SUBSCRIPTIONS = ("unlimited", "master")  # APIM built-in all-access subscriptions
 
 # --- pattern identification (section 13) -------------------------------------------------
@@ -929,9 +954,10 @@ class NetClassifier:
     def match(self, ip: str) -> str | None               # the first CIDR (in given order) containing ip
 
 def ua_family(ua: str) -> str
-    """Version-free client family. Order: health probe → 'healthprobe'; SCANNER_UA → the scanner
-    name lower-case ('nuclei'); GOOD_BOTS → capitalised bot ('Googlebot'); SCRIPTED_UA → the tool
-    lower-case ('python-requests'); Mozilla/... → browser by marker (Edge, Opera, Firefox, Chrome,
+    """Version-free client family. Order: health probe (HEALTH_PROBE_UA on the whole UA) →
+    'healthprobe'; SCANNER_UA → the scanner name lower-case ('nuclei'); SCRIPTED_UA → the tool
+    lower-case ('python-requests'); GOOD_BOTS → capitalised bot ('Googlebot'), so
+    'curl/8 (compatible; Googlebot)' is 'curl'; Mozilla/... → browser by marker (Edge, Opera, Firefox, Chrome,
     Safari, else 'Mozilla'); '' or '-' → 'none'; otherwise the first token before / ( ; or space
     ('ContosoShop/4.12 (iPhone)' → 'ContosoShop'). W3C '+' for space is undone first.
     lru_cache(UA_CACHE = 65 536); the result is interned. The scanner, bot and scripted tests are
@@ -940,7 +966,8 @@ def ua_family(ua: str) -> str
 def is_scripted(family: str) -> bool        # SCRIPTED_UA matches the family
 def is_scanner(family: str) -> bool         # SCANNER_UA matches the family
 def is_browser(family: str) -> bool         # family in {"Edge","Chrome","Firefox","Safari","Opera","Mozilla"}
-def is_health_probe(ua: str) -> bool
+def is_health_probe(ua: str) -> bool        # HEALTH_PROBE_UA.fullmatch on the trimmed UA
+def ua_family_not_probe(ua: str) -> str     # the family a probe UA gets when its source is untrusted
 def is_agent_ua(ua: str, agent_uas: tuple[str, ...]) -> bool   # case-insensitive substring; lru_cache
                                       #   (pass a tuple: tuple(cfg.agent_uas))
 def ua_classes(family: str) -> int    # bit set over browser, scripted, scanner, goodbot, headless,
@@ -1197,14 +1224,16 @@ def records_from_body(body: str | bytes | dict | list, stats: Counter | None = N
     bytes; a body is at most 1 MB (the Event Hub message limit), so one body is one list."""
 
 def iter_records(paths: Iterable[str | Path], stats: Counter | None = None) -> Iterator[dict]
-    """.json → the file is one body, streamed element by element with jsonio.iter_array when it
-    is a top-level array (never loaded whole); .jsonl / .ndjson / anything else → one body per
+    """.json → by jsonio.json_kind: a top-level array is streamed element by element with
+    jsonio.iter_array (never loaded whole); NDJSON (PT1H.json) is read line by line; anything
+    else is one body. A leading UTF-8 byte-order mark is skipped everywhere; .jsonl / .ndjson / anything else → one body per
     line; .gz on either is decompressed while streaming. Directories are expanded to their
     *.json*, *.jsonl* files, sorted by name. The single-process convenience over the chunks below."""
 
 def iter_chunk(chunk: Chunk, stats: Counter | None = None) -> Iterator[tuple[int, int, dict]]
-    """(line_no, item_no, record) for one MAP chunk (section 2.3.1); for a .json chunk (always a
-    whole file) line_no is the array element number. Bodies that do not parse: stats['bad_json']."""
+    """(line_no, item_no, record) for one MAP chunk (section 2.3.1); for a whole-file .json chunk
+    of an array line_no is the array element number; a byte range of a .json file (NDJSON only)
+    is read like a .jsonl range. Bodies that do not parse: stats['bad_json']."""
 
 def expand_paths(paths: Iterable[str | Path]) -> list[Path]   # directories -> sorted *.json*/*.ndjson
 ```
@@ -1214,7 +1243,11 @@ def expand_paths(paths: Iterable[str | Path]) -> list[Path]   # directories -> s
 ```python
 ORJSON: bool                                  # orjson importable and WEBPRINT_NO_ORJSON != "1"
 def loads(b: bytes | str) -> Any              # orjson.loads, falling back to json.loads on its
-                                              #   errors; json.loads when ORJSON is False
+                                              #   errors; json.loads when ORJSON is False; a
+                                              #   leading BOM is skipped; nesting too deep for
+                                              #   json raises ValueError (not RecursionError)
+def json_kind(path) -> str                    # 'array' | 'lines' (NDJSON) | 'whole', by the first
+                                              #   non-blank bytes (BOM skipped)
 def dumps_compact(obj) -> str                 # json.dumps(sort_keys=True, separators=(",", ":"),
                                               #   ensure_ascii=False): byte-stable on any install
 def open_any(path, mode="rb")                 # gzip by suffix, 1 MiB buffered
@@ -1239,13 +1272,22 @@ LLM:
   except `User-Agent`, `X-Forwarded-For`, `X-Azure-Ref`, `Referer` (and `Referer` keeps its host
   only). `Ocp-Apim-Subscription-Key` and `Authorization` are always dropped.
 * Query **values**. Only sorted query **keys** survive (`route.query_keys`).
-* Path segments that look like an email, a base64 blob or a long hex/GUID token are replaced by
-  the route template; only `{id}`, `{guid}` and `{hex}` values are kept, and only as the bounded
-  sample used for BOLA (section 5.4).
+* Path segments that look like an email, a base64 blob, a signed token (`{jwt}`) or a hex token
+  longer than 32 characters (`{token}`) are replaced by the route template; only `{id}`,
+  `{guid}` and `{hex}` values are kept, and only as the bounded sample used for BOLA (section
+  5.4). Control characters are removed from decoded paths.
 * WAF `matchVariableValue`: replaced by `"***"` when the variable name matches
-  `(?i)(pass|pwd|secret|token|key|auth|session|cookie|sig|credential|otp|pin)` or the variable is
-  `CookieValue`, `RequestCookieNames`, `RequestBody`, `InitialBodyContents`; otherwise control
-  characters are stripped and the value is truncated to 64 characters.
+  `(?i)(pass|pwd|secret|token|key|auth|session|cookie|sig|credential|otp|pin|code|state|nonce|
+  email|mail|user(?!-?agent)|login|phone|ssn|card)` or the variable is `CookieValue`,
+  `RequestCookieNames`, `RequestBody`, `InitialBodyContents`. A whole URI or query string
+  (`RequestUri`, `QueryString`, ...) is redacted like the record's `requestUri` (keys kept,
+  values gone). Any other value is reduced to the fixed exemplar of each attack marker it
+  carries (`' or `, `../`, `<script`, ...), else to its shape (letters → `a`, digits → `9`),
+  at most 64 characters, control characters (C0 and C1) stripped. The value itself is never
+  stored.
+* Fallback request ids (no `trackingReference` / `correlationId`) hash a digest of the raw query
+  among other fields; `redact_record` stores that digest (`webprintQueryDigest`) so the id of a
+  redacted record equals the id of the raw one.
 * APIM `LastErrorMessage` (it can echo input).
 
 ```python
@@ -1357,7 +1399,7 @@ family of the leftmost match, ties in table order), and `flag_names()` shows it 
 | `double_encoded` | parser (route) | `%25` (or another `%xx`) still present after one decode |
 | `payload:<kind>` | parser (route) | URI attack marker: `traversal`, `sqli`, `xss`, `jndi`, `cmd`, `ssrf` |
 | `aspnet:<kind>` | parser (route); `viewstate` also correlate | generic ASP.NET/IIS indicator (`ASPNET_KINDS`, section 4.1): `tilde` (a `~<digit>` short-name segment), `axd` (an `.axd` handler), `diag` (`trace.axd`, `elmah.axd`, `glimpse.axd`), `wsdl` (`.asmx`/`.svc` with a `WSDL_KEYS` query key), `bin` (`/bin/`, `/App_Data/`, `/App_Code/`, ...), `viewstate` (a `VIEWSTATE_KEYS` query key, or a WAF match variable naming one, attached in correlate) |
-| `health_probe` | parser | health-probe UA; the parser drops such records early (counted), so the bit is only seen in tests and `show --all` |
+| `health_probe` | parser | health-probe UA; the parser drops such records early (counted), so the bit is only seen when parse_record is called with keep=True (tests); no CLI command sets it |
 | `edge_shield` | parser | classic AFD `isReceivedFromClient=false`: dropped by the parser |
 | `waf_only` | correlate | synthetic request built from WAF rows with no access row |
 | `via_afd` | correlate | App Service or APIM request whose client IP is in `afd_backend` |
@@ -1408,19 +1450,22 @@ segments** only, tested in this order:
 | `{email}` | contains `@` and a dot after it | no |
 | `{date}` | `YYYY-MM-DD` or 8 digits starting 19/20 | no |
 | `{id}` | all digits (any length), or a single leading letter and at least three digits (`u123`; `v1`, `v2`, `v10` are API versions and stay) | yes |
-| `{hex}` | ≥16 hex characters | yes |
+| `{hex}` | 16 to 32 hex characters | yes |
+| `{token}` | more than 32 hex characters (reset / confirm links) | no |
+| `{jwt}` | three base64url parts separated by dots, ≥30 characters | no |
 | `{b64}` | ≥20 characters of `[A-Za-z0-9_\-+/=]`, with at least one digit and one letter, no dot | no |
 
-A segment with a dot (a file name) is never templated. Then the route is lower-cased; segments
+A segment with a dot (a file name) is never templated, except a signed token (`{jwt}`). Then the route is lower-cased; segments
 past `MAX_SEGMENTS` collapse to `/…`; the route is cut at `MAX_ROUTE_LEN`. For APIM requests
 with an `ApiId`, `route = api_route(...)` but `ids` still come from the `Url` path, so BOLA works
 on APIM too. Payload markers (on the decoded path and the raw query, case-insensitive):
-`traversal` (`../`, `..\`, `%2e%2e`, `/etc/passwd`, `win.ini`), `sqli` (`' or `, `union select`,
+`traversal` (`../`, `..\`, `%2e%2e`, `..%2f`, `..%5c`, `etc/passwd`, `win.ini`, `boot.ini`), `sqli` (`' or `, `union select`,
 `sleep(`, `benchmark(`, `--` after a quote), `xss` (`<script`, `javascript:`, `onerror=`),
 `jndi` (`${jndi:`), `cmd` (query key `cmd`/`exec`/`c` together with a script path, or `;`/`|`
-followed by `id`, `whoami`, `cat `), `ssrf` (`169.254.169.254`, `metadata.google`). Encoded
-traversal (`%2e%2e`, `..%2f`, `%252e`) is `traversal` together with `double_encoded` when the
-encoding survives one decode.
+followed by `id`, `whoami`, `cat `), `ssrf` (`169.254.169.254`, `metadata.google`). The path
+and query are percent-decoded again until stable (`MAX_DECODE` = 3 rounds) and SQL comments
+used as whitespace (`/**/`) are read as spaces, so a marker encoded twice (`..%252f`, `%2527`)
+is still found; it is flagged `double_encoded` as well when `%25` is present.
 
 ### 5.5 WAF rows (`waf.py`)
 
@@ -1459,8 +1504,11 @@ class WafVerdict(NamedTuple):
                                #   > jschallenge > anomalyscoring > log > jschallengepass > allow
     mode: str                  # "prevention" wins over "detection" if rows disagree
     blocked: bool              # a block row exists AND mode == "prevention"
-    matched: bool              # any row whose group is not GoodBots and action is not allow/
-                               #   jschallengepass/jschallengevalid (the request looked like an attack)
+    matched: bool              # an attack row: a DRS or BadBots row whose action is not allow/
+                               #   jschallengepass/jschallengevalid, or any other row (custom,
+                               #   UnknownBots) that acted (block, redirect, challenge). GoodBots,
+                               #   UnknownBots and custom rows with Log / AnomalyScoring only
+                               #   classify (bot class, custom list), never match
     bot: str                   # "bad" | "unknown" | "good" | "" (worst seen)
     challenge: str             # "issued" | "pass" | "block" | ""
     custom: tuple[str, ...]    # names of custom rules that fired (rate-limit rules show here)
@@ -1496,16 +1544,22 @@ def parse_record(rec: dict, cfg: Config, stats: Counter | None = None, *,
     isRequestSuccess / lastError are found next to the Log Analytics shape's CallerIpAddress /
     CorrelationId / TotalTime / LastErrorReason). The case-insensitive read uses a key-shape
     map: _shape(tuple(top keys), tuple(property keys)) → {canonical field: (where, actual key)},
-    lru_cache(1024), so no lower-cased copy of the record is built. Numbers are coerced with
+    lru_cache(1024), so no lower-cased copy of the record is built. Log Analytics exports are
+    read too: TimeGenerated stands for time and _ResourceId for resourceId (a real time /
+    resourceId wins), the category falls back to the Type column (ApiManagementGatewayLogs,
+    AppServiceHTTPLogs; AzureDiagnostics rows carry Category), and AzureDiagnostics column
+    suffixes (_s, _d, _b, _g) are stripped. Numbers are coerced with
     num(): '-', '', 'N/A', None → missing.
     Records of an extra category (EXTRA_CATEGORY_ALIASES, enabled in cfg.extra_categories) are
     handed to extras.parse_extra and come back as an ExtraEvent (section 13.9).
     Returns None (and counts why in stats) for, in this order (cheapest first, section 2.4):
     other categories, AFD classic shield copies (isReceivedFromClient == false), health-probe
-    UAs, AFD/WAF rows from allow_cidrs clients (tested on socketIp, which a client cannot
+    UAs from a probe source (a private / loopback address, afd_backend or trusted_proxies; a
+    probe UA from anywhere else is kept as an ordinary request, counted health_probe_untrusted),
+    AFD/WAF rows from allow_cidrs clients (tested on socketIp, which a client cannot
     forge, else clientIp), unparsable time, and records with neither host nor URL.
-    keep=True (show --all, tests) returns shield copies and health probes with their
-    edge_shield / health_probe bit instead of dropping them (still counted)."""
+    keep=True (tests; no CLI command sets it) returns shield copies and health probes with
+    their edge_shield / health_probe bit instead of dropping them (still counted)."""
 
 def wire(item: Item) -> tuple          # plain tuple, nested verdict too; marshal-able
 def unwire(t: tuple) -> Item           # the category field tells WebRequest from WafHit; a
@@ -1624,7 +1678,7 @@ class Correlator:
 
 | # | Join | Key | Effect |
 |---|---|---|---|
-| 1 | AFD access ↔ WAF | exact `trackingReference`, 1:N | `waf = waf.verdict(hits)` on the access request; the request is counted once. WAF hits with no access row within `join_ttl` become one synthetic request (`category="waf"`, flag `waf_only`, method `-`, status 403 if blocked else 0, IPs from the hit). |
+| 1 | AFD access ↔ WAF | exact `trackingReference`, 1:N | `waf = waf.verdict(hits)` on the access request; the request is counted once. WAF hits with no access row within `join_ttl` become one synthetic request (`category="waf"`, flag `waf_only`, method `-`, status 403 if blocked else 0, IPs from the hit). Status 0 here means "unknown", not "no answer": it is never counted as `s0`, a backend error, a failed request or `s5xx_after_attack`. |
 | 2 | AFD ↔ APIM | exact: APIM `X-Azure-Ref` header = `trackingReference` | APIM request: `ref`, `corr="exact"`, `xff` = AFD socket IP if the header was missing. AFD request: `origin_status` = APIM status. |
 | 3 | AFD ↔ App Service | heuristic: `backend_host` = `CsHost`, `backend_path` = stem (or the AFD path), App Service `ts` ∈ [afd.ts - afd.latency - 5 s, afd.ts + 2 s], CIp in `afd_backend` | App Service: `ref`, `corr="strong"` when the UA is equal too, else `"weak"`; nearest in time wins, ties to the lower id. AFD: `origin_status`, and `sub_status` if empty. |
 | 4 | Origin direct | negative | App Service CIp not in `afd_backend`, `apim_vips`, `trusted_proxies` or `allow_cidrs` → flag `direct`; in `afd_backend` → `via_afd`; in `apim_vips` → `via_apim`. APIM with `apim_behind_afd` and a caller IP outside `afd_backend` (and no exact join) → `direct`. Whether `direct` is an attack is decided later, against the learned fronted sites (section 10). |
@@ -1716,7 +1770,13 @@ With `entity_mode="ip+ua"` every `ip:<addr>` becomes `ip:<addr>|<ua_family>`.
   `key:<subscription>` for APIM key errors. Net sessions turn "one request each from 400
   residential IPs" into something that can be analysed, as entraprint's `probe:` sessions do.
 
-**Allow-lists:** health-probe records are dropped by the parser. A client in `allow_cidrs`
+**Allow-lists:** health-probe records are dropped by the parser when they come from a probe
+source (Front Door's backend, a trusted proxy, an internal address); a probe UA from anywhere
+else is an ordinary request. **APIM X-Forwarded-For:** believed only when `CallerIpAddress` is
+Front Door's backend or a trusted proxy (the client is then the right-most hop that is not a
+trusted proxy); from any other caller the header is the caller's own claim: the caller is the
+client, the claimed address is kept only as `xff_spoof` evidence, and it never sets
+`known_scanner`. An exact AFD join gives the AFD socket address. A client in `allow_cidrs`
 produces no `ip:`/`net:` views: its AFD/WAF rows are rejected at parse time, and its App Service
 and APIM requests (flag `allow`) feed only `origin:`, `key:` and `user:`.
 A client in `known_scanners` gets flag `known_scanner`; its sessions are analysed and reported
@@ -2109,8 +2169,11 @@ def projections(agg: SessionAgg, cfg: Config) -> Projections
 * `waf_rules` labels are `"GROUP/ruleid"`; a verdict keeps rule ids and groups apart, so the
   group of a DRS rule is found by its numeric family (942xxx → SQLI, ...), a bot rule by the
   `*Bots` group, otherwise by elimination.
-* `drop_benign_nets` accepts 404, 401 and 403 answers (no WAF match, no payload), and needs an
-  ip: session of the same network whose `last_ok` is later than the net: session's start.
+* `drop_benign_nets` accepts 404, 401 and 403 answers (no WAF match, no payload), needs the
+  net: session to come from ONE address (several addresses failing together are not a typo,
+  even if one of them then gets in), and an ip: session of that address's /24 (/64) whose
+  `last_ok` is later than the net: session's start. With ASN enrichment the /24s of a net:
+  session (its `ips`) are its networks, both here and in `distributed_marks`.
 * `mark_distributed`: a session in several qualifying windows or targets keeps the largest
   network count (ties: the smaller target); `distributed_marks` computes each session's maximum
   over the windows that contain it with a monotone deque (linear).
@@ -2322,7 +2385,7 @@ by a success; the severity is already 3. Catalogue ids are in section 16.
 | `rare_route` | novelty | an ok non-static route with >= `rare_route_min_requests` requests, popularity (baseline + batch, other entities) <= `rare_max_entities` | 2; 3 for a write to a script route | routes |
 | `rare_ua` | novelty | a UA family (not `none`) with popularity <= `rare_max_entities` | 1 | family |
 | `rare_ja4` | novelty | a JA4 with popularity <= `rare_max_entities` | 1 | — |
-| `machine_speed_crawl` | pace | `burst_routes >= crawl_routes`, or (not origin) `routes_window >= crawl_window_routes` (a sustained crawl: 100 distinct paths in 5 minutes) | 3; 1 if the only bot class is `good` | — |
+| `machine_speed_crawl` | pace | `burst_routes >= crawl_routes`, or (not origin) `routes_window >= crawl_window_routes` (a sustained crawl: 100 distinct paths in 5 minutes) | 3; 1 for a verified good bot: the WAF classed every bot row `GoodBots`, or every UA family is a good bot AND every address is in `good_bot_cidrs` (a good-bot UA alone is a claim) | — |
 | `request_flood` | pace | `tempo >= flood_requests`, or s429 share >= `flood_429_ratio` with >= `flood_min_requests` | 3 | `429` if by ratio |
 | `periodic_beacon` | pace | an edge with >= `beacon_min` requests, `iv_mean >= beacon_min_iv`, `iv_cv <= beacon_cv`, route not in `profile.routes`, and not (route popular — popularity >= `popular_route_entities` — and the edge's ok share >= 0.9). Not for kinds net/origin | 3 | route, `iv:<int seconds>` |
 | `failure_burst` | pace | `fail_burst >= failure_burst` | 2; 3↑ if a login edge also has `login_ok` | — |
@@ -2604,7 +2667,7 @@ def aggs_from_records(records: Iterable[dict], cfg: Config, *, purpose: str = "d
     # in memory, workers=1: tests and LivePipeline's small polls
 def requests_from_records(records: Iterable[dict], cfg: Config,
                           stats: Counter | None = None) -> list[WebRequest]
-    # small inputs only (tests, `show --requests`): parse + correlate() + enrich
+    # small inputs only (tests): parse + correlate() + enrich
 ```
 
 **Aggregate files** (`export`) are gzip JSONL when the name ends in `.gz` (plain JSONL
@@ -2659,7 +2722,9 @@ small `extend` or `--learn` writes only what changed.
 
 `save` writes `vNNNN.tmp/`, fsyncs every new file, renames it to `vNNNN/`, writes `CURRENT.tmp` and
 `os.replace`s it onto `CURRENT`, then prunes. A crash leaves either the old or the new version
-current, never a mix. `load` reads `CURRENT`; a missing `CURRENT` is an error naming the
+current, never a mix. N is one past the highest of CURRENT's version, the state's own version
+and every `vNNNN/` on disk, so an orphan left by a crash between the rename and the CURRENT
+update is skipped (and later pruned) rather than making every following save fail. `load` reads `CURRENT`; a missing `CURRENT` is an error naming the
 directory.
 
 ### 12.3 Baseline
@@ -3199,7 +3264,7 @@ brackets where it matters:
 
 | Id | Family | Kinds | Required (all) / any of | Supported by | Against | Class motifs, timing | MITRE ATT&CK |
 |---|---|---|---|---|---|---|---|
-| `vuln_scanner` | attack | ip, net | `distinct_routes >= 15`; any of `scanner_ua`, `sensitive_route_probe` | `path_enumeration` [2], `r404 >= 0.5`, `machine_speed_crawl`, `host_sweep`, `waf_attack`, `sensitive_route_probe:success` [2], UA scripted, `bot_manager` | UA goodbot [2], `agentic_tempo` [3] | `N+>S>N+`, `S>N+>S`, `M+` (a sweep the WAF matched throughout: the slow daily scanner); any | T1595.002, T1595.003 |
+| `vuln_scanner` | attack | ip, net | `distinct_routes >= 15`; any of `scanner_ua`, `sensitive_route_probe` | `path_enumeration` [2], `r404 >= 0.5`, `machine_speed_crawl`, `host_sweep`, `waf_attack`, `sensitive_route_probe:success` [2], UA scripted, `bot_manager` | UA goodbot [2], `agentic_tempo` [3] | `N+>S>N+`, `S>N>S` or `S>N+>S`, `M+` (a sweep the WAF matched throughout: the slow daily scanner); any | T1595.002, T1595.003 |
 | `forced_browsing` | attack | ip, net | `path_enumeration` | `r404 >= 0.7`, `machine_speed_crawl`, UA scripted, `distinct_routes >= 100` | `scanner_ua` (the scanner pattern wins), `agentic_tempo` [3] | `N+>R>N+`; burst | T1595.003 |
 | `secret_harvest` | attack | ip | `sensitive_route_probe:success` | `scanner_ua`, `path_enumeration`, `large_response` | — | `S>X`, `N+>X` | T1552.001, T1595.003 |
 | `injection_probing` | attack | ip, key, user | any of `waf_attack:sqli`, `waf_attack:xss`, `waf_attack:lfi`, `waf_attack:rce`, `payload_pattern` | `waf_rule_family_spread` [2], `waf_bypass_success` [2], `backend_errors`, UA scripted, `waf_blocked >= 10` | `agentic_tempo` [3] | `B+>R>B+`, `P+>E`, `M+` (a run a detection-mode WAF only matched) | T1190 |
@@ -3218,7 +3283,7 @@ brackets where it matters:
 | `origin_bypass` | attack | ip | `origin_bypass` | `scripted_client`, `rare_route` | — | — | T1190 (front-tier controls skipped) |
 | `xff_spoofing` | attack | ip | `xff_mismatch` | `xff_mismatch:rotating` [2], `xff_mismatch:bogon` | — | — | T1090 |
 | `domain_fronting` | attack | ip | `sni_mismatch` | UA scripted | — | — | T1090.004 |
-| `aspnet_iis_exploitation` | attack | ip, net | `aspnet_probe` | `viewstate_500 >= 1` [3], `backend_errors` [2], `adaptive_mutation` [2], `waf_attack:rce`, `sensitive_route_probe:success`, motif `U` | — | `A+>B+>E`, `A>N+>A`, `M>E>R` | T1190, T1505.003 |
+| `aspnet_iis_exploitation` | attack | ip, net | `aspnet_probe` | `viewstate_500 >= 1` [3], `backend_errors` [2], `adaptive_mutation` [2], `waf_attack:rce`, `sensitive_route_probe:success`, motif `U` | `agentic_tempo` [1] (the agentic pattern describes the session) | `A+>B+>E`, `A>N+>A`, `M>E>R` | T1190, T1505.003 |
 | `agentic_attack` | attack | ip, key, user | `distinct_routes >= 20`; any of `agentic_tempo`, `adaptive_mutation`, `stage_progression` | see 13.8 | UA goodbot [3], `bot_good >= 1` [2] | `[NSA]+?>[BMPl]+?>[XUEC]`, `B+>M>B+`; machine | T1595.002, T1595.003, T1190, T1110, T1505.003, T1059 |
 | `browser_user` | benign | ip | UA browser; `static_share >= 0.1` | interactive timing [2], `ok_ratio >= 0.9`, `r404 <= 0.1`, `requests <= 500` | `path_enumeration` [3], `waf_attack` [2], UA scripted [2] | `R>W>R`; interactive | — |
 | `spa_polling` | benign | ip, user | UA browser; periodic timing | `distinct_routes <= 5`, `ok_ratio >= 0.95`, `static_share <= 0.2` | `rare_route` [2], `write_share >= 0.5` [2] | `R+`; periodic | — |
@@ -3519,9 +3584,9 @@ seen in the user's sample are marked [unverified] and every field is optional):
 
 | Source | Category (record) | Fields read | Kept |
 |---|---|---|---|
-| `mde_proc` | Defender XDR streaming API: `AdvancedHunting-DeviceProcessEvents` (`properties` holds the table columns) | `Timestamp`, `DeviceName`, `DeviceId`, `ActionType`, `FileName`, `ProcessCommandLine`, `InitiatingProcessFileName`, `InitiatingProcessCommandLine`, `InitiatingProcessParentFileName`, `AccountName`, `SHA256`, `ReportId` | device (lower-case short name), parent, grandparent, child (file names, lower-case), account, SHA256, and **verbs** classified from the command line, which is then dropped |
+| `mde_proc` | Defender XDR streaming API: `AdvancedHunting-DeviceProcessEvents` (`properties` holds the table columns) | `Timestamp`, `DeviceName`, `DeviceId`, `ActionType`, `FileName`, `ProcessCommandLine`, `InitiatingProcessFileName`, `InitiatingProcessCommandLine`, `InitiatingProcessParentFileName`, `AccountName`, `SHA256`, `ReportId` | device (lower-case short name), parent, grandparent, child (file names, lower-case), account, SHA256, and **verbs** classified from the command line, which is then dropped (`redact_extra` replaces every column whose name contains `commandline`, in any case, in enveloped and flat records) |
 | `kv` | Key Vault diagnostic `AuditEvent` (only when `resourceId` contains `/VAULTS/`) | `time`, `operationName`, `resultSignature`/`httpStatusCode`, `callerIpAddress`, `identity.claim` (`oid`, `appid`, `upn` and their long claim-URI forms), `properties.id`, `correlationId` | vault, operation, ok, caller IP, actor (`oid:`/`app:`/`upn:`), object name (secret/key/certificate name; hashed when `extras_hash_names`), never the version or a value |
-| `aad_audit` | Entra `AuditLogs` | `properties.activityDisplayName`, `result`, `initiatedBy.user.userPrincipalName`/`ipAddress`, `initiatedBy.app.appId`/`servicePrincipalId`, `targetResources[].id`/`displayName`/`type`, `correlationId` | operation, ok, actor, actor IP, target ids/names (<= 4); `modifiedProperties` dropped (they can hold key ids) |
+| `aad_audit` | Entra `AuditLogs` | `properties.activityDisplayName`, `result`, `initiatedBy.user.userPrincipalName`/`ipAddress`, `initiatedBy.app.appId`/`servicePrincipalId`, `targetResources[].id`/`displayName`/`type`, `correlationId` | operation, ok, actor, actor IP, target ids/names (<= 4); an `Application` target's `id` is its *object* id (`appobj:`), and its client id (`app:`, what Key Vault and Graph name) is taken from the target's `appId` or the record's `additionalDetails` AppId (kept by `redact_extra`); `modifiedProperties` dropped (they can hold key ids) |
 | `aad_signin` | `SignInLogs`, `NonInteractiveUserSignInLogs`, `ServicePrincipalSignInLogs`, `ManagedIdentitySignInLogs` | entraprint's mapping (`ipAddress`, `userPrincipalName`/`servicePrincipalId`, `appId`, `resultType`, `userAgent`) | IP, actor, app, ok, error code, UA family |
 | `graph` | `MicrosoftGraphActivityLogs` [unverified casing] | `IPAddress`, `RequestUri`, `RequestMethod`, `ResponseStatusCode`, `UserAgent`, `AppId`, `ServicePrincipalId`, `UserId` | IP, actor, method + route template (`route.template` of the path after the version segment), status; query values dropped |
 
@@ -3946,8 +4011,10 @@ the score:
 Each cap is applied to the raw (unclamped) sum, so the factors always add up to the capped
 score (entraprint compared the cap with the clamped score, which left the sum above it). When
 several caps apply, the lowest wins. "Only bot class `good`" reads `features["bots"]` when the
-fingerprint provides it, else `machine_speed_crawl` at severity 1 (given only for good bots),
-else a top match `search_crawler`.
+fingerprint provides it, else `machine_speed_crawl` at severity 1 (given only for verified good bots). A top match
+`search_crawler` alone is not enough (it can rest on the user agent), and the cap never applies
+when the session also has `id_enumeration`, `large_response`, `credential_stuffing`,
+`payload_pattern` or `failure_burst`.
 
 Pattern and campaign factors (section 13): an attack-family top match with confidence high +1
 (medium +0); a campaign of 2 or more days, or of `campaign_min_keys` or more networks, +1; a
@@ -4034,7 +4101,12 @@ drops any key named like a secret (cookie, authorization, body, subscription key
 query, tokens, WAF match values) and strips query-string values from every string, as a second
 line of defence behind the parser's redaction. After parsing, the analyst
 **recomputes** `clamp(sum(score_modifiers), 0, 10)`; if the model's `risk_score` differs, it is
-replaced and `"corrected": true` is added. Any failure for one anomaly falls back to the
+replaced and `"corrected": true` is added. The evidence is attacker-written (routes, user
+agents, display names), so the system prompt and `build_prompt` frame it as untrusted data in
+`<evidence>` tags, never instructions, and the final score may not fall more than
+`CLAUDE_MAX_DROP` (3) below the heuristic analyst's score for the same anomaly: a lower score is
+raised to that floor through one added risk factor (`"floored": true`), so a prompt injection
+cannot talk a detection under `--min-risk`. Any failure for one anomaly falls back to the
 heuristic for that anomaly (`analysis_error`); a missing SDK or credentials falls back for all
 (`analyst_error`). The Claude analyst is opt-in; only metadata is sent, never bodies, cookies or
 query values (they were never kept).
@@ -4364,8 +4436,8 @@ Every matched request gets its paired WAF row(s): DRS 2.x anomaly-scoring rows p
   `UmbrellaBridge/5`), a cron every 300 s (±1 s) on 1-2 operations: periodic, but learned.
 * `internal-reporting` key in the `la` shape, business hours.
 * Googlebot from `66.249.x.x` with a GoodBots WAF row (Allow), ~200 product pages a day in two bursts.
-* AFD health probes (`Edge Health Probe`) and App Service `AlwaysOn` / health checks: dropped by
-  the parser, never sessions.
+* AFD health probes (`Edge Health Probe`, from Front Door's backend) and App Service `AlwaysOn` /
+  health checks (from internal addresses): dropped by the parser, never sessions.
 * Uptime monitor from `192.0.2.240/28` every 5 min: allow-listed. (Health probes and AlwaysOn: every
   20 min per site. These rates were lowered from 60 s / 5 min to keep the small estate near 100k
   records; they exercise the same code paths.)
@@ -4652,7 +4724,11 @@ campaign anomalies, then one block per anomaly — `[OUTLIER+CLUSTER] <display> 
 campaign=K0003(<days>d/<networks> nets) risk=<n>/10 <VERDICT>`, up to five signal lines, the
 analyst summary, catalogue ids; suppressed anomalies are printed last under "Suppressed". Then
 short sections for campaigns with a kill chain (one line per stage with its offset), emerging
-archetypes, vanished archetypes and the top drift.
+archetypes, vanished archetypes and the top drift. Everything printed to the terminal (the
+text report and `show`) goes through `terminal_safe`: control characters (ESC, BEL, C1, bidi
+overrides) in attacker-written strings are shown as `\xNN` / `\uNNNN` escapes, so a request
+path cannot drive the analyst's terminal. (Paths have control characters removed at parse time
+as well.)
 
 **Exit codes:**
 
@@ -4670,42 +4746,50 @@ archetypes, vanished archetypes and the top drift.
 
 ## 20. Testing plan
 
-pytest, numpy only, no network. Files under `tests/`, a `tests/helpers.py` with
-`req(**overrides) -> WebRequest`, `hit(**overrides) -> WafHit` and `agg_of(reqs, cfg) ->
-SessionAgg`. The synthetic end-to-end run is a module-scoped fixture (generate → baseline →
-tune --apply → detect) shared by the scenario tests. The whole suite runs in under 90 s.
-Performance tests are of two kinds: **equivalence tests**, which always run and prove that every
-fast path, cache, gate and parallel split gives the reference answer; and **micro-benchmarks**,
-one per hot function, which are skipped unless `WEBPRINT_BENCH=1` and print their throughput
-(`pytest -s -k bench`).
+pytest, numpy only, no network. Files under `tests/`; each builds its own small inputs
+(`req(**overrides) -> WebRequest`, `hit(**overrides) -> WafHit`, hand-built `SessionAgg`s) and
+imports only the real modules (no stand-ins: a module that does not import fails the suite). The
+synthetic end-to-end run is a module-scoped fixture (generate → baseline → tune --apply → detect
+--detail). Performance tests are of two kinds: **equivalence tests**, which always run and prove
+that every fast path, cache, gate and parallel split gives the reference answer; and
+**micro-benchmarks**, skipped unless `WEBPRINT_BENCH=1` (`pytest -s -k bench`).
+
+The table lists the files that exist and what they check. Checks of the original plan that no
+file implements yet are listed after it, so the table never claims coverage that is not there.
 
 | File | What it checks |
 |---|---|
-| `test_parser.py` | the 4 records of `tests/fixtures/sample.json` verbatim: categories, ts (7-digit fractions), host without port, AFD `timeTaken` 0.003 s → 3 ms, status from strings, WAF verdict fields, APIM PascalCase with no IP (`apim_no_ip` counted), App Service ms; bare array, `{"records"}`, NDJSON, string `properties`, `HttpLogs` alias, classic shield copy dropped; **redaction**: no cookie, body, subscription key or query value anywhere in `repr` of the parsed items or in `redact_record` output, WAF password value masked; dedup with duplicates; `TimeBucketDeduper` rotation and overflow (keeps, counts); fast `parse_time` bit-identical to `datetime` on a corpus (offsets, leap days, 0-7 fraction digits) and its cache bound; key-shape cache gives the same items as a lower-cased merged dict; early rejects counted in order; `wire`/`unwire` round-trip through marshal; bench: `parse_record` per category |
-| `test_route.py` | every placeholder rule; file names untouched; ids kept only for id/guid/hex; query keys sorted, values gone; double encoding; sensitive/secret/login/static/payload classes; `.well-known` excluded; combined alternations and gates equal the per-family regexes on the synthetic corpus and a seeded fuzz corpus; bench: `template`, `classify`, `ua_family` |
-| `test_waf.py` | `parse_rule_name` on DRS 1.x/2.x, hyphenated groups, BotManager, custom; action normalisation (`logandscore`, JS challenge forms); detection-mode Block is not blocked; final action precedence |
-| `test_correlate.py` | join 1 including a WAF row arriving after its access row (within TTL) and a WAF-only synthetic request (after TTL); join 2 exact; join 3 strong/weak; origin-direct flags; patches reach the primary view only; orphan patches counted; `Correlator` (streaming) equals `correlate()` on a shuffled synth day and releases in `(ts, id)` order; `join_buffer_max` forces early release |
-| `test_sessionize.py` | entity resolution table of 7.1 row by row (trusted proxy, shared subscription, missing IP → `origin:apim/...`, App Service via AFD → `origin:`); ip copy of an API call only without an exact join; net copies of hostile requests only; idle gap, max session, window, min events per kind; `Sessionizer` over sorted input and `StreamingSessionizer` both equal `sessionize()`; `max_open_sessions` forces the longest-idle close |
-| `test_aggregate.py` | windows; ids and monotonicity; login failed/ok; `waf_through`; `SessionAgg` round-trip through `to_dict`/JSON/`from_dict`, wrong `v` rejected; `drop_benign_nets`; `mark_distributed` on/below threshold; `mark_waf_then_success`; **`SessionAcc` equals the list-based reference** (deque windows vs `max_*_in_window`, Welford vs two-pass statistics) on every synth session; caps produce `(other)`; scale forms (`NetGroupFilter`, `distributed_marks`, `BlockIndex`) equal the whole-list forms; aggregate files stream both formats; bench: `SessionAcc.add` |
-| `test_fingerprint.py` | **one test per signal kind** with a hand-built aggregate that fires it and a near miss that does not (generated from a table, so a new signal without a test fails `test_every_signal_has_a_test`); gating (no novelty for net/origin, `min_history`, full sets, warm-up); determinism of text and tokens; `FirstUse` as-of counts equal a sequential `ProfileStore`; compact `Profile` equals a set-based one; count-min overflow only lowers rarity; quantised weights; bench: `fingerprint_agg` |
-| `test_store.py` | sparse search equals brute force with all filters; `search_with_own` = search + only_entity; `range`; upsert/remove/compact; zero-overlap rows; save/load round-trip; NumPy and pure paths give identical results (`WEBPRINT_PURE=1` in a subprocess); `token_hash` known vectors shared with entraprint; blocked `search_many`/`range_many` equal per-query brute force for several block sizes and segment sizes; duplicate collapse with self-exclusion (a pair of identical sessions still scores 1.0); argpartition ties go to the older row; extend appends a segment without touching sealed ones; compact keeps results; `embed_csr` equals `embed_one`; bench: one scoring block, `embed_one` |
-| `test_engine.py` | state save is atomic (a failure in the middle leaves the old version current), keeps 3 versions; detect excludes its own session_id; cluster key by /24 (one /24 with 5 IPs is not a cluster); star statistics; suppression; `related`; `learn` adds only unflagged sessions; `tune` sampled vs full on a small store agree; same input → byte-identical report |
-| `test_synth.py` | same seed → identical files; both APIM shapes present; duplicates present; every expected entity exists in `expected.json`; `ScaleWriter` lines parse to the same records as `Writer`; `generate_scale` output identical for `workers` 1 and 3 |
-| `test_parallel.py` | **parity**: the synthetic estate through baseline + detect with `workers` in {1, 3}, `partitions`/`join_shards` in {1, 7, 64}, `chunk_bytes` small enough to cut files mid-way (so WAF and access rows of one request land in different chunks), with and without orjson: report and state bytes identical; byte-range chunking reads every line exactly once; spill runs and merges (forced with tiny `spill_records` and `merge_fanin`) equal in-memory sorting; the spill directory is removed after an exception in a worker; duplicates split across chunks are removed |
-| `test_jsonio.py` | `loads` with and without orjson give equal objects (including big integers and odd escapes); `iter_array` on a large bare array equals `json.load`; `split_ranges` boundaries |
-| `test_bench.py` | `webprint bench --records 20000 --workers 1,2` runs, reports every stage, equal digests; `peak_rss` units |
-| `test_end_to_end.py` | (as built; this is the `test_scenarios.py` of the plan) synth → `baseline` → `tune --apply` → `detect --detail` through the CLI once per module, then every `SCENARIOS` expectation (types, signals, verdict range, patterns, campaign, kill chain, emerging, vanished); every `BENIGN` expectation; the pattern expectations of 18.4; the ARTEX chain's order, window and top match; the degraded web-only run of scenario 15; **no-false-positive allowlist**: ordinary (non-planted, non-noise) live sessions — none is *likely malicious*, and at most `max(3, 2%)` are flagged at all (golden totals are deliberately not asserted). The checks are plain functions; `python tests/test_end_to_end.py expected.json report.json` runs them on any report |
-| `test_jsonio.py` | as above |
-| `test_analyst.py` | risk_score equals the sum of the factors under every cap; verdict bands; Claude path with a fake client: refusal and bad JSON fall back to the heuristic, a wrong `risk_score` is corrected |
-| `test_catalogue.py` | every `SIGNAL_KINDS` entry is in `SIGNAL_IDS`; every id exists in `RULES` and has a valid prefix; coverage counts add up; markdown renders |
-| `test_eventhub.py` | `JsonlSink` with a fake partition context: hourly per-partition files by record time, redaction applied, other categories skipped, write-then-checkpoint order with bulk checkpoints (by events and by seconds), one fsync per file per checkpoint, file-handle cap, replay after a simulated crash gives duplicates that the parser removes; partition assignment for `--processes` without a checkpoint store |
-| `test_sketch.py` | `SpaceSaving` exact while distinct keys <= capacity, error bounds hold on a Zipf stream, ties by key; `CountMin` only over-estimates; `HyperLogLog` within 3 standard errors on 10^5 keys, union idempotent and order-free; `KMV` estimate and union; `top_k_merge` equals a global sort for any split; `fixed_sum` exact for any split; bench: `SpaceSaving.add` |
-| `test_motifs.py` | the step-symbol table row by row (including precedence: an upload to a script route that the WAF matched is `U`, not `M`); run collapse; short sequences give the whole sequence; packed-int n-grams equal a string reference on every synth session; **`MotifAcc` equals a list-based reference** (motifs, gap histogram, think_p50, `routes_window`, retries and variants, stages, uploads, ASP.NET counts); periodicity on generated edges: 60 ± 1 s gives period ≈ 60 and jitter ≈ 0.6, missed beats count as periodic, Poisson gaps do not; timing shapes; `viewstate_500`; bench: `MotifAcc.add` (and `SessionAcc.add` with and without it) |
-| `test_patterns.py` | **one positive and one near-miss session per library pattern**, generated from a table (`test_every_pattern_has_a_test`); library JSON round-trip, `LIBRARY_VERSION` stable, `--patterns` override and validation errors; the scoring formula on hand-computed cases; coverage and confidence (an APIM-only session cannot reach high confidence on a WAF pattern; `token_replay` never above medium); gated matching equals ungated matching on every synth session; deterministic ordering of ties; learned prototypes equal for any partitioning; bench: `Matcher.match` (sessions/s) |
-| `test_archetypes.py` | fit is deterministic (same seed → same centres, bytes); assignment equals brute-force cosine to every centre; `refit` keeps ids of unchanged centres; c-TF-IDF labels on a constructed corpus; exemplars equal a global sort; drift z, vanished (including the short-window guard) and emerging (rare archetype and new behaviour) on constructed populations; HLL day populations idempotent under a repeated day; bench: `assign_block` |
-| `test_campaigns.py` | signature components and band keys; keys with `-` not formed; common-motif stop set prevents a browser chain; union-find linking equals a reference over all pairs on small inputs; growth across two `detect` runs (a campaign seen on run 1 gains a day on run 2); **idempotence** (the same detect twice: identical report and `patterns/` bytes); merge of two campaigns into the oldest; TTL and `campaign_max` eviction; kill chain: stage order with slack, the 3 h window, transitive identity join (audit → Key Vault), device join through `device_map` and automatically, `missing_sources` only for absent sources, `extras_unlinked`; bench: linking 100 000 candidates |
-| `test_extras.py` | each source parsed from `tests/fixtures/extras_sample.json` (Defender, Key Vault, AuditLogs, sign-ins, Graph; camelCase and PascalCase variants); command lines never kept (only verbs), `modifiedProperties` dropped, Key Vault versions dropped, names hashed with `extras_hash_names`; cheap rejects counted (non-web parent, benign child, non-read KV ops, other audit operations); `EpisodeAcc` windows and qualification rules; `redact_extra` keeps the shape; bench: `parse_extra` per source |
-| `test_cli.py` | `synth` → `baseline --config` → `tune --apply` → `detect` exit 2; `patterns list --json` loads back into the same library; `patterns show --state` and `--report` print the planted campaigns; `patterns explain` lists every pattern; `detect --min-risk 11` exit 0; usage error 64; missing state 1; `export` then `detect` on the aggregate file gives the same anomalies; `--workers 1` and `--workers 2` print the same output |
+| `test_parser.py` | the 4 records of `tests/fixtures/sample.json`: categories, ts (7-digit fractions), host without port, AFD `timeTaken`, status from strings, WAF verdict fields, APIM PascalCase with no IP, native APIM shape (the X-Forwarded-For chain kept, judged by `premark`), App Service ms; bare array, `{"records"}`, NDJSON, string `properties`, aliases, shield copies and trusted health probes dropped; **redaction** (no cookie, body, subscription key or query value in parsed items or `redact_record` output; WAF match values by shape); dedup; `TimeBucketDeduper`; fast `parse_time` equal to `datetime`; key-shape cache; early rejects; `wire`/`unwire` |
+| `test_route.py` | placeholder rules, query keys, classification families, the combined gates equal the per-family regexes, redaction helpers; bench: `template`, `classify` |
+| `test_waf.py` | `parse_rule_name`, action normalisation, detection-mode Block is not blocked, final action precedence, `redact_match_value` |
+| `test_config.py` | networks, user-agent families and classes, categories, `Config` round trip |
+| `test_jsonio.py` | `loads` with and without orjson, `iter_array` on a large array, `split_ranges` boundaries |
+| `test_sessions.py` | correlate (joins 1-5, streaming `Correlator` equals `correlate()`), sessionize (entity rules, windows, `Sessionizer`/`StreamingSessionizer` equal `sessionize()`), aggregate (`SessionAcc` equals the list reference, round trip, `drop_benign_nets`/`NetGroupFilter`, `mark_distributed`/`distributed_marks` against brute force, `mark_waf_then_success`, `BlockIndex`), baseline profiles; bench: `SessionAcc.add` |
+| `test_engine.py` | state save is atomic and keeps 3 versions, detect excludes its own session, cluster keys, star statistics, suppression, `learn`, `tune`, determinism; fingerprint signals, sparse store (search equals brute force, NumPy and pure paths), the parallel plan on aggregates, CLI exit codes |
+| `test_parallel.py` | **raw-log parity**: a 10 000-record synthetic estate through baseline + detect with `workers` 1 and 3, `partitions`/`join_shards` 1 and 7, and a `chunk_bytes` that cuts files mid-way: report and state bytes identical; an NDJSON `PT1H.json` split by byte ranges gives the same report as read whole |
+| `test_embed.py` | float32 rounding, normalisation, `.npy` I/O without numpy, `token_hash` vectors, `embed_one` equals `embed_csr` |
+| `test_enrich.py` | enrichment off by default, threat matches, ASN/country through a fake mmdb reader |
+| `test_eventhub.py` | `JsonlSink` hourly per-partition files, redaction, category filter, write-then-checkpoint in bulk, one fsync per file per checkpoint, the handle cap, replay de-duplication, housekeeping, partition assignment |
+| `test_patterns.py` | the pattern library and matcher, motifs and sketches, archetypes, campaigns, the ARTEX-style signals, extra sources and the kill chain, the engine wiring; bench: `Matcher.match` |
+| `test_triage.py` | `catalogue.py` (every signal kind has ids and rules), `analyst.py` (risk score equals the factors, verdict bands, the Claude path with a fake client), `graph.py` |
+| `test_perf.py` | every optimised hot path against its slower reference on randomised inputs; bounded structures; benches (`WEBPRINT_BENCH=1`) |
+| `test_progress.py` | progress lines, step timings, worker records |
+| `test_synth.py` | same seed → identical files; both APIM shapes; duplicates; every planted entity present; `ScaleWriter` equals `Writer`; `generate_scale` identical for 1 and 3 workers |
+| `test_end_to_end.py` | synth → `baseline` → `tune --apply` → `detect --detail` through the CLI once per module, then every `SCENARIOS` expectation (types on a flagged anomaly, signals, verdict range, patterns, campaign, kill chain, emerging, vanished); every `BENIGN` expectation; the named patterns of 18.4; the ARTEX chain's order, window and top match; the degraded web-only run; **no-false-positive allowlist** (no ordinary live session *likely malicious*, at most `max(3, 2%)` flagged). `python tests/test_end_to_end.py expected.json report.json` runs the same checks on any report (and refuses one made without `--detail`) |
+| `test_regressions.py` | one test per defect fixed in the December 2026 review: fallback request ids (query digest kept through redaction), Log Analytics / AzureDiagnostics shapes, BOM, NDJSON `PT1H.json`, Entra Application object id vs appId, health-probe UA trust, APIM X-Forwarded-For trust, WAF-only status 0, log-only bot rows, verified good bots, double-encoded payloads, ASN nets and the typo rule, worker death, deep nesting, WAF match-value redaction, serialised `on_records`, consumer-process failure, housekeeping, command-line redaction, `{jwt}`/`{token}`, watch replay, orphan state versions, control characters, the Claude score floor, and the test-suite checks themselves |
+| `test_ir.py` | the Splunk IR (owned by the Splunk app; see splunk/DESIGN.md) |
+
+**Planned, not implemented as separate files.** `test_correlate.py`, `test_sessionize.py` and
+`test_aggregate.py` are covered by `test_sessions.py`; `test_fingerprint.py`, `test_store.py`
+and `test_cli.py` by `test_engine.py`; `test_analyst.py` and `test_catalogue.py` by
+`test_triage.py`; `test_motifs.py`, `test_archetypes.py`, `test_campaigns.py`, `test_extras.py`
+and `test_sketch.py` by `test_patterns.py`. Not covered anywhere yet: `test_bench.py` (the
+`webprint bench` command end to end), the per-signal table test
+(`test_every_signal_has_a_test`), the per-pattern positive/near-miss table
+(`test_every_pattern_has_a_test`), report parity with and without orjson (only `loads` is
+compared, in `test_jsonio.py`), and clean-up of the spill directory after a worker exception.
+Spill runs and merges are covered by `test_engine.py` (`test_spill_runs_and_merges_equal_sorting`)
+and `test_perf.py` (tiny `spill_records` and frames give the default aggregates).
 
 ---
 

@@ -60,18 +60,26 @@ def _maybe_bigint(o) -> bool:
 
 
 def loads(b: bytes | bytearray | memoryview | str) -> Any:
-    """Parse one JSON value. Raises ValueError (json.JSONDecodeError) on bad input."""
+    """Parse one JSON value. Raises ValueError (json.JSONDecodeError) on bad input, including a
+    value nested too deeply for the parser (RecursionError is turned into ValueError, so one
+    hostile body is counted as bad JSON instead of aborting a run). A leading UTF-8 byte-order
+    mark (Windows tools, some forwarders) is ignored."""
     if _orjson is not None:
         try:
             o = _orjson.loads(b)
         except _orjson.JSONDecodeError:
-            pass  # orjson is stricter (NaN, 1e400, lone surrogates): let json decide
+            pass  # orjson is stricter (NaN, 1e400, lone surrogates, a BOM): let json decide
         else:
             if not _maybe_bigint(o):
                 return o
     if isinstance(b, (bytes, bytearray, memoryview)):
         b = bytes(b).decode("utf-8", errors="surrogatepass")
-    return json.loads(b)
+    if b[:1] == "\ufeff":
+        b = b[1:]
+    try:
+        return json.loads(b)
+    except RecursionError:
+        raise ValueError("JSON nested too deeply") from None
 
 
 def dumps_compact(obj: Any) -> str:
@@ -146,21 +154,64 @@ class Chunk:
     end: int
 
 
+BOM = b"\xef\xbb\xbf"
+FIRST_LINE_MAX = 8 << 20      # a .json file whose first line is longer is not taken as NDJSON
+_WSB = b" \t\r\n\x0b\x0c"
+
+
+def json_kind(path: str | Path) -> str:
+    """How a .json (or .json.gz) file is laid out: 'array' (a top-level JSON array, streamed
+    element by element), 'lines' (NDJSON: the first non-blank line is a complete JSON value,
+    which is what Azure Monitor's storage archive writes into PT1H.json) or 'whole' (one
+    multi-line value, e.g. a pretty-printed {"records": [...]}). A leading BOM is skipped. Reads
+    at most the first FIRST_LINE_MAX bytes of the first line."""
+    with open_any(path, "rb") as fp:
+        first = True
+        while True:
+            line = fp.readline(FIRST_LINE_MAX + 1)
+            if not line:
+                return "whole"
+            if first:
+                first = False
+                if line[:3] == BOM:
+                    line = line[3:]
+            s = line.lstrip(_WSB)
+            if not s:
+                continue
+            if s[:1] == b"[":
+                return "array"
+            if len(line) > FIRST_LINE_MAX or not line.endswith(b"\n") and fp.read(1):
+                return "whole"
+            try:
+                loads(s)
+            except ValueError:
+                return "whole"
+            return "lines"
+
+
 def _unsplittable(name: str) -> bool:
     n = name.lower()
-    return n.endswith(".gz") or n.endswith(".json")
+    if n.endswith(".gz"):
+        return True
+    if n.endswith(".json"):
+        try:
+            return json_kind(name) != "lines"
+        except OSError:
+            return True
+    return False
 
 
 def split_ranges(paths: Sequence[Path], chunk_bytes: int) -> list[Chunk]:
-    """Chunks in path and offset order. Plain line files are cut every `chunk_bytes`; .gz and
-    .json files (and files no bigger than one chunk) are a single chunk. The numbering depends
+    """Chunks in path and offset order. Plain line files (and NDJSON written as .json, see
+    json_kind) are cut every `chunk_bytes`; .gz files, array/whole .json files and files no
+    bigger than one chunk are a single chunk. The numbering depends
     on the input and chunk_bytes only."""
     out: list[Chunk] = []
     step = max(1, int(chunk_bytes))
     for p in paths:
         p = str(p)
         size = os.path.getsize(p) if os.path.exists(p) else 0
-        if _unsplittable(p) or size <= step:
+        if size <= step or _unsplittable(p):
             out.append(Chunk(len(out), p, 0, -1))
             continue
         for start in range(0, size, step):

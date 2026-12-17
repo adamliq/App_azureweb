@@ -22,7 +22,7 @@ from functools import lru_cache
 from typing import TYPE_CHECKING, Iterable
 
 from .config import (APIM_KEY_ERRORS, APIM_QUOTA_ERRORS, APIM_TOKEN_ERRORS, GOOD_BOTS,
-                     WRITE_METHODS, is_browser, is_scanner, is_scripted)
+                     WRITE_METHODS, NetClassifier, is_browser, is_scanner, is_scripted)
 from .waf import ATTACK_GROUPS
 
 if TYPE_CHECKING:  # imports for annotations only; baseline imports aggregate, not us
@@ -382,6 +382,27 @@ def _shared_attributable(c: "_Ctx") -> bool:
 
 # ------------------------------------------------------------------- counter-only signals
 
+@lru_cache(maxsize=16)
+def _good_bot_nets(cidrs: tuple) -> NetClassifier:
+    return NetClassifier(cidrs)
+
+
+def _verified_good_bot(a: "SessionAgg", cfg: "Config") -> bool:
+    """The WAF Bot Manager classed every bot row GoodBots, or every user agent is a good bot's
+    AND every client IP is in cfg.good_bot_cidrs. A good-bot user agent alone is a claim any
+    scraper can make ('curl/8 googlebot', a forged Googlebot UA), so it is not enough."""
+    if a.bots:
+        return set(a.bots) == {"good"}
+    fams = [f for f in a.ua_families if f != OTHER]
+    if not fams or not all(GOOD_BOTS.fullmatch(f) for f in fams):
+        return False
+    ips = a.ips
+    if not ips or OTHER in ips or not cfg.good_bot_cidrs:
+        return False
+    nets = _good_bot_nets(tuple(cfg.good_bot_cidrs))
+    return all(nets.contains(ip) for ip in ips)
+
+
 def _counter_signals(c: _Ctx) -> None:
     a, cfg = c.agg, c.cfg
     n = max(a.requests, 1)
@@ -391,8 +412,7 @@ def _counter_signals(c: _Ctx) -> None:
     # itself at one path a second is still far beyond any person reading pages).
     sustained = kind != "origin" and a.routes_window >= cfg.crawl_window_routes
     if a.burst_routes >= cfg.crawl_routes or sustained:
-        good_only = (set(a.bots) == {"good"}) or (
-            a.ua_families and all(GOOD_BOTS.fullmatch(f) for f in a.ua_families if f != OTHER))
+        good_only = _verified_good_bot(a, cfg)
         text = (f"{a.burst_routes} distinct paths within {cfg.burst_window:g}s"
                 if a.burst_routes >= cfg.crawl_routes else
                 f"{a.routes_window} distinct paths within {cfg.agentic_window:g}s")

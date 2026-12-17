@@ -10,9 +10,6 @@ import time
 import numpy as np
 import pytest
 
-import _parser_standins
-
-_parser_standins.install()
 
 from webprint import vectors  # noqa: E402
 from webprint.embed import HashingEmbedder, token_hash  # noqa: E402

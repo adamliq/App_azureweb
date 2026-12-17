@@ -18,9 +18,6 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
-import _parser_standins  # noqa: E402
-
-_parser_standins.install()   # jsonio may not be written yet (modules are built in parallel)
 
 from webprint import engine  # noqa: E402
 from webprint.aggregate import Edge, SessionAgg, write_aggs  # noqa: E402

@@ -3,7 +3,10 @@
 A web session is described by the *routes* it touches, so ``/orders/1234`` and ``/orders/98``
 must be the same thing (``/orders/{id}``) while the concrete ids are kept, in a bounded sample,
 for the BOLA rule. Templating replaces whole path segments only, by the first rule that fits
-(guid, email, date, id, hex, b64); a segment with a dot is a file name and is never templated.
+(guid, email, jwt, date, id, hex, token, b64); a segment with a dot is a file name and is never
+templated, except a signed token (three base64url parts, '{jwt}'). Hex segments longer than
+MAX_HEX_ID are tokens ('{token}'), not ids. {email}, {b64}, {jwt} and {token} values are
+redacted out of every stored path and URL.
 
 Everything here runs once per request, so it is built for speed (DESIGN.md section 2.4):
 
@@ -114,13 +117,20 @@ def split_url(url: str) -> tuple[str, str, str]:
 _PCT = re.compile(r"%[0-9a-fA-F]{2}")
 
 
+_CTRL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
 def normalise_path(raw: str) -> tuple[str, bool]:
-    """(path decoded once with '//' collapsed and '' -> '/', double_encoded)."""
+    """(path decoded once with '//' collapsed and '' -> '/', double_encoded). Control
+    characters (C0, DEL, C1: '%1b', '%07', a raw ESC) are removed: they are never part of a
+    real route, and a path is shown in signal texts and terminals."""
     p = raw
     double = False
     if "%" in p:
         p = unquote(p, errors="replace")
         double = "%" in p and _PCT.search(p) is not None
+    if _CTRL.search(p):
+        p = _CTRL.sub("", p)
     if "//" in p:
         while "//" in p:
             p = p.replace("//", "/")
@@ -141,12 +151,15 @@ _DATE = re.compile(r"\d{4}-\d{2}-\d{2}|(?:19|20)\d{6}")
 _ID = re.compile(r"\d+|[A-Za-z]\d{3,}")
 _HEX = re.compile(r"[0-9a-fA-F]{16,}")
 _B64 = re.compile(r"[A-Za-z0-9_\-+/=]{20,}")
+# A JWT / JWS (or any token of three base64url parts joined by dots): never a file name.
+_JWT = re.compile(r"[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]*")
+MAX_HEX_ID = 32          # longer hex segments are tokens (reset / confirm links), not ids
 _HAS_DIGIT = re.compile(r"\d")
 _HAS_ALPHA = re.compile(r"[A-Za-z]")
 # Placeholders whose concrete value is kept (bounded) for the BOLA rule.
 KEEP_VALUE = frozenset({"{guid}", "{id}", "{hex}"})
 # Placeholders whose value is personal or secret-looking: redacted out of stored paths.
-REDACT_VALUE = frozenset({"{email}", "{b64}"})
+REDACT_VALUE = frozenset({"{email}", "{b64}", "{jwt}", "{token}"})
 
 
 @lru_cache(maxsize=SEGMENT_CACHE)
@@ -159,13 +172,15 @@ def _segment(seg: str) -> str:
     if "@" in seg and _EMAIL.fullmatch(seg):
         return "{email}"
     if "." in seg:                                    # a file name: never templated
+        if len(seg) >= 30 and seg.count(".") == 2 and _JWT.fullmatch(seg):
+            return "{jwt}"                            # ... unless it is a signed token
         return ""
     if _DATE.fullmatch(seg):
         return "{date}"
     if _ID.fullmatch(seg):
         return "{id}"
     if len(seg) >= 16 and _HEX.fullmatch(seg):
-        return "{hex}"
+        return "{hex}" if len(seg) <= MAX_HEX_ID else "{token}"
     if len(seg) >= 20 and _B64.fullmatch(seg) and _HAS_DIGIT.search(seg) and _HAS_ALPHA.search(seg):
         return "{b64}"
     return ""
@@ -341,7 +356,7 @@ def _path_class(path: str, tabs: _Tables, gate: bool = True) -> tuple[int, str]:
 
 # Payload markers: on the decoded path, the raw query and the once-decoded query, lower-cased.
 _PAYLOAD = re.compile("|".join((
-    r"(?P<traversal>\.\./|\.\.\\|%2e%2e|/etc/passwd|win\.ini)",
+    r"(?P<traversal>\.\./|\.\.\\|%2e%2e|\.\.%2f|\.\.%5c|etc/passwd|boot\.ini|win\.ini)",
     r"(?P<sqli>'\s*or\s|union(?:\s|/\*.*?\*/)+(?:all\s+)?select|sleep\s*\(|benchmark\s*\(|'[^\n]{0,40}?--)",
     r"(?P<xss><script|javascript:|onerror\s*=)",
     r"(?P<jndi>\$\{jndi:)",
@@ -350,7 +365,7 @@ _PAYLOAD = re.compile("|".join((
 )))
 _CMD_KEY = re.compile(r"(?:^|&)(?:cmd|exec|c)=", re.I)
 _GATE_CHARS = frozenset("'\"<>$;|()%\\")
-_GATE_WORDS = ("..", "passwd", "win.ini", "169.254.", "metadata.", "union", "select",
+_GATE_WORDS = ("..", "passwd", "win.ini", "boot.ini", "169.254.", "metadata.", "union", "select",
                "javascript:", "onerror")
 # What a redacted query value becomes when it carried a marker: a fixed string that triggers the
 # same payload kind, so a record read back from the sink classifies as the original did.
@@ -369,14 +384,39 @@ def _gate(text: str) -> bool:
     return _GATE_RE.search(text) is not None
 
 
+MAX_DECODE = 3                       # percent-decoding rounds (double / triple encoding)
+_SQL_COMMENT = re.compile(r"/\*.*?\*/", re.S)
+
+
+def _decoded(s: str, plus: bool, rounds: int) -> list[str]:
+    """The successive percent-decodings of `s` (at most `rounds`, stopping when stable)."""
+    out: list[str] = []
+    for _ in range(rounds):
+        if "%" not in s and not (plus and "+" in s):
+            break
+        d = unquote_plus(s, errors="replace") if plus else unquote(s, errors="replace")
+        if d == s:
+            break
+        out.append(d)
+        s = d
+    return out
+
+
 def payload_kinds(path: str, query: str, *, gate: bool = True) -> frozenset[str]:
-    """The payload marker kinds present in a decoded path and a raw query."""
+    """The payload marker kinds present in a decoded path and a raw query. Both are decoded
+    again until stable (MAX_DECODE rounds in all), so a double-encoded marker
+    ('..%252f', '%2527') is found against an application that decodes twice, and SQL comments
+    used as whitespace ('/**/or/**/') are read as spaces."""
     text = path.lower()
+    if "%" in text:
+        text = "\n".join([text, *_decoded(text, False, MAX_DECODE - 1)])
     if query:
         rq = query.lower()
         text = f"{text}?{rq}"
         if "%" in rq or "+" in rq:
-            text = f"{text}\n{unquote_plus(rq, errors='replace')}"
+            text = "\n".join([text, *_decoded(rq, True, MAX_DECODE)])
+    if "/*" in text:
+        text = f"{text}\n{_SQL_COMMENT.sub(' ', text)}"
     if gate and not _gate(text):
         return frozenset()
     kinds = {m.lastgroup for m in _PAYLOAD.finditer(text)}
@@ -416,6 +456,8 @@ def classify(method: str, path: str, query: str, cfg=None, *, operation: str = "
     elif bits & B_WSDL and not path.lower().endswith(_WSDL_JS):
         bits &= ~B_WSDL
     kinds = payload_kinds(path, query, gate=gate)
+    if query and "%25" in query and kinds:
+        bits |= B_DOUBLE          # a marker hidden under a second layer of encoding
     if query and bits & B_SCRIPT and _CMD_KEY.search(query):
         kinds = kinds | {"cmd"}
     for k in kinds:

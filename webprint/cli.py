@@ -16,7 +16,9 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
+import threading
 import time
 from collections import Counter
 from datetime import datetime, timezone
@@ -165,6 +167,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--model")
     p.add_argument("--learn", action="store_true")
     p.add_argument("--min-risk", type=int, default=0)
+    p.add_argument("--no-replay", action="store_true",
+                   help="do not re-feed the sink's last idle_gap + lateness of records on start")
     _exec_flags(p)
     _config_flags(p)
     _pattern_flags(p)
@@ -423,13 +427,23 @@ def cmd_watch(args) -> int:
         if args.learn:
             st.save(Path(args.state))
 
+    lock = threading.Lock()     # consume() already serialises on_records; this guards replay
+
     def on_records(recs):
         nonlocal last
-        pipe.feed(recs)
-        if time.monotonic() - last >= args.every:
-            last = time.monotonic()
-            handle(pipe.poll())
+        with lock:
+            pipe.feed(recs)
+            if time.monotonic() - last >= args.every:
+                last = time.monotonic()
+                handle(pipe.poll())
 
+    if not args.no_replay:
+        # sessions that were open in memory when the last run stopped: their earlier events
+        # are in the sink files, past the Event Hub checkpoint (DESIGN.md section 16)
+        n, since = eventhub.replay(args.out, st.cfg.idle_gap + st.cfg.lateness, on_records)
+        if n:
+            print(f"replayed {n} records from {args.out} (record time >= "
+                  f"{datetime.fromtimestamp(since, timezone.utc):%Y-%m-%dT%H:%M:%SZ})")
     client = eventhub.make_client(**_client_kwargs(args))
     sink = eventhub.JsonlSink(args.out, st.cfg, gzip_after_hours=args.gzip_after_hours,
                               retention_hours=args.retention_hours)
@@ -522,8 +536,34 @@ def _fmt_ts(ts: float) -> str:
     return datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
 
 
+_UNPRINTABLE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]")
+
+
+def terminal_safe(s: str) -> str:
+    """`s` with control characters (ESC, BEL, C1, bidi overrides) shown as \\xNN / \\uNNNN:
+    request paths and user agents are attacker-written, and a raw ESC in them would drive the
+    analyst's terminal (clear the screen, rewrite the title, hide lines)."""
+    if not _UNPRINTABLE.search(s):
+        return s
+    return _UNPRINTABLE.sub(lambda m: (f"\\x{ord(m.group()):02x}" if ord(m.group()) < 0x100
+                                       else f"\\u{ord(m.group()):04x}"), s)
+
+
+class _SafeOut:
+    """A text stream that passes everything through terminal_safe."""
+
+    def __init__(self, out) -> None:
+        self.out = out
+
+    def write(self, s: str) -> int:
+        return self.out.write(terminal_safe(s))
+
+    def flush(self) -> None:
+        self.out.flush()
+
+
 def _print_report(report: dict, min_risk: int = 0, out=None) -> None:
-    out = out or sys.stdout
+    out = _SafeOut(out or sys.stdout)
     an = report.get("anomalies", [])
     c = Counter(t for a in an for t in a.get("types", ()))
     print(f"{report.get('sessions', 0)} sessions, {report.get('requests', 0)} requests: "
@@ -639,7 +679,7 @@ def cmd_show(args) -> int:
     with aggs_from_paths(args.logs, cfg, prog=_prog(args, "show")) as run:
         for a in _iter_selected(run, args.only_entity):
             fp = fingerprint_agg(a, profiles, cfg, run.batch)
-            print(f"{fp.session_id}\n  {fp.text}\n")
+            print(terminal_safe(f"{fp.session_id}\n  {fp.text}\n"))
     return EXIT_OK
 
 

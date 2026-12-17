@@ -5,8 +5,9 @@ parser accepts all of them:
 
 * bodies: ``{"records": [...]}`` (what Event Hub carries), ``{"value": [...]}``, a bare JSON
   array (the user's sample), a single record, or NDJSON;
-* files: ``.json`` (one body, a top-level array streamed element by element, never loaded
-  whole), ``.jsonl`` / ``.ndjson`` / anything else (one body or record per line), and ``.gz``
+* files: ``.json`` (a top-level array streamed element by element; NDJSON, as Azure Monitor's
+  storage archive writes PT1H.json, streamed and split by line like ``.jsonl``; only a single
+  multi-line object is loaded whole), ``.jsonl`` / ``.ndjson`` / anything else (one body or record per line), and ``.gz``
   of either;
 * records: ``properties`` as a dict, as a JSON *string* (some shippers), or missing (a flat
   record, as Log Analytics exports write it); keys in any case (``clientIp`` / ``clientIP`` /
@@ -29,6 +30,7 @@ strings, NamedTuples built once per record.
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import sys
 from collections import Counter
 from datetime import datetime, timezone
@@ -37,8 +39,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Iterable, Iterator, NamedTuple, Union
 
 from . import jsonio
-from .config import (NetClassifier, extra_category, strip_ip_port, ua_family, w3c_ua,
-                     web_category)
+from .config import (NetClassifier, extra_category, strip_ip_port, ua_family,
+                     ua_family_not_probe, w3c_ua, web_category)
 from .route import (FLAG_BIT, FLAGS, PAYLOAD_KINDS, api_route, classify, normalise_path,  # noqa: F401
                     query_keys, redact_query, redact_raw_path, redact_url, redacted_path,
                     split_url, strip_port, template)
@@ -56,6 +58,7 @@ SHAPE_CACHE = 1024       # key shapes (one per category per diagnostic setting, 
 SMALL_CACHE = 4096       # resource ids, versions, TLS strings
 MAX_UA = 512
 MAX_MATCH_NAME = 100
+MAX_XFF = 512
 
 B_STATIC = FLAG_BIT["static"]
 B_HOSTILE = FLAG_BIT["hostile"]
@@ -63,6 +66,7 @@ B_ALLOW = FLAG_BIT["allow"]
 B_SNI = FLAG_BIT["sni_mismatch"]
 B_SHIELD = FLAG_BIT["edge_shield"]
 B_PROBE = FLAG_BIT["health_probe"]
+B_XFF = FLAG_BIT["xff_spoof"]
 
 # Placeholders meaning "no value" in Azure logs.
 _MISSING = frozenset({"", "-", "N/A", "n/a", "null", "None"})
@@ -146,7 +150,9 @@ class WebRequest(NamedTuple):
 
     @property
     def best_ip(self) -> str:
-        return self.socket_ip or self.xff or self.client_ip
+        """Front Door's socket IP, else a trusted forwarded address (never one flagged
+        xff_spoof), else the logged client IP."""
+        return self.socket_ip or (self.xff if not self.flags & B_XFF else "") or self.client_ip
 
     def has(self, flag: str) -> bool:
         return bool(self.flags & FLAG_BIT[flag])
@@ -367,6 +373,12 @@ def _sha(*fields) -> str:
                         ).hexdigest()[:20]
 
 
+def _xff_chain(xff) -> str:
+    """An X-Forwarded-For header as logged (bounded): correlate.premark decides which hop, if
+    any, can be trusted, which needs the whole chain and the configured proxies."""
+    return xff.strip()[:MAX_XFF] if type(xff) is str and xff else ""
+
+
 def _first_hop(xff: str) -> str:
     return strip_ip_port(xff.split(",", 1)[0]) if xff else ""
 
@@ -374,6 +386,12 @@ def _first_hop(xff: str) -> str:
 # ------------------------------------------------------------------------------ key shapes
 
 # Canonical (lower-case) fields read per category, in the order the normalisers unpack them.
+# The query digest redact_record stores for a record whose id has to be computed from its
+# content (no trackingReference / correlationId): the query values that make two requests
+# distinct are removed by redaction, their digest is not, so the id survives the sink.
+QDIGEST = "webprintquerydigest"
+QDIGEST_KEY = "webprintQueryDigest"
+
 _FIELDS: dict[str, tuple[str, ...]] = {
     "afd": ("time", "resourceid", "trackingreference", "httpmethod", "httpversion", "requesturi",
             "hostname", "requestbytes", "responsebytes", "useragent", "clientip", "socketip",
@@ -389,17 +407,41 @@ _FIELDS: dict[str, tuple[str, ...]] = {
              "lasterror", "lasterrorreason", "lasterrorsource", "correlationid"),
     "app": ("time", "resourceid", "cip", "cshost", "csmethod", "csuristem", "csuriquery",
             "scstatus", "scsubstatus", "timetaken", "csbytes", "scbytes", "useragent", "referer",
-            "csusername", "result", "computername"),
+            "csusername", "result", "computername", "sport", QDIGEST),
 }
+_FIELDS["afd"] += (QDIGEST,)
+_FIELDS["apim"] += (QDIGEST,)
+
+# Log Analytics spellings of the same fields: resource-specific tables write TimeGenerated and
+# _ResourceId; AzureDiagnostics adds a type suffix to every column (clientIp_s, timeTaken_d).
+_LA_ALIASES = {"timegenerated": "time", "_resourceid": "resourceid"}
+_LA_SUFFIXES = ("_s", "_d", "_b", "_g")
+
+
+def _canon(kl: str) -> str:
+    """A lower-cased key -> the canonical field it can stand for ('' when only itself)."""
+    a = _LA_ALIASES.get(kl)
+    if a is not None:
+        return a
+    if len(kl) > 3 and kl[-2:] in _LA_SUFFIXES:
+        return kl[:-2]
+    return ""
 
 
 def _level_map(keys: tuple) -> dict[str, str]:
     """lower-case -> actual key; the first spelling wins when a level has two (errorInfo and
     ErrorInfo in one record)."""
     m: dict[str, str] = {}
+    alias: dict[str, str] = {}
     for k in keys:
         if type(k) is str:
-            m.setdefault(k.lower(), k)
+            kl = k.lower()
+            m.setdefault(kl, k)
+            c = _canon(kl)
+            if c:
+                alias.setdefault(c, k)
+    for c, k in alias.items():       # a real key of that name wins over an alias
+        m.setdefault(c, k)
     return m
 
 
@@ -445,6 +487,8 @@ def _read(cat: str, rec: dict, props: dict) -> list:
 
 
 def _category(rec: dict) -> str:
+    """The record's category; for a Log Analytics export without one, its table name ('Type':
+    ApiManagementGatewayLogs, AppServiceHTTPLogs), which CATEGORY_ALIASES maps too."""
     raw = rec.get("category")
     if raw is None:
         raw = rec.get("Category")
@@ -453,7 +497,19 @@ def _category(rec: dict) -> str:
                 if type(k) is str and k.lower() == "category":
                     raw = v
                     break
+            if raw is None:
+                raw = rec.get("Type")
+                if raw is None:
+                    raw = rec.get("type")
     return raw if type(raw) is str else ""
+
+
+def _qdigest(stored, rawq: str) -> str:
+    """The digest of a request's raw query string (redact_record stores it before removing the
+    values); '' for no query."""
+    if stored:
+        return _str(stored)
+    return _sha(rawq) if rawq and rawq != "-" else ""
 
 
 def _properties(rec: dict, stats: Counter | None) -> dict | None:
@@ -519,7 +575,7 @@ def _classifier(cidrs: tuple[str, ...]) -> NetClassifier:
 
 class _Ctx:
     """What the parser needs from a Config, resolved once (sets, the allow classifier)."""
-    __slots__ = ("key", "cfg", "cats", "extras", "allow")
+    __slots__ = ("key", "cfg", "cats", "extras", "allow", "probe_src")
 
     def __init__(self, cfg: "Config", key: tuple) -> None:
         self.key = key
@@ -527,10 +583,12 @@ class _Ctx:
         self.cats = frozenset(cfg.categories)
         self.extras = frozenset(cfg.extra_categories or ())
         self.allow = _classifier(tuple(cfg.allow_cidrs)) if cfg.allow_cidrs else None
+        self.probe_src = _classifier(tuple(cfg.afd_backend or ()) + tuple(cfg.trusted_proxies or ()))
 
 
 _CTX: dict[int, _Ctx] = {}
-_CTX_FIELDS = ("categories", "extra_categories", "allow_cidrs")
+_CTX_FIELDS = ("categories", "extra_categories", "allow_cidrs", "afd_backend",
+               "trusted_proxies")
 
 
 def _ctx(cfg: "Config") -> _Ctx:
@@ -541,10 +599,14 @@ def _ctx(cfg: "Config") -> _Ctx:
         k = c.key
         if (k[0] is cfg.categories and k[1] == len(cfg.categories)
                 and k[2] is cfg.extra_categories and k[3] == len(cfg.extra_categories or ())
-                and k[4] is cfg.allow_cidrs and k[5] == len(cfg.allow_cidrs)):
+                and k[4] is cfg.allow_cidrs and k[5] == len(cfg.allow_cidrs)
+                and k[6] is cfg.afd_backend and k[7] == len(cfg.afd_backend or ())
+                and k[8] is cfg.trusted_proxies and k[9] == len(cfg.trusted_proxies or ())):
             return c
     key = (cfg.categories, len(cfg.categories), cfg.extra_categories,
-           len(cfg.extra_categories or ()), cfg.allow_cidrs, len(cfg.allow_cidrs))
+           len(cfg.extra_categories or ()), cfg.allow_cidrs, len(cfg.allow_cidrs),
+           cfg.afd_backend, len(cfg.afd_backend or ()), cfg.trusted_proxies,
+           len(cfg.trusted_proxies or ()))
     if len(_CTX) > 64:
         _CTX.clear()
     c = _CTX[id(cfg)] = _Ctx(cfg, key)
@@ -552,6 +614,43 @@ def _ctx(cfg: "Config") -> _Ctx:
 
 
 # ------------------------------------------------------------------------------- normalisers
+
+# Where an App Service's own probes (AlwaysOn, health check, ReadyForRequest) come from:
+# RFC 1918, loopback, link-local, unspecified, unique-local. Not ipaddress.is_private, which
+# also counts the documentation and benchmark ranges (192.0.2/24, 198.18/15, 203.0.113/24).
+_INTERNAL_NETS = tuple(ipaddress.ip_network(n) for n in (
+    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16",
+    "0.0.0.0/32", "::1/128", "::/128", "fe80::/10", "fc00::/7"))
+
+
+@lru_cache(maxsize=SMALL_CACHE)
+def _internal_ip(ip: str) -> bool:
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    return any(a in n for n in _INTERNAL_NETS if n.version == a.version)
+
+
+def _probe_source(ctx: _Ctx, ip: str) -> bool:
+    """True when a request with a health-probe UA really can be one: Azure's probes reach an
+    origin from Front Door's backend range (afd_backend), a configured trusted proxy, or an
+    internal address (App Service AlwaysOn / health check). A probe UA from anywhere else is an
+    ordinary client wearing a probe's name, and its request is kept (stats
+    'health_probe_untrusted')."""
+    if not ip:
+        return False
+    return _internal_ip(ip) or (bool(ctx.probe_src) and ctx.probe_src.contains(ip))
+
+
+def _probe_check(fam: str, ua: str, ctx: _Ctx, ip: str, stats) -> tuple[str, bool]:
+    """(family, is a trusted probe) for a request whose family is 'healthprobe'."""
+    if _probe_source(ctx, ip):
+        stats["health_probe"] += 1
+        return fam, True
+    stats["health_probe_untrusted"] += 1
+    return ua_family_not_probe(ua), False
+
 
 def _url_parts(uri: str, host_hint: str):
     """(host, decoded path, raw query, double_encoded) of a request URI."""
@@ -574,7 +673,7 @@ def _web(method: str, path: str, rawq: str, cfg, operation: str = ""):
 def _afd(rec, props, ctx: _Ctx, stats, keep: bool):
     (time_s, rid, tracking, method, httpver, uri, hostname, reqb, respb, ua, cip, sip, taken,
      secproto, ja4, sni, status_raw, details, pop, cache, errinfo, result, ourl, oname, bhost,
-     referer, referrer, recvd) = _read("afd", rec, props)
+     referer, referrer, recvd, qd) = _read("afd", rec, props)
     flags = 0
     if recvd is False or (type(recvd) is str and recvd.strip().lower() == "false"):
         stats["edge_shield"] += 1
@@ -583,12 +682,13 @@ def _afd(rec, props, ctx: _Ctx, stats, keep: bool):
         flags |= B_SHIELD
     ua = ua if type(ua) is str else ""
     fam = ua_family(ua)
-    if fam == "healthprobe":
-        stats["health_probe"] += 1
-        if not keep:
-            return None
-        flags |= B_PROBE
     cip, sip = strip_ip_port(_str(cip)), strip_ip_port(_str(sip))
+    if fam == "healthprobe":
+        fam, probe = _probe_check(fam, ua, ctx, sip or cip, stats)
+        if probe:
+            if not keep:
+                return None
+            flags |= B_PROBE
     if ctx.allow is not None and ctx.allow.contains(sip or cip):
         stats["allow_rejected"] += 1
         return None
@@ -626,7 +726,8 @@ def _afd(rec, props, ctx: _Ctx, stats, keep: bool):
     if tracking:
         rid_ = "afd|" + tracking
     else:   # the URL in a fallback key is its redacted form, so redact_record keeps the id
-        rid_ = "afd|" + _sha(time_s, cip, host, spath, ",".join(qk), status_raw)
+        rid_ = "afd|" + _sha(time_s, cip, sip, host, method, spath, _qdigest(qd, rawq),
+                             status_raw, ua, _str(reqb), _str(respb), _str(taken))
     return WebRequest(
         rid_, "afd", ts, _resource(_str(rid)), host, method, spath, route, qk, ids, status, sub,
         err, "", None, _int(reqb), _int(respb), _float(taken) * 1000.0, w3c_ua(ua)[:MAX_UA], fam,
@@ -686,16 +787,17 @@ def _waf(rec, props, ctx: _Ctx, stats, keep: bool):
 def _apim(rec, props, ctx: _Ctx, stats, keep: bool):
     (time_s, rid, method, url, status_raw, bstatus, reqsize, respsize, duration, total, api, op,
      sub, product, user, burl, cache, tlsv, proto, caller, headers, lasterr, lreason, lsource,
-     corr) = _read("apim", rec, props)
+     corr, qd) = _read("apim", rec, props)
     hdr = _headers(headers)
     ua = hdr.get("user-agent", "")
     fam = ua_family(ua)
     flags = 0
     if fam == "healthprobe":
-        stats["health_probe"] += 1
-        if not keep:
-            return None
-        flags |= B_PROBE
+        fam, probe = _probe_check(fam, ua, ctx, strip_ip_port(_str(caller)), stats)
+        if probe:
+            if not keep:
+                return None
+            flags |= B_PROBE
     ts = parse_time(time_s)
     if ts is None:
         stats["bad_time"] += 1
@@ -731,8 +833,9 @@ def _apim(rec, props, ctx: _Ctx, stats, keep: bool):
     if corr:
         rid_ = "apim|" + corr
     else:
-        rid_ = "apim|" + _sha(time_s, host, spath, ",".join(qk), method, sub_s, _str(status_raw),
-                              _str(total if total is not None else duration))
+        rid_ = "apim|" + _sha(time_s, host, spath, _qdigest(qd, rawq), method, sub_s,
+                              _str(status_raw), _str(total if total is not None else duration),
+                              cip, ua, _str(reqsize), _str(respsize))
     lat = duration if duration is not None else total
     ref = hdr.get("referer", "")
     return WebRequest(
@@ -740,7 +843,7 @@ def _apim(rec, props, ctx: _Ctx, stats, keep: bool):
         _int(status_raw), "", _istr(reason) if reason else "", _istr(source) if source else "",
         None if bstatus is None or _str(bstatus) == "" else _int(bstatus), _int(reqsize),
         _int(respsize), _float(lat), w3c_ua(ua)[:MAX_UA], fam, cip, "",
-        _first_hop(hdr.get("x-forwarded-for", "")),
+        _xff_chain(hdr.get("x-forwarded-for", "")),
         _istr(hdr.get("x-azure-ref", "").split(",", 1)[0]) if hdr.get("x-azure-ref") else "",
         "", "", False, None, _lower(_str(cache)) if cache else "",
         http_version(_str(proto)) if proto else "", tls_version(_str(tlsv)) if tlsv else "",
@@ -754,15 +857,16 @@ _SUCCESS_RESULTS = frozenset({"", "success", "succeeded", "ok"})
 
 def _app(rec, props, ctx: _Ctx, stats, keep: bool):
     (time_s, rid, cip, cshost, method, stem, query, status_raw, substatus, taken, csbytes,
-     scbytes, ua, referer, username, result, computer) = _read("app", rec, props)
+     scbytes, ua, referer, username, result, computer, sport, qd) = _read("app", rec, props)
     ua = w3c_ua(ua) if type(ua) is str else ""
     fam = ua_family(ua)
     flags = 0
     if fam == "healthprobe":
-        stats["health_probe"] += 1
-        if not keep:
-            return None
-        flags |= B_PROBE
+        fam, probe = _probe_check(fam, ua, ctx, strip_ip_port(_str(cip)), stats)
+        if probe:
+            if not keep:
+                return None
+            flags |= B_PROBE
     ts = parse_time(time_s)
     if ts is None:
         stats["bad_time"] += 1
@@ -783,7 +887,8 @@ def _app(rec, props, ctx: _Ctx, stats, keep: bool):
     res = _str(result)
     comp = _istr(_str(computer)) if computer else ""
     user = _str(username)
-    rid_ = "app|" + _sha(time_s, cip, spath, ",".join(qk), _str(status_raw), comp, _str(taken))
+    rid_ = "app|" + _sha(time_s, cip, spath, _qdigest(qd, rawq), method, _str(status_raw), comp,
+                         _str(taken), ua, _str(csbytes), _str(scbytes), _str(sport))
     ref = _str(referer)
     return WebRequest(
         rid_, "app", ts, _resource(_str(rid)), host, method, spath, route, qk, ids,
@@ -804,7 +909,7 @@ def parse_record(rec: dict, cfg: "Config", stats: Counter | None = None, *,
     extra source, ExtraEvent; None (counted in `stats`) for, cheapest first: other categories,
     classic AFD shield copies, health-probe UAs, AFD/WAF rows from allow_cidrs clients (tested
     on socketIp, which a client cannot forge, else clientIp), unparsable time, and records with
-    neither host nor URL. `keep=True` (show --all, tests) returns shield copies and probes with
+    neither host nor URL. `keep=True` (tests) returns shield copies and probes with
     their flag bit instead of dropping them; they are still counted."""
     if stats is None:
         stats = _SINK
@@ -841,7 +946,8 @@ def parse_record(rec: dict, cfg: "Config", stats: Counter | None = None, *,
 # enveloped record is dropped.
 _ENVELOPE = frozenset({"time", "resourceid", "category", "operationname", "calleripaddress",
                        "correlationid", "durationms", "isrequestsuccess", "level", "location",
-                       "deploymentversion", "region", "resulttype", "tenantid", "properties"})
+                       "deploymentversion", "region", "resulttype", "tenantid", "properties",
+                       "timegenerated", "_resourceid", "type", QDIGEST})
 _KEEP: dict[str, frozenset[str]] = {
     "afd": frozenset(set(_FIELDS["afd"]) | {
         "clientport", "endpoint", "routingrulename", "routename", "rulesenginematchnames",
@@ -855,6 +961,7 @@ _KEEP: dict[str, frozenset[str]] = {
         "operationname", "region", "workspaceid", "errors", "deploymentversion"}),
     "app": frozenset(set(_FIELDS["app"]) | {"scwin32status", "sport", "category"}),
 }
+_KEEP_FLAT = {c: k | _ENVELOPE for c, k in _KEEP.items()}   # a flat record: one level
 _ACT_URL, _ACT_HOST, _ACT_QUERY, _ACT_STEM, _ACT_HEADERS, _ACT_LASTERR, _ACT_ERRORS, \
     _ACT_DETAILS, _ACT_KEEP = range(9)
 _ACTIONS = {"requesturi": _ACT_URL, "originurl": _ACT_URL, "url": _ACT_URL,
@@ -873,9 +980,57 @@ def _redact_plan(keep_set: frozenset, keys: tuple) -> tuple[tuple[str, int], ...
         if type(k) is not str:
             continue
         kl = k.lower()
-        if kl in keep_set:
-            out.append((k, _ACTIONS.get(kl, _ACT_KEEP)))
+        if kl not in keep_set:
+            kl = _canon(kl)          # a Log Analytics spelling (clientIp_s, TimeGenerated)
+            if not kl or kl not in keep_set:
+                continue
+        out.append((k, _ACTIONS.get(kl, _ACT_KEEP)))
     return tuple(out)
+
+
+_QUERY_FIELD = {"afd": "requesturi", "apim": "url", "app": "csuriquery"}
+_ID_FIELD = {"afd": "trackingreference", "apim": "correlationid"}
+
+
+@lru_cache(maxsize=SHAPE_CACHE)
+def _qd_plan(cat: str, top: tuple, props: tuple) -> tuple:
+    """(digest, id, query) of _plan, each as (property key, top-level key), _ABSENT for none:
+    the only fields _store_qdigest reads."""
+    plan, fields = _plan(cat, top, props), _FIELDS[cat]
+    idf = _ID_FIELD.get(cat)
+    out = []
+    for w in (plan[fields.index(QDIGEST)],
+              plan[fields.index(idf)] if idf is not None else (None, None),
+              plan[fields.index(_QUERY_FIELD[cat])]):
+        out.append(w[0] if w[0] is not None else _ABSENT)
+        out.append(w[1] if w[1] is not None else _ABSENT)
+    return tuple(out)
+
+
+def _store_qdigest(cat: str, rec: dict, props: dict, out_level: dict,
+                   top: tuple = (), pkeys: tuple | None = None) -> None:
+    """For a record whose id is computed from its content, keep the digest of its raw query
+    (which redaction removes) so the parser gives the redacted record the same id."""
+    if cat not in _QUERY_FIELD:
+        return
+    dp, dt, ip, it, qp, qt = _qd_plan(cat, top, tuple(props) if pkeys is None else pkeys)
+    if props.get(dp) or rec.get(dt):
+        return                                   # redacted before: keep the original digest
+    v = props.get(ip)
+    if v is None:
+        v = rec.get(it)
+    if v is not None and _str(v):
+        return                                   # the id does not depend on the query
+    q = props.get(qp)
+    if q is None:
+        q = rec.get(qt)
+    if q is None:
+        return
+    q = _str(q)
+    rawq = q if cat == "app" else (split_url(q)[2] if q else "")
+    d = _qdigest(None, rawq)
+    if d:
+        out_level[QDIGEST_KEY] = d
 
 
 def _redact_headers(h):
@@ -958,8 +1113,9 @@ def _apply(action: int, v):
     return v
 
 
-def _redact_level(d: dict, keep_set: frozenset) -> dict:
-    return {k: _apply(a, d[k]) for k, a in _redact_plan(keep_set, tuple(d))}
+def _redact_level(d: dict, keep_set: frozenset, keys: tuple | None = None) -> dict:
+    return {k: _apply(a, d[k]) for k, a in _redact_plan(keep_set,
+                                                        tuple(d) if keys is None else keys)}
 
 
 def redact_record(rec: dict) -> dict:
@@ -984,10 +1140,16 @@ def redact_record(rec: dict) -> dict:
         if isinstance(p, dict):
             # envelope keys (callerIpAddress, correlationId, ... of APIM's native shape) are
             # kept as they are; the properties object is filtered by the category's allow-list
-            out = _redact_level(rec, _ENVELOPE)
-            out["properties" if "properties" in rec else "Properties"] = _redact_level(p, keep)
+            top, pk = tuple(rec), tuple(p)
+            out = _redact_level(rec, _ENVELOPE, top)
+            pr = out["properties" if "properties" in rec else "Properties"] = \
+                _redact_level(p, keep, pk)
+            _store_qdigest(cat, rec, p, pr, top, pk)
             return out
-        return _redact_level(rec, keep | _ENVELOPE)        # flat record
+        pk = tuple(rec)
+        out = _redact_level(rec, _KEEP_FLAT[cat], pk)        # flat record
+        _store_qdigest(cat, rec, rec, out, (), pk)
+        return out
     except Exception:  # noqa: BLE001 - redaction must never stop the sink; drop the record body
         return {"category": rec.get("category") if isinstance(rec, dict) else None}
 
@@ -1175,21 +1337,12 @@ def expand_paths(paths: Iterable[str | Path]) -> list[Path]:
     return out
 
 
-def _first_byte(path: Path) -> bytes:
-    with jsonio.open_any(path) as fp:
-        while True:
-            block = fp.read(4096)
-            if not block:
-                return b""
-            s = block.lstrip()
-            if s:
-                return s[:1]
-
-
 def _iter_json_file(path: Path, stats: Counter | None) -> Iterator[tuple[int, list[dict]]]:
-    """(element no, records) of a .json file: a top-level array streamed element by element,
-    anything else loaded as one body."""
-    if _first_byte(path) == b"[":
+    """(element or line no, records) of a .json file (jsonio.json_kind): a top-level array
+    streamed element by element, NDJSON (Azure's PT1H.json archive) streamed line by line, and
+    only a single multi-line value loaded as one body."""
+    kind = jsonio.json_kind(path)
+    if kind == "array":
         with jsonio.open_any(path) as fp:
             for i, raw in enumerate(jsonio.iter_array(fp)):
                 try:
@@ -1197,6 +1350,10 @@ def _iter_json_file(path: Path, stats: Counter | None) -> Iterator[tuple[int, li
                 except ValueError:
                     if stats is not None:
                         stats["bad_json"] += 1
+        return
+    if kind == "lines":
+        with jsonio.open_any(path) as fp:
+            yield from _iter_line_bodies(fp, stats)
         return
     with jsonio.open_any(path) as fp:
         data = fp.read()
@@ -1223,9 +1380,9 @@ def _iter_line_bodies(lines: Iterable[bytes], stats: Counter | None
 
 
 def iter_records(paths: Iterable[str | Path], stats: Counter | None = None) -> Iterator[dict]:
-    """Records of files and directories, streamed: .json (optionally .gz) is one body, a
-    top-level array read element by element (never loaded whole); .jsonl / .ndjson / anything
-    else is one body or record per line. The single-process convenience over iter_chunk."""
+    """Records of files and directories, streamed: .json (optionally .gz) is a top-level array
+    read element by element, NDJSON read line by line, or else one body; .jsonl / .ndjson /
+    anything else is one body or record per line. The single-process convenience over iter_chunk."""
     for path in expand_paths(paths):
         if _is_json_file(path.name):
             for _, recs in _iter_json_file(path, stats):
@@ -1237,9 +1394,10 @@ def iter_records(paths: Iterable[str | Path], stats: Counter | None = None) -> I
 
 
 def iter_chunk(chunk, stats: Counter | None = None) -> Iterator[tuple[int, int, dict]]:
-    """(line_no, item_no, record) for one MAP chunk (section 2.3.1). For a .json chunk (always
-    a whole file) line_no is the array element number."""
-    if _is_json_file(chunk.path):
+    """(line_no, item_no, record) for one MAP chunk (section 2.3.1). For a whole-file .json
+    chunk of an array, line_no is the array element number; a byte range of a .json file only
+    exists for NDJSON (jsonio.split_ranges) and is read like a .jsonl range."""
+    if _is_json_file(chunk.path) and chunk.start == 0 and chunk.end == -1:
         it = _iter_json_file(Path(chunk.path), stats)
     else:
         it = _iter_line_bodies(jsonio.iter_lines(chunk), stats)

@@ -10,6 +10,8 @@ in plain functions (`check_expectation`, `check_groups`, `false_positives`) so t
 be run by hand against any report:
 
     python tests/test_end_to_end.py sample_data/expected.json live.report.json
+
+(the report must come from `detect ... --detail`; without it the script says so and exits 2).
 """
 from __future__ import annotations
 
@@ -93,10 +95,9 @@ def check_expectation(rep: Report, e: dict) -> list[str]:
         errs.append(f"{name}: best verdict {top} below {e['min_verdict']}")
 
     for t in e.get("types", []):
-        if t == "CAMPAIGN":
-            ok = any(t in a["types"] for a in anoms) or rep.campaigns_of(ents)
-        else:
-            ok = any(t in a["types"] for a in anoms)
+        # a type counts only on a flagged (unsuppressed) anomaly: a campaign object in the
+        # report that raised no finding is not a detection
+        ok = any(t in a["types"] for a in flagged)
         if not ok:
             errs.append(f"{name}: no {t} among {sorted({x for a in anoms for x in a['types']})}")
 
@@ -342,9 +343,22 @@ def test_web_only_run_degrades_gracefully(run, tmp_path):
     assert all(rep.r["sources"][s] == 0 for s in k["missing_sources"])
 
 
+def detail_missing(report: dict) -> str:
+    """'' when the report can be checked; else why not (detect ran without --detail, so the
+    per-session results the group and false-positive checks read are absent)."""
+    if "results" not in report:
+        return ("the report has no per-session 'results': run detect with --detail "
+                "(e.g. webprint detect ... --report R.json --detail)")
+    return ""
+
+
 if __name__ == "__main__":
     exp = json.loads(Path(sys.argv[1]).read_text())
     rpt = json.loads(Path(sys.argv[2]).read_text())
+    why = detail_missing(rpt)
+    if why:
+        print(f"cannot check {sys.argv[2]}: {why}")
+        sys.exit(2)
     problems = all_problems(rpt, exp)
     print("\n".join(problems) or "all expectations hold")
     lm_, fl_, n_ = false_positives(Report(rpt), exp)

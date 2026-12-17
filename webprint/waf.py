@@ -21,6 +21,8 @@ import sys
 from functools import lru_cache
 from typing import NamedTuple, Sequence
 
+from .route import PAYLOAD_EXEMPLAR, payload_kinds, redact_query, redact_url
+
 WAF_CACHE = 4096
 MAX_MATCH_VARS = 8
 MAX_MATCH_VALUE = 64
@@ -57,7 +59,8 @@ class WafVerdict(NamedTuple):
     final_action: str          # by ACTION_PRECEDENCE
     mode: str                  # "prevention" wins over "detection" if rows disagree
     blocked: bool              # a block row exists AND mode == "prevention"
-    matched: bool              # a row that is not GoodBots and not an allow/pass action
+    matched: bool              # an attack match (_attack_row): a DRS or BadBots row, or a custom
+                               #   rule that acted; never a log-only bot or custom row
     bot: str                   # "bad" | "unknown" | "good" | "" (worst seen)
     challenge: str             # "issued" | "pass" | "block" | ""
     custom: tuple[str, ...]    # names of custom rules that fired (rate-limit rules show here)
@@ -132,25 +135,83 @@ def normalise_mode(mode: str) -> str:
 
 
 # matchVariableName values (or name parts) whose value is a secret or personal data.
-_SECRET_VAR = re.compile(r"(?i)(pass|pwd|secret|token|key|auth|session|cookie|sig|credential|otp|pin)")
+_SECRET_VAR = re.compile(r"(?i)(pass|pwd|secret|token|key|auth|session|cookie|sig|credential|otp|"
+                         r"pin|code|state|nonce|email|mail|user(?!-?agent)|login|phone|ssn|card)")
 _MASKED_VARS = frozenset({"cookievalue", "requestcookienames", "requestbody", "initialbodycontents"})
-_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+# Variables whose value is a whole URI or query string: redacted like the record's requestUri.
+_URI_VARS = frozenset({"requesturi", "requestline", "requestfilename", "requestbasename"})
+_QUERY_VARS = frozenset({"querystring", "requestquery", "args", "argscombinedsize"})
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+_ALNUM = re.compile(r"[^\W\d_]")
+_DIGIT = re.compile(r"\d")
+
+
+def _shape(v: str) -> str:
+    """A value's structure without its content: letters -> 'a', digits -> '9', the punctuation
+    that makes an attack recognisable kept ("' OR 1=1--" -> "' aa 9=9--")."""
+    return _DIGIT.sub("9", _ALNUM.sub("a", v))
 
 
 def redact_match_value(var: str, value) -> str:
-    """'***' for secret-looking variables and body/cookie variables; otherwise the value with
-    control characters stripped, cut to 64 characters."""
+    """What may be stored of a WAF matchVariableValue (control characters stripped, at most
+    64 characters):
+
+    * '***' for secret-looking variable names (password, token, code, email, user, ...) and for
+      body and cookie variables;
+    * a whole URI or query string (RequestUri, QueryString) redacted as the record's own
+      requestUri is (redact_url / redact_query: keys kept, values gone, attack exemplars);
+    * any other value (QueryParamValue, PostParamValue, headers): the fixed exemplar of each
+      attack marker it carries, else only its shape (_shape), never the value itself."""
     if value is None:
         return ""
-    v = str(value)
+    v = value if type(value) is str else str(value)
     if not v:
         return ""
-    base = (var or "").split(":", 1)[0].strip().lower()
-    if base in _MASKED_VARS or _SECRET_VAR.search(var or ""):
+    var = var if type(var) is str else str(var or "")
+    if len(v) <= _CACHED_VALUE:
+        return _redact_mv_cached(var, v)     # scanners repeat the same few values endlessly
+    return _redact_mv(var, v)
+
+
+_CACHED_VALUE = 512
+
+
+def _redact_mv(var: str, v: str) -> str:
+    base = var.split(":", 1)[0].strip().lower()
+    if base in _MASKED_VARS or _SECRET_VAR.search(var):
         return "***"
     if _CONTROL.search(v):
         v = _CONTROL.sub("", v)
-    return v[:MAX_MATCH_VALUE]
+    if base in _URI_VARS or base.endswith("uri") or base.endswith("url"):
+        return redact_url(v)[:MAX_MATCH_VALUE]
+    if base in _QUERY_VARS or base.endswith("querystring"):
+        return redact_query(v)[:MAX_MATCH_VALUE]
+    kinds = payload_kinds("", v)
+    if kinds:
+        return "".join(PAYLOAD_EXEMPLAR[k] for k in sorted(kinds))[:MAX_MATCH_VALUE]
+    return _shape(v[:MAX_MATCH_VALUE])
+
+
+_redact_mv_cached = lru_cache(maxsize=WAF_CACHE)(_redact_mv)
+
+
+_PASSIVE_ACTIONS = BENIGN_ACTIONS | {"log", "anomalyscoring", ""}
+
+
+def _attack_row(ruleset: str, group: str, action: str) -> bool:
+    """A WAF row that says 'attack': a managed (DRS) rule or a BadBots rule with any action but
+    allow/pass, or any other rule (custom, UnknownBots) that acted (block, redirect, challenge).
+    GoodBots rows, UnknownBots rows (Bot Manager's default action is Log) and log-only custom
+    rules (geo logging, monitoring) are classification, not attack evidence: they feed the bot
+    class and the custom-rule list, never `matched` (and so not hostility, the M symbol, the
+    exploit stage or attack_seen)."""
+    if action in BENIGN_ACTIONS:
+        return False
+    if ruleset == "DRS" or group == "BadBots":
+        return True
+    if group == "GoodBots":
+        return False
+    return action not in _PASSIVE_ACTIONS
 
 
 def verdict(hits: Sequence[WafHit]) -> WafVerdict:
@@ -177,7 +238,7 @@ def verdict(hits: Sequence[WafHit]) -> WafVerdict:
         b = _BOT_CLASS.get(h.group, "")
         if _BOT_RANK[b] > _BOT_RANK[bot]:
             bot = b
-        if h.group != "GoodBots" and a not in BENIGN_ACTIONS:
+        if not matched and _attack_row(h.ruleset, h.group, a):
             matched = True
         if a == "block":
             has_block = True

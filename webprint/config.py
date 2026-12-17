@@ -30,6 +30,7 @@ CATEGORY_ALIASES: dict[str, str] = {          # lower-cased record "category" ->
     "frontdooraccesslog": "afd",              # Std/Premium and classic ("FrontdoorAccessLog")
     "frontdoorwebapplicationfirewalllog": "waf",
     "gatewaylogs": "apim",
+    "apimanagementgatewaylogs": "apim",       # Log Analytics table name (the 'Type' column)
     "appservicehttplogs": "app",
     "httplogs": "app",                        # legacy alias [unverified]
 }
@@ -106,11 +107,21 @@ SCANNER_UA = re.compile(
     r"nmap scripting engine|acunetix|nessus|openvas|wfuzz|whatweb|jaeles|censysinspect|"
     r"expanse|xray)", re.I)
 GOOD_BOTS = re.compile(r"(googlebot|bingbot|duckduckbot|applebot|yandexbot|baiduspider)", re.I)
-HEALTH_PROBE_UA = re.compile(r"(edge health probe|healthcheck/|alwayson|readyforrequest|"
+# Azure's own probe user agents, matched on the whole (trimmed) UA: a client that merely adds
+# one of these words to its UA is not a probe. The parser also requires the request to come
+# from a probe source (a private / loopback address, afd_backend or trusted_proxies), else the
+# request is kept as an ordinary one (parser._probe_source).
+HEALTH_PROBE_UA = re.compile(r"(?:edge health probe|alwayson|healthcheck/[\d.]+|"
+                             r"readyforrequest/[\d.]+(?: \([^()]*\))?|"
                              r"azure traffic manager endpoint monitor)", re.I)
 
 DEFAULT_AFD_BACKEND = ("147.243.0.0/16",)    # part of the AzureFrontDoor.Backend service tag;
                                               # load the full, current tag with --afd-backend-file
+# Published crawler ranges (Googlebot's googlebot.json, Bingbot's bingbot.json; a subset): a
+# session counts as a verified good bot only when the WAF Bot Manager said GoodBots, or its
+# user agent is a good bot's AND every client IP is in these ranges. The UA alone is a claim.
+DEFAULT_GOOD_BOT_CIDRS = ("66.249.64.0/19", "157.55.39.0/24", "207.46.13.0/24",
+                          "40.77.167.0/24", "2001:4860:4801::/48")
 SHARED_SUBSCRIPTIONS = ("unlimited", "master")  # APIM built-in all-access subscriptions
 
 # --- pattern identification (section 13) -------------------------------------------------
@@ -321,17 +332,30 @@ def ua_family(ua: str) -> str:
     ua = w3c_ua((ua or "").strip())
     if not ua or ua == "-":
         return "none"
-    if HEALTH_PROBE_UA.search(ua):
+    if HEALTH_PROBE_UA.fullmatch(ua):
         return "healthprobe"
+    return _client_family(ua)
+
+
+@lru_cache(maxsize=UA_CACHE)
+def ua_family_not_probe(ua: str) -> str:
+    """ua_family for a request that claims a probe UA from a source that cannot be a probe."""
+    ua = w3c_ua((ua or "").strip())
+    return _client_family(ua) if ua and ua != "-" else "none"
+
+
+def _client_family(ua: str) -> str:
     m = SCANNER_UA.search(ua)
+    if m:
+        return sys.intern(m.group(1).lower())
+    # scripted clients before good bots: 'curl/8 googlebot' is curl, not Googlebot (a crawler's
+    # UA never carries a scripting library token)
+    m = SCRIPTED_UA.search(ua)
     if m:
         return sys.intern(m.group(1).lower())
     m = GOOD_BOTS.search(ua)
     if m:
         return sys.intern(m.group(1).capitalize())
-    m = SCRIPTED_UA.search(ua)
-    if m:
-        return sys.intern(m.group(1).lower())
     if ua.startswith("Mozilla/"):
         for marker, name in _BROWSER_MARKERS:
             if marker in ua:
@@ -353,7 +377,7 @@ def is_browser(family: str) -> bool:
 
 
 def is_health_probe(ua: str) -> bool:
-    return bool(ua) and HEALTH_PROBE_UA.search(ua) is not None
+    return bool(ua) and HEALTH_PROBE_UA.fullmatch(w3c_ua(ua.strip())) is not None
 
 
 @lru_cache(maxsize=UA_CACHE)
@@ -457,6 +481,7 @@ class Config:
     apim_vips: list[str] = field(default_factory=list)        # APIM public VIPs (App Service CIp)
     allow_cidrs: list[str] = field(default_factory=list)      # monitors, probes: never an ip:/net: entity
     known_scanners: list[str] = field(default_factory=list)   # pentest / ASM ranges: findings suppressed
+    good_bot_cidrs: list[str] = field(default_factory=lambda: list(DEFAULT_GOOD_BOT_CIDRS))
     threat_ips: list[str] = field(default_factory=list)       # threat-intel IPs or CIDRs
     fronted_sites: list[str] = field(default_factory=list)    # App Service sites that must only be
                                                               #   reached through Front Door / APIM

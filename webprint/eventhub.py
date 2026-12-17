@@ -36,6 +36,7 @@ removes the duplicates.
 from __future__ import annotations
 
 import gzip
+import heapq
 import json
 import os
 import re
@@ -45,11 +46,11 @@ import time
 from collections import Counter, OrderedDict
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable, Iterable, Sequence
+from typing import Callable, Iterable, Iterator, Sequence
 
 from . import jsonio
 from .config import extra_category, web_category
-from .parser import parse_time, records_from_body, redact_record
+from .parser import _category, parse_time, records_from_body, redact_record
 
 _FILE_RE = re.compile(r"^(?P<prefix>[A-Za-z0-9_]+)-(?P<hour>\d{8}T\d{2})-p(?P<part>[^.]+)\.jsonl$")
 
@@ -103,14 +104,13 @@ class JsonlSink:
         self._paths: dict[tuple, Path] = {}
         self._open: OrderedDict[Path, object] = OrderedDict()   # path -> binary file handle
         self._dirty: dict[str, set[Path]] = {}                  # partition -> written, unsynced
+        self.partitions: set[str] = set()                       # partitions this sink wrote
         self.fsyncs = 0
 
     # ------------------------------------------------------------------------------ routing
     def _route(self, rec: dict) -> tuple[str, str]:
         """(file prefix, source) for a record to keep, or ("", "") to skip it."""
-        raw = rec.get("category")
-        if raw is None:
-            raw = rec.get("Category")
+        raw = _category(rec)
         cat = web_category(raw) if isinstance(raw, str) else ""
         if cat:
             return (self.prefix, cat) if cat in self.cats else ("", "")
@@ -189,6 +189,7 @@ class JsonlSink:
                     fh = self._handle(path)
                     fh.write(b"".join(lines))
                     self._dirty.setdefault(partition, set()).add(path)
+                self.partitions.add(str(partition))
         self.stats["kept"] += kept
         return kept
 
@@ -214,9 +215,13 @@ class JsonlSink:
             self._dirty.clear()
 
     # ------------------------------------------------------------------------ housekeeping
-    def housekeeping(self, now: float) -> None:
+    def housekeeping(self, now: float, own_only: bool = False) -> None:
         """gzip hourly files older than gzip_after_hours (closing them first) and delete files
-        older than retention_hours. Hours are read from the file names."""
+        older than retention_hours. Hours are read from the file names. consume() calls it
+        about once a minute. A late record for an hour already gzipped recreates the .jsonl;
+        the next pass appends it to the .gz as a further gzip member (gzip readers read every
+        member), so nothing is overwritten. `own_only`: only the partitions this sink wrote
+        (several consumer processes share one folder)."""
         if not (self.gzip_after_hours or self.retention_hours):
             return
         with self.lock:
@@ -224,6 +229,8 @@ class JsonlSink:
                 name = f.name[:-3] if f.name.endswith(".gz") else f.name
                 m = _FILE_RE.match(name)
                 if not m:
+                    continue
+                if own_only and m["part"] not in self.partitions:
                     continue
                 hour = datetime.strptime(m["hour"], "%Y%m%dT%H").replace(tzinfo=timezone.utc)
                 age_h = (now - hour.timestamp()) / 3600.0 - 1.0   # the hour has fully passed
@@ -234,7 +241,7 @@ class JsonlSink:
                 elif self.gzip_after_hours and age_h >= self.gzip_after_hours \
                         and not f.name.endswith(".gz"):
                     self._close_path(f)
-                    with open(f, "rb") as src, gzip.open(f"{f}.gz", "wb") as dst:
+                    with open(f, "rb") as src, gzip.open(f"{f}.gz", "ab") as dst:
                         shutil.copyfileobj(src, dst, 1 << 20)
                     f.unlink()
                     self.stats["files_gzipped"] += 1
@@ -247,6 +254,74 @@ class JsonlSink:
             fh.close()
             for paths in self._dirty.values():
                 paths.discard(path)
+
+
+# ------------------------------------------------------------------------------ replay
+
+def _rec_time(rec: dict) -> float | None:
+    return parse_time(rec.get("time") or rec.get("Time") or rec.get("TimeGenerated"))
+
+
+def _sink_files(out_dir: str | Path) -> list[tuple[float, Path]]:
+    """(hour start, path) of every sink file (.jsonl or .jsonl.gz), hour order."""
+    out: list[tuple[float, Path]] = []
+    d = Path(out_dir)
+    if not d.is_dir():
+        return out
+    for f in d.iterdir():
+        name = f.name[:-3] if f.name.endswith(".gz") else f.name
+        m = _FILE_RE.match(name)
+        if m:
+            hour = datetime.strptime(m["hour"], "%Y%m%dT%H").replace(tzinfo=timezone.utc)
+            out.append((hour.timestamp(), f))
+    out.sort(key=lambda t: (t[0], t[1].name))
+    return out
+
+
+def _file_records(path: Path, since: float) -> Iterator[tuple[float, int, dict]]:
+    from .parser import iter_records
+    for i, rec in enumerate(iter_records([path])):
+        ts = _rec_time(rec)
+        if ts is not None and ts >= since:
+            yield ts, i, rec
+
+
+def replay(out_dir: str | Path, window: float, feed: Callable[[list[dict]], None],
+           batch: int = 5_000) -> tuple[int, float | None]:
+    """Feed the sink's records of the last `window` seconds (of record time, before the newest
+    record in the sink) to `feed`, in time order (a heap merge of the files, each read as a
+    stream). `watch` calls it on start with idle_gap + lateness: the Event Hub checkpoint
+    moves while sessions are still open in memory only, so after a restart their earlier
+    events are in the sink files but would never be fed again. Returns (records fed, the
+    window's start or None when the sink is empty). Records also re-delivered by Event Hub
+    (written after the last checkpoint) are dropped by the pipeline's de-duplication."""
+    files = _sink_files(out_dir)
+    if not files:
+        return 0, None
+    last_hour = files[-1][0]
+    newest = None
+    for h, f in files:
+        if h == last_hour:
+            for ts, _, _ in _file_records(f, float("-inf")):
+                if newest is None or ts > newest:
+                    newest = ts
+    if newest is None:
+        return 0, None
+    since = newest - float(window)
+    use = [f for h, f in files if h + 3600.0 > since]
+    streams = [_file_records(f, since) for f in use]
+    n = 0
+    buf: list[dict] = []
+    for _, _, rec in heapq.merge(*streams, key=lambda t: (t[0], t[1])):
+        buf.append(rec)
+        if len(buf) >= batch:
+            feed(buf)
+            n += len(buf)
+            buf = []
+    if buf:
+        feed(buf)
+        n += len(buf)
+    return n, since
 
 
 # ------------------------------------------------------------------------------ the client
@@ -309,18 +384,45 @@ def consume(client, sink: JsonlSink | None, *, starting_position: str = "@latest
             max_wait_time: float = 5.0, checkpoint_events: int = 10_000,
             checkpoint_seconds: float = 10.0,
             on_records: Callable[[list[dict]], None] | None = None, log=print,
-            partition_ids: Sequence[str] | None = None, clock=time.monotonic) -> Counter:
+            partition_ids: Sequence[str] | None = None, clock=time.monotonic,
+            housekeeping_seconds: float = 60.0, housekeeping_own_only: bool = False,
+            wall_clock=time.time) -> Counter:
     """receive_batch per partition until interrupted (or for max_seconds). Per batch: write to
     the sink (if any), then on_records(redacted records) (`watch` feeds its pipeline here). Per
     partition, after checkpoint_events events or checkpoint_seconds, whichever comes first:
     sink.sync(partition), then update the checkpoint to the last event written. Ctrl-C (and the
     end of max_seconds) syncs and checkpoints what was written before returning.
     `partition_ids` restricts this consumer to those partitions (consume_processes without a
-    checkpoint store)."""
+    checkpoint store).
+
+    The SDK calls back from one thread per partition: on_records is called under a lock, never
+    concurrently, so a caller's pipeline needs no locking of its own. The sink's housekeeping
+    (gzip_after_hours, retention_hours) runs from the callbacks at most every
+    housekeeping_seconds, and once at the first batch."""
     start_pos = "-1" if starting_position in ("earliest", "-1", "@earliest") else "@latest"
     parts: dict[str, _Partition] = {}
     stats: Counter = sink.stats if sink is not None else Counter()
     lock = threading.Lock()
+    rec_lock = threading.Lock()          # on_records: one batch at a time
+    hk_lock = threading.Lock()
+    hk_last = [None]
+
+    def housekeeping() -> None:
+        if sink is None or not (sink.gzip_after_hours or sink.retention_hours):
+            return
+        now = clock()
+        if hk_last[0] is not None and now - hk_last[0] < housekeeping_seconds:
+            return
+        if not hk_lock.acquire(blocking=False):
+            return                        # another partition thread is at it
+        try:
+            hk_last[0] = now
+            sink.housekeeping(wall_clock(), own_only=housekeeping_own_only)
+        except OSError as e:
+            stats["housekeeping_errors"] += 1
+            log(f"warning: housekeeping failed: {e!r}")
+        finally:
+            hk_lock.release()
 
     def checkpoint(pid: str, st: _Partition) -> None:
         if st.last is None:
@@ -355,7 +457,8 @@ def consume(client, sink: JsonlSink | None, *, starting_position: str = "@latest
                     if got is not None:
                         got.extend(redact_record(r) for r in recs)
             if got:
-                on_records(got)
+                with rec_lock:
+                    on_records(got)
             stats["events"] += len(events)
             st.pending += len(events)
             st.last = events[-1]
@@ -363,6 +466,7 @@ def consume(client, sink: JsonlSink | None, *, starting_position: str = "@latest
         if st.pending and (st.pending >= checkpoint_events
                            or clock() - st.since >= checkpoint_seconds):
             checkpoint(pid, st)
+        housekeeping()
 
     def on_error(partition_context, error):
         pid = partition_context.partition_id if partition_context else "-"
@@ -411,18 +515,92 @@ def assign_partitions(partition_ids: Sequence[str], n: int, k: int) -> list[str]
 
 
 def _consume_worker(k: int, n: int, client_kwargs: dict, sink_kwargs: dict,
-                    consume_kwargs: dict, queue) -> None:  # pragma: no cover - needs Azure
-    client = make_client(**client_kwargs)
-    sink = JsonlSink(**sink_kwargs) if sink_kwargs else None
-    part_ids = None
-    if not client_kwargs.get("checkpoint_container"):
-        part_ids = assign_partitions(client.get_partition_ids(), n, k)
+                    consume_kwargs: dict, queue, factory=None) -> None:
+    """One consumer process. Always reports to the parent: (k, stats, None) when consume
+    returned, (k, stats so far, error text) when anything failed (a bad credential in
+    make_client included)."""
+    stats: Counter = Counter()
+    err = None
+    sink = None
     try:
-        stats = consume(client, sink, partition_ids=part_ids, **consume_kwargs)
-    finally:
+        client = (factory or make_client)(**client_kwargs)
+        sink = JsonlSink(**sink_kwargs) if sink_kwargs else None
+        part_ids = None
+        if not client_kwargs.get("checkpoint_container"):
+            part_ids = assign_partitions(client.get_partition_ids(), n, k)
+        stats = consume(client, sink, partition_ids=part_ids, housekeeping_own_only=True,
+                        **consume_kwargs)
+    except BaseException as e:  # noqa: BLE001 - reported to the parent, which raises it
+        err = f"{type(e).__name__}: {e}"
         if sink is not None:
-            sink.close()
-    queue.put(dict(stats))
+            stats = sink.stats
+    finally:
+        try:
+            if sink is not None:
+                sink.close()
+        finally:
+            queue.put((k, dict(stats), err))
+
+
+def _collect(procs, queue, poll: float = 1.0, grace: float = 30.0) -> Counter:
+    """Wait for every consumer process's report. A process that exits without one (killed),
+    or reports an error, stops the others and raises RuntimeError; Ctrl-C lets them checkpoint
+    (they get the same SIGINT) for up to `grace` seconds, then stops them."""
+    import queue as _q
+    total: Counter = Counter()
+    done: set[int] = set()
+    errors: list[str] = []
+    n = len(procs)
+
+    def take(block_s: float) -> bool:
+        try:
+            k, st, err = queue.get(timeout=block_s)
+        except _q.Empty:
+            return False
+        done.add(k)
+        total.update(st)
+        if err:
+            errors.append(f"consumer {k}: {err}")
+        return True
+
+    def stop_all() -> None:
+        for p in procs:
+            if p.is_alive():
+                p.terminate()
+        for p in procs:
+            p.join(5)
+
+    try:
+        while len(done) < n and not errors:
+            if take(poll):
+                continue
+            dead = [k for k, p in enumerate(procs) if k not in done and p.exitcode is not None]
+            if dead:
+                while take(0.5):              # a report may still be in the pipe
+                    pass
+                lost = [k for k in dead if k not in done]
+                if lost:
+                    errors.extend(f"consumer {k} exited with code {procs[k].exitcode} "
+                                  "without reporting" for k in lost)
+    except KeyboardInterrupt:
+        end = time.monotonic() + grace
+        try:
+            while len(done) < n and time.monotonic() < end:
+                take(0.5)
+                if all(p.exitcode is not None for k, p in enumerate(procs) if k not in done):
+                    while take(0.5):
+                        pass
+                    break
+        except KeyboardInterrupt:
+            pass
+        stop_all()
+        return total
+    if errors:
+        stop_all()
+        raise RuntimeError("; ".join(errors))
+    for p in procs:
+        p.join()
+    return total
 
 
 def consume_processes(n: int, client_kwargs: dict, sink_kwargs: dict,
@@ -448,12 +626,4 @@ def consume_processes(n: int, client_kwargs: dict, sink_kwargs: dict,
              for k in range(n)]
     for p in procs:
         p.start()
-    total: Counter = Counter()
-    try:
-        for _ in procs:
-            total.update(queue.get())
-    except KeyboardInterrupt:
-        pass
-    for p in procs:
-        p.join()
-    return total
+    return _collect(procs, queue)
