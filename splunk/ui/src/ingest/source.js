@@ -66,7 +66,8 @@ export async function runSlice(source, slice, { onChunk, onDiscard, signal, chun
         await onChunk?.(value, slice);
       }
       if (!wantSentinel || res.complete) {
-        return { slice, rows: res.rows, bytes: res.bytes, chunks: res.chunks, attempts: attempt + 1, complete: res.complete };
+        return { slice, rows: res.rows, bytes: res.bytes, chunks: res.chunks, attempts: attempt + 1, complete: res.complete,
+                 endTag: res.endTag || "" };
       }
       lastErr = new SliceError(`slice ${slice.id}: the stream ended without the ~end sentinel`, { slice });
       source.onIncomplete?.(slice, attempt);

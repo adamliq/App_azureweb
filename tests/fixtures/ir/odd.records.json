@@ -23,7 +23,8 @@
   "originurl": "https://shop-web.azurewebsites.net:443/search",
   "originname": "shop-web.azurewebsites.net",
   "referer": "https://www.contoso-shop.test/a?b=c",
-  "isreceivedfromclient": true
+  "isreceivedfromclient": true,
+  "webprintCisa": ""
  },
  {
   "category": "FrontDoorAccessLog",
@@ -49,7 +50,8 @@
   "originurl": "https://shop-web.azurewebsites.net:443/search",
   "originname": "shop-web.azurewebsites.net",
   "referer": "https://www.contoso-shop.test/a?b=c",
-  "isreceivedfromclient": false
+  "isreceivedfromclient": false,
+  "webprintCisa": ""
  },
  {
   "category": "FrontDoorAccessLog",
@@ -75,7 +77,8 @@
   "originurl": "https://shop-web.azurewebsites.net:443/search",
   "originname": "shop-web.azurewebsites.net",
   "referer": "https://www.contoso-shop.test/a?b=c",
-  "isreceivedfromclient": false
+  "isreceivedfromclient": false,
+  "webprintCisa": ""
  },
  {
   "category": "FrontDoorAccessLog",
@@ -89,7 +92,8 @@
   "clientip": "198.51.100.7",
   "socketip": "198.51.100.7",
   "timetaken": "0.25",
-  "httpstatuscode": "401"
+  "httpstatuscode": "401",
+  "webprintCisa": ""
  },
  {
   "category": "FrontDoorAccessLog",
@@ -114,7 +118,8 @@
   "originurl": "https://shop-web.azurewebsites.net:443/search",
   "originname": "shop-web.azurewebsites.net",
   "referer": "https://www.contoso-shop.test/a?b=c",
-  "isreceivedfromclient": true
+  "isreceivedfromclient": true,
+  "webprintCisa": ""
  },
  {
   "category": "FrontDoorWebApplicationFirewallLog",
@@ -136,7 +141,8 @@
      "matchVariableValue": "<script>AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
     }
    ]
-  }
+  },
+  "webprintCisa": ""
  },
  {
   "category": "FrontDoorWebApplicationFirewallLog",
@@ -158,7 +164,8 @@
      "MatchVariableValue": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
     }
    ]
-  }
+  },
+  "webprintCisa": ""
  },
  {
   "category": "GatewayLogs",
@@ -189,7 +196,8 @@
    "reason": "SubscriptionKeyInvalid",
    "source": "authentication"
   },
-  "correlationid": "c0ffee00-0000-4000-8000-000000000001"
+  "correlationid": "c0ffee00-0000-4000-8000-000000000001",
+  "webprintCisa": ""
  },
  {
   "category": "GatewayLogs",
@@ -210,7 +218,8 @@
    "user-agent": "ReportingService/1.0"
   },
   "lasterrorreason": "BackendConnectionFailure",
-  "lasterrorsource": "forward-request"
+  "lasterrorsource": "forward-request",
+  "webprintCisa": ""
  },
  {
   "category": "GatewayLogs",
@@ -225,7 +234,8 @@
    "user-agent": "Mobile/5",
    "referer": "https://m.contoso-shop.test/x"
   },
-  "correlationid": "c0ffee00-0000-4000-8000-000000000002"
+  "correlationid": "c0ffee00-0000-4000-8000-000000000002",
+  "webprintCisa": ""
  },
  {
   "category": "AppServiceHTTPLogs",
@@ -246,7 +256,8 @@
   "csusername": "-",
   "result": "Success",
   "computername": "RD0003FF4A1B2C",
-  "sport": "443"
+  "sport": "443",
+  "webprintCisa": ""
  },
  {
   "category": "AuditEvent",
@@ -265,7 +276,8 @@
   "properties": {
    "httpStatusCode": "200",
    "id": "https://kv-shop.vault.azure.net/secrets/db-password/abc123"
-  }
+  },
+  "webprintCisa": ""
  },
  {
   "category": "AuditEvent",
@@ -312,7 +324,8 @@
    ],
    "result": "success",
    "id": "a2"
-  }
+  },
+  "webprintCisa": ""
  },
  {
   "category": "SignInLogs",
@@ -330,7 +343,8 @@
    "appId": "APP-2",
    "id": "s1",
    "userAgent": "python-requests/2.31"
-  }
+  },
+  "webprintCisa": ""
  },
  {
   "category": "MicrosoftGraphActivityLogs",
@@ -344,7 +358,8 @@
    "appId": "APP-3",
    "userId": "UID",
    "requestId": "g1"
-  }
+  },
+  "webprintCisa": ""
  },
  {
   "category": "AdvancedHunting-DeviceProcessEvents",
@@ -358,6 +373,7 @@
    "ReportId": "77",
    "DeviceId": "d1",
    "AccountName": "IIS APPPOOL\\shop"
-  }
+  },
+  "webprintCisa": ""
  }
 ]

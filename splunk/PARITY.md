@@ -164,6 +164,65 @@ Notes:
 * Ties in `totals.resources.rows` (the same id under two categories with a known provider) keep
   first-seen order in both engines (stable sorts over address order).
 
+## CISA rule indicators: IR 3, `ioc`, `report.cisa` (2026-12-18)
+
+The vendored CISA Sigma rule 261455 (ARTEX; `DESIGN.md` 26, the ARTEX design 11) is matched
+by the browser engine with the same semantics as `webprint/cisa.py`. The compiled table is
+`src/engine/generated/cisa_c261455.json` (written by `python -m webprint.rules`; the engine
+only reads it).
+
+* `src/engine/cisa.js` (new): the `Matcher` (fold, trie gate, token / domain / hash / IP
+  boundaries with the percent-escape-aware left edge, field classes T/O/I/S, clauses, the
+  priority cap), `cell` / `validate` / `describe` / `meta`, the parser hooks (`recordSlot`,
+  `countHits`, `itemIpIds`, `countSlice`, `status`, `suppressMap`, `applySuppress`), the
+  engine summaries (`SummaryAcc`, `mergeSummary`, `qualifies`, `catalogueRefs`,
+  `Authorizer` / `authorizer`), the per-address tallies (`ipNew`, `ipAdd`, `ipMerge`,
+  `ipRow`) and `report.cisa` (`reportBase`, `fillIndicators`, `reportFinal`, `anomalyCisa`,
+  `episodeCisa`, `unionCisa`).
+* IR 3 (`ir.js`, `records.js`): 30 slots, `IOC_SLOT` = 29 (`f29`). A row's `f29` becomes
+  the record key `webprintCisa`; a record that carries the key is validated and never
+  matched again (redaction stays: the match ran before it, only ids are stored). The `~end`
+  row's `f29` (the table tag, or `off` for the `_nocisa` searches) becomes one
+  `{category: "webprint:slice"}` record per complete input (`read_ir(slices=True)`), from
+  which the parser counts `cisa_slices_*` and `report.cisa.status` is derived. IR 1 and 2
+  files read as before (no key, slice tag `""`: "untagged"). `ingest/splitter.js` keeps the
+  sentinel's `f29` (`endTag`) through `runSlice` and `collect`, so the Splunk path emits the
+  same slice records as the file path (`engine/index.js` `ingest`).
+* Items: `WebRequest`, `WafHit` and `ExtraEvent` gain `ioc` (last field). `correlate.js`
+  adds the IP roles (`@a` attributed, `@c` claimed) in `premark`, merges the WAF rows' text
+  ids into the request they judged and attributes the Front Door socket IP to a joined APIM
+  request. `extras.js`: the keep rule (a cheap reject is overridden as kind `ioc_event` when
+  the slot or the IP-set test hits), episode summaries (`EpisodeAcc.cx`, `episode.cisa`).
+* Engine: `SessionAgg.cisa` (`aggregate.js`), the `ip:` keep rule under `min_events_ip`
+  (`sessionize.js` `cisaKeep`), the signal `cisa_ioc` (`fingerprint.js`), the pattern
+  `cisa_artex_ioc` and its PATTERN flag (`patterns.js` summary, `patternrun.js`),
+  `campaign.cisa` (`campaigns.js`), baseline exclusion of strong / medium sessions
+  (`pipeline.js` `cisaExcluded`, `parse_stats.cisa_excluded`), `anomaly.cisa` with
+  `corroborated`, the analyst factors, cap, techniques and actions (`analyst.js`), the
+  prompt evidence and context (`prompt.js`), `report.cisa`, and `report.ips` version 2
+  (`rows[].cisa`, `totals.cisa`, `caps.cisa`, `other.cisa_ips`, `data.cisa`, `T_CISA` in the
+  thin tallies; `ipstats.js`).
+* The per-address tallies are plain objects (`{sum, ses, auth, cats, ids}`), as Python's
+  dicts, so the thin tallies of the vectors read unchanged.
+* Tests: `test/cisa.test.mjs` (the frozen vectors, boundaries, cells, slices, status),
+  `test/ir.test.mjs` (IR 3, IR 2 compatibility, the `vectors.json` `cisa` section),
+  `test/ingest.test.mjs` (the splitter's `endTag`), `test/target.test.mjs` (the `_nocisa`
+  searches), `test/package.test.mjs` (table literals allowed by digest), and in
+  `tests/test_js_parity.py` `test_cisa_matcher_identical` (vectors plus 4000 random records)
+  and `test_cisa_summaries_identical` (300 random request sequences through every summary
+  function). The estate variants compare whole reports, `report.cisa` included.
+* Package check: `tools/rules.mjs` `cisaTables` allows the table's IPv4 literals and URL hosts
+  only in a text that also carries the table's digest (or its 12-character tag).
+* Review fixes (2026-12-18), the same in both engines: the campaign signature's `P` never names
+  `cisa_artex_ioc` nor `anom:cisa_ioc` (`sigAttack`, F1); a shared-egress address mentioned in
+  text is low, not medium (F2); object / array cells escape U+0008, U+2028 and U+2029 as
+  Splunk's `json_extract` does (`splunkJson`, F3); the slot-only IP regex's port is `[0-9]`
+  (F5; the old `\p{Nd}` matched Python's Unicode `\d`, not Splunk's); `report.cisa.indicators[]`
+  carry `shared_egress`. The scan after a gate hit differs by engine on purpose (Python: per
+  first-character groups; JS: the gate as a lookahead) and gives the same ids
+  (`test_occurrence_scan_equals_the_per_needle_scan`, `cisa.test.mjs` F4); the vectors gained
+  ten cases for F2/F3/F5 (69).
+
 ## Tolerances
 
 None in use. `splunk/ui/test/parity_tolerances.json` keeps one reviewed, inactive T1 entry for
@@ -259,6 +318,7 @@ control-character key separators are built with `String.fromCodePoint` in `parse
 python -m webprint.jsexport                      # regenerate splunk/ui/src/engine/generated
 pytest tests/test_js_parity.py -q                # Python against JS (needs node >= 22)
 pytest tests/test_js_parity.py -q -k targeted     # the targeted runs only
+pytest tests/test_js_parity.py -q -k cisa         # the CISA matcher and summaries only
 node tools/parity_dump.mjs --dir ../../docs/demo/data --out OUT --target-ip 203.0.113.150 \
      [--live-window 1797206400,1797292800]       # one targeted run (cd splunk/ui first)
 cd splunk/ui && node --test test/py.test.mjs test/engine.test.mjs

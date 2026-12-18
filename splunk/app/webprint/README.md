@@ -76,6 +76,17 @@ from the engine and should not be edited.
      "seen before": no history across runs, no threat intelligence, no response or ticket
      metrics, no outbound traffic.
    * **Graph**: clients, sessions, routes, hosts, campaigns and clusters as a network.
+   * **CISA ARTEX indicators**: the app also matches every record against the indicators of
+     CISA's Sigma rule 261455 for the ARTEX framework (TLP:CLEAR: addresses, domains, hashes,
+     tool names, user agents, command lines). The search computes the matching indicator ids in
+     Splunk; the browser receives only the ids. A "CISA IOC" badge (red strong, amber medium,
+     grey weak; "@" when the listed address is the request's own, "shared" for a shared egress
+     address) shows in Anomalies (filter "CISA IOC"), Investigate, Campaigns and Threat IPs
+     (tile "CISA ARTEX IOC"), and the session panel lists each indicator with a link to the rule.
+     Weak hits (the bare word "ARTEX", "zammad", a shared address) never make an anomaly on their
+     own. Settings > Detection rules shows the rule's provenance, what these logs cannot show,
+     the run's status, and turns matching off for the next analysis; set `cisa_suppress` to
+     silence a benign id and `cisa_authorized` to mark an approved test in the configuration.
 4. **Look up one address.** Type an IP address, a range in CIDR notation, or an entity id (the
    `ip:` or `net:` ids the tables show) in the search box at the top (press `/` to jump to it, Enter to
    search, Escape to clear). The **Investigate** tab then shows everything the open run knows
@@ -163,6 +174,8 @@ itself. Every path gives exactly the same results; only the speed differs.
 
 ## Licences and trademarks
 
-See `LICENSE`. Third-party licences are listed in `THIRD-PARTY-NOTICES.txt`. Microsoft, Azure,
+See `LICENSE`. Third-party licences are listed in `THIRD-PARTY-NOTICES.txt`, which also credits
+CISA for the ARTEX indicator data (Sigma rule 261455, TLP:CLEAR; derived data, not endorsed by
+CISA). Microsoft, Azure,
 Entra, Edge and Defender are trademarks of the Microsoft group of companies; Splunk is a
 trademark of Splunk LLC. This app is not affiliated with either.

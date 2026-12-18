@@ -9,6 +9,7 @@ import { KillChain } from "../components/KillChain.jsx";
 import { Chart, campaignTimelineOption, SESSIONS } from "../charts.jsx";
 import { fmtNum, fmtTime, plural } from "../format.js";
 import { SIG_KEY, patternLabel } from "../labels.js";
+import { CisaBadge, CisaSection, cisaTitle } from "../components/CisaBadge.jsx";
 
 const yes = (b) => (b ? "yes" : "");
 const COLUMNS = [
@@ -16,6 +17,7 @@ const COLUMNS = [
   { key: "status", label: "Status", width: 70 },
   { key: "new", label: "New", width: 46, render: (r) => yes(r.new) },
   { key: "agentic", label: "Agentic", width: 64, render: (r) => yes(r.agentic) },
+  { key: "cisa", label: "CISA", width: 104, render: (r) => (r.cisa ? <CisaBadge c={r.cisa} compact /> : ""), title: (r) => (r.cisa ? cisaTitle(r.cisa) : "no CISA rule indicator") },
   { key: "chain", label: "Chain", width: 84, render: (r) => (r.kill_chain ? (r.kill_chain.full_chain ? "FULL" : "partial") : "") },
   { key: "patterns", label: "Patterns", width: 190, grow: true, title: (r) => Object.keys(r.patterns || {}).map(patternLabel).join(", "), render: (r) => Object.keys(r.patterns || {}).map((p, i) => <span key={p}>{i ? ", " : ""}<PatternName id={p} /></span>) },
   { key: "days", label: "Days", width: 50, num: true, render: (r) => fmtNum((r.days || []).length) },
@@ -35,6 +37,7 @@ export function CampaignsView() {
   const d = res.data;
   const selIdx = d && sel ? d.campaigns.findIndex((c) => c.id === sel) : -1;
   const option = useMemo(() => (d && d.campaigns.length ? campaignTimelineOption({ timeline: d.timeline, campaigns: d.campaigns, selected: selIdx >= 0 ? selIdx : null }) : null), [d, theme, selIdx]);
+  const cols = useMemo(() => (d?.campaigns.some((x) => x.cisa) ? COLUMNS : COLUMNS.filter((x) => x.key !== "cisa")), [d]);
   if (!run) return <NoRun setTab={setTab} what="The campaigns view" />;
   if (!api.can("campaigns")) return <Empty title="Campaigns are not available">The browser engine does not serve campaigns for this run yet.</Empty>;
   if (!d) return <div><ErrorNote error={res.error} />{!res.error && <div class="wp-muted">Loading{"\u2026"}</div>}</div>;
@@ -57,6 +60,7 @@ export function CampaignsView() {
         sub={`${c.new ? "New" : "Seen before"}${c.agentic ? ", agentic" : ""}${c.machine_speed ? ", machine speed" : ""}. ${plural(c.sessions, "session")} from ${plural(c.entities, "entity", "entities")} in ${plural(c.networks, "network")} over ${plural((c.days || []).length, "day")} (${fmtTime(c.first_seen)} \u2192 ${fmtTime(c.last_seen)}).`}>
         <h3>Kill chain</h3>
         <KillChain campaign={c} />
+        {c.cisaInfo && <CisaSection info={c.cisaInfo} title="CISA ARTEX indicators of the campaign" />}
         <h3>Signature</h3>
         <p class="wp-small wp-muted" style={{ margin: "0 0 6px" }}>What the campaign's sessions share; sessions with the same signature are grouped into this campaign.</p>
         <dl class="wp-kv">{Object.entries(c.signature || {}).map(([k, v]) => <Fragment key={k}><dt title={`signature key ${k}`}>{SIG_KEY[k] || k}</dt>
@@ -68,7 +72,7 @@ export function CampaignsView() {
         <div class="wp-ev">{(c.live_sessions || []).slice(0, 50).map((s) => <button key={s} class="wp-link wp-mono wp-small" type="button" onClick={() => openSession(s)}>{s}</button>)}</div>
       </Card>}
       <Card title="Campaigns" sub="Select a row to see its kill chain.">
-        <VirtualTable columns={COLUMNS} rows={d.campaigns} rowKey={(r) => r.id} selectedKey={sel} onRowClick={(r) => setSel(r.id)} height={Math.min(420, 30 * (d.campaigns.length + 1) + 2)} label="Campaigns" />
+        <VirtualTable columns={cols} rows={d.campaigns} rowKey={(r) => r.id} selectedKey={sel} onRowClick={(r) => setSel(r.id)} height={Math.min(420, 30 * (d.campaigns.length + 1) + 2)} label="Campaigns" />
         {d.unlinked?.length > 0 && <p class="wp-small wp-muted">{fmtNum(d.unlinked.length)} extra-source episodes joined no campaign.</p>}
       </Card>
     </div>

@@ -22,7 +22,7 @@ from pathlib import Path
 
 import pytest
 
-from webprint import ir, jsonio, parser
+from webprint import cisa, ir, jsonio, parser
 from webprint.config import Config
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -69,8 +69,9 @@ def _stats_delta(sr: Counter, si: Counter) -> dict:
 
 def test_web_fields_are_the_parsers():
     assert ir.WEB_FIELDS == parser._FIELDS
-    assert all(len(f) <= ir.NSLOTS for f in ir.WEB_FIELDS.values())
-    assert max(len(f) for f in ir.WEB_FIELDS.values()) == ir.NSLOTS
+    assert all(len(f) <= ir.IOC_SLOT for f in ir.WEB_FIELDS.values())
+    # f29 (IR 3) is the CISA indicator slot of every category, after the widest web row
+    assert max(len(f) for f in ir.WEB_FIELDS.values()) == ir.IOC_SLOT == ir.NSLOTS - 1
     for cat, types in ir.WEB_TYPES.items():
         assert set(types) <= set(ir.WEB_FIELDS[cat])
 
@@ -220,7 +221,10 @@ def test_ir_file_round_trip_with_odd_characters(tmp_path):
         files: list = []
         assert list(ir.iter_rows([p], files)) == rows
         assert files[0].complete and files[0].rows == len(rows)
-        assert files[0].meta == {"ir": ir.IR_VERSION, "kind": "mixed"}
+        tag = cisa.default().tag
+        assert files[0].meta == {"ir": ir.IR_VERSION, "kind": "mixed",
+                                 "cisa": {"state": "on", "tables": [tag]}}
+        assert files[0].cisa == tag                 # the sentinel's f29
     # gzip output is reproducible
     a = (tmp_path / "x.wpir.csv.gz").read_bytes()
     ir.write_ir(rows, tmp_path / "y.wpir.csv.gz", {"kind": "mixed"})
@@ -312,8 +316,11 @@ def test_spl_is_well_formed():
     web = ir.expand_macros("`webprint_ir_web`")
     for f in ("isreceivedfromclient", "webprintquerydigest", "requestheaders"):
         assert f'"^{f}$"' in web
-    assert web.endswith('| append [| makeresults | eval cat="~end" | table cat]')
-    assert "table cat f00" in m["webprint_ir_extras"]
+    tag = cisa.default().tag
+    assert web.endswith(f'| append [| makeresults | eval cat="~end", f29="{tag}" | table cat f29]')
+    assert ir.expand_macros("`webprint_ir_web_nocisa`").endswith(
+        '| append [| makeresults | eval cat="~end", f29="off" | table cat f29]')
+    assert "table cat f00" in ir.expand_macros("`webprint_ir_extras`")
     assert ir.expand_macros("`webprint_ir_web`").count("`") == 0
 
 
@@ -410,7 +417,11 @@ def test_ir_cli_run_and_records(synth3, tmp_path):
                  "--out", str(tmp_path / "l.csv")]) == 0
     assert main(["records", str(tmp_path / "l.csv"), "--out", str(tmp_path / "l.jsonl")]) == 0
     n_lines = len((tmp_path / "l.jsonl").read_text().splitlines())
-    assert n_lines == sum(1 for _ in ir.iter_rows([tmp_path / "l.csv"]))
+    # every row, plus the slice record of the complete file (its ~end CISA tag, 26.4)
+    lines = (tmp_path / "l.jsonl").read_text().splitlines()
+    assert n_lines == sum(1 for _ in ir.iter_rows([tmp_path / "l.csv"])) + 1
+    assert json.loads(lines[-1]) == {"category": ir.SLICE_CATEGORY,
+                                     "webprintCisa": cisa.default().tag}
     rp = tmp_path / "r.json"
     assert main(["run", "--config", str(paths["config"]), "--baseline", str(tmp_path / "b.csv.gz"),
                  str(tmp_path / "bx.csv"), "--live", str(tmp_path / "l.csv"),
@@ -438,14 +449,24 @@ WEB_EXPANSION_SHA256 = "57c4499a6f864245b7efa7acfd5454bcc60d967689febab5b86fea72
 
 
 def test_split_web_macro_expands_to_the_same_text():
+    """The _nocisa web search (app setting cisa = off) is the IR 2 search apart from f29 (in
+    the projection, the table and the sentinel); the CISA search puts webprint_cisa_web
+    between the two halves of the body (DESIGN.md 26.5)."""
     import hashlib
     m = ir.spl()
-    web = ir.expand_macros("`webprint_ir_web`")
-    assert hashlib.sha256(web.encode()).hexdigest() == WEB_EXPANSION_SHA256
+    web = ir.expand_macros("`webprint_ir_web_nocisa`")
+    old = (web.replace(", f29=wp_ioc", "").replace(" f28 f29 ", " f28 ")
+           .replace(', f29="off" | table cat f29]', " | table cat]"))
+    assert hashlib.sha256(old.encode()).hexdigest() == WEB_EXPANSION_SHA256
     assert m["webprint_ir_web"] == ("`webprint_base` `webprint_web_terms` | "
                                     "`webprint_ir_web_body` `webprint_ir_tail`")
+    assert m["webprint_ir_web_body"] == ("`webprint_ir_web_pre` | `webprint_cisa_web` "
+                                         "| `webprint_ir_web_project`")
+    assert m["webprint_ir_web_body_nocisa"] == "`webprint_ir_web_pre` | `webprint_ir_web_project`"
     assert m["webprint_ir_tail"].startswith("| table cat f00 ")
-    assert m["webprint_ir_web_body"].startswith("`webprint_records` | eval cat=")
+    assert m["webprint_ir_web_pre"].startswith("`webprint_records` | eval cat=")
+    ext = ir.expand_macros("`webprint_ir_extras`")
+    assert "`" not in ext and "wp_xipset" in ext and "f29=if(isnull(wp_drop), wp_ioc" in ext
 
 
 def test_target_ips_macro_slots_come_from_web_fields():

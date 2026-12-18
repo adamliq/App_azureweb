@@ -120,6 +120,9 @@ EXEMPLARS = {
                               "path_enumeration": 2, "sensitive_route_probe": 2,
                               "waf_bypass_success": 2, "client_switch": 1,
                               "periodic_beacon": 2}),
+    "cisa_artex_ioc": V(ua=("scripted",), timing="steady", motifs=("R+",), distinct_routes=6,
+                        ok_ratio=0.9, requests=20,
+                        sigs={"cisa_ioc": (2, ("ua", "medium", "ip_attributed"))}),
     # benign archetypes
     "browser_user": V(ua=("browser",), timing="interactive", motifs=("R>W>R",), static_share=0.4,
                       ok_ratio=0.97, r404=0.01, requests=60, distinct_routes=12),
@@ -178,7 +181,7 @@ def _near_miss(d: PatternDef, v: PatternView) -> PatternView:
 
 def test_every_pattern_has_an_exemplar():
     assert sorted(EXEMPLARS) == sorted(d.id for d in LIBRARY)
-    assert len(LIBRARY) == 28
+    assert len(LIBRARY) == 29
 
 
 @pytest.mark.parametrize("pid", [d.id for d in LIBRARY])
@@ -232,11 +235,32 @@ def test_gated_equals_ungated(matcher):
         assert a == b
 
 
+def test_cisa_pattern_ranks_behind_the_behavioural_attack(matcher):
+    """An indicator match adds to the verdict but does not replace the behavioural attack
+    (DESIGN.md 26.5): agentic_attack with a strong CISA hit stays the top match; the CISA
+    pattern's own score is unchanged and it is first when nothing else matched."""
+    v = EXEMPLARS["agentic_attack"]
+    sigs = {k: n for k, n in zip(SIGNAL_KINDS, v.sev) if n}
+    sigs["cisa_ioc"] = (3, ("ua", "strong", "ip_attributed"))
+    both = V(ua=("scripted", "agent", "headless"), timing="machine", motifs=("S>B>X",),
+             distinct_routes=400, subsecond_share=0.8, r4xx=0.6, r404=0.3, stages=4, sigs=sigs)
+    ms = matcher.match(both)
+    ids = [m.id for m in ms]
+    assert ids[0] == "agentic_attack" and "cisa_artex_ioc" in ids
+    c = next(m for m in ms if m.id == "cisa_artex_ioc")
+    every = {m.id: m.score for m in matcher.match(both, keep_all=True)}
+    assert c.score == every["cisa_artex_ioc"]                   # the score is not changed
+    assert matcher.match(EXEMPLARS["cisa_artex_ioc"])[0].id == "cisa_artex_ioc"
+
+
 def test_match_is_pure_and_ordered(matcher):
     v = EXEMPLARS["agentic_attack"]
     a = [m.to_dict() for m in matcher.match(v)]
     assert a == [m.to_dict() for m in matcher.match(v)]
-    keys = [(-m["score"], patterns.FAMILY_ORDER[m["family"]], m["id"]) for m in a]
+    beh = max((m["score"] for m in a if m["family"] in ("attack", "abuse")
+               and m["id"] != patterns.CISA_PATTERN), default=None)
+    keys = [((-min(m["score"], beh), 1) if m["id"] == patterns.CISA_PATTERN and beh is not None
+             else (-m["score"], 0)) + (patterns.FAMILY_ORDER[m["family"]], m["id"]) for m in a]
     assert keys == sorted(keys)
     assert len(a) <= Config().pattern_top_k
 

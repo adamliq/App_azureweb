@@ -23,8 +23,12 @@ function repoUrl(r) {
   return u.replace(/^github:/, "https://github.com/").replace(/^git\+/, "").replace(/^git:\/\//, "https://").replace(/\.git$/, "");
 }
 
-export function buildNotices({ title, used, licensesDir, legalFiles = [] }) {
+export function buildNotices({ title, used, licensesDir, legalFiles = [], data = [] }) {
   const out = [title, "Each is redistributed under its own licence, reproduced below.", ""];
+  // third-party data the bundles carry (licenses/<name>.txt, e.g. the CISA rule's indicators)
+  for (const name of data) {
+    out.push("=".repeat(78), `Third-party data: ${name}`, "-".repeat(78), readFileSync(join(licensesDir, `${name}.txt`), "utf8").trim(), "");
+  }
   for (const [name, dir] of used) {
     const p = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
     const files = readdirSync(dir);

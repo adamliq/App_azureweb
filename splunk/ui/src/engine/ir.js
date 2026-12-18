@@ -12,6 +12,12 @@ export const IR_VERSION = SCHEMA.ir;
 /** The oldest IR this engine reads (IR 1 holds the last segment of a web resourceId only) */
 export const IR_MIN = 1;
 export const NSLOTS = SCHEMA.slots;
+/** IR 3: the CISA indicator slot (f29) of every row; null with an IR 2 schema. Its cell is ""
+ * or "<prefix>@<digest12>|<ids>", the text of the record key `webprintCisa`; on the `~end` row
+ * it holds the table tag, or "off" when the page ran the `_nocisa` searches (design 11.2). */
+export const IOC_SLOT = Number.isInteger(SCHEMA.ioc_slot) ? SCHEMA.ioc_slot : null;
+export const CISA_KEY = SCHEMA.ioc_key || "webprintCisa";
+export const SLICE_CATEGORY = SCHEMA.slice_category || "webprint:slice";
 export const HEADER = Object.freeze([...SCHEMA.header]);
 export const SENTINEL = SCHEMA.sentinel;
 export const DROP = SCHEMA.drop.code;
@@ -50,6 +56,7 @@ export class IrReader {
     this.meta = null;
     this.rows = 0;
     this.complete = false;
+    this.endTag = null;        // the ~end row's f29: table tag, "off", or "" (IR 1/2: none)
     this.cols = null;          // header position of each of HEADER, or null (positional)
     this.first = true;
     this.buf = "";             // the unfinished record
@@ -161,7 +168,11 @@ export class IrReader {
     } else {
       r = row.length >= WIDTH ? row.slice(0, WIDTH) : row.concat(new Array(WIDTH - row.length).fill(""));
     }
-    if (r[0] === SENTINEL) { this.complete = true; return; }
+    if (r[0] === SENTINEL) {
+      this.complete = true;
+      this.endTag = IOC_SLOT === null ? "" : r[IOC_SLOT + 1] || "";
+      return;
+    }
     this.rows++;
     this.onRow(r);
   }
@@ -173,7 +184,7 @@ export function parseIr(text) {
   const r = new IrReader((x) => rows.push(x));
   r.push(text);
   r.end();
-  return { rows, meta: r.meta, complete: r.complete };
+  return { rows, meta: r.meta, complete: r.complete, endTag: r.endTag };
 }
 
 /** One CSV line as ir.format_row writes it (quoted only when it must be). */
@@ -236,6 +247,7 @@ export function rowToRecord(row) {
       if (!Object.prototype.hasOwnProperty.call(dst, slot.name)) dst[slot.name] = v;
     }
     if (props) rec.properties = props;
+    if (IOC_SLOT !== null) rec[CISA_KEY] = row[IOC_SLOT + 1] || "";
     return rec;
   }
   if (cat === DROP) {
@@ -373,8 +385,9 @@ export function makeRowFilter({ windows = null, meta = null, stats = null, parse
   };
 }
 
-/** IR text(s) -> flat records, windows applied (ir.read_ir for in-memory text). */
-export function readIr(texts, { windows = null, stats = null, parse = parseTime } = {}) {
+/** IR text(s) -> flat records, windows applied (ir.read_ir for in-memory text); `slices`: one
+ * {category: SLICE_CATEGORY, webprintCisa: <~end f29>} record after each complete text. */
+export function readIr(texts, { windows = null, stats = null, parse = parseTime, slices = false } = {}) {
   const out = [];
   for (const text of Array.isArray(texts) ? texts : [texts]) {
     let filter = null;
@@ -387,6 +400,7 @@ export function readIr(texts, { windows = null, stats = null, parse = parseTime 
     });
     r.push(text);
     r.end();
+    if (slices && r.complete) out.push({ category: SLICE_CATEGORY, [CISA_KEY]: r.endTag || "" });
   }
   return out;
 }

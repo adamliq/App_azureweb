@@ -1,0 +1,22 @@
+webprint
+========
+
+Third-party data
+----------------
+
+CISA Sigma rule 261455 r1v1 "Detects ARTEX Framework IOCs and TTPs" (TLP:CLEAR)
+  Author:    CISA (Cybersecurity and Infrastructure Security Agency)
+  Source:    https://github.com/cisagov/Detection_Rules/blob/develop/Sigma_Rules/2026/ARTEX/CISA_SIGMA_261455_r1v1_ARTEX_TLP_CLEAR
+  sha256:    96969c4fa87c60628847d2c47c1352b588de9ca61674187b0eff39a9bf7a0767
+  Retrieved: 2026-12-18
+  Vendored:  rules/sigma/cisa/261455/ (unmodified)
+  Licence:   No LICENSE file in cisagov/Detection_Rules. Likely public domain as a work of the
+             US Government (17 U.S.C. 105); TLP:CLEAR permits unrestricted disclosure.
+             Vendored unmodified with CISA attribution; the compiled indicator tables
+             (webprint/rules/compiled/c261455.py, splunk/ui/src/engine/generated/cisa_c261455.json)
+             and the generated Splunk macros are derived data.
+
+  The Splunk app package (splunk/dist/webprint-<version>.spl) carries the same attribution in
+  its THIRD-PARTY-NOTICES.txt ("Third-party data: cisa-261455", from
+  splunk/ui/licenses/cisa-261455.txt; splunk/ui/tools/check_package.mjs fails a package
+  without it). This attribution does not imply endorsement by CISA.

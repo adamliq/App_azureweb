@@ -224,6 +224,38 @@ def views(r: WebRequest, cfg: "Config") -> list[View]:
 
 # ---------------------------------------------------------------------------------- sessions
 
+def cisa_summary(s) -> dict | None:
+    """The CISA summary (cisa.SummaryAcc.to_dict) of a session accumulator: SessionAcc keeps
+    one (`cx`); a list Session is summarised from its requests (no authorization)."""
+    cx = getattr(s, "cx", None)
+    if cx is not None:
+        return cx.to_dict()
+    ev = getattr(s, "events", None)
+    if not ev:
+        return None
+    acc = None
+    for r in ev:
+        if r.ioc:
+            if acc is None:
+                from . import cisa
+                acc = cisa.SummaryAcc(cisa.default())
+            acc.add(r.ioc, r.category, r.ts)
+    return acc.to_dict() if acc is not None else None
+
+
+def cisa_keep(s) -> bool:
+    """An ip: session under min_events_ip is kept when its CISA indicators qualify (medium or
+    strong, or an attributed non-shared address; DESIGN.md 26.5): a single request from a
+    listed address is not noise. Weak-only ones stay thin (counted through ipstats T_CISA)."""
+    if getattr(s, "cx", 0) is None:
+        return False
+    d = cisa_summary(s)
+    if d is None:
+        return False
+    from . import cisa
+    return cisa.qualifies(d)
+
+
 @dataclass
 class Session:
     """A list-keeping session for small inputs (tests, `show --entity`, debugging)."""
@@ -325,7 +357,7 @@ class Sessionizer:
 
     def _keep(self, s) -> bool:
         if s.kind == "ip":
-            if s.n >= self.min_ip:
+            if s.n >= self.min_ip or cisa_keep(s):
                 return True
             if self.on_drop is not None:
                 self.on_drop(s)
@@ -420,7 +452,7 @@ class StreamingSessionizer:
 
     def _keep(self, s) -> bool:
         if s.kind == "ip":
-            if s.n >= self.min_ip:
+            if s.n >= self.min_ip or cisa_keep(s):
                 return True
             if self.on_drop is not None:
                 self.on_drop(s)

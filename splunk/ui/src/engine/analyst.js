@@ -151,7 +151,9 @@ function factors(a, atype, campaignMinKeys, text) {
   const signals = a.signals || [];
   const types = a.types || [];
   const f = [];
-  for (const s of signals) if (s.kind !== "new_client") f.push([s.severity, text ? s.text : ""]);
+  const cx = isDict(a.cisa) ? a.cisa : null;
+  const auth = !!(cx && truthy(get(cx, "authorized")));
+  for (const s of signals) if (s.kind !== "new_client" && !(auth && s.kind === "cisa_ioc")) f.push([s.severity, text ? s.text : ""]);
   const c = a.cluster;
   if (truthy(c)) {
     const n = get(c, "cluster_keys") || (get(c, "entities") || []).length;
@@ -182,9 +184,11 @@ function factors(a, atype, campaignMinKeys, text) {
       f.push([2, text ? `Post-exploitation stages joined from other sources: ${stages.join(", ")}` : ""]);
     }
   }
+  const cisaCap = cx ? cisaFactors(a, cx, f, text) : false;
   let raw = 0;
   for (const x of f) raw += x[0];
   const caps = [];
+  if (cisaCap) caps.push([6, CISA_CAP_NOTE]);
   const kinds = new Set(signals.map((s) => s.kind));
   if (!types.includes("CLUSTER") && signals.length && [...kinds].every((k) => CHURN.has(k))) {
     caps.push([6, "Only new routes, hosts or clients for this entity: everyday churn (a new " +
@@ -205,6 +209,47 @@ function factors(a, atype, campaignMinKeys, text) {
     if (raw > cap) f.push([cap - raw, text ? why : ""]);
   }
   return f;
+}
+
+export const CISA_CAP_NOTE = "CISA: IP-only or low-confidence match without behavioural corroboration; " +
+  "historical VPS and Bitrise correlation addresses must not be blocked on a single match";
+
+/** Corroboration of a CISA indicator match (DESIGN.md 26.5): a non-churn signal other than
+ * cisa_ioc with severity >= 2, a matched attack-family pattern other than cisa_artex_ioc,
+ * kill-chain stages beyond the web, or >= 2 distinct CISA categories */
+export function cisaCorroborated(a) {
+  for (const s of a.signals || []) if (s.kind !== "cisa_ioc" && !CHURN.has(s.kind) && s.severity >= 2) return true;
+  for (const m of a.matched_patterns || []) if (get(m, "family") === "attack" && get(m, "id") !== "cisa_artex_ioc") return true;
+  const camp = a.campaign;
+  const chain = isDict(camp) ? (get(camp, "kill_chain") || {}) : {};
+  if (truthy(chain) && nonWebStage(chain)) return true;
+  const cx = a.cisa || {};
+  return keys(get(cx, "categories") || {}).length >= 2;
+}
+
+/** The CISA verdict factors appended to f; true when the cap of 6 applies */
+function cisaFactors(a, cx, f, text) {
+  if (truthy(get(cx, "authorized"))) {
+    f.push([0, text ? "Authorized ARTEX testing (cisa_authorized)" : ""]);
+    return false;
+  }
+  const st = get(cx, "strength") || "";
+  const cats = keys(get(cx, "categories") || {}).sort(cmpStr).join(", ");
+  const corr = cisaCorroborated(a);
+  if (st === "strong") {
+    f.push([4, text ? `CISA ARTEX indicator: ${cats} (rule 261455, level high)` : ""]);
+    return false;
+  }
+  if (st === "medium") {
+    f.push([corr ? 2 : 1, text ? `CISA ARTEX indicator: ${cats} (rule 261455, medium confidence)` : ""]);
+    return !corr;
+  }
+  if (get(cx, "ip") === "attributed") {
+    f.push([2, text ? "Client address on the CISA ARTEX list" : ""]);
+    return !corr;
+  }
+  f.push([0, text ? "CISA ARTEX match on a shared-egress, claimed or generic indicator only" : ""]);
+  return !corr;
 }
 
 const clamp = (n) => Math.max(0, Math.min(10, n));
@@ -248,6 +293,8 @@ function uploads(a) {
   return motifs.some((m) => str(m).includes("U"));
 }
 
+const CISA_WEB_CATS = new Set(["ua", "header", "query", "token", "tool"]);
+
 function techniques(kinds, a) {
   let out = [];
   for (const k of kinds) out.push(...(TECHNIQUES[k] || []));
@@ -257,6 +304,12 @@ function techniques(kinds, a) {
   if (hasTag(a, "sensitive_route_probe", "success")) out.push("T1552.001");
   if (["adaptive_mutation", "aspnet_probe", "stage_progression"].some((k) => kinds.has(k)) && uploads(a)) out.push("T1505.003");
   if (kinds.has("request_flood") && ((a.types || []).includes("CLUSTER") || truthy(a.cluster))) out.push("T1498");
+  const cx = a.cisa;
+  if (kinds.has("cisa_ioc") && isDict(cx) && !truthy(get(cx, "authorized"))) {
+    const cats = new Set(keys(get(cx, "categories") || {}));
+    if ([...cats].some((c) => CISA_WEB_CATS.has(c)) || (get(cx, "ip") === "attributed" && a.kind === "ip")) out.push("T1595.002");
+    if (cats.has("account") && (a.kind === "user" || a.kind === "key")) out.push("T1110", "T1078");
+  }
   for (const m of a.matched_patterns || []) out.push(...(get(m, "mitre") || []));
   const camp = a.campaign;
   const chain = isDict(camp) ? (get(camp, "kill_chain") || {}) : {};
@@ -416,6 +469,21 @@ function actions(kinds, a) {
       "rotate the machineKey (ViewState deserialization depends on it) and make sure " +
       "ViewState MAC validation is on; treat a 500 after ViewState POSTs, or an .aspx " +
       "upload, as possible compromise");
+  }
+  const cx = a.cisa;
+  if (isDict(cx) && kinds.has("cisa_ioc") && !truthy(get(cx, "authorized"))) {
+    const ip = a.display || a.entity || "";
+    if (get(cx, "strength") === "strong") {
+      acts.push(`Block ${ip} (WAF custom rule), hunt the indicators across other sources, ` +
+        "confirm no authorized ARTEX test is running (CISA FP guidance)");
+    } else {
+      acts.push("Do not block on this match alone (CISA: Bitrise / historical VPS addresses " +
+        `need corroboration). Watch ${ip} and correlate`);
+    }
+    if (get(cx, "ip") === "shared") {
+      acts.push("The address is shared egress (e.g. Cloudflare WARP); blocking it blocks " +
+        "unrelated users");
+    }
   }
   const camp = isDict(a.campaign) ? a.campaign : {};
   const agentic = any("agentic_tempo", "adaptive_mutation", "stage_progression", "agent_ua") ||

@@ -12,6 +12,7 @@ import { cmpStr, lower, upper, partition, pyStrip } from "./pystr.js";
 import { fixed, fmtG, fmtThousands, pyRound, pyRoundInt, reprFloat, fromHex } from "./pyfmt.js";
 import { strftime, utcParts } from "./pytime.js";
 import TABLES from "./generated/tables.json" with { type: "json" };
+import * as cisa from "./cisa.js";
 
 export const NOVELTY_KINDS = new Set(["ip", "key", "user"]);
 // ------------------------------------------------------------------------ batch popularity
@@ -86,7 +87,7 @@ export const SIGNAL_KINDS = [
   "xff_mismatch", "sni_mismatch", "origin_bypass", "unusual_method", "tls_downgrade",
   "cache_bust", "payload_pattern", "distributed_scan", "distributed_stuffing",
   "waf_then_success", "threat_intel_ip", "agentic_tempo", "adaptive_mutation",
-  "stage_progression", "aspnet_probe", "agent_ua",
+  "stage_progression", "aspnet_probe", "agent_ua", "cisa_ioc",
 ];
 /** kind -> its bit in the store's uint64 signal column (BigInt) */
 export const SIGNAL_BIT = Object.fromEntries(SIGNAL_KINDS.map((k, i) => [k, 1n << BigInt(i)]));
@@ -485,6 +486,25 @@ function counterSignals(c) {
   if (a.agent_ua.length) {
     c.add("structure", "agent_ua", 3, `Agentic attack tool user agent: ${more(a.agent_ua)}`, [], a.agent_ua.map(tagPy));
   }
+  if (a.cisa) cisaSignal(c, a.cisa);
+}
+
+/** cisa_ioc (DESIGN.md 26.5): severity 3 strong, 2 medium, 1 weak or authorized. The text names
+ * categories and roles, never indicator values (they reach prompts). */
+function cisaSignal(c, d) {
+  const st = cisa.summaryStrength(d);
+  const sev = d.authorized ? 1 : st === "strong" ? 3 : st === "medium" ? 2 : 1;
+  const cats = Object.keys(d.cats).sort(cmpStr);
+  const rule = d.ids.length ? d.ids[0].split(":")[0].slice(1) : "";
+  let text = `CISA ARTEX indicators (rule ${rule}): ` + cats.join(", ");
+  const roles = ["ip attributed", "ip shared egress", "ip claimed"].filter((n, i) => d.roles[i]);
+  if (roles.length) text += "; " + roles.join(", ");
+  if (d.authorized) text += "; authorized testing";
+  const tags = cats.map((x) => `cisa:${x}`).concat([`cisa:${st}`]);
+  // no role tags when authorized: an authorized test never satisfies the pattern on its address alone
+  if (d.authorized) tags.push("cisa:authorized");
+  else tags.push(...["cisa:ip_attributed", "cisa:ip_shared", "cisa:ip_claimed"].filter((t, i) => d.roles[i]));
+  c.add("structure", "cisa_ioc", sev, text, [...d.ids], tags, cisa.catalogueRefs(d));
 }
 
 // ------------------------------------------------------------------------------- novelty

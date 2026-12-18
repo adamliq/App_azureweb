@@ -750,9 +750,12 @@
   "f25",
   "f26",
   "f27",
-  "f28"
+  "f28",
+  "f29"
  ],
- "ir": 2,
+ "ioc_key": "webprintCisa",
+ "ioc_slot": 29,
+ "ir": 3,
  "keep_headers": [
   "user-agent",
   "x-forwarded-for",
@@ -765,11 +768,13 @@
   "parse_stats.string_properties": "the IR has no properties object to count"
  },
  "sentinel": "~end",
- "slots": 29,
+ "slice_category": "webprint:slice",
+ "slots": 30,
  "time_slots": 8,
  "types": {
   "bool": "'true'/'false' in any case become booleans; other text stays text",
   "headers": "[[name, value], ...] of the kept headers; decoded as an object, first spelling of a name wins",
+  "ioc": "slot f29 (IR 3) of every row: '' or '<table tag>|<id>[@a](;<id>[@a])*' (CISA indicators, <= 64, sorted by id number); written back as the record key webprintCisa ('' when empty or absent, so an IR record is never matched again). The ~end row's f29 is the table tag, or 'off'",
   "json": "JSON text, parsed",
   "lasterror": "{\"reason\", \"source\"} of APIM lastError",
   "matches": "the WAF details.matches array; decoded as {\"matches\": value}",

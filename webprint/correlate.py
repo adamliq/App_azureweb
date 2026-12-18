@@ -42,6 +42,7 @@ from .config import (
 from .parser import WebRequest
 from .route import FLAG_BIT, PAYLOAD_MASK, classify, template
 from .waf import WafHit, verdict
+from . import cisa
 
 if TYPE_CHECKING:  # pragma: no cover
     from .config import Config
@@ -114,7 +115,8 @@ def classifier(cidrs: tuple[str, ...]) -> NetClassifier | None:
 
 class _Ctx:
     """What the joins need from a Config, resolved once per config (classifiers, sets)."""
-    __slots__ = ("cfg", "key", "afd", "vips", "trusted", "allow", "scanners", "behind", "ttl")
+    __slots__ = ("cfg", "key", "afd", "vips", "trusted", "allow", "scanners", "behind", "ttl",
+                 "cisa", "sup")
 
     def __init__(self, cfg: "Config", key: tuple) -> None:
         self.cfg = cfg
@@ -126,6 +128,8 @@ class _Ctx:
         self.scanners = classifier(tuple(cfg.known_scanners))
         self.behind = bool(cfg.apim_behind_afd)
         self.ttl = float(cfg.join_ttl)
+        self.cisa = cisa.for_cfg(cfg)
+        self.sup = cisa.suppress_map(cfg.cisa_suppress) if cfg.cisa_suppress else None
 
 
 _CTX: dict[int, _Ctx] = {}
@@ -138,8 +142,9 @@ def _snapshot(cfg: "Config") -> tuple:
     # is noticed
     a, v, t, al, k = (cfg.afd_backend, cfg.apim_vips, cfg.trusted_proxies, cfg.allow_cidrs,
                       cfg.known_scanners)
+    cr, cs = cfg.cisa_rules, cfg.cisa_suppress
     return (id(a), len(a), id(v), len(v), id(t), len(t), id(al), len(al), id(k), len(k),
-            cfg.apim_behind_afd, cfg.join_ttl)
+            cfg.apim_behind_afd, cfg.join_ttl, id(cr), len(cr), id(cs), len(cs))
 
 
 def ctx(cfg: "Config") -> _Ctx:
@@ -272,6 +277,10 @@ def premark(r: WebRequest, cfg: "Config") -> WebRequest:
         ip = r.socket_ip or (xff if not f & B_XFF else "") or cip
         if ip and c.scanners.contains(ip):
             f |= B_SCANNER
+    if c.cisa is not None:
+        ioc = _ioc_roles(c, r, r.socket_ip or (xff if not f & B_XFF else "") or cip)
+        if ioc != r.ioc:
+            r = r._replace(ioc=ioc)
     if xff != r.xff:
         r = r._replace(flags=f, xff=xff)
     elif f != r.flags:
@@ -279,6 +288,41 @@ def premark(r: WebRequest, cfg: "Config") -> WebRequest:
     if not join_key(r):
         r = finalize(r)
     return r
+
+
+def _ioc_roles(c: _Ctx, r: WebRequest, best: str) -> str:
+    """The request's item field `ioc` with the engine's IP roles (DESIGN.md 26.3): a listed
+    best address (after premark: Front Door socket IP, else a trusted forwarded hop, else the
+    logged client IP) is attributed (@a); the other listed IP fields of the request (client
+    IP, socket IP, every X-Forwarded-For hop as logged) are claimed (@c). Ids cisa_suppress
+    silences for the request's category are left out (not counted: the parser counts the
+    record's text ids)."""
+    m = c.cisa
+    ips = [r.socket_ip, r.client_ip]
+    if r.xff:
+        ips.extend(strip_ip_port(x) for x in r.xff.split(","))
+    bid = m.ip_id(best) if best else ""
+    roles = []
+    for ip in ips:
+        if ip:
+            i = m.ip_id(ip)
+            if i:
+                roles.append(i + ("@a" if i == bid else "@c"))
+    if not roles:
+        return r.ioc
+    if c.sup:
+        cat = r.category
+        roles = [x for x in roles if not _suppressed(c.sup, x, cat)]
+    return cisa.merge(r.ioc, roles)
+
+
+def _suppressed(sup: dict, x: str, cat: str) -> bool:
+    b = x.split("@", 1)[0]
+    return b in sup and (sup[b] is None or cat in sup[b])
+
+
+def _hits_ioc(hits) -> list[str]:
+    return [x for h in hits if h.ioc for x in h.ioc.split(";")]
 
 
 def b_fact(r: WebRequest, cfg: "Config", group: str = "", entity: str = "") -> BFact | None:
@@ -314,7 +358,7 @@ def _waf_only(hits: Sequence[WafHit], cfg: "Config") -> WebRequest:
     r = WebRequest(rid, "waf", h0.ts, h0.resource, h0.host, "-", h0.path, route, h0.query_keys,
                    ids, 403 if v.blocked else 0, client_ip=h0.client_ip, socket_ip=h0.socket_ip,
                    tracking_ref=h0.tracking_ref, waf=v, flags=bits | B_WAF_ONLY, sensitive=family,
-                   resource_id=h0.resource_id)
+                   resource_id=h0.resource_id, ioc=cisa.merge("", _hits_ioc(hits)))
     return finalize(premark(r, cfg))
 
 
@@ -350,7 +394,10 @@ def join_t_group(items: Sequence[Item], cfg: "Config", stats: Counter) -> list[W
             far = [h for h in hits if abs(h.ts - access.ts) > ttl]
             if near:
                 v = verdict(near)
-                afd = [a._replace(waf=v) for a in afd]
+                hio = _hits_ioc(near)
+                # the WAF rows' text indicators (details) belong to the request they judged
+                afd = [a._replace(waf=v, ioc=cisa.merge(a.ioc, hio)) if hio else
+                       a._replace(waf=v) for a in afd]
         if apim:
             # several access rows for one reference should not happen; the first one joins
             afd[0] = afd[0]._replace(origin_status=apim[0].status, origin_rid=(
@@ -365,6 +412,16 @@ def join_t_group(items: Sequence[Item], cfg: "Config", stats: Counter) -> list[W
                                xff=fip or (a.xff if not a.flags & B_XFF else ""),
                                flags=a.flags & ~(B_DIRECT | B_XFF) if fip
                                else a.flags & ~B_DIRECT) for a in apim]
+            if fip and c.cisa is not None:
+                # the Front Door socket IP is now the APIM request's attributed address
+                fid = c.cisa.ip_id(fip)
+                if fid and not (c.sup and _suppressed(c.sup, fid, "apim")):
+                    apim = [a._replace(ioc=cisa.merge(a.ioc, [fid + "@a"])) for a in apim]
+            aio = [x for a in apim if a.ioc for x in a.ioc.split(";")]
+            if aio:
+                # one request seen by Front Door and APIM: the access row carries the APIM
+                # row's ids too (ip: sessions count the request once, aggregate.SessionAcc)
+                afd[0] = afd[0]._replace(ioc=cisa.merge(afd[0].ioc, aio))
         out.extend(finalize(a) for a in afd)
     elif apim and c.behind:
         # X-Azure-Ref logged but no Front Door row: not reached through Front Door after all

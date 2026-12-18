@@ -31,7 +31,7 @@ SPEC_SIGNALS = (
     "backend_errors", "scanner_ua", "scripted_client", "client_switch", "xff_mismatch", "sni_mismatch",
     "origin_bypass", "unusual_method", "tls_downgrade", "cache_bust", "payload_pattern",
     "distributed_scan", "distributed_stuffing", "waf_then_success", "threat_intel_ip", "agentic_tempo",
-    "adaptive_mutation", "stage_progression", "aspnet_probe", "agent_ua",
+    "adaptive_mutation", "stage_progression", "aspnet_probe", "agent_ua", "cisa_ioc",
 )
 SEVERITY_WEIGHT = {1: 2.0, 2: 4.0, 3: 6.0}
 

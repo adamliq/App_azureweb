@@ -2853,6 +2853,7 @@
      "",
      "",
      "",
+     "",
      ""
     ],
     [
@@ -2891,6 +2892,7 @@
      "",
      "",
      "",
+     "",
      ""
     ],
     [
@@ -2913,6 +2915,7 @@
      "",
      "198.51.100.7",
      "203.0.113.150",
+     "",
      "",
      "",
      "",
@@ -2967,6 +2970,7 @@
      "",
      "",
      "",
+     "",
      ""
     ],
     [
@@ -2988,6 +2992,7 @@
      "",
      "",
      "203.0.113.1500",
+     "",
      "",
      "",
      "",
@@ -3043,6 +3048,7 @@
      "",
      "",
      "",
+     "",
      ""
     ],
     [
@@ -3064,6 +3070,7 @@
      "",
      "",
      " 203.0.113.150 ",
+     "",
      "",
      "",
      "",
@@ -3119,6 +3126,7 @@
      "",
      "",
      "",
+     "",
      ""
     ],
     [
@@ -3142,6 +3150,7 @@
      "",
      "",
      "2001:db8:5:0:1::7",
+     "",
      "",
      "",
      "",
@@ -3197,6 +3206,7 @@
      "",
      "",
      "",
+     "",
      ""
     ],
     [
@@ -3219,6 +3229,7 @@
      "",
      "",
      "2001:db8:5:0:0:0:0:96",
+     "",
      "",
      "",
      "",
@@ -3274,6 +3285,7 @@
      "",
      "",
      "",
+     "",
      ""
     ],
     [
@@ -3289,6 +3301,7 @@
      "",
      "203.0.113.9",
      "10.0.0.1",
+     "",
      "",
      "",
      "",
@@ -3351,6 +3364,7 @@
      "",
      "",
      "",
+     "",
      ""
     ],
     [
@@ -3382,6 +3396,7 @@
      "",
      "",
      "203.0.113.150",
+     "",
      "",
      "",
      "",
@@ -3428,6 +3443,7 @@
      "",
      "",
      "",
+     "",
      ""
     ],
     [
@@ -3459,6 +3475,7 @@
      "",
      "198.51.100.7",
      "[[\"User-Agent\",\"x\"],[\"X-Forwarded-For\",\"203.0.113.150\"]]",
+     "",
      "",
      "",
      "",
@@ -3504,6 +3521,7 @@
      "",
      "",
      "",
+     "",
      ""
     ],
     [
@@ -3535,6 +3553,7 @@
      "",
      "198.51.100.7",
      "[[\"x-forwarded-for\",\"198.51.100.9\"],[\"X-FORWARDED-FOR\",\"203.0.113.150\"]]",
+     "",
      "",
      "",
      "",
@@ -3580,6 +3599,7 @@
      "",
      "",
      "",
+     "",
      ""
     ],
     [
@@ -3611,6 +3631,7 @@
      "",
      "198.51.100.7",
      "[[\"User-Agent\",\"x\"],[\"X-Forwarded-For\",\"198.51.100.9\"]]",
+     "",
      "",
      "",
      "",
@@ -3656,6 +3677,7 @@
      "",
      "",
      "",
+     "",
      ""
     ],
     [
@@ -3694,6 +3716,7 @@
      "",
      "",
      "",
+     "",
      ""
     ],
     [
@@ -3707,6 +3730,7 @@
      "",
      "",
      "147.243.10.20",
+     "",
      "",
      "",
      "",
@@ -3770,6 +3794,7 @@
      "",
      "",
      "",
+     "",
      ""
     ],
     [
@@ -3781,6 +3806,7 @@
    [
     [
      "app",
+     "",
      "",
      "",
      "",
@@ -3847,6 +3873,7 @@
      "x",
      "x",
      "x",
+     "x",
      "x"
     ],
     [
@@ -3885,6 +3912,7 @@
      "",
      "",
      "",
+     "",
      ""
     ],
     [
@@ -3895,6 +3923,7 @@
    [
     [
      "mde_proc",
+     "",
      "",
      "",
      "",
@@ -4180,6 +4209,7 @@
         0
        ]
       },
+      "cisa": null,
       "v": 1
      },
      {
@@ -4339,6 +4369,7 @@
       "ok_after_block": 0,
       "forwarded": 0,
       "resource_ids": {},
+      "cisa": null,
       "v": 1
      },
      {
@@ -4507,6 +4538,7 @@
         0
        ]
       },
+      "cisa": null,
       "v": 1
      },
      {
@@ -4671,6 +4703,7 @@
         20
        ]
       },
+      "cisa": null,
       "v": 1
      },
      {
@@ -4839,6 +4872,7 @@
         0
        ]
       },
+      "cisa": null,
       "v": 1
      }
     ],
@@ -5048,7 +5082,8 @@
       "known": true,
       "asns": {},
       "countries": {},
-      "resources": []
+      "resources": [],
+      "cisa": null
      },
      "198.51.100.9": {
       "first": 1797256400.0,
@@ -5120,7 +5155,8 @@
          20
         ]
        ]
-      ]
+      ],
+      "cisa": null
      },
      "2001:db8:5::96": {
       "first": 1797266400.0,
@@ -5198,7 +5234,8 @@
          0
         ]
        ]
-      ]
+      ],
+      "cisa": null
      },
      "203.0.113.150": {
       "first": 1797210000.0,
@@ -5298,22 +5335,25 @@
          0
         ]
        ]
-      ]
+      ],
+      "cisa": null
      }
     },
     "ips": {
-     "version": 1,
+     "version": 2,
      "unit": "hour",
      "t0": 1797206400.0,
      "buckets": 23,
      "data": {
       "waf": true,
       "signin": true,
-      "defender": false
+      "defender": false,
+      "cisa": true
      },
      "caps": {
       "anomalous": 2000,
-      "top": 500
+      "top": 500,
+      "cisa": 2000
      },
      "rows_total": 4,
      "rows_kept": 4,
@@ -5489,6 +5529,24 @@
          "resources": 1
         }
        ]
+      },
+      "cisa": {
+       "tables": [
+        "c261455@fceb8a6c854a"
+       ],
+       "status": "on",
+       "ips_matching": 0,
+       "ips_qualifying": 0,
+       "ips_strong": 0,
+       "ips_medium": 0,
+       "ips_weak": 0,
+       "ips_attributed": 0,
+       "ips_shared_egress": 0,
+       "ips_claimed": 0,
+       "ips_authorized": 0,
+       "thin_ips": 0,
+       "requests": 0,
+       "by_category": {}
       }
      },
      "series": {
@@ -5625,7 +5683,8 @@
       "bytes_in": 0,
       "bytes_out": 0,
       "blocked_requests": 0,
-      "anomalous": 0
+      "anomalous": 0,
+      "cisa_ips": 0
      },
      "attack_types": null,
      "assets": null,
@@ -5779,7 +5838,8 @@
          "blocked": 0
         }
        ],
-       "resources_more": 0
+       "resources_more": 0,
+       "cisa": null
       },
       {
        "ip": "198.51.100.9",
@@ -5876,7 +5936,8 @@
          "blocked": 20
         }
        ],
-       "resources_more": 0
+       "resources_more": 0,
+       "cisa": null
       },
       {
        "ip": "2001:db8:5::96",
@@ -5979,7 +6040,8 @@
          "blocked": 0
         }
        ],
-       "resources_more": 0
+       "resources_more": 0,
+       "cisa": null
       },
       {
        "ip": "198.51.100.7",
@@ -6053,23 +6115,26 @@
         "direct_share": 1.0
        },
        "resources": [],
-       "resources_more": 0
+       "resources_more": 0,
+       "cisa": null
       }
      ]
     },
     "finished": {
-     "version": 1,
+     "version": 2,
      "unit": "hour",
      "t0": 1797206400.0,
      "buckets": 23,
      "data": {
       "waf": true,
       "signin": true,
-      "defender": false
+      "defender": false,
+      "cisa": true
      },
      "caps": {
       "anomalous": 2000,
-      "top": 500
+      "top": 500,
+      "cisa": 2000
      },
      "rows_total": 4,
      "rows_kept": 4,
@@ -6245,6 +6310,24 @@
          "resources": 1
         }
        ]
+      },
+      "cisa": {
+       "tables": [
+        "c261455@fceb8a6c854a"
+       ],
+       "status": "on",
+       "ips_matching": 0,
+       "ips_qualifying": 0,
+       "ips_strong": 0,
+       "ips_medium": 0,
+       "ips_weak": 0,
+       "ips_attributed": 0,
+       "ips_shared_egress": 0,
+       "ips_claimed": 0,
+       "ips_authorized": 0,
+       "thin_ips": 0,
+       "requests": 0,
+       "by_category": {}
       }
      },
      "series": {
@@ -6405,7 +6488,8 @@
       "bytes_in": 0,
       "bytes_out": 0,
       "blocked_requests": 0,
-      "anomalous": 0
+      "anomalous": 0,
+      "cisa_ips": 0
      },
      "attack_types": [
       {
@@ -6647,7 +6731,8 @@
          "blocked": 0
         }
        ],
-       "resources_more": 0
+       "resources_more": 0,
+       "cisa": null
       },
       {
        "ip": "2001:db8:5::96",
@@ -6750,7 +6835,8 @@
          "blocked": 0
         }
        ],
-       "resources_more": 0
+       "resources_more": 0,
+       "cisa": null
       },
       {
        "ip": "198.51.100.9",
@@ -6847,7 +6933,8 @@
          "blocked": 20
         }
        ],
-       "resources_more": 0
+       "resources_more": 0,
+       "cisa": null
       },
       {
        "ip": "198.51.100.7",
@@ -6921,7 +7008,8 @@
         "direct_share": 1.0
        },
        "resources": [],
-       "resources_more": 0
+       "resources_more": 0,
+       "cisa": null
       }
      ]
     }
@@ -7092,6 +7180,7 @@
       "ok_after_block": 0,
       "forwarded": 0,
       "resource_ids": {},
+      "cisa": null,
       "v": 1
      },
      {
@@ -7249,6 +7338,7 @@
       "ok_after_block": 0,
       "forwarded": 0,
       "resource_ids": {},
+      "cisa": null,
       "v": 1
      }
     ],
@@ -7334,7 +7424,8 @@
       "known": false,
       "asns": {},
       "countries": {},
-      "resources": []
+      "resources": [],
+      "cisa": null
      },
      "203.0.113.150": {
       "first": 1797206100.0,
@@ -7394,22 +7485,25 @@
       "known": false,
       "asns": {},
       "countries": {},
-      "resources": []
+      "resources": [],
+      "cisa": null
      }
     },
     "ips": {
-     "version": 1,
+     "version": 2,
      "unit": "hour",
      "t0": 1797202800.0,
      "buckets": 3,
      "data": {
       "waf": false,
       "signin": false,
-      "defender": false
+      "defender": false,
+      "cisa": true
      },
      "caps": {
       "anomalous": 2000,
-      "top": 500
+      "top": 500,
+      "cisa": 2000
      },
      "rows_total": 2,
      "rows_kept": 2,
@@ -7457,6 +7551,24 @@
        "rows": [],
        "subscriptions": [],
        "resource_groups": []
+      },
+      "cisa": {
+       "tables": [
+        "c261455@fceb8a6c854a"
+       ],
+       "status": "on",
+       "ips_matching": 0,
+       "ips_qualifying": 0,
+       "ips_strong": 0,
+       "ips_medium": 0,
+       "ips_weak": 0,
+       "ips_attributed": 0,
+       "ips_shared_egress": 0,
+       "ips_claimed": 0,
+       "ips_authorized": 0,
+       "thin_ips": 0,
+       "requests": 0,
+       "by_category": {}
       }
      },
      "series": {
@@ -7533,7 +7645,8 @@
       "bytes_in": 0,
       "bytes_out": 0,
       "blocked_requests": 0,
-      "anomalous": 0
+      "anomalous": 0,
+      "cisa_ips": 0
      },
      "attack_types": null,
      "assets": null,
@@ -7609,7 +7722,8 @@
         "direct_share": 1.0
        },
        "resources": [],
-       "resources_more": 0
+       "resources_more": 0,
+       "cisa": null
       },
       {
        "ip": "198.51.100.7",
@@ -7678,23 +7792,26 @@
         "direct_share": 1.0
        },
        "resources": [],
-       "resources_more": 0
+       "resources_more": 0,
+       "cisa": null
       }
      ]
     },
     "finished": {
-     "version": 1,
+     "version": 2,
      "unit": "hour",
      "t0": 1797202800.0,
      "buckets": 3,
      "data": {
       "waf": false,
       "signin": false,
-      "defender": false
+      "defender": false,
+      "cisa": true
      },
      "caps": {
       "anomalous": 2000,
-      "top": 500
+      "top": 500,
+      "cisa": 2000
      },
      "rows_total": 2,
      "rows_kept": 2,
@@ -7742,6 +7859,24 @@
        "rows": [],
        "subscriptions": [],
        "resource_groups": []
+      },
+      "cisa": {
+       "tables": [
+        "c261455@fceb8a6c854a"
+       ],
+       "status": "on",
+       "ips_matching": 0,
+       "ips_qualifying": 0,
+       "ips_strong": 0,
+       "ips_medium": 0,
+       "ips_weak": 0,
+       "ips_attributed": 0,
+       "ips_shared_egress": 0,
+       "ips_claimed": 0,
+       "ips_authorized": 0,
+       "thin_ips": 0,
+       "requests": 0,
+       "by_category": {}
       }
      },
      "series": {
@@ -7822,7 +7957,8 @@
       "bytes_in": 0,
       "bytes_out": 0,
       "blocked_requests": 0,
-      "anomalous": 0
+      "anomalous": 0,
+      "cisa_ips": 0
      },
      "attack_types": [],
      "assets": [],
@@ -7898,7 +8034,8 @@
         "direct_share": 1.0
        },
        "resources": [],
-       "resources_more": 0
+       "resources_more": 0,
+       "cisa": null
       },
       {
        "ip": "198.51.100.7",
@@ -7967,7 +8104,8 @@
         "direct_share": 1.0
        },
        "resources": [],
-       "resources_more": 0
+       "resources_more": 0,
+       "cisa": null
       }
      ]
     }
@@ -8136,6 +8274,7 @@
       "ok_after_block": 0,
       "forwarded": 0,
       "resource_ids": {},
+      "cisa": null,
       "v": 1
      },
      {
@@ -8293,6 +8432,7 @@
       "ok_after_block": 0,
       "forwarded": 0,
       "resource_ids": {},
+      "cisa": null,
       "v": 1
      },
      {
@@ -8450,6 +8590,7 @@
       "ok_after_block": 0,
       "forwarded": 0,
       "resource_ids": {},
+      "cisa": null,
       "v": 1
      }
     ],
@@ -8530,7 +8671,8 @@
       "known": false,
       "asns": {},
       "countries": {},
-      "resources": []
+      "resources": [],
+      "cisa": null
      },
      "203.0.113.150": {
       "first": 1797206400.0,
@@ -8592,22 +8734,25 @@
       "known": false,
       "asns": {},
       "countries": {},
-      "resources": []
+      "resources": [],
+      "cisa": null
      }
     },
     "ips": {
-     "version": 1,
+     "version": 2,
      "unit": "day",
      "t0": 1797206400.0,
      "buckets": 3,
      "data": {
       "waf": false,
       "signin": false,
-      "defender": false
+      "defender": false,
+      "cisa": true
      },
      "caps": {
       "anomalous": 2000,
-      "top": 500
+      "top": 500,
+      "cisa": 2000
      },
      "rows_total": 2,
      "rows_kept": 2,
@@ -8655,6 +8800,24 @@
        "rows": [],
        "subscriptions": [],
        "resource_groups": []
+      },
+      "cisa": {
+       "tables": [
+        "c261455@fceb8a6c854a"
+       ],
+       "status": "on",
+       "ips_matching": 0,
+       "ips_qualifying": 0,
+       "ips_strong": 0,
+       "ips_medium": 0,
+       "ips_weak": 0,
+       "ips_attributed": 0,
+       "ips_shared_egress": 0,
+       "ips_claimed": 0,
+       "ips_authorized": 0,
+       "thin_ips": 0,
+       "requests": 0,
+       "by_category": {}
       }
      },
      "series": {
@@ -8731,7 +8894,8 @@
       "bytes_in": 0,
       "bytes_out": 0,
       "blocked_requests": 0,
-      "anomalous": 0
+      "anomalous": 0,
+      "cisa_ips": 0
      },
      "attack_types": null,
      "assets": null,
@@ -8807,7 +8971,8 @@
         "direct_share": 1.0
        },
        "resources": [],
-       "resources_more": 0
+       "resources_more": 0,
+       "cisa": null
       },
       {
        "ip": "198.51.100.7",
@@ -8876,23 +9041,26 @@
         "direct_share": 1.0
        },
        "resources": [],
-       "resources_more": 0
+       "resources_more": 0,
+       "cisa": null
       }
      ]
     },
     "finished": {
-     "version": 1,
+     "version": 2,
      "unit": "day",
      "t0": 1797206400.0,
      "buckets": 3,
      "data": {
       "waf": false,
       "signin": false,
-      "defender": false
+      "defender": false,
+      "cisa": true
      },
      "caps": {
       "anomalous": 2000,
-      "top": 500
+      "top": 500,
+      "cisa": 2000
      },
      "rows_total": 2,
      "rows_kept": 2,
@@ -8940,6 +9108,24 @@
        "rows": [],
        "subscriptions": [],
        "resource_groups": []
+      },
+      "cisa": {
+       "tables": [
+        "c261455@fceb8a6c854a"
+       ],
+       "status": "on",
+       "ips_matching": 0,
+       "ips_qualifying": 0,
+       "ips_strong": 0,
+       "ips_medium": 0,
+       "ips_weak": 0,
+       "ips_attributed": 0,
+       "ips_shared_egress": 0,
+       "ips_claimed": 0,
+       "ips_authorized": 0,
+       "thin_ips": 0,
+       "requests": 0,
+       "by_category": {}
       }
      },
      "series": {
@@ -9020,7 +9206,8 @@
       "bytes_in": 0,
       "bytes_out": 0,
       "blocked_requests": 0,
-      "anomalous": 0
+      "anomalous": 0,
+      "cisa_ips": 0
      },
      "attack_types": [],
      "assets": [],
@@ -9096,7 +9283,8 @@
         "direct_share": 1.0
        },
        "resources": [],
-       "resources_more": 0
+       "resources_more": 0,
+       "cisa": null
       },
       {
        "ip": "198.51.100.7",
@@ -9165,7 +9353,8 @@
         "direct_share": 1.0
        },
        "resources": [],
-       "resources_more": 0
+       "resources_more": 0,
+       "cisa": null
       }
      ]
     }
@@ -9338,6 +9527,7 @@
       "ok_after_block": 0,
       "forwarded": 0,
       "resource_ids": {},
+      "cisa": null,
       "v": 1
      },
      {
@@ -9495,6 +9685,7 @@
       "ok_after_block": 0,
       "forwarded": 0,
       "resource_ids": {},
+      "cisa": null,
       "v": 1
      },
      {
@@ -9652,6 +9843,7 @@
       "ok_after_block": 0,
       "forwarded": 0,
       "resource_ids": {},
+      "cisa": null,
       "v": 1
      },
      {
@@ -9809,6 +10001,7 @@
       "ok_after_block": 0,
       "forwarded": 0,
       "resource_ids": {},
+      "cisa": null,
       "v": 1
      },
      {
@@ -9966,6 +10159,7 @@
       "ok_after_block": 0,
       "forwarded": 0,
       "resource_ids": {},
+      "cisa": null,
       "v": 1
      },
      {
@@ -10123,6 +10317,7 @@
       "ok_after_block": 0,
       "forwarded": 0,
       "resource_ids": {},
+      "cisa": null,
       "v": 1
      }
     ],
@@ -10220,7 +10415,8 @@
       "known": false,
       "asns": {},
       "countries": {},
-      "resources": []
+      "resources": [],
+      "cisa": null
      },
      "192.0.2.2": {
       "first": 1797206401.0,
@@ -10274,7 +10470,8 @@
       "known": false,
       "asns": {},
       "countries": {},
-      "resources": []
+      "resources": [],
+      "cisa": null
      },
      "192.0.2.3": {
       "first": 1797206402.0,
@@ -10328,7 +10525,8 @@
       "known": false,
       "asns": {},
       "countries": {},
-      "resources": []
+      "resources": [],
+      "cisa": null
      },
      "198.51.100.1": {
       "first": 1797206403.0,
@@ -10382,7 +10580,8 @@
       "known": false,
       "asns": {},
       "countries": {},
-      "resources": []
+      "resources": [],
+      "cisa": null
      },
      "198.51.100.2": {
       "first": 1797206404.0,
@@ -10436,7 +10635,8 @@
       "known": false,
       "asns": {},
       "countries": {},
-      "resources": []
+      "resources": [],
+      "cisa": null
      },
      "198.51.100.3": {
       "first": 1797206405.0,
@@ -10490,22 +10690,25 @@
       "known": false,
       "asns": {},
       "countries": {},
-      "resources": []
+      "resources": [],
+      "cisa": null
      }
     },
     "ips": {
-     "version": 1,
+     "version": 2,
      "unit": "hour",
      "t0": 1797206400.0,
      "buckets": 1,
      "data": {
       "waf": true,
       "signin": false,
-      "defender": false
+      "defender": false,
+      "cisa": true
      },
      "caps": {
       "anomalous": 1,
-      "top": 1
+      "top": 1,
+      "cisa": 2000
      },
      "rows_total": 6,
      "rows_kept": 2,
@@ -10553,6 +10756,24 @@
        "rows": [],
        "subscriptions": [],
        "resource_groups": []
+      },
+      "cisa": {
+       "tables": [
+        "c261455@fceb8a6c854a"
+       ],
+       "status": "on",
+       "ips_matching": 0,
+       "ips_qualifying": 0,
+       "ips_strong": 0,
+       "ips_medium": 0,
+       "ips_weak": 0,
+       "ips_attributed": 0,
+       "ips_shared_egress": 0,
+       "ips_claimed": 0,
+       "ips_authorized": 0,
+       "thin_ips": 0,
+       "requests": 0,
+       "by_category": {}
       }
      },
      "series": {
@@ -10605,7 +10826,8 @@
       "bytes_in": 0,
       "bytes_out": 0,
       "blocked_requests": 4,
-      "anomalous": 2
+      "anomalous": 2,
+      "cisa_ips": 0
      },
      "attack_types": null,
      "assets": null,
@@ -10678,7 +10900,8 @@
         "direct_share": 1.0
        },
        "resources": [],
-       "resources_more": 0
+       "resources_more": 0,
+       "cisa": null
       },
       {
        "ip": "198.51.100.1",
@@ -10745,23 +10968,26 @@
         "direct_share": 1.0
        },
        "resources": [],
-       "resources_more": 0
+       "resources_more": 0,
+       "cisa": null
       }
      ]
     },
     "finished": {
-     "version": 1,
+     "version": 2,
      "unit": "hour",
      "t0": 1797206400.0,
      "buckets": 1,
      "data": {
       "waf": true,
       "signin": false,
-      "defender": false
+      "defender": false,
+      "cisa": true
      },
      "caps": {
       "anomalous": 1,
-      "top": 1
+      "top": 1,
+      "cisa": 2000
      },
      "rows_total": 6,
      "rows_kept": 2,
@@ -10809,6 +11035,24 @@
        "rows": [],
        "subscriptions": [],
        "resource_groups": []
+      },
+      "cisa": {
+       "tables": [
+        "c261455@fceb8a6c854a"
+       ],
+       "status": "on",
+       "ips_matching": 0,
+       "ips_qualifying": 0,
+       "ips_strong": 0,
+       "ips_medium": 0,
+       "ips_weak": 0,
+       "ips_attributed": 0,
+       "ips_shared_egress": 0,
+       "ips_claimed": 0,
+       "ips_authorized": 0,
+       "thin_ips": 0,
+       "requests": 0,
+       "by_category": {}
       }
      },
      "series": {
@@ -10863,7 +11107,8 @@
       "bytes_in": 0,
       "bytes_out": 0,
       "blocked_requests": 4,
-      "anomalous": 2
+      "anomalous": 2,
+      "cisa_ips": 0
      },
      "attack_types": [],
      "assets": [],
@@ -10936,7 +11181,8 @@
         "direct_share": 1.0
        },
        "resources": [],
-       "resources_more": 0
+       "resources_more": 0,
+       "cisa": null
       },
       {
        "ip": "198.51.100.1",
@@ -11003,7 +11249,8 @@
         "direct_share": 1.0
        },
        "resources": [],
-       "resources_more": 0
+       "resources_more": 0,
+       "cisa": null
       }
      ]
     }
@@ -11175,6 +11422,7 @@
       "ok_after_block": 2,
       "forwarded": 0,
       "resource_ids": {},
+      "cisa": null,
       "v": 1
      },
      {
@@ -11332,6 +11580,7 @@
       "ok_after_block": 0,
       "forwarded": 0,
       "resource_ids": {},
+      "cisa": null,
       "v": 1
      },
      {
@@ -11489,6 +11738,7 @@
       "ok_after_block": 0,
       "forwarded": 0,
       "resource_ids": {},
+      "cisa": null,
       "v": 1
      }
     ],
@@ -11564,22 +11814,25 @@
       "known": false,
       "asns": {},
       "countries": {},
-      "resources": []
+      "resources": [],
+      "cisa": null
      }
     },
     "ips": {
-     "version": 1,
+     "version": 2,
      "unit": "hour",
      "t0": 1797206400.0,
      "buckets": 1,
      "data": {
       "waf": false,
       "signin": false,
-      "defender": false
+      "defender": false,
+      "cisa": true
      },
      "caps": {
       "anomalous": 2000,
-      "top": 500
+      "top": 500,
+      "cisa": 2000
      },
      "rows_total": 1,
      "rows_kept": 1,
@@ -11627,6 +11880,24 @@
        "rows": [],
        "subscriptions": [],
        "resource_groups": []
+      },
+      "cisa": {
+       "tables": [
+        "c261455@fceb8a6c854a"
+       ],
+       "status": "on",
+       "ips_matching": 0,
+       "ips_qualifying": 0,
+       "ips_strong": 0,
+       "ips_medium": 0,
+       "ips_weak": 0,
+       "ips_attributed": 0,
+       "ips_shared_egress": 0,
+       "ips_claimed": 0,
+       "ips_authorized": 0,
+       "thin_ips": 0,
+       "requests": 0,
+       "by_category": {}
       }
      },
      "series": {
@@ -11679,7 +11950,8 @@
       "bytes_in": 0,
       "bytes_out": 0,
       "blocked_requests": 0,
-      "anomalous": 0
+      "anomalous": 0,
+      "cisa_ips": 0
      },
      "attack_types": null,
      "assets": null,
@@ -11754,23 +12026,26 @@
         "direct_share": 1.0
        },
        "resources": [],
-       "resources_more": 0
+       "resources_more": 0,
+       "cisa": null
       }
      ]
     },
     "finished": {
-     "version": 1,
+     "version": 2,
      "unit": "hour",
      "t0": 1797206400.0,
      "buckets": 1,
      "data": {
       "waf": false,
       "signin": false,
-      "defender": false
+      "defender": false,
+      "cisa": true
      },
      "caps": {
       "anomalous": 2000,
-      "top": 500
+      "top": 500,
+      "cisa": 2000
      },
      "rows_total": 1,
      "rows_kept": 1,
@@ -11818,6 +12093,24 @@
        "rows": [],
        "subscriptions": [],
        "resource_groups": []
+      },
+      "cisa": {
+       "tables": [
+        "c261455@fceb8a6c854a"
+       ],
+       "status": "on",
+       "ips_matching": 0,
+       "ips_qualifying": 0,
+       "ips_strong": 0,
+       "ips_medium": 0,
+       "ips_weak": 0,
+       "ips_attributed": 0,
+       "ips_shared_egress": 0,
+       "ips_claimed": 0,
+       "ips_authorized": 0,
+       "thin_ips": 0,
+       "requests": 0,
+       "by_category": {}
       }
      },
      "series": {
@@ -11872,7 +12165,8 @@
       "bytes_in": 0,
       "bytes_out": 0,
       "blocked_requests": 0,
-      "anomalous": 0
+      "anomalous": 0,
+      "cisa_ips": 0
      },
      "attack_types": [],
      "assets": [],
@@ -11947,7 +12241,8 @@
         "direct_share": 1.0
        },
        "resources": [],
-       "resources_more": 0
+       "resources_more": 0,
+       "cisa": null
       }
      ]
     }
@@ -12189,6 +12484,7 @@
         1
        ]
       },
+      "cisa": null,
       "v": 1
      },
      {
@@ -12348,6 +12644,7 @@
       "ok_after_block": 0,
       "forwarded": 0,
       "resource_ids": {},
+      "cisa": null,
       "v": 1
      },
      {
@@ -12505,6 +12802,7 @@
       "ok_after_block": 0,
       "forwarded": 0,
       "resource_ids": {},
+      "cisa": null,
       "v": 1
      }
     ]
@@ -12692,7 +12990,8 @@
          1
         ]
        ]
-      ]
+      ],
+      "cisa": null
      },
      "198.51.100.31": {
       "first": 1797206400.0,
@@ -12748,7 +13047,8 @@
       "known": false,
       "asns": {},
       "countries": {},
-      "resources": []
+      "resources": [],
+      "cisa": null
      },
      "198.51.100.32": {
       "first": 1797206400.0,
@@ -12804,22 +13104,25 @@
       "known": false,
       "asns": {},
       "countries": {},
-      "resources": []
+      "resources": [],
+      "cisa": null
      }
     },
     "ips": {
-     "version": 1,
+     "version": 2,
      "unit": "hour",
      "t0": 1797206400.0,
      "buckets": 2,
      "data": {
       "waf": false,
       "signin": false,
-      "defender": false
+      "defender": false,
+      "cisa": true
      },
      "caps": {
       "anomalous": 2000,
-      "top": 500
+      "top": 500,
+      "cisa": 2000
      },
      "rows_total": 3,
      "rows_kept": 3,
@@ -13156,6 +13459,24 @@
          "resources": 3
         }
        ]
+      },
+      "cisa": {
+       "tables": [
+        "c261455@fceb8a6c854a"
+       ],
+       "status": "on",
+       "ips_matching": 0,
+       "ips_qualifying": 0,
+       "ips_strong": 0,
+       "ips_medium": 0,
+       "ips_weak": 0,
+       "ips_attributed": 0,
+       "ips_shared_egress": 0,
+       "ips_claimed": 0,
+       "ips_authorized": 0,
+       "thin_ips": 0,
+       "requests": 0,
+       "by_category": {}
       }
      },
      "series": {
@@ -13229,7 +13550,8 @@
       "bytes_in": 0,
       "bytes_out": 0,
       "blocked_requests": 0,
-      "anomalous": 0
+      "anomalous": 0,
+      "cisa_ips": 0
      },
      "attack_types": null,
      "assets": null,
@@ -13463,7 +13785,8 @@
          "blocked": 0
         }
        ],
-       "resources_more": 2
+       "resources_more": 2,
+       "cisa": null
       },
       {
        "ip": "198.51.100.31",
@@ -13532,7 +13855,8 @@
         "direct_share": 1.0
        },
        "resources": [],
-       "resources_more": 0
+       "resources_more": 0,
+       "cisa": null
       },
       {
        "ip": "198.51.100.32",
@@ -13601,23 +13925,26 @@
         "direct_share": 1.0
        },
        "resources": [],
-       "resources_more": 0
+       "resources_more": 0,
+       "cisa": null
       }
      ]
     },
     "finished": {
-     "version": 1,
+     "version": 2,
      "unit": "hour",
      "t0": 1797206400.0,
      "buckets": 2,
      "data": {
       "waf": false,
       "signin": false,
-      "defender": false
+      "defender": false,
+      "cisa": true
      },
      "caps": {
       "anomalous": 2000,
-      "top": 500
+      "top": 500,
+      "cisa": 2000
      },
      "rows_total": 3,
      "rows_kept": 3,
@@ -13954,6 +14281,24 @@
          "resources": 3
         }
        ]
+      },
+      "cisa": {
+       "tables": [
+        "c261455@fceb8a6c854a"
+       ],
+       "status": "on",
+       "ips_matching": 0,
+       "ips_qualifying": 0,
+       "ips_strong": 0,
+       "ips_medium": 0,
+       "ips_weak": 0,
+       "ips_attributed": 0,
+       "ips_shared_egress": 0,
+       "ips_claimed": 0,
+       "ips_authorized": 0,
+       "thin_ips": 0,
+       "requests": 0,
+       "by_category": {}
       }
      },
      "series": {
@@ -14030,7 +14375,8 @@
       "bytes_in": 0,
       "bytes_out": 0,
       "blocked_requests": 0,
-      "anomalous": 0
+      "anomalous": 0,
+      "cisa_ips": 0
      },
      "attack_types": [],
      "assets": [],
@@ -14264,7 +14610,8 @@
          "blocked": 0
         }
        ],
-       "resources_more": 2
+       "resources_more": 2,
+       "cisa": null
       },
       {
        "ip": "198.51.100.31",
@@ -14333,7 +14680,8 @@
         "direct_share": 1.0
        },
        "resources": [],
-       "resources_more": 0
+       "resources_more": 0,
+       "cisa": null
       },
       {
        "ip": "198.51.100.32",
@@ -14402,7 +14750,8 @@
         "direct_share": 1.0
        },
        "resources": [],
-       "resources_more": 0
+       "resources_more": 0,
+       "cisa": null
       }
      ]
     }
@@ -14579,6 +14928,7 @@
       "ok_after_block": 0,
       "forwarded": 0,
       "resource_ids": {},
+      "cisa": null,
       "v": 1
      }
     ],
@@ -14660,22 +15010,25 @@
       "known": false,
       "asns": {},
       "countries": {},
-      "resources": []
+      "resources": [],
+      "cisa": null
      }
     },
     "ips": {
-     "version": 1,
+     "version": 2,
      "unit": "hour",
      "t0": 1797206400.0,
      "buckets": 1,
      "data": {
       "waf": true,
       "signin": true,
-      "defender": false
+      "defender": false,
+      "cisa": true
      },
      "caps": {
       "anomalous": 2000,
-      "top": 500
+      "top": 500,
+      "cisa": 2000
      },
      "rows_total": 1,
      "rows_kept": 1,
@@ -14728,6 +15081,24 @@
        "rows": [],
        "subscriptions": [],
        "resource_groups": []
+      },
+      "cisa": {
+       "tables": [
+        "c261455@fceb8a6c854a"
+       ],
+       "status": "on",
+       "ips_matching": 0,
+       "ips_qualifying": 0,
+       "ips_strong": 0,
+       "ips_medium": 0,
+       "ips_weak": 0,
+       "ips_attributed": 0,
+       "ips_shared_egress": 0,
+       "ips_claimed": 0,
+       "ips_authorized": 0,
+       "thin_ips": 0,
+       "requests": 0,
+       "by_category": {}
       }
      },
      "series": {
@@ -14780,7 +15151,8 @@
       "bytes_in": 0,
       "bytes_out": 0,
       "blocked_requests": 0,
-      "anomalous": 0
+      "anomalous": 0,
+      "cisa_ips": 0
      },
      "attack_types": null,
      "assets": null,
@@ -14856,23 +15228,26 @@
         "direct_share": 1.0
        },
        "resources": [],
-       "resources_more": 0
+       "resources_more": 0,
+       "cisa": null
       }
      ]
     },
     "finished": {
-     "version": 1,
+     "version": 2,
      "unit": "hour",
      "t0": 1797206400.0,
      "buckets": 1,
      "data": {
       "waf": true,
       "signin": true,
-      "defender": false
+      "defender": false,
+      "cisa": true
      },
      "caps": {
       "anomalous": 2000,
-      "top": 500
+      "top": 500,
+      "cisa": 2000
      },
      "rows_total": 1,
      "rows_kept": 1,
@@ -14925,6 +15300,24 @@
        "rows": [],
        "subscriptions": [],
        "resource_groups": []
+      },
+      "cisa": {
+       "tables": [
+        "c261455@fceb8a6c854a"
+       ],
+       "status": "on",
+       "ips_matching": 0,
+       "ips_qualifying": 0,
+       "ips_strong": 0,
+       "ips_medium": 0,
+       "ips_weak": 0,
+       "ips_attributed": 0,
+       "ips_shared_egress": 0,
+       "ips_claimed": 0,
+       "ips_authorized": 0,
+       "thin_ips": 0,
+       "requests": 0,
+       "by_category": {}
       }
      },
      "series": {
@@ -14979,7 +15372,8 @@
       "bytes_in": 0,
       "bytes_out": 0,
       "blocked_requests": 0,
-      "anomalous": 0
+      "anomalous": 0,
+      "cisa_ips": 0
      },
      "attack_types": [],
      "assets": [],
@@ -15055,7 +15449,8 @@
         "direct_share": 1.0
        },
        "resources": [],
-       "resources_more": 0
+       "resources_more": 0,
+       "cisa": null
       }
      ]
     }
@@ -15227,6 +15622,7 @@
       "ok_after_block": 0,
       "forwarded": 0,
       "resource_ids": {},
+      "cisa": null,
       "v": 1
      }
     ],
@@ -15305,22 +15701,25 @@
       "known": false,
       "asns": {},
       "countries": {},
-      "resources": []
+      "resources": [],
+      "cisa": null
      }
     },
     "ips": {
-     "version": 1,
+     "version": 2,
      "unit": "hour",
      "t0": 1797206400.0,
      "buckets": 1,
      "data": {
       "waf": false,
       "signin": false,
-      "defender": false
+      "defender": false,
+      "cisa": true
      },
      "caps": {
       "anomalous": 2000,
-      "top": 500
+      "top": 500,
+      "cisa": 2000
      },
      "rows_total": 1,
      "rows_kept": 1,
@@ -15368,6 +15767,24 @@
        "rows": [],
        "subscriptions": [],
        "resource_groups": []
+      },
+      "cisa": {
+       "tables": [
+        "c261455@fceb8a6c854a"
+       ],
+       "status": "on",
+       "ips_matching": 0,
+       "ips_qualifying": 0,
+       "ips_strong": 0,
+       "ips_medium": 0,
+       "ips_weak": 0,
+       "ips_attributed": 0,
+       "ips_shared_egress": 0,
+       "ips_claimed": 0,
+       "ips_authorized": 0,
+       "thin_ips": 0,
+       "requests": 0,
+       "by_category": {}
       }
      },
      "series": {
@@ -15420,7 +15837,8 @@
       "bytes_in": 0,
       "bytes_out": 0,
       "blocked_requests": 0,
-      "anomalous": 0
+      "anomalous": 0,
+      "cisa_ips": 0
      },
      "attack_types": null,
      "assets": null,
@@ -15514,23 +15932,26 @@
         "direct_share": 1.0
        },
        "resources": [],
-       "resources_more": 0
+       "resources_more": 0,
+       "cisa": null
       }
      ]
     },
     "finished": {
-     "version": 1,
+     "version": 2,
      "unit": "hour",
      "t0": 1797206400.0,
      "buckets": 1,
      "data": {
       "waf": false,
       "signin": false,
-      "defender": false
+      "defender": false,
+      "cisa": true
      },
      "caps": {
       "anomalous": 2000,
-      "top": 500
+      "top": 500,
+      "cisa": 2000
      },
      "rows_total": 1,
      "rows_kept": 1,
@@ -15578,6 +15999,24 @@
        "rows": [],
        "subscriptions": [],
        "resource_groups": []
+      },
+      "cisa": {
+       "tables": [
+        "c261455@fceb8a6c854a"
+       ],
+       "status": "on",
+       "ips_matching": 0,
+       "ips_qualifying": 0,
+       "ips_strong": 0,
+       "ips_medium": 0,
+       "ips_weak": 0,
+       "ips_attributed": 0,
+       "ips_shared_egress": 0,
+       "ips_claimed": 0,
+       "ips_authorized": 0,
+       "thin_ips": 0,
+       "requests": 0,
+       "by_category": {}
       }
      },
      "series": {
@@ -15632,7 +16071,8 @@
       "bytes_in": 0,
       "bytes_out": 0,
       "blocked_requests": 0,
-      "anomalous": 0
+      "anomalous": 0,
+      "cisa_ips": 0
      },
      "attack_types": [
       {
@@ -15741,7 +16181,8 @@
         "direct_share": 1.0
        },
        "resources": [],
-       "resources_more": 0
+       "resources_more": 0,
+       "cisa": null
       }
      ]
     }
@@ -15780,18 +16221,20 @@
    {
     "partials": {},
     "ips": {
-     "version": 1,
+     "version": 2,
      "unit": "day",
      "t0": 0.0,
      "buckets": 0,
      "data": {
       "waf": false,
       "signin": false,
-      "defender": false
+      "defender": false,
+      "cisa": true
      },
      "caps": {
       "anomalous": 2000,
-      "top": 500
+      "top": 500,
+      "cisa": 2000
      },
      "rows_total": 0,
      "rows_kept": 0,
@@ -15839,6 +16282,24 @@
        "rows": [],
        "subscriptions": [],
        "resource_groups": []
+      },
+      "cisa": {
+       "tables": [
+        "c261455@fceb8a6c854a"
+       ],
+       "status": "on",
+       "ips_matching": 0,
+       "ips_qualifying": 0,
+       "ips_strong": 0,
+       "ips_medium": 0,
+       "ips_weak": 0,
+       "ips_attributed": 0,
+       "ips_shared_egress": 0,
+       "ips_claimed": 0,
+       "ips_authorized": 0,
+       "thin_ips": 0,
+       "requests": 0,
+       "by_category": {}
       }
      },
      "series": {
@@ -15885,7 +16346,8 @@
       "bytes_in": 10,
       "bytes_out": 20,
       "blocked_requests": 0,
-      "anomalous": 0
+      "anomalous": 0,
+      "cisa_ips": 0
      },
      "attack_types": null,
      "assets": null,
@@ -15893,18 +16355,20 @@
      "rows": []
     },
     "finished": {
-     "version": 1,
+     "version": 2,
      "unit": "day",
      "t0": 0.0,
      "buckets": 0,
      "data": {
       "waf": false,
       "signin": false,
-      "defender": false
+      "defender": false,
+      "cisa": true
      },
      "caps": {
       "anomalous": 2000,
-      "top": 500
+      "top": 500,
+      "cisa": 2000
      },
      "rows_total": 0,
      "rows_kept": 0,
@@ -15952,6 +16416,24 @@
        "rows": [],
        "subscriptions": [],
        "resource_groups": []
+      },
+      "cisa": {
+       "tables": [
+        "c261455@fceb8a6c854a"
+       ],
+       "status": "on",
+       "ips_matching": 0,
+       "ips_qualifying": 0,
+       "ips_strong": 0,
+       "ips_medium": 0,
+       "ips_weak": 0,
+       "ips_attributed": 0,
+       "ips_shared_egress": 0,
+       "ips_claimed": 0,
+       "ips_authorized": 0,
+       "thin_ips": 0,
+       "requests": 0,
+       "by_category": {}
       }
      },
      "series": {
@@ -15998,7 +16480,8 @@
       "bytes_in": 10,
       "bytes_out": 20,
       "blocked_requests": 0,
-      "anomalous": 0
+      "anomalous": 0,
+      "cisa_ips": 0
      },
      "attack_types": [],
      "assets": [],
@@ -16173,6 +16656,7 @@
       "ok_after_block": 0,
       "forwarded": 0,
       "resource_ids": {},
+      "cisa": null,
       "v": 1
      },
      {
@@ -16332,6 +16816,7 @@
       "ok_after_block": 0,
       "forwarded": 0,
       "resource_ids": {},
+      "cisa": null,
       "v": 1
      }
     ],
@@ -16416,7 +16901,8 @@
       "countries": {
        "US": 4
       },
-      "resources": []
+      "resources": [],
+      "cisa": null
      },
      "203.0.113.150": {
       "first": 1797206400.0,
@@ -16477,22 +16963,25 @@
        "DE": 3,
        "NL": 3
       },
-      "resources": []
+      "resources": [],
+      "cisa": null
      }
     },
     "ips": {
-     "version": 1,
+     "version": 2,
      "unit": "hour",
      "t0": 1797206400.0,
      "buckets": 1,
      "data": {
       "waf": false,
       "signin": false,
-      "defender": false
+      "defender": false,
+      "cisa": true
      },
      "caps": {
       "anomalous": 2000,
-      "top": 500
+      "top": 500,
+      "cisa": 2000
      },
      "rows_total": 2,
      "rows_kept": 2,
@@ -16540,6 +17029,24 @@
        "rows": [],
        "subscriptions": [],
        "resource_groups": []
+      },
+      "cisa": {
+       "tables": [
+        "c261455@fceb8a6c854a"
+       ],
+       "status": "on",
+       "ips_matching": 0,
+       "ips_qualifying": 0,
+       "ips_strong": 0,
+       "ips_medium": 0,
+       "ips_weak": 0,
+       "ips_attributed": 0,
+       "ips_shared_egress": 0,
+       "ips_claimed": 0,
+       "ips_authorized": 0,
+       "thin_ips": 0,
+       "requests": 0,
+       "by_category": {}
       }
      },
      "series": {
@@ -16592,7 +17099,8 @@
       "bytes_in": 0,
       "bytes_out": 0,
       "blocked_requests": 0,
-      "anomalous": 0
+      "anomalous": 0,
+      "cisa_ips": 0
      },
      "attack_types": null,
      "assets": null,
@@ -16669,7 +17177,8 @@
        "resources": [],
        "resources_more": 0,
        "asn": "AS64500",
-       "country": "DE"
+       "country": "DE",
+       "cisa": null
       },
       {
        "ip": "198.51.100.7",
@@ -16740,7 +17249,8 @@
        "resources": [],
        "resources_more": 0,
        "asn": "AS64500",
-       "country": "US"
+       "country": "US",
+       "cisa": null
       }
      ],
      "geo": {
@@ -16766,18 +17276,20 @@
      }
     },
     "finished": {
-     "version": 1,
+     "version": 2,
      "unit": "hour",
      "t0": 1797206400.0,
      "buckets": 1,
      "data": {
       "waf": false,
       "signin": false,
-      "defender": false
+      "defender": false,
+      "cisa": true
      },
      "caps": {
       "anomalous": 2000,
-      "top": 500
+      "top": 500,
+      "cisa": 2000
      },
      "rows_total": 2,
      "rows_kept": 2,
@@ -16825,6 +17337,24 @@
        "rows": [],
        "subscriptions": [],
        "resource_groups": []
+      },
+      "cisa": {
+       "tables": [
+        "c261455@fceb8a6c854a"
+       ],
+       "status": "on",
+       "ips_matching": 0,
+       "ips_qualifying": 0,
+       "ips_strong": 0,
+       "ips_medium": 0,
+       "ips_weak": 0,
+       "ips_attributed": 0,
+       "ips_shared_egress": 0,
+       "ips_claimed": 0,
+       "ips_authorized": 0,
+       "thin_ips": 0,
+       "requests": 0,
+       "by_category": {}
       }
      },
      "series": {
@@ -16879,7 +17409,8 @@
       "bytes_in": 0,
       "bytes_out": 0,
       "blocked_requests": 0,
-      "anomalous": 0
+      "anomalous": 0,
+      "cisa_ips": 0
      },
      "attack_types": [],
      "assets": [],
@@ -16956,7 +17487,8 @@
        "resources": [],
        "resources_more": 0,
        "asn": "AS64500",
-       "country": "DE"
+       "country": "DE",
+       "cisa": null
       },
       {
        "ip": "198.51.100.7",
@@ -17027,7 +17559,8 @@
        "resources": [],
        "resources_more": 0,
        "asn": "AS64500",
-       "country": "US"
+       "country": "US",
+       "cisa": null
       }
      ],
      "geo": {
@@ -17217,6 +17750,7 @@
       "ok_after_block": 0,
       "forwarded": 0,
       "resource_ids": {},
+      "cisa": null,
       "v": 1
      }
     ],
@@ -17518,7 +18052,8 @@
         20807,
         48
        ]
-      ]
+      ],
+      null
      ],
      "198.18.0.10": [
       168,
@@ -17817,7 +18352,8 @@
         20807,
         48
        ]
-      ]
+      ],
+      null
      ]
     }
    },
@@ -17877,22 +18413,25 @@
       "known": false,
       "asns": {},
       "countries": {},
-      "resources": []
+      "resources": [],
+      "cisa": null
      }
     },
     "ips": {
-     "version": 1,
+     "version": 2,
      "unit": "day",
      "t0": 1797206400.0,
      "buckets": 7,
      "data": {
       "waf": false,
       "signin": false,
-      "defender": false
+      "defender": false,
+      "cisa": true
      },
      "caps": {
       "anomalous": 2000,
-      "top": 500
+      "top": 500,
+      "cisa": 2000
      },
      "rows_total": 1,
      "rows_kept": 1,
@@ -17940,6 +18479,24 @@
        "rows": [],
        "subscriptions": [],
        "resource_groups": []
+      },
+      "cisa": {
+       "tables": [
+        "c261455@fceb8a6c854a"
+       ],
+       "status": "on",
+       "ips_matching": 0,
+       "ips_qualifying": 0,
+       "ips_strong": 0,
+       "ips_medium": 0,
+       "ips_weak": 0,
+       "ips_attributed": 0,
+       "ips_shared_egress": 0,
+       "ips_claimed": 0,
+       "ips_authorized": 0,
+       "thin_ips": 0,
+       "requests": 0,
+       "by_category": {}
       }
      },
      "series": {
@@ -18028,7 +18585,8 @@
       "bytes_in": 168,
       "bytes_out": 336,
       "blocked_requests": 0,
-      "anomalous": 0
+      "anomalous": 0,
+      "cisa_ips": 0
      },
      "attack_types": null,
      "assets": null,
@@ -18107,23 +18665,26 @@
         "direct_share": 1.0
        },
        "resources": [],
-       "resources_more": 0
+       "resources_more": 0,
+       "cisa": null
       }
      ]
     },
     "finished": {
-     "version": 1,
+     "version": 2,
      "unit": "day",
      "t0": 1797206400.0,
      "buckets": 7,
      "data": {
       "waf": false,
       "signin": false,
-      "defender": false
+      "defender": false,
+      "cisa": true
      },
      "caps": {
       "anomalous": 2000,
-      "top": 500
+      "top": 500,
+      "cisa": 2000
      },
      "rows_total": 1,
      "rows_kept": 1,
@@ -18171,6 +18732,24 @@
        "rows": [],
        "subscriptions": [],
        "resource_groups": []
+      },
+      "cisa": {
+       "tables": [
+        "c261455@fceb8a6c854a"
+       ],
+       "status": "on",
+       "ips_matching": 0,
+       "ips_qualifying": 0,
+       "ips_strong": 0,
+       "ips_medium": 0,
+       "ips_weak": 0,
+       "ips_attributed": 0,
+       "ips_shared_egress": 0,
+       "ips_claimed": 0,
+       "ips_authorized": 0,
+       "thin_ips": 0,
+       "requests": 0,
+       "by_category": {}
       }
      },
      "series": {
@@ -18267,7 +18846,8 @@
       "bytes_in": 168,
       "bytes_out": 336,
       "blocked_requests": 0,
-      "anomalous": 0
+      "anomalous": 0,
+      "cisa_ips": 0
      },
      "attack_types": [],
      "assets": [],
@@ -18346,7 +18926,8 @@
         "direct_share": 1.0
        },
        "resources": [],
-       "resources_more": 0
+       "resources_more": 0,
+       "cisa": null
       }
      ]
     }
@@ -18515,6 +19096,7 @@
       "ok_after_block": 0,
       "forwarded": 0,
       "resource_ids": {},
+      "cisa": null,
       "v": 1
      },
      {
@@ -18672,6 +19254,7 @@
       "ok_after_block": 0,
       "forwarded": 0,
       "resource_ids": {},
+      "cisa": null,
       "v": 1
      }
     ]
@@ -18732,7 +19315,8 @@
       "known": false,
       "asns": {},
       "countries": {},
-      "resources": []
+      "resources": [],
+      "cisa": null
      },
      "203.0.113.150": {
       "first": 1797238805.0,
@@ -18788,22 +19372,25 @@
       "known": false,
       "asns": {},
       "countries": {},
-      "resources": []
+      "resources": [],
+      "cisa": null
      }
     },
     "ips": {
-     "version": 1,
+     "version": 2,
      "unit": "hour",
      "t0": 1797238800.0,
      "buckets": 2,
      "data": {
       "waf": false,
       "signin": false,
-      "defender": false
+      "defender": false,
+      "cisa": true
      },
      "caps": {
       "anomalous": 2000,
-      "top": 500
+      "top": 500,
+      "cisa": 2000
      },
      "rows_total": 2,
      "rows_kept": 2,
@@ -18851,6 +19438,24 @@
        "rows": [],
        "subscriptions": [],
        "resource_groups": []
+      },
+      "cisa": {
+       "tables": [
+        "c261455@fceb8a6c854a"
+       ],
+       "status": "on",
+       "ips_matching": 0,
+       "ips_qualifying": 0,
+       "ips_strong": 0,
+       "ips_medium": 0,
+       "ips_weak": 0,
+       "ips_attributed": 0,
+       "ips_shared_egress": 0,
+       "ips_claimed": 0,
+       "ips_authorized": 0,
+       "thin_ips": 0,
+       "requests": 0,
+       "by_category": {}
       }
      },
      "series": {
@@ -18924,7 +19529,8 @@
       "bytes_in": 0,
       "bytes_out": 0,
       "blocked_requests": 0,
-      "anomalous": 0
+      "anomalous": 0,
+      "cisa_ips": 0
      },
      "attack_types": null,
      "assets": null,
@@ -18997,7 +19603,8 @@
         "direct_share": 1.0
        },
        "resources": [],
-       "resources_more": 0
+       "resources_more": 0,
+       "cisa": null
       },
       {
        "ip": "198.51.100.7",
@@ -19066,23 +19673,26 @@
         "direct_share": 1.0
        },
        "resources": [],
-       "resources_more": 0
+       "resources_more": 0,
+       "cisa": null
       }
      ]
     },
     "finished": {
-     "version": 1,
+     "version": 2,
      "unit": "hour",
      "t0": 1797238800.0,
      "buckets": 2,
      "data": {
       "waf": false,
       "signin": false,
-      "defender": false
+      "defender": false,
+      "cisa": true
      },
      "caps": {
       "anomalous": 2000,
-      "top": 500
+      "top": 500,
+      "cisa": 2000
      },
      "rows_total": 2,
      "rows_kept": 2,
@@ -19130,6 +19740,24 @@
        "rows": [],
        "subscriptions": [],
        "resource_groups": []
+      },
+      "cisa": {
+       "tables": [
+        "c261455@fceb8a6c854a"
+       ],
+       "status": "on",
+       "ips_matching": 0,
+       "ips_qualifying": 0,
+       "ips_strong": 0,
+       "ips_medium": 0,
+       "ips_weak": 0,
+       "ips_attributed": 0,
+       "ips_shared_egress": 0,
+       "ips_claimed": 0,
+       "ips_authorized": 0,
+       "thin_ips": 0,
+       "requests": 0,
+       "by_category": {}
       }
      },
      "series": {
@@ -19206,7 +19834,8 @@
       "bytes_in": 0,
       "bytes_out": 0,
       "blocked_requests": 0,
-      "anomalous": 0
+      "anomalous": 0,
+      "cisa_ips": 0
      },
      "attack_types": [],
      "assets": [],
@@ -19279,7 +19908,8 @@
         "direct_share": 1.0
        },
        "resources": [],
-       "resources_more": 0
+       "resources_more": 0,
+       "cisa": null
       },
       {
        "ip": "198.51.100.7",
@@ -19348,7 +19978,2413 @@
         "direct_share": 1.0
        },
        "resources": [],
-       "resources_more": 0
+       "resources_more": 0,
+       "cisa": null
+      }
+     ]
+    }
+   }
+  ],
+  [
+   {
+    "name": "cisa",
+    "caps": [
+     5,
+     1,
+     2
+    ],
+    "window": [
+     1797206400.0,
+     1797206900.0
+    ],
+    "aggs": [
+     {
+      "session_id": "ip:198.51.100.40@20261214T000010Z",
+      "entity": "ip:198.51.100.40",
+      "display": "198.51.100.40",
+      "kind": "ip",
+      "start": 1797206410.0,
+      "end": 1797206420.0,
+      "requests": 3,
+      "truncated": 0,
+      "last_ok": 0.0,
+      "joined": 0,
+      "edges": [
+       {
+        "host": "portal.contoso-shop.test",
+        "method": "GET",
+        "route": "/",
+        "category": "afd",
+        "api": "",
+        "operation": "",
+        "static": false,
+        "sensitive": "",
+        "secret": false,
+        "login": false,
+        "script": false,
+        "requests": 3,
+        "ok": 3,
+        "s2xx": 3,
+        "s3xx": 0,
+        "s4xx": 0,
+        "s5xx": 0,
+        "s0": 0,
+        "s401_403": 0,
+        "s404": 0,
+        "s429": 0,
+        "waf_matched": 0,
+        "waf_blocked": 0,
+        "waf_through": 0,
+        "bytes_in": 0,
+        "bytes_out": 0,
+        "max_bytes_out": 0,
+        "lat_sum": 0.0,
+        "lat_max": 0.0,
+        "first": 1797206410.0,
+        "last": 1797206420.0,
+        "iv_mean": 0.0,
+        "iv_cv": null,
+        "distinct_ids": 0,
+        "ids_sample": [],
+        "ids_monotonic": false,
+        "qkey_sets": 0,
+        "query_keys": [],
+        "login_failed": 0,
+        "login_ok": 0,
+        "errors": {},
+        "period_s": 0.0,
+        "jitter_s": 0.0,
+        "periodic_share": 0.0
+       }
+      ],
+      "categories": {},
+      "hosts": {
+       "portal.contoso-shop.test": 3
+      },
+      "resources": {},
+      "methods": {},
+      "status_classes": {},
+      "ua_families": {},
+      "ja4s": {},
+      "ips": {},
+      "nets": {},
+      "asns": {},
+      "countries": {},
+      "apis": {},
+      "subscriptions": {},
+      "tls": {},
+      "http_versions": {},
+      "cache": {},
+      "errors": {},
+      "waf_groups": {},
+      "waf_rules": {},
+      "waf_modes": {},
+      "waf_actions": {},
+      "waf_custom": {},
+      "waf_vars": [],
+      "bots": {},
+      "challenges": {},
+      "waf_through": 0,
+      "waf_through_ok": 0,
+      "bytes_in": 0,
+      "bytes_out": 0,
+      "burst_routes": 0,
+      "tempo": 0,
+      "fail_burst": 0,
+      "distinct_routes": 0,
+      "distinct_404_routes": 0,
+      "sensitive": {},
+      "sensitive_ok": [],
+      "s5xx_after_attack": 0,
+      "payloads": {},
+      "xff": {},
+      "sni_mismatch": 0,
+      "direct": {},
+      "direct_hosts": [],
+      "unusual_methods": {},
+      "old_tls": 0,
+      "http10_browser": 0,
+      "threat": [],
+      "ok_routes": [],
+      "ok_hosts": [],
+      "ok_methods": [],
+      "ok_ua_families": [],
+      "ok_ja4s": [],
+      "ok_nets": [],
+      "ok_countries": [],
+      "ok_apis": [],
+      "ok_status_classes": [],
+      "targets": {},
+      "peers": {},
+      "known_scanner": false,
+      "distributed": {},
+      "waf_then_success": [],
+      "motifs": [],
+      "route_motifs": [],
+      "step_head": "",
+      "steps": 0,
+      "gap_hist": [],
+      "subsecond": 0,
+      "think_p50": 0.0,
+      "period_s": 0.0,
+      "jitter_s": 0.0,
+      "periodic_share": 0.0,
+      "period_edge": "",
+      "routes_window": 0,
+      "static_requests": 0,
+      "mutation_routes": 0,
+      "mutation_max": 0,
+      "moved_on": 0,
+      "mutation_through": 0,
+      "mutation_examples": [],
+      "mutation_methods": 0,
+      "mutation_encoded": 0,
+      "stages": {},
+      "stage_order_ok": false,
+      "uploads": [],
+      "shell_calls": 0,
+      "aspnet": {},
+      "aspnet_routes": 0,
+      "viewstate_500": 0,
+      "viewstate_ok_after_500": 0,
+      "agent_ua": [],
+      "origins": [],
+      "first_block": 0.0,
+      "ok_after_block": 0,
+      "forwarded": 0,
+      "resource_ids": {},
+      "cisa": {
+       "cats": {
+        "string": [
+         0,
+         0,
+         3
+        ],
+        "ua": [
+         3,
+         0,
+         0
+        ]
+       },
+       "roles": [
+        0,
+        0,
+        0
+       ],
+       "clause": "",
+       "ids": [
+        "c261455:315",
+        "c261455:320"
+       ],
+       "req": 3,
+       "first": 1797206410.0,
+       "last": 1797206412.0,
+       "authorized": false
+      },
+      "v": 1
+     },
+     {
+      "session_id": "ip:38.244.50.120@20261214T000140Z",
+      "entity": "ip:38.244.50.120",
+      "display": "38.244.50.120",
+      "kind": "ip",
+      "start": 1797206500.0,
+      "end": 1797206500.0,
+      "requests": 1,
+      "truncated": 0,
+      "last_ok": 0.0,
+      "joined": 0,
+      "edges": [
+       {
+        "host": "portal.contoso-shop.test",
+        "method": "GET",
+        "route": "/",
+        "category": "afd",
+        "api": "",
+        "operation": "",
+        "static": false,
+        "sensitive": "",
+        "secret": false,
+        "login": false,
+        "script": false,
+        "requests": 1,
+        "ok": 1,
+        "s2xx": 1,
+        "s3xx": 0,
+        "s4xx": 0,
+        "s5xx": 0,
+        "s0": 0,
+        "s401_403": 0,
+        "s404": 0,
+        "s429": 0,
+        "waf_matched": 0,
+        "waf_blocked": 0,
+        "waf_through": 0,
+        "bytes_in": 0,
+        "bytes_out": 0,
+        "max_bytes_out": 0,
+        "lat_sum": 0.0,
+        "lat_max": 0.0,
+        "first": 1797206500.0,
+        "last": 1797206500.0,
+        "iv_mean": 0.0,
+        "iv_cv": null,
+        "distinct_ids": 0,
+        "ids_sample": [],
+        "ids_monotonic": false,
+        "qkey_sets": 0,
+        "query_keys": [],
+        "login_failed": 0,
+        "login_ok": 0,
+        "errors": {},
+        "period_s": 0.0,
+        "jitter_s": 0.0,
+        "periodic_share": 0.0
+       }
+      ],
+      "categories": {},
+      "hosts": {
+       "portal.contoso-shop.test": 1
+      },
+      "resources": {},
+      "methods": {},
+      "status_classes": {},
+      "ua_families": {},
+      "ja4s": {},
+      "ips": {},
+      "nets": {},
+      "asns": {},
+      "countries": {},
+      "apis": {},
+      "subscriptions": {},
+      "tls": {},
+      "http_versions": {},
+      "cache": {},
+      "errors": {},
+      "waf_groups": {},
+      "waf_rules": {},
+      "waf_modes": {},
+      "waf_actions": {},
+      "waf_custom": {},
+      "waf_vars": [],
+      "bots": {},
+      "challenges": {},
+      "waf_through": 0,
+      "waf_through_ok": 0,
+      "bytes_in": 0,
+      "bytes_out": 0,
+      "burst_routes": 0,
+      "tempo": 0,
+      "fail_burst": 0,
+      "distinct_routes": 0,
+      "distinct_404_routes": 0,
+      "sensitive": {},
+      "sensitive_ok": [],
+      "s5xx_after_attack": 0,
+      "payloads": {},
+      "xff": {},
+      "sni_mismatch": 0,
+      "direct": {},
+      "direct_hosts": [],
+      "unusual_methods": {},
+      "old_tls": 0,
+      "http10_browser": 0,
+      "threat": [],
+      "ok_routes": [],
+      "ok_hosts": [],
+      "ok_methods": [],
+      "ok_ua_families": [],
+      "ok_ja4s": [],
+      "ok_nets": [],
+      "ok_countries": [],
+      "ok_apis": [],
+      "ok_status_classes": [],
+      "targets": {},
+      "peers": {},
+      "known_scanner": false,
+      "distributed": {},
+      "waf_then_success": [],
+      "motifs": [],
+      "route_motifs": [],
+      "step_head": "",
+      "steps": 0,
+      "gap_hist": [],
+      "subsecond": 0,
+      "think_p50": 0.0,
+      "period_s": 0.0,
+      "jitter_s": 0.0,
+      "periodic_share": 0.0,
+      "period_edge": "",
+      "routes_window": 0,
+      "static_requests": 0,
+      "mutation_routes": 0,
+      "mutation_max": 0,
+      "moved_on": 0,
+      "mutation_through": 0,
+      "mutation_examples": [],
+      "mutation_methods": 0,
+      "mutation_encoded": 0,
+      "stages": {},
+      "stage_order_ok": false,
+      "uploads": [],
+      "shell_calls": 0,
+      "aspnet": {},
+      "aspnet_routes": 0,
+      "viewstate_500": 0,
+      "viewstate_ok_after_500": 0,
+      "agent_ua": [],
+      "origins": [],
+      "first_block": 0.0,
+      "ok_after_block": 0,
+      "forwarded": 0,
+      "resource_ids": {},
+      "cisa": {
+       "cats": {
+        "ip": [
+         0,
+         0,
+         1
+        ]
+       },
+       "roles": [
+        1,
+        0,
+        0
+       ],
+       "clause": "",
+       "ids": [
+        "c261455:87@a"
+       ],
+       "req": 1,
+       "first": 1797206500.0,
+       "last": 1797206500.0,
+       "authorized": false
+      },
+      "v": 1
+     },
+     {
+      "session_id": "ip:198.51.100.41@20261214T000320Z",
+      "entity": "ip:198.51.100.41",
+      "display": "198.51.100.41",
+      "kind": "ip",
+      "start": 1797206600.0,
+      "end": 1797206600.0,
+      "requests": 1,
+      "truncated": 0,
+      "last_ok": 0.0,
+      "joined": 0,
+      "edges": [
+       {
+        "host": "portal.contoso-shop.test",
+        "method": "GET",
+        "route": "/",
+        "category": "afd",
+        "api": "",
+        "operation": "",
+        "static": false,
+        "sensitive": "",
+        "secret": false,
+        "login": false,
+        "script": false,
+        "requests": 1,
+        "ok": 1,
+        "s2xx": 1,
+        "s3xx": 0,
+        "s4xx": 0,
+        "s5xx": 0,
+        "s0": 0,
+        "s401_403": 0,
+        "s404": 0,
+        "s429": 0,
+        "waf_matched": 0,
+        "waf_blocked": 0,
+        "waf_through": 0,
+        "bytes_in": 0,
+        "bytes_out": 0,
+        "max_bytes_out": 0,
+        "lat_sum": 0.0,
+        "lat_max": 0.0,
+        "first": 1797206600.0,
+        "last": 1797206600.0,
+        "iv_mean": 0.0,
+        "iv_cv": null,
+        "distinct_ids": 0,
+        "ids_sample": [],
+        "ids_monotonic": false,
+        "qkey_sets": 0,
+        "query_keys": [],
+        "login_failed": 0,
+        "login_ok": 0,
+        "errors": {},
+        "period_s": 0.0,
+        "jitter_s": 0.0,
+        "periodic_share": 0.0
+       }
+      ],
+      "categories": {},
+      "hosts": {
+       "portal.contoso-shop.test": 1
+      },
+      "resources": {},
+      "methods": {},
+      "status_classes": {},
+      "ua_families": {},
+      "ja4s": {},
+      "ips": {},
+      "nets": {},
+      "asns": {},
+      "countries": {},
+      "apis": {},
+      "subscriptions": {},
+      "tls": {},
+      "http_versions": {},
+      "cache": {},
+      "errors": {},
+      "waf_groups": {},
+      "waf_rules": {},
+      "waf_modes": {},
+      "waf_actions": {},
+      "waf_custom": {},
+      "waf_vars": [],
+      "bots": {},
+      "challenges": {},
+      "waf_through": 0,
+      "waf_through_ok": 0,
+      "bytes_in": 0,
+      "bytes_out": 0,
+      "burst_routes": 0,
+      "tempo": 0,
+      "fail_burst": 0,
+      "distinct_routes": 0,
+      "distinct_404_routes": 0,
+      "sensitive": {},
+      "sensitive_ok": [],
+      "s5xx_after_attack": 0,
+      "payloads": {},
+      "xff": {},
+      "sni_mismatch": 0,
+      "direct": {},
+      "direct_hosts": [],
+      "unusual_methods": {},
+      "old_tls": 0,
+      "http10_browser": 0,
+      "threat": [],
+      "ok_routes": [],
+      "ok_hosts": [],
+      "ok_methods": [],
+      "ok_ua_families": [],
+      "ok_ja4s": [],
+      "ok_nets": [],
+      "ok_countries": [],
+      "ok_apis": [],
+      "ok_status_classes": [],
+      "targets": {},
+      "peers": {},
+      "known_scanner": false,
+      "distributed": {},
+      "waf_then_success": [],
+      "motifs": [],
+      "route_motifs": [],
+      "step_head": "",
+      "steps": 0,
+      "gap_hist": [],
+      "subsecond": 0,
+      "think_p50": 0.0,
+      "period_s": 0.0,
+      "jitter_s": 0.0,
+      "periodic_share": 0.0,
+      "period_edge": "",
+      "routes_window": 0,
+      "static_requests": 0,
+      "mutation_routes": 0,
+      "mutation_max": 0,
+      "moved_on": 0,
+      "mutation_through": 0,
+      "mutation_examples": [],
+      "mutation_methods": 0,
+      "mutation_encoded": 0,
+      "stages": {},
+      "stage_order_ok": false,
+      "uploads": [],
+      "shell_calls": 0,
+      "aspnet": {},
+      "aspnet_routes": 0,
+      "viewstate_500": 0,
+      "viewstate_ok_after_500": 0,
+      "agent_ua": [],
+      "origins": [],
+      "first_block": 0.0,
+      "ok_after_block": 0,
+      "forwarded": 0,
+      "resource_ids": {},
+      "cisa": {
+       "cats": {
+        "ip": [
+         0,
+         0,
+         1
+        ]
+       },
+       "roles": [
+        1,
+        0,
+        0
+       ],
+       "clause": "",
+       "ids": [
+        "c261455:88@a"
+       ],
+       "req": 1,
+       "first": 1797206600.0,
+       "last": 1797206600.0,
+       "authorized": false
+      },
+      "v": 1
+     },
+     {
+      "session_id": "ip:104.28.225.223@20261214T000500Z",
+      "entity": "ip:104.28.225.223",
+      "display": "104.28.225.223",
+      "kind": "ip",
+      "start": 1797206700.0,
+      "end": 1797206700.0,
+      "requests": 1,
+      "truncated": 0,
+      "last_ok": 0.0,
+      "joined": 0,
+      "edges": [
+       {
+        "host": "portal.contoso-shop.test",
+        "method": "GET",
+        "route": "/",
+        "category": "app",
+        "api": "",
+        "operation": "",
+        "static": false,
+        "sensitive": "",
+        "secret": false,
+        "login": false,
+        "script": false,
+        "requests": 1,
+        "ok": 1,
+        "s2xx": 1,
+        "s3xx": 0,
+        "s4xx": 0,
+        "s5xx": 0,
+        "s0": 0,
+        "s401_403": 0,
+        "s404": 0,
+        "s429": 0,
+        "waf_matched": 0,
+        "waf_blocked": 0,
+        "waf_through": 0,
+        "bytes_in": 0,
+        "bytes_out": 0,
+        "max_bytes_out": 0,
+        "lat_sum": 0.0,
+        "lat_max": 0.0,
+        "first": 1797206700.0,
+        "last": 1797206700.0,
+        "iv_mean": 0.0,
+        "iv_cv": null,
+        "distinct_ids": 0,
+        "ids_sample": [],
+        "ids_monotonic": false,
+        "qkey_sets": 0,
+        "query_keys": [],
+        "login_failed": 0,
+        "login_ok": 0,
+        "errors": {},
+        "period_s": 0.0,
+        "jitter_s": 0.0,
+        "periodic_share": 0.0
+       }
+      ],
+      "categories": {},
+      "hosts": {
+       "portal.contoso-shop.test": 1
+      },
+      "resources": {},
+      "methods": {},
+      "status_classes": {},
+      "ua_families": {},
+      "ja4s": {},
+      "ips": {},
+      "nets": {},
+      "asns": {},
+      "countries": {},
+      "apis": {},
+      "subscriptions": {},
+      "tls": {},
+      "http_versions": {},
+      "cache": {},
+      "errors": {},
+      "waf_groups": {},
+      "waf_rules": {},
+      "waf_modes": {},
+      "waf_actions": {},
+      "waf_custom": {},
+      "waf_vars": [],
+      "bots": {},
+      "challenges": {},
+      "waf_through": 0,
+      "waf_through_ok": 0,
+      "bytes_in": 0,
+      "bytes_out": 0,
+      "burst_routes": 0,
+      "tempo": 0,
+      "fail_burst": 0,
+      "distinct_routes": 0,
+      "distinct_404_routes": 0,
+      "sensitive": {},
+      "sensitive_ok": [],
+      "s5xx_after_attack": 0,
+      "payloads": {},
+      "xff": {},
+      "sni_mismatch": 0,
+      "direct": {},
+      "direct_hosts": [],
+      "unusual_methods": {},
+      "old_tls": 0,
+      "http10_browser": 0,
+      "threat": [],
+      "ok_routes": [],
+      "ok_hosts": [],
+      "ok_methods": [],
+      "ok_ua_families": [],
+      "ok_ja4s": [],
+      "ok_nets": [],
+      "ok_countries": [],
+      "ok_apis": [],
+      "ok_status_classes": [],
+      "targets": {},
+      "peers": {},
+      "known_scanner": false,
+      "distributed": {},
+      "waf_then_success": [],
+      "motifs": [],
+      "route_motifs": [],
+      "step_head": "",
+      "steps": 0,
+      "gap_hist": [],
+      "subsecond": 0,
+      "think_p50": 0.0,
+      "period_s": 0.0,
+      "jitter_s": 0.0,
+      "periodic_share": 0.0,
+      "period_edge": "",
+      "routes_window": 0,
+      "static_requests": 0,
+      "mutation_routes": 0,
+      "mutation_max": 0,
+      "moved_on": 0,
+      "mutation_through": 0,
+      "mutation_examples": [],
+      "mutation_methods": 0,
+      "mutation_encoded": 0,
+      "stages": {},
+      "stage_order_ok": false,
+      "uploads": [],
+      "shell_calls": 0,
+      "aspnet": {},
+      "aspnet_routes": 0,
+      "viewstate_500": 0,
+      "viewstate_ok_after_500": 0,
+      "agent_ua": [],
+      "origins": [],
+      "first_block": 0.0,
+      "ok_after_block": 0,
+      "forwarded": 0,
+      "resource_ids": {},
+      "cisa": {
+       "cats": {
+        "ip": [
+         0,
+         0,
+         1
+        ]
+       },
+       "roles": [
+        0,
+        1,
+        0
+       ],
+       "clause": "",
+       "ids": [
+        "c261455:131@a"
+       ],
+       "req": 1,
+       "first": 1797206700.0,
+       "last": 1797206700.0,
+       "authorized": false
+      },
+      "v": 1
+     },
+     {
+      "session_id": "ip:198.51.100.50@20261214T000030Z",
+      "entity": "ip:198.51.100.50",
+      "display": "198.51.100.50",
+      "kind": "ip",
+      "start": 1797206430.0,
+      "end": 1797206490.0,
+      "requests": 40,
+      "truncated": 0,
+      "last_ok": 0.0,
+      "joined": 0,
+      "edges": [
+       {
+        "host": "portal.contoso-shop.test",
+        "method": "GET",
+        "route": "/",
+        "category": "afd",
+        "api": "",
+        "operation": "",
+        "static": false,
+        "sensitive": "",
+        "secret": false,
+        "login": false,
+        "script": false,
+        "requests": 40,
+        "ok": 40,
+        "s2xx": 40,
+        "s3xx": 0,
+        "s4xx": 0,
+        "s5xx": 0,
+        "s0": 0,
+        "s401_403": 0,
+        "s404": 0,
+        "s429": 0,
+        "waf_matched": 0,
+        "waf_blocked": 0,
+        "waf_through": 0,
+        "bytes_in": 0,
+        "bytes_out": 0,
+        "max_bytes_out": 0,
+        "lat_sum": 0.0,
+        "lat_max": 0.0,
+        "first": 1797206430.0,
+        "last": 1797206490.0,
+        "iv_mean": 0.0,
+        "iv_cv": null,
+        "distinct_ids": 0,
+        "ids_sample": [],
+        "ids_monotonic": false,
+        "qkey_sets": 0,
+        "query_keys": [],
+        "login_failed": 0,
+        "login_ok": 0,
+        "errors": {},
+        "period_s": 0.0,
+        "jitter_s": 0.0,
+        "periodic_share": 0.0
+       }
+      ],
+      "categories": {},
+      "hosts": {
+       "portal.contoso-shop.test": 40
+      },
+      "resources": {},
+      "methods": {},
+      "status_classes": {},
+      "ua_families": {},
+      "ja4s": {},
+      "ips": {},
+      "nets": {},
+      "asns": {},
+      "countries": {},
+      "apis": {},
+      "subscriptions": {},
+      "tls": {},
+      "http_versions": {},
+      "cache": {},
+      "errors": {},
+      "waf_groups": {},
+      "waf_rules": {},
+      "waf_modes": {},
+      "waf_actions": {},
+      "waf_custom": {},
+      "waf_vars": [],
+      "bots": {},
+      "challenges": {},
+      "waf_through": 0,
+      "waf_through_ok": 0,
+      "bytes_in": 0,
+      "bytes_out": 0,
+      "burst_routes": 0,
+      "tempo": 0,
+      "fail_burst": 0,
+      "distinct_routes": 0,
+      "distinct_404_routes": 0,
+      "sensitive": {},
+      "sensitive_ok": [],
+      "s5xx_after_attack": 0,
+      "payloads": {},
+      "xff": {},
+      "sni_mismatch": 0,
+      "direct": {},
+      "direct_hosts": [],
+      "unusual_methods": {},
+      "old_tls": 0,
+      "http10_browser": 0,
+      "threat": [],
+      "ok_routes": [],
+      "ok_hosts": [],
+      "ok_methods": [],
+      "ok_ua_families": [],
+      "ok_ja4s": [],
+      "ok_nets": [],
+      "ok_countries": [],
+      "ok_apis": [],
+      "ok_status_classes": [],
+      "targets": {},
+      "peers": {},
+      "known_scanner": false,
+      "distributed": {},
+      "waf_then_success": [],
+      "motifs": [],
+      "route_motifs": [],
+      "step_head": "",
+      "steps": 0,
+      "gap_hist": [],
+      "subsecond": 0,
+      "think_p50": 0.0,
+      "period_s": 0.0,
+      "jitter_s": 0.0,
+      "periodic_share": 0.0,
+      "period_edge": "",
+      "routes_window": 0,
+      "static_requests": 0,
+      "mutation_routes": 0,
+      "mutation_max": 0,
+      "moved_on": 0,
+      "mutation_through": 0,
+      "mutation_examples": [],
+      "mutation_methods": 0,
+      "mutation_encoded": 0,
+      "stages": {},
+      "stage_order_ok": false,
+      "uploads": [],
+      "shell_calls": 0,
+      "aspnet": {},
+      "aspnet_routes": 0,
+      "viewstate_500": 0,
+      "viewstate_ok_after_500": 0,
+      "agent_ua": [],
+      "origins": [],
+      "first_block": 0.0,
+      "ok_after_block": 0,
+      "forwarded": 0,
+      "resource_ids": {},
+      "cisa": null,
+      "v": 1
+     }
+    ],
+    "types": [
+     [
+      "PATTERN"
+     ],
+     [],
+     [],
+     [],
+     []
+    ],
+    "maxsev": [
+     3,
+     1,
+     1,
+     1,
+     0
+    ],
+    "thin": {
+     "192.0.2.88": [
+      1,
+      1,
+      1797206800.0,
+      1797206800.0,
+      0,
+      0,
+      0,
+      0,
+      0.0,
+      [
+       [
+        499224,
+        1
+       ]
+      ],
+      [
+       [
+        20801,
+        1
+       ]
+      ],
+      {
+       "sum": {
+        "cats": {
+         "string": [
+          0,
+          0,
+          1
+         ]
+        },
+        "roles": [
+         0,
+         0,
+         0
+        ],
+        "clause": "",
+        "ids": [
+         "c261455:315"
+        ],
+        "req": 1,
+        "first": 1797206800.0,
+        "last": 1797206800.0,
+        "authorized": false
+       },
+       "ses": [
+        0,
+        0,
+        1
+       ],
+       "auth": 0,
+       "cats": {
+        "string": 1
+       },
+       "ids": {
+        "c261455:315": [
+         1,
+         1797206800.0,
+         1797206800.0
+        ]
+       }
+      }
+     ]
+    }
+   },
+   {
+    "partials": {
+     "104.28.225.223": {
+      "first": 1797206700.0,
+      "last": 1797206700.0,
+      "active": 0.0,
+      "days": [
+       20801
+      ],
+      "buckets": [
+       0
+      ],
+      "bucket_requests": [
+       [
+        0,
+        1
+       ]
+      ],
+      "requests": 1,
+      "sessions": 1,
+      "bytes_in": 0,
+      "bytes_out": 0,
+      "status": [
+       1,
+       0,
+       0,
+       0,
+       0
+      ],
+      "waf": [
+       0,
+       0,
+       0,
+       0,
+       0
+      ],
+      "success_after_block": 0,
+      "first_block": 0.0,
+      "first_motif": null,
+      "max_severity": 1,
+      "attacks": [],
+      "hosts": [],
+      "n_hosts": 1,
+      "afd": [],
+      "apim_apis": [],
+      "app_sites": [
+       "portal.contoso-shop.test"
+      ],
+      "origins": [],
+      "direct": false,
+      "paths": 0,
+      "forwarded": 0,
+      "spoofed": 0,
+      "known": false,
+      "asns": {},
+      "countries": {},
+      "resources": [],
+      "cisa": {
+       "sum": {
+        "cats": {
+         "ip": [
+          0,
+          0,
+          1
+         ]
+        },
+        "roles": [
+         0,
+         1,
+         0
+        ],
+        "clause": "",
+        "ids": [
+         "c261455:131@a"
+        ],
+        "req": 1,
+        "first": 1797206700.0,
+        "last": 1797206700.0,
+        "authorized": false
+       },
+       "ses": [
+        0,
+        0,
+        1
+       ],
+       "auth": 0,
+       "cats": {
+        "ip": 1
+       },
+       "ids": [
+        [
+         "c261455:131",
+         [
+          1,
+          1797206700.0,
+          1797206700.0
+         ]
+        ]
+       ]
+      }
+     },
+     "198.51.100.40": {
+      "first": 1797206410.0,
+      "last": 1797206420.0,
+      "active": 10.0,
+      "days": [
+       20801
+      ],
+      "buckets": [
+       0
+      ],
+      "bucket_requests": [
+       [
+        0,
+        3
+       ]
+      ],
+      "requests": 3,
+      "sessions": 1,
+      "bytes_in": 0,
+      "bytes_out": 0,
+      "status": [
+       3,
+       0,
+       0,
+       0,
+       0
+      ],
+      "waf": [
+       0,
+       0,
+       0,
+       0,
+       0
+      ],
+      "success_after_block": 0,
+      "first_block": 0.0,
+      "first_motif": null,
+      "max_severity": 3,
+      "attacks": [],
+      "hosts": [],
+      "n_hosts": 1,
+      "afd": [
+       "portal.contoso-shop.test"
+      ],
+      "apim_apis": [],
+      "app_sites": [],
+      "origins": [],
+      "direct": false,
+      "paths": 0,
+      "forwarded": 0,
+      "spoofed": 0,
+      "known": false,
+      "asns": {},
+      "countries": {},
+      "resources": [],
+      "cisa": {
+       "sum": {
+        "cats": {
+         "string": [
+          0,
+          0,
+          3
+         ],
+         "ua": [
+          3,
+          0,
+          0
+         ]
+        },
+        "roles": [
+         0,
+         0,
+         0
+        ],
+        "clause": "",
+        "ids": [
+         "c261455:315",
+         "c261455:320"
+        ],
+        "req": 3,
+        "first": 1797206410.0,
+        "last": 1797206412.0,
+        "authorized": false
+       },
+       "ses": [
+        1,
+        0,
+        0
+       ],
+       "auth": 0,
+       "cats": {
+        "string": 1,
+        "ua": 1
+       },
+       "ids": [
+        [
+         "c261455:315",
+         [
+          1,
+          1797206410.0,
+          1797206412.0
+         ]
+        ],
+        [
+         "c261455:320",
+         [
+          1,
+          1797206410.0,
+          1797206412.0
+         ]
+        ]
+       ]
+      }
+     },
+     "198.51.100.41": {
+      "first": 1797206600.0,
+      "last": 1797206600.0,
+      "active": 0.0,
+      "days": [
+       20801
+      ],
+      "buckets": [
+       0
+      ],
+      "bucket_requests": [
+       [
+        0,
+        1
+       ]
+      ],
+      "requests": 1,
+      "sessions": 1,
+      "bytes_in": 0,
+      "bytes_out": 0,
+      "status": [
+       1,
+       0,
+       0,
+       0,
+       0
+      ],
+      "waf": [
+       0,
+       0,
+       0,
+       0,
+       0
+      ],
+      "success_after_block": 0,
+      "first_block": 0.0,
+      "first_motif": null,
+      "max_severity": 1,
+      "attacks": [],
+      "hosts": [],
+      "n_hosts": 1,
+      "afd": [
+       "portal.contoso-shop.test"
+      ],
+      "apim_apis": [],
+      "app_sites": [],
+      "origins": [],
+      "direct": false,
+      "paths": 0,
+      "forwarded": 0,
+      "spoofed": 0,
+      "known": false,
+      "asns": {},
+      "countries": {},
+      "resources": [],
+      "cisa": {
+       "sum": {
+        "cats": {
+         "ip": [
+          0,
+          0,
+          1
+         ]
+        },
+        "roles": [
+         1,
+         0,
+         0
+        ],
+        "clause": "",
+        "ids": [
+         "c261455:88@a"
+        ],
+        "req": 1,
+        "first": 1797206600.0,
+        "last": 1797206600.0,
+        "authorized": false
+       },
+       "ses": [
+        0,
+        0,
+        1
+       ],
+       "auth": 0,
+       "cats": {
+        "ip": 1
+       },
+       "ids": [
+        [
+         "c261455:88",
+         [
+          1,
+          1797206600.0,
+          1797206600.0
+         ]
+        ]
+       ]
+      }
+     },
+     "198.51.100.50": {
+      "first": 1797206430.0,
+      "last": 1797206490.0,
+      "active": 60.0,
+      "days": [
+       20801
+      ],
+      "buckets": [
+       0
+      ],
+      "bucket_requests": [
+       [
+        0,
+        40
+       ]
+      ],
+      "requests": 40,
+      "sessions": 1,
+      "bytes_in": 0,
+      "bytes_out": 0,
+      "status": [
+       40,
+       0,
+       0,
+       0,
+       0
+      ],
+      "waf": [
+       0,
+       0,
+       0,
+       0,
+       0
+      ],
+      "success_after_block": 0,
+      "first_block": 0.0,
+      "first_motif": null,
+      "max_severity": 0,
+      "attacks": [],
+      "hosts": [],
+      "n_hosts": 1,
+      "afd": [
+       "portal.contoso-shop.test"
+      ],
+      "apim_apis": [],
+      "app_sites": [],
+      "origins": [],
+      "direct": false,
+      "paths": 0,
+      "forwarded": 0,
+      "spoofed": 0,
+      "known": false,
+      "asns": {},
+      "countries": {},
+      "resources": [],
+      "cisa": null
+     },
+     "38.244.50.120": {
+      "first": 1797206500.0,
+      "last": 1797206500.0,
+      "active": 0.0,
+      "days": [
+       20801
+      ],
+      "buckets": [
+       0
+      ],
+      "bucket_requests": [
+       [
+        0,
+        1
+       ]
+      ],
+      "requests": 1,
+      "sessions": 1,
+      "bytes_in": 0,
+      "bytes_out": 0,
+      "status": [
+       1,
+       0,
+       0,
+       0,
+       0
+      ],
+      "waf": [
+       0,
+       0,
+       0,
+       0,
+       0
+      ],
+      "success_after_block": 0,
+      "first_block": 0.0,
+      "first_motif": null,
+      "max_severity": 1,
+      "attacks": [],
+      "hosts": [],
+      "n_hosts": 1,
+      "afd": [
+       "portal.contoso-shop.test"
+      ],
+      "apim_apis": [],
+      "app_sites": [],
+      "origins": [],
+      "direct": false,
+      "paths": 0,
+      "forwarded": 0,
+      "spoofed": 0,
+      "known": false,
+      "asns": {},
+      "countries": {},
+      "resources": [],
+      "cisa": {
+       "sum": {
+        "cats": {
+         "ip": [
+          0,
+          0,
+          1
+         ]
+        },
+        "roles": [
+         1,
+         0,
+         0
+        ],
+        "clause": "",
+        "ids": [
+         "c261455:87@a"
+        ],
+        "req": 1,
+        "first": 1797206500.0,
+        "last": 1797206500.0,
+        "authorized": false
+       },
+       "ses": [
+        0,
+        0,
+        1
+       ],
+       "auth": 0,
+       "cats": {
+        "ip": 1
+       },
+       "ids": [
+        [
+         "c261455:87",
+         [
+          1,
+          1797206500.0,
+          1797206500.0
+         ]
+        ]
+       ]
+      }
+     }
+    },
+    "ips": {
+     "version": 2,
+     "unit": "hour",
+     "t0": 1797206400.0,
+     "buckets": 1,
+     "data": {
+      "waf": false,
+      "signin": false,
+      "defender": false,
+      "cisa": true
+     },
+     "caps": {
+      "anomalous": 5,
+      "top": 1,
+      "cisa": 2
+     },
+     "rows_total": 5,
+     "rows_kept": 4,
+     "totals": {
+      "ips": 6,
+      "thin_ips": 1,
+      "thin_requests": 1,
+      "sessions": 6,
+      "requests": 47,
+      "bytes_in": 0,
+      "bytes_out": 0,
+      "anomalous": 1,
+      "likely_malicious": null,
+      "suspicious": null,
+      "benign_anomalous": null,
+      "verdicts_complete": true,
+      "baseline": {
+       "returning": 0,
+       "new_in_known_net": 0,
+       "new": 5
+      },
+      "new_malicious": null,
+      "blocked_requests": 0,
+      "blocked_share": 0.0,
+      "waf_detect": 0,
+      "success_after_block": 0,
+      "ips_success_after_block": 0,
+      "malicious_blocked": null,
+      "median_time_to_block_s": null,
+      "median_time_to_detect_s": null,
+      "aggressiveness": {
+       "spray": 0,
+       "focused": 5
+      },
+      "attribution": {
+       "direct": 47,
+       "forwarded": 0,
+       "spoofed_claims": 0,
+       "ips_forwarded": 0
+      },
+      "direct_to_origin": 0,
+      "signins": null,
+      "resources": {
+       "total": 0,
+       "rows": [],
+       "subscriptions": [],
+       "resource_groups": []
+      },
+      "cisa": {
+       "tables": [
+        "c261455@fceb8a6c854a"
+       ],
+       "status": "on",
+       "ips_matching": 5,
+       "ips_qualifying": 3,
+       "ips_strong": 1,
+       "ips_medium": 0,
+       "ips_weak": 4,
+       "ips_attributed": 2,
+       "ips_shared_egress": 1,
+       "ips_claimed": 0,
+       "ips_authorized": 0,
+       "thin_ips": 1,
+       "requests": 7,
+       "by_category": {
+        "ip": 3,
+        "string": 2,
+        "ua": 1
+       }
+      }
+     },
+     "series": {
+      "ips": [
+       6
+      ],
+      "new": [
+       5
+      ],
+      "requests": [
+       47
+      ],
+      "malicious": null
+     },
+     "compare": null,
+     "hist": {
+      "duration_edges_s": [
+       60,
+       600,
+       3600,
+       14400,
+       86400
+      ],
+      "duration": [
+       4,
+       1,
+       0,
+       0,
+       0,
+       0
+      ],
+      "requests_edges": [
+       10,
+       100,
+       1000,
+       10000
+      ],
+      "requests": [
+       4,
+       1,
+       0,
+       0,
+       0
+      ]
+     },
+     "other": {
+      "ips": 2,
+      "sessions": 2,
+      "requests": 2,
+      "bytes_in": 0,
+      "bytes_out": 0,
+      "blocked_requests": 0,
+      "anomalous": 0,
+      "cisa_ips": 2
+     },
+     "attack_types": null,
+     "assets": null,
+     "mitre": {},
+     "rows": [
+      {
+       "ip": "198.51.100.40",
+       "net": "198.51.100.0/24",
+       "first_seen": 1797206410.0,
+       "last_seen": 1797206420.0,
+       "duration_s": 10.0,
+       "active_s": 10.0,
+       "days_seen": 1,
+       "buckets": [
+        0
+       ],
+       "baseline": "new",
+       "requests": 3,
+       "sessions": 1,
+       "bytes_in": 0,
+       "bytes_out": 0,
+       "status": {
+        "2xx": 3,
+        "3xx": 0,
+        "4xx": 0,
+        "5xx": 0,
+        "none": 0
+       },
+       "waf": {
+        "block": 0,
+        "detect": 0,
+        "challenge": 0,
+        "log": 0,
+        "allow": 0
+       },
+       "success_after_block": 0,
+       "signins": null,
+       "anomalies": 1,
+       "types": [
+        "PATTERN"
+       ],
+       "max_severity": 3,
+       "verdict": null,
+       "max_risk": null,
+       "attacks": [],
+       "stages": [],
+       "mitre": [],
+       "assets": {
+        "hosts": [],
+        "n_hosts": 1,
+        "afd": [
+         "portal.contoso-shop.test"
+        ],
+        "apim_apis": [],
+        "app_sites": [],
+        "origins": []
+       },
+       "direct_to_origin": false,
+       "devices": [],
+       "campaigns": [],
+       "full_chain": false,
+       "paths": 0,
+       "paths_per_min": 0.0,
+       "aggressiveness": "focused",
+       "first_malicious": 1797206410.0,
+       "time_to_detect_s": 0.0,
+       "time_to_block_s": null,
+       "attribution": {
+        "direct": 3,
+        "forwarded": 0,
+        "spoofed_claims": 0,
+        "direct_share": 1.0
+       },
+       "resources": [],
+       "resources_more": 0,
+       "cisa": {
+        "ids": [
+         "c261455:315",
+         "c261455:320"
+        ],
+        "ids_more": 0,
+        "categories": {
+         "string": 3,
+         "ua": 3
+        },
+        "strength": "strong",
+        "attributed": false,
+        "claimed": false,
+        "shared_egress": false,
+        "authorized": false,
+        "requests": 3,
+        "first": 1797206410.0,
+        "last": 1797206412.0
+       }
+      },
+      {
+       "ip": "198.51.100.50",
+       "net": "198.51.100.0/24",
+       "first_seen": 1797206430.0,
+       "last_seen": 1797206490.0,
+       "duration_s": 60.0,
+       "active_s": 60.0,
+       "days_seen": 1,
+       "buckets": [
+        0
+       ],
+       "baseline": "new",
+       "requests": 40,
+       "sessions": 1,
+       "bytes_in": 0,
+       "bytes_out": 0,
+       "status": {
+        "2xx": 40,
+        "3xx": 0,
+        "4xx": 0,
+        "5xx": 0,
+        "none": 0
+       },
+       "waf": {
+        "block": 0,
+        "detect": 0,
+        "challenge": 0,
+        "log": 0,
+        "allow": 0
+       },
+       "success_after_block": 0,
+       "signins": null,
+       "anomalies": 0,
+       "types": [],
+       "max_severity": 0,
+       "verdict": null,
+       "max_risk": null,
+       "attacks": [],
+       "stages": [],
+       "mitre": [],
+       "assets": {
+        "hosts": [],
+        "n_hosts": 1,
+        "afd": [
+         "portal.contoso-shop.test"
+        ],
+        "apim_apis": [],
+        "app_sites": [],
+        "origins": []
+       },
+       "direct_to_origin": false,
+       "devices": [],
+       "campaigns": [],
+       "full_chain": false,
+       "paths": 0,
+       "paths_per_min": 0.0,
+       "aggressiveness": "focused",
+       "first_malicious": null,
+       "time_to_detect_s": null,
+       "time_to_block_s": null,
+       "attribution": {
+        "direct": 40,
+        "forwarded": 0,
+        "spoofed_claims": 0,
+        "direct_share": 1.0
+       },
+       "resources": [],
+       "resources_more": 0,
+       "cisa": null
+      },
+      {
+       "ip": "198.51.100.41",
+       "net": "198.51.100.0/24",
+       "first_seen": 1797206600.0,
+       "last_seen": 1797206600.0,
+       "duration_s": 0.0,
+       "active_s": 0.0,
+       "days_seen": 1,
+       "buckets": [
+        0
+       ],
+       "baseline": "new",
+       "requests": 1,
+       "sessions": 1,
+       "bytes_in": 0,
+       "bytes_out": 0,
+       "status": {
+        "2xx": 1,
+        "3xx": 0,
+        "4xx": 0,
+        "5xx": 0,
+        "none": 0
+       },
+       "waf": {
+        "block": 0,
+        "detect": 0,
+        "challenge": 0,
+        "log": 0,
+        "allow": 0
+       },
+       "success_after_block": 0,
+       "signins": null,
+       "anomalies": 0,
+       "types": [],
+       "max_severity": 1,
+       "verdict": null,
+       "max_risk": null,
+       "attacks": [],
+       "stages": [],
+       "mitre": [],
+       "assets": {
+        "hosts": [],
+        "n_hosts": 1,
+        "afd": [
+         "portal.contoso-shop.test"
+        ],
+        "apim_apis": [],
+        "app_sites": [],
+        "origins": []
+       },
+       "direct_to_origin": false,
+       "devices": [],
+       "campaigns": [],
+       "full_chain": false,
+       "paths": 0,
+       "paths_per_min": 0.0,
+       "aggressiveness": "focused",
+       "first_malicious": null,
+       "time_to_detect_s": null,
+       "time_to_block_s": null,
+       "attribution": {
+        "direct": 1,
+        "forwarded": 0,
+        "spoofed_claims": 0,
+        "direct_share": 1.0
+       },
+       "resources": [],
+       "resources_more": 0,
+       "cisa": {
+        "ids": [
+         "c261455:88@a"
+        ],
+        "ids_more": 0,
+        "categories": {
+         "ip": 1
+        },
+        "strength": "weak",
+        "attributed": true,
+        "claimed": false,
+        "shared_egress": false,
+        "authorized": false,
+        "requests": 1,
+        "first": 1797206600.0,
+        "last": 1797206600.0
+       }
+      },
+      {
+       "ip": "38.244.50.120",
+       "net": "38.244.50.0/24",
+       "first_seen": 1797206500.0,
+       "last_seen": 1797206500.0,
+       "duration_s": 0.0,
+       "active_s": 0.0,
+       "days_seen": 1,
+       "buckets": [
+        0
+       ],
+       "baseline": "new",
+       "requests": 1,
+       "sessions": 1,
+       "bytes_in": 0,
+       "bytes_out": 0,
+       "status": {
+        "2xx": 1,
+        "3xx": 0,
+        "4xx": 0,
+        "5xx": 0,
+        "none": 0
+       },
+       "waf": {
+        "block": 0,
+        "detect": 0,
+        "challenge": 0,
+        "log": 0,
+        "allow": 0
+       },
+       "success_after_block": 0,
+       "signins": null,
+       "anomalies": 0,
+       "types": [],
+       "max_severity": 1,
+       "verdict": null,
+       "max_risk": null,
+       "attacks": [],
+       "stages": [],
+       "mitre": [],
+       "assets": {
+        "hosts": [],
+        "n_hosts": 1,
+        "afd": [
+         "portal.contoso-shop.test"
+        ],
+        "apim_apis": [],
+        "app_sites": [],
+        "origins": []
+       },
+       "direct_to_origin": false,
+       "devices": [],
+       "campaigns": [],
+       "full_chain": false,
+       "paths": 0,
+       "paths_per_min": 0.0,
+       "aggressiveness": "focused",
+       "first_malicious": null,
+       "time_to_detect_s": null,
+       "time_to_block_s": null,
+       "attribution": {
+        "direct": 1,
+        "forwarded": 0,
+        "spoofed_claims": 0,
+        "direct_share": 1.0
+       },
+       "resources": [],
+       "resources_more": 0,
+       "cisa": {
+        "ids": [
+         "c261455:87@a"
+        ],
+        "ids_more": 0,
+        "categories": {
+         "ip": 1
+        },
+        "strength": "weak",
+        "attributed": true,
+        "claimed": false,
+        "shared_egress": false,
+        "authorized": false,
+        "requests": 1,
+        "first": 1797206500.0,
+        "last": 1797206500.0
+       }
+      }
+     ]
+    },
+    "finished": {
+     "version": 2,
+     "unit": "hour",
+     "t0": 1797206400.0,
+     "buckets": 1,
+     "data": {
+      "waf": false,
+      "signin": false,
+      "defender": false,
+      "cisa": true
+     },
+     "caps": {
+      "anomalous": 5,
+      "top": 1,
+      "cisa": 2
+     },
+     "rows_total": 5,
+     "rows_kept": 4,
+     "totals": {
+      "ips": 6,
+      "thin_ips": 1,
+      "thin_requests": 1,
+      "sessions": 6,
+      "requests": 47,
+      "bytes_in": 0,
+      "bytes_out": 0,
+      "anomalous": 1,
+      "likely_malicious": 0,
+      "suspicious": 0,
+      "benign_anomalous": 0,
+      "verdicts_complete": true,
+      "baseline": {
+       "returning": 0,
+       "new_in_known_net": 0,
+       "new": 5
+      },
+      "new_malicious": 0,
+      "blocked_requests": 0,
+      "blocked_share": 0.0,
+      "waf_detect": 0,
+      "success_after_block": 0,
+      "ips_success_after_block": 0,
+      "malicious_blocked": 0,
+      "median_time_to_block_s": null,
+      "median_time_to_detect_s": null,
+      "aggressiveness": {
+       "spray": 0,
+       "focused": 5
+      },
+      "attribution": {
+       "direct": 47,
+       "forwarded": 0,
+       "spoofed_claims": 0,
+       "ips_forwarded": 0
+      },
+      "direct_to_origin": 0,
+      "signins": null,
+      "resources": {
+       "total": 0,
+       "rows": [],
+       "subscriptions": [],
+       "resource_groups": []
+      },
+      "cisa": {
+       "tables": [
+        "c261455@fceb8a6c854a"
+       ],
+       "status": "on",
+       "ips_matching": 5,
+       "ips_qualifying": 3,
+       "ips_strong": 1,
+       "ips_medium": 0,
+       "ips_weak": 4,
+       "ips_attributed": 2,
+       "ips_shared_egress": 1,
+       "ips_claimed": 0,
+       "ips_authorized": 0,
+       "thin_ips": 1,
+       "requests": 7,
+       "by_category": {
+        "ip": 3,
+        "string": 2,
+        "ua": 1
+       }
+      }
+     },
+     "series": {
+      "ips": [
+       6
+      ],
+      "new": [
+       5
+      ],
+      "requests": [
+       47
+      ],
+      "malicious": [
+       0
+      ]
+     },
+     "compare": null,
+     "hist": {
+      "duration_edges_s": [
+       60,
+       600,
+       3600,
+       14400,
+       86400
+      ],
+      "duration": [
+       4,
+       1,
+       0,
+       0,
+       0,
+       0
+      ],
+      "requests_edges": [
+       10,
+       100,
+       1000,
+       10000
+      ],
+      "requests": [
+       4,
+       1,
+       0,
+       0,
+       0
+      ]
+     },
+     "other": {
+      "ips": 2,
+      "sessions": 2,
+      "requests": 2,
+      "bytes_in": 0,
+      "bytes_out": 0,
+      "blocked_requests": 0,
+      "anomalous": 0,
+      "cisa_ips": 2
+     },
+     "attack_types": [],
+     "assets": [],
+     "mitre": {},
+     "rows": [
+      {
+       "ip": "198.51.100.40",
+       "net": "198.51.100.0/24",
+       "first_seen": 1797206410.0,
+       "last_seen": 1797206420.0,
+       "duration_s": 10.0,
+       "active_s": 10.0,
+       "days_seen": 1,
+       "buckets": [
+        0
+       ],
+       "baseline": "new",
+       "requests": 3,
+       "sessions": 1,
+       "bytes_in": 0,
+       "bytes_out": 0,
+       "status": {
+        "2xx": 3,
+        "3xx": 0,
+        "4xx": 0,
+        "5xx": 0,
+        "none": 0
+       },
+       "waf": {
+        "block": 0,
+        "detect": 0,
+        "challenge": 0,
+        "log": 0,
+        "allow": 0
+       },
+       "success_after_block": 0,
+       "signins": null,
+       "anomalies": 1,
+       "types": [
+        "PATTERN"
+       ],
+       "max_severity": 3,
+       "verdict": null,
+       "max_risk": null,
+       "attacks": [],
+       "stages": [],
+       "mitre": [],
+       "assets": {
+        "hosts": [],
+        "n_hosts": 1,
+        "afd": [
+         "portal.contoso-shop.test"
+        ],
+        "apim_apis": [],
+        "app_sites": [],
+        "origins": []
+       },
+       "direct_to_origin": false,
+       "devices": [],
+       "campaigns": [],
+       "full_chain": false,
+       "paths": 0,
+       "paths_per_min": 0.0,
+       "aggressiveness": "focused",
+       "first_malicious": 1797206410.0,
+       "time_to_detect_s": 0.0,
+       "time_to_block_s": null,
+       "attribution": {
+        "direct": 3,
+        "forwarded": 0,
+        "spoofed_claims": 0,
+        "direct_share": 1.0
+       },
+       "resources": [],
+       "resources_more": 0,
+       "cisa": {
+        "ids": [
+         "c261455:315",
+         "c261455:320"
+        ],
+        "ids_more": 0,
+        "categories": {
+         "string": 3,
+         "ua": 3
+        },
+        "strength": "strong",
+        "attributed": false,
+        "claimed": false,
+        "shared_egress": false,
+        "authorized": false,
+        "requests": 3,
+        "first": 1797206410.0,
+        "last": 1797206412.0
+       }
+      },
+      {
+       "ip": "198.51.100.50",
+       "net": "198.51.100.0/24",
+       "first_seen": 1797206430.0,
+       "last_seen": 1797206490.0,
+       "duration_s": 60.0,
+       "active_s": 60.0,
+       "days_seen": 1,
+       "buckets": [
+        0
+       ],
+       "baseline": "new",
+       "requests": 40,
+       "sessions": 1,
+       "bytes_in": 0,
+       "bytes_out": 0,
+       "status": {
+        "2xx": 40,
+        "3xx": 0,
+        "4xx": 0,
+        "5xx": 0,
+        "none": 0
+       },
+       "waf": {
+        "block": 0,
+        "detect": 0,
+        "challenge": 0,
+        "log": 0,
+        "allow": 0
+       },
+       "success_after_block": 0,
+       "signins": null,
+       "anomalies": 0,
+       "types": [],
+       "max_severity": 0,
+       "verdict": null,
+       "max_risk": null,
+       "attacks": [],
+       "stages": [],
+       "mitre": [],
+       "assets": {
+        "hosts": [],
+        "n_hosts": 1,
+        "afd": [
+         "portal.contoso-shop.test"
+        ],
+        "apim_apis": [],
+        "app_sites": [],
+        "origins": []
+       },
+       "direct_to_origin": false,
+       "devices": [],
+       "campaigns": [],
+       "full_chain": false,
+       "paths": 0,
+       "paths_per_min": 0.0,
+       "aggressiveness": "focused",
+       "first_malicious": null,
+       "time_to_detect_s": null,
+       "time_to_block_s": null,
+       "attribution": {
+        "direct": 40,
+        "forwarded": 0,
+        "spoofed_claims": 0,
+        "direct_share": 1.0
+       },
+       "resources": [],
+       "resources_more": 0,
+       "cisa": null
+      },
+      {
+       "ip": "198.51.100.41",
+       "net": "198.51.100.0/24",
+       "first_seen": 1797206600.0,
+       "last_seen": 1797206600.0,
+       "duration_s": 0.0,
+       "active_s": 0.0,
+       "days_seen": 1,
+       "buckets": [
+        0
+       ],
+       "baseline": "new",
+       "requests": 1,
+       "sessions": 1,
+       "bytes_in": 0,
+       "bytes_out": 0,
+       "status": {
+        "2xx": 1,
+        "3xx": 0,
+        "4xx": 0,
+        "5xx": 0,
+        "none": 0
+       },
+       "waf": {
+        "block": 0,
+        "detect": 0,
+        "challenge": 0,
+        "log": 0,
+        "allow": 0
+       },
+       "success_after_block": 0,
+       "signins": null,
+       "anomalies": 0,
+       "types": [],
+       "max_severity": 1,
+       "verdict": null,
+       "max_risk": null,
+       "attacks": [],
+       "stages": [],
+       "mitre": [],
+       "assets": {
+        "hosts": [],
+        "n_hosts": 1,
+        "afd": [
+         "portal.contoso-shop.test"
+        ],
+        "apim_apis": [],
+        "app_sites": [],
+        "origins": []
+       },
+       "direct_to_origin": false,
+       "devices": [],
+       "campaigns": [],
+       "full_chain": false,
+       "paths": 0,
+       "paths_per_min": 0.0,
+       "aggressiveness": "focused",
+       "first_malicious": null,
+       "time_to_detect_s": null,
+       "time_to_block_s": null,
+       "attribution": {
+        "direct": 1,
+        "forwarded": 0,
+        "spoofed_claims": 0,
+        "direct_share": 1.0
+       },
+       "resources": [],
+       "resources_more": 0,
+       "cisa": {
+        "ids": [
+         "c261455:88@a"
+        ],
+        "ids_more": 0,
+        "categories": {
+         "ip": 1
+        },
+        "strength": "weak",
+        "attributed": true,
+        "claimed": false,
+        "shared_egress": false,
+        "authorized": false,
+        "requests": 1,
+        "first": 1797206600.0,
+        "last": 1797206600.0
+       }
+      },
+      {
+       "ip": "38.244.50.120",
+       "net": "38.244.50.0/24",
+       "first_seen": 1797206500.0,
+       "last_seen": 1797206500.0,
+       "duration_s": 0.0,
+       "active_s": 0.0,
+       "days_seen": 1,
+       "buckets": [
+        0
+       ],
+       "baseline": "new",
+       "requests": 1,
+       "sessions": 1,
+       "bytes_in": 0,
+       "bytes_out": 0,
+       "status": {
+        "2xx": 1,
+        "3xx": 0,
+        "4xx": 0,
+        "5xx": 0,
+        "none": 0
+       },
+       "waf": {
+        "block": 0,
+        "detect": 0,
+        "challenge": 0,
+        "log": 0,
+        "allow": 0
+       },
+       "success_after_block": 0,
+       "signins": null,
+       "anomalies": 0,
+       "types": [],
+       "max_severity": 1,
+       "verdict": null,
+       "max_risk": null,
+       "attacks": [],
+       "stages": [],
+       "mitre": [],
+       "assets": {
+        "hosts": [],
+        "n_hosts": 1,
+        "afd": [
+         "portal.contoso-shop.test"
+        ],
+        "apim_apis": [],
+        "app_sites": [],
+        "origins": []
+       },
+       "direct_to_origin": false,
+       "devices": [],
+       "campaigns": [],
+       "full_chain": false,
+       "paths": 0,
+       "paths_per_min": 0.0,
+       "aggressiveness": "focused",
+       "first_malicious": null,
+       "time_to_detect_s": null,
+       "time_to_block_s": null,
+       "attribution": {
+        "direct": 1,
+        "forwarded": 0,
+        "spoofed_claims": 0,
+        "direct_share": 1.0
+       },
+       "resources": [],
+       "resources_more": 0,
+       "cisa": {
+        "ids": [
+         "c261455:87@a"
+        ],
+        "ids_more": 0,
+        "categories": {
+         "ip": 1
+        },
+        "strength": "weak",
+        "attributed": true,
+        "claimed": false,
+        "shared_egress": false,
+        "authorized": false,
+        "requests": 1,
+        "first": 1797206500.0,
+        "last": 1797206500.0
+       }
       }
      ]
     }
@@ -19577,5 +22613,1242 @@
    },
    "/subscriptions/s/resourcegroups/rg/providers/a/b/\u00e9t\u00e9<script>"
   ]
- ]
+ ],
+ "cisa": {
+  "table": "c261455@fceb8a6c854a",
+  "cases": [
+   {
+    "name": "ua_artex_agent_estate",
+    "source": "afd",
+    "cell": "c261455@fceb8a6c854a|c261455:315;c261455:320",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "",
+     "ioc": "c261455:315;c261455:320",
+     "qualifies": true,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "c261455:315;c261455:320",
+     "strength": "strong"
+    }
+   },
+   {
+    "name": "ua_fold_mixed_case",
+    "source": "afd",
+    "cell": "c261455@fceb8a6c854a|c261455:315;c261455:320",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "",
+     "ioc": "c261455:315;c261455:320",
+     "qualifies": true,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "c261455:315;c261455:320",
+     "strength": "strong"
+    }
+   },
+   {
+    "name": "near_miss_tokens",
+    "source": "afd",
+    "cell": "",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "",
+     "ioc": "",
+     "qualifies": false,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "",
+     "strength": ""
+    }
+   },
+   {
+    "name": "near_miss_chartexport_graph_overview",
+    "source": "afd",
+    "cell": "",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "",
+     "ioc": "",
+     "qualifies": false,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "",
+     "strength": ""
+    }
+   },
+   {
+    "name": "near_miss_startexecution_graph_overview",
+    "source": "afd",
+    "cell": "",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "",
+     "ioc": "",
+     "qualifies": false,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "",
+     "strength": ""
+    }
+   },
+   {
+    "name": "artex_plus_k2_clause_medium",
+    "source": "afd",
+    "cell": "c261455@fceb8a6c854a|c261455:315;c261455:433;c261455:439",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "medium",
+     "ioc": "c261455:315;c261455:433;c261455:439",
+     "qualifies": true,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "c261455:315;c261455:433;c261455:439",
+     "strength": "medium"
+    }
+   },
+   {
+    "name": "artex_k2_inside_identifier",
+    "source": "afd",
+    "cell": "c261455@fceb8a6c854a|c261455:315",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "",
+     "ioc": "c261455:315",
+     "qualifies": false,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "c261455:315",
+     "strength": "weak"
+    }
+   },
+   {
+    "name": "k2_paren_boundary",
+    "source": "afd",
+    "cell": "c261455@fceb8a6c854a|c261455:315;c261455:433;c261455:449",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "medium",
+     "ioc": "c261455:315;c261455:433;c261455:449",
+     "qualifies": true,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "c261455:315;c261455:433;c261455:449",
+     "strength": "medium"
+    }
+   },
+   {
+    "name": "artexverify_ua",
+    "source": "afd",
+    "cell": "c261455@fceb8a6c854a|c261455:321",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "",
+     "ioc": "c261455:321",
+     "qualifies": true,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "c261455:321",
+     "strength": "strong"
+    }
+   },
+   {
+    "name": "artex10_ua_and_query_and_ja4",
+    "source": "afd",
+    "cell": "c261455@fceb8a6c854a|c261455:315;c261455:322;c261455:327;c261455:406",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "",
+     "ioc": "c261455:315;c261455:322;c261455:327;c261455:406",
+     "qualifies": true,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "c261455:315;c261455:322;c261455:327;c261455:406",
+     "strength": "strong"
+    }
+   },
+   {
+    "name": "spa_api_recon_spider_not_317",
+    "source": "graph",
+    "cell": "c261455@fceb8a6c854a|c261455:318;c261455:386",
+    "drop": false,
+    "expect": {
+     "attributed": true,
+     "claimed": false,
+     "clause": "",
+     "ioc": "c261455:257@a;c261455:318;c261455:386",
+     "qualifies": true,
+     "roles": "c261455:257@a",
+     "shared_egress": false,
+     "slot": "c261455:318;c261455:386",
+     "strength": "strong"
+    }
+   },
+   {
+    "name": "fold_kelvin_sign_folds_to_k",
+    "source": "afd",
+    "cell": "c261455@fceb8a6c854a|c261455:315;c261455:338",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "",
+     "ioc": "c261455:315;c261455:338",
+     "qualifies": true,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "c261455:315;c261455:338",
+     "strength": "strong"
+    }
+   },
+   {
+    "name": "zammad_weak_benign",
+    "source": "afd",
+    "cell": "c261455@fceb8a6c854a|c261455:432",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "",
+     "ioc": "c261455:432",
+     "qualifies": false,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "c261455:432",
+     "strength": "weak"
+    }
+   },
+   {
+    "name": "i901a_query_token_weak",
+    "source": "afd",
+    "cell": "c261455@fceb8a6c854a|c261455:389",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "",
+     "ioc": "c261455:389",
+     "qualifies": false,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "c261455:389",
+     "strength": "weak"
+    }
+   },
+   {
+    "name": "i901a_inside_word_no_hit",
+    "source": "afd",
+    "cell": "",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "",
+     "ioc": "",
+     "qualifies": false,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "",
+     "strength": ""
+    }
+   },
+   {
+    "name": "ipv4_neg_boundaries",
+    "source": "afd",
+    "cell": "",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "",
+     "ioc": "",
+     "qualifies": false,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "",
+     "strength": ""
+    }
+   },
+   {
+    "name": "ipv4_mapped_mention",
+    "source": "afd",
+    "cell": "c261455@fceb8a6c854a|c261455:87",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "",
+     "ioc": "c261455:87",
+     "qualifies": true,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "c261455:87",
+     "strength": "medium"
+    }
+   },
+   {
+    "name": "ipv4_pct_escape_left",
+    "source": "afd",
+    "cell": "c261455@fceb8a6c854a|c261455:87",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "",
+     "ioc": "c261455:87",
+     "qualifies": true,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "c261455:87",
+     "strength": "medium"
+    }
+   },
+   {
+    "name": "ipv4_trailing_dot",
+    "source": "afd",
+    "cell": "c261455@fceb8a6c854a|c261455:87",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "",
+     "ioc": "c261455:87",
+     "qualifies": true,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "c261455:87",
+     "strength": "medium"
+    }
+   },
+   {
+    "name": "domain_ssrf_pct",
+    "source": "afd",
+    "cell": "c261455@fceb8a6c854a|c261455:296",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "",
+     "ioc": "c261455:296",
+     "qualifies": true,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "c261455:296",
+     "strength": "medium"
+    }
+   },
+   {
+    "name": "domain_sub_and_nested",
+    "source": "afd",
+    "cell": "c261455@fceb8a6c854a|c261455:296;c261455:297",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "",
+     "ioc": "c261455:296;c261455:297",
+     "qualifies": true,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "c261455:296;c261455:297",
+     "strength": "medium"
+    }
+   },
+   {
+    "name": "domain_neg",
+    "source": "afd",
+    "cell": "",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "",
+     "ioc": "",
+     "qualifies": false,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "",
+     "strength": ""
+    }
+   },
+   {
+    "name": "domain_suffix_label",
+    "source": "afd",
+    "cell": "c261455@fceb8a6c854a|c261455:296",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "",
+     "ioc": "c261455:296",
+     "qualifies": true,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "c261455:296",
+     "strength": "medium"
+    }
+   },
+   {
+    "name": "email_pct_domain",
+    "source": "afd",
+    "cell": "c261455@fceb8a6c854a|c261455:300",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "",
+     "ioc": "c261455:300",
+     "qualifies": true,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "c261455:300",
+     "strength": "medium"
+    }
+   },
+   {
+    "name": "domain_plus_ip_two_categories_strong",
+    "source": "afd",
+    "cell": "c261455@fceb8a6c854a|c261455:87;c261455:296",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "",
+     "ioc": "c261455:87;c261455:296",
+     "qualifies": true,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "c261455:87;c261455:296",
+     "strength": "strong"
+    }
+   },
+   {
+    "name": "md5_inside_sha256_no_hit",
+    "source": "afd",
+    "cell": "",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "",
+     "ioc": "",
+     "qualifies": false,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "",
+     "strength": ""
+    }
+   },
+   {
+    "name": "md5_after_pct_escape",
+    "source": "afd",
+    "cell": "c261455@fceb8a6c854a|c261455:66",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "",
+     "ioc": "c261455:66",
+     "qualifies": true,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "c261455:66",
+     "strength": "strong"
+    }
+   },
+   {
+    "name": "banner_raw",
+    "source": "app",
+    "cell": "c261455@fceb8a6c854a|c261455:311",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "",
+     "ioc": "c261455:311",
+     "qualifies": true,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "c261455:311",
+     "strength": "strong"
+    }
+   },
+   {
+    "name": "banner_pct",
+    "source": "app",
+    "cell": "c261455@fceb8a6c854a|c261455:311",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "",
+     "ioc": "c261455:311",
+     "qualifies": true,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "c261455:311",
+     "strength": "strong"
+    }
+   },
+   {
+    "name": "banner_double_escaped_in_json_no_hit",
+    "source": "waf",
+    "cell": "",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "",
+     "ioc": "",
+     "qualifies": false,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "",
+     "strength": ""
+    }
+   },
+   {
+    "name": "banner_u_escaped_single",
+    "source": "app",
+    "cell": "c261455@fceb8a6c854a|c261455:311",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "",
+     "ioc": "c261455:311",
+     "qualifies": true,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "c261455:311",
+     "strength": "strong"
+    }
+   },
+   {
+    "name": "json_escaped_path_audit",
+    "source": "aad_audit",
+    "cell": "c261455@fceb8a6c854a|c261455:331;c261455:332;c261455:352",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "",
+     "ioc": "c261455:331;c261455:332;c261455:352",
+     "qualifies": true,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "c261455:331;c261455:332;c261455:352",
+     "strength": "strong"
+    }
+   },
+   {
+    "name": "apim_header_name_jwt_xff_claimed",
+    "source": "apim",
+    "cell": "c261455@fceb8a6c854a|c261455:131;c261455:325;c261455:329",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": true,
+     "clause": "",
+     "ioc": "c261455:131@c;c261455:325;c261455:329",
+     "qualifies": true,
+     "roles": "c261455:131@c",
+     "shared_egress": false,
+     "slot": "c261455:131;c261455:325;c261455:329",
+     "strength": "strong"
+    }
+   },
+   {
+    "name": "apim_jwt_only_medium",
+    "source": "apim",
+    "cell": "c261455@fceb8a6c854a|c261455:329",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "",
+     "ioc": "c261455:329",
+     "qualifies": true,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "c261455:329",
+     "strength": "medium"
+    }
+   },
+   {
+    "name": "apim_other_header_values_excluded",
+    "source": "apim",
+    "cell": "",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "",
+     "ioc": "",
+     "qualifies": false,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "",
+     "strength": ""
+    }
+   },
+   {
+    "name": "app_cookie_short_needles_ignored",
+    "source": "app",
+    "cell": "",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "",
+     "ioc": "",
+     "qualifies": false,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "",
+     "strength": ""
+    }
+   },
+   {
+    "name": "app_cookie_jwt_hits",
+    "source": "app",
+    "cell": "c261455@fceb8a6c854a|c261455:329",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "",
+     "ioc": "c261455:329",
+     "qualifies": true,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "c261455:329",
+     "strength": "medium"
+    }
+   },
+   {
+    "name": "app_probe_email_listed_client",
+    "source": "app",
+    "cell": "c261455@fceb8a6c854a|c261455:356",
+    "drop": false,
+    "expect": {
+     "attributed": true,
+     "claimed": false,
+     "clause": "",
+     "ioc": "c261455:280@a;c261455:356",
+     "qualifies": true,
+     "roles": "c261455:280@a",
+     "shared_egress": false,
+     "slot": "c261455:356",
+     "strength": "strong"
+    }
+   },
+   {
+    "name": "k1_untrusted_k2_two_fields_strong",
+    "source": "aad_signin",
+    "cell": "c261455@fceb8a6c854a|c261455:378;c261455:434;c261455:435",
+    "drop": false,
+    "expect": {
+     "attributed": true,
+     "claimed": false,
+     "clause": "strong",
+     "ioc": "c261455:207@a;c261455:378;c261455:434;c261455:435",
+     "qualifies": true,
+     "roles": "c261455:207@a",
+     "shared_egress": false,
+     "slot": "c261455:378;c261455:434;c261455:435",
+     "strength": "strong"
+    }
+   },
+   {
+    "name": "k1_alone_no_hit",
+    "source": "afd",
+    "cell": "",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "",
+     "ioc": "",
+     "qualifies": false,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "",
+     "strength": ""
+    }
+   },
+   {
+    "name": "zqagent_five_flags_systemd",
+    "source": "mde_proc",
+    "cell": "c261455@fceb8a6c854a|c261455:2;c261455:450;c261455:451;c261455:452;c261455:453;c261455:454",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "strong",
+     "ioc": "c261455:2;c261455:450;c261455:451;c261455:452;c261455:453;c261455:454",
+     "qualifies": true,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "c261455:2;c261455:450;c261455:451;c261455:452;c261455:453;c261455:454",
+     "strength": "strong"
+    }
+   },
+   {
+    "name": "zqagent_four_flags_win_path",
+    "source": "mde_proc",
+    "cell": "c261455@fceb8a6c854a|c261455:330",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "",
+     "ioc": "c261455:330",
+     "qualifies": true,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "c261455:330",
+     "strength": "strong"
+    }
+   },
+   {
+    "name": "dbus_benign_ubuntu",
+    "source": "mde_proc",
+    "cell": "",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "",
+     "ioc": "",
+     "qualifies": false,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "",
+     "strength": ""
+    }
+   },
+   {
+    "name": "mde_remote_session_ip_slot",
+    "source": "mde_proc",
+    "cell": "c261455@fceb8a6c854a|c261455:87@a",
+    "drop": false,
+    "expect": {
+     "attributed": true,
+     "claimed": false,
+     "clause": "",
+     "ioc": "c261455:87@a",
+     "qualifies": true,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "c261455:87@a",
+     "strength": "weak"
+    }
+   },
+   {
+    "name": "mde_remote_session_ip_mention_dedup",
+    "source": "mde_proc",
+    "cell": "c261455@fceb8a6c854a|c261455:87@a",
+    "drop": false,
+    "expect": {
+     "attributed": true,
+     "claimed": false,
+     "clause": "",
+     "ioc": "c261455:87@a",
+     "qualifies": true,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "c261455:87@a",
+     "strength": "weak"
+    }
+   },
+   {
+    "name": "mde_generic_cmdline_medium",
+    "source": "mde_proc",
+    "cell": "c261455@fceb8a6c854a|c261455:422",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "",
+     "ioc": "c261455:422",
+     "qualifies": true,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "c261455:422",
+     "strength": "medium"
+    }
+   },
+   {
+    "name": "mde_file_host_high",
+    "source": "mde_proc",
+    "cell": "c261455@fceb8a6c854a|c261455:411",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "",
+     "ioc": "c261455:411",
+     "qualifies": true,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "c261455:411",
+     "strength": "strong"
+    }
+   },
+   {
+    "name": "web_file_medium",
+    "source": "afd",
+    "cell": "c261455@fceb8a6c854a|c261455:411",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "",
+     "ioc": "c261455:411",
+     "qualifies": true,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "c261455:411",
+     "strength": "medium"
+    }
+   },
+   {
+    "name": "afd_socket_listed_attributed",
+    "source": "afd",
+    "cell": "",
+    "drop": false,
+    "expect": {
+     "attributed": true,
+     "claimed": false,
+     "clause": "",
+     "ioc": "c261455:87@a",
+     "qualifies": true,
+     "roles": "c261455:87@a",
+     "shared_egress": false,
+     "slot": "",
+     "strength": "weak"
+    }
+   },
+   {
+    "name": "afd_client_listed_claimed_only",
+    "source": "afd",
+    "cell": "",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": true,
+     "clause": "",
+     "ioc": "c261455:87@c",
+     "qualifies": false,
+     "roles": "c261455:87@c",
+     "shared_egress": false,
+     "slot": "",
+     "strength": "weak"
+    }
+   },
+   {
+    "name": "app_shared_egress_only",
+    "source": "app",
+    "cell": "",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "",
+     "ioc": "c261455:131@a",
+     "qualifies": false,
+     "roles": "c261455:131@a",
+     "shared_egress": true,
+     "slot": "",
+     "strength": "weak"
+    }
+   },
+   {
+    "name": "waf_ipv6_upper_expanded",
+    "source": "waf",
+    "cell": "c261455@fceb8a6c854a|c261455:323",
+    "drop": false,
+    "expect": {
+     "attributed": true,
+     "claimed": false,
+     "clause": "",
+     "ioc": "c261455:196@a;c261455:323",
+     "qualifies": true,
+     "roles": "c261455:196@a",
+     "shared_egress": false,
+     "slot": "c261455:323",
+     "strength": "strong"
+    }
+   },
+   {
+    "name": "ip_port_and_zone",
+    "source": "afd",
+    "cell": "",
+    "drop": false,
+    "expect": {
+     "attributed": true,
+     "claimed": false,
+     "clause": "",
+     "ioc": "c261455:257@a",
+     "qualifies": true,
+     "roles": "c261455:257@a",
+     "shared_egress": false,
+     "slot": "",
+     "strength": "weak"
+    }
+   },
+   {
+    "name": "ip_leading_zero_not_listed",
+    "source": "afd",
+    "cell": "",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "",
+     "ioc": "",
+     "qualifies": false,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "",
+     "strength": ""
+    }
+   },
+   {
+    "name": "audit_listed_initiator_unlisted_op",
+    "source": "aad_audit",
+    "cell": "c261455@fceb8a6c854a|c261455:207",
+    "drop": false,
+    "expect": {
+     "attributed": true,
+     "claimed": false,
+     "clause": "",
+     "ioc": "c261455:207@a",
+     "qualifies": true,
+     "roles": "c261455:207@a",
+     "shared_egress": false,
+     "slot": "c261455:207",
+     "strength": "weak"
+    }
+   },
+   {
+    "name": "kv_norma_email",
+    "source": "kv",
+    "cell": "c261455@fceb8a6c854a|c261455:316;c261455:354",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "",
+     "ioc": "c261455:316;c261455:354",
+     "qualifies": true,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "c261455:316;c261455:354",
+     "strength": "strong"
+    }
+   },
+   {
+    "name": "kv_write_listed_caller",
+    "source": "kv",
+    "cell": "",
+    "drop": false,
+    "expect": {
+     "attributed": true,
+     "claimed": false,
+     "clause": "",
+     "ioc": "c261455:280@a",
+     "qualifies": true,
+     "roles": "c261455:280@a",
+     "shared_egress": false,
+     "slot": "",
+     "strength": "weak"
+    }
+   },
+   {
+    "name": "kv_claim_ipaddr_slot",
+    "source": "kv",
+    "cell": "c261455@fceb8a6c854a|c261455:280@a",
+    "drop": false,
+    "expect": {
+     "attributed": true,
+     "claimed": false,
+     "clause": "",
+     "ioc": "c261455:280@a",
+     "qualifies": true,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "c261455:280@a",
+     "strength": "weak"
+    }
+   },
+   {
+    "name": "cap_70_ip_mentions_keeps_320",
+    "source": "afd",
+    "cell": "c261455@fceb8a6c854a|c261455:87;c261455:88;c261455:89;c261455:90;c261455:91;c261455:92;c261455:93;c261455:94;c261455:95;c261455:96;c261455:97;c261455:98;c261455:99;c261455:100;c261455:101;c261455:102;c261455:103;c261455:104;c261455:105;c261455:106;c261455:107;c261455:108;c261455:109;c261455:110;c261455:111;c261455:112;c261455:113;c261455:114;c261455:115;c261455:116;c261455:117;c261455:118;c261455:119;c261455:120;c261455:121;c261455:122;c261455:123;c261455:124;c261455:125;c261455:126;c261455:127;c261455:128;c261455:129;c261455:130;c261455:132;c261455:133;c261455:134;c261455:135;c261455:136;c261455:137;c261455:141;c261455:142;c261455:143;c261455:144;c261455:145;c261455:146;c261455:147;c261455:148;c261455:149;c261455:150;c261455:151;c261455:152;c261455:153;c261455:320",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "",
+     "ioc": "c261455:87;c261455:88;c261455:89;c261455:90;c261455:91;c261455:92;c261455:93;c261455:94;c261455:95;c261455:96;c261455:97;c261455:98;c261455:99;c261455:100;c261455:101;c261455:102;c261455:103;c261455:104;c261455:105;c261455:106;c261455:107;c261455:108;c261455:109;c261455:110;c261455:111;c261455:112;c261455:113;c261455:114;c261455:115;c261455:116;c261455:117;c261455:118;c261455:119;c261455:120;c261455:121;c261455:122;c261455:123;c261455:124;c261455:125;c261455:126;c261455:127;c261455:128;c261455:129;c261455:130;c261455:132;c261455:133;c261455:134;c261455:135;c261455:136;c261455:137;c261455:141;c261455:142;c261455:143;c261455:144;c261455:145;c261455:146;c261455:147;c261455:148;c261455:149;c261455:150;c261455:151;c261455:152;c261455:153;c261455:320",
+     "qualifies": true,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "c261455:87;c261455:88;c261455:89;c261455:90;c261455:91;c261455:92;c261455:93;c261455:94;c261455:95;c261455:96;c261455:97;c261455:98;c261455:99;c261455:100;c261455:101;c261455:102;c261455:103;c261455:104;c261455:105;c261455:106;c261455:107;c261455:108;c261455:109;c261455:110;c261455:111;c261455:112;c261455:113;c261455:114;c261455:115;c261455:116;c261455:117;c261455:118;c261455:119;c261455:120;c261455:121;c261455:122;c261455:123;c261455:124;c261455:125;c261455:126;c261455:127;c261455:128;c261455:129;c261455:130;c261455:132;c261455:133;c261455:134;c261455:135;c261455:136;c261455:137;c261455:141;c261455:142;c261455:143;c261455:144;c261455:145;c261455:146;c261455:147;c261455:148;c261455:149;c261455:150;c261455:151;c261455:152;c261455:153;c261455:320",
+     "strength": "strong"
+    }
+   },
+   {
+    "name": "shared_egress_ip_mention_is_weak",
+    "source": "afd",
+    "cell": "c261455@fceb8a6c854a|c261455:131",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "",
+     "ioc": "c261455:131",
+     "qualifies": false,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "c261455:131",
+     "strength": "weak"
+    }
+   },
+   {
+    "name": "shared_egress_ip_mention_plus_domain_is_medium",
+    "source": "afd",
+    "cell": "c261455@fceb8a6c854a|c261455:131;c261455:296",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "",
+     "ioc": "c261455:131;c261455:296",
+     "qualifies": true,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "c261455:131;c261455:296",
+     "strength": "medium"
+    }
+   },
+   {
+    "name": "listed_ip_mention_is_medium",
+    "source": "afd",
+    "cell": "c261455@fceb8a6c854a|c261455:87",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "",
+     "ioc": "c261455:87",
+     "qualifies": true,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "c261455:87",
+     "strength": "medium"
+    }
+   },
+   {
+    "name": "json_u2028_before_token_no_hit",
+    "source": "waf",
+    "cell": "",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "",
+     "ioc": "",
+     "qualifies": false,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "",
+     "strength": ""
+    }
+   },
+   {
+    "name": "json_u2029_before_domain_no_hit",
+    "source": "waf",
+    "cell": "",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "",
+     "ioc": "",
+     "qualifies": false,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "",
+     "strength": ""
+    }
+   },
+   {
+    "name": "json_backspace_before_ipv4_no_hit",
+    "source": "waf",
+    "cell": "",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "",
+     "ioc": "",
+     "qualifies": false,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "",
+     "strength": ""
+    }
+   },
+   {
+    "name": "json_u2028_after_token_hits",
+    "source": "waf",
+    "cell": "c261455@fceb8a6c854a|c261455:315;c261455:320",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "",
+     "ioc": "c261455:315;c261455:320",
+     "qualifies": true,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "c261455:315;c261455:320",
+     "strength": "strong"
+    }
+   },
+   {
+    "name": "audit_json_u2028_before_token_no_hit",
+    "source": "aad_audit",
+    "cell": "",
+    "drop": true,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "",
+     "ioc": "",
+     "qualifies": false,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "",
+     "strength": ""
+    }
+   },
+   {
+    "name": "kv_claim_ipaddr_non_ascii_port_mention_only",
+    "source": "kv",
+    "cell": "c261455@fceb8a6c854a|c261455:99",
+    "drop": false,
+    "expect": {
+     "attributed": false,
+     "claimed": false,
+     "clause": "",
+     "ioc": "c261455:99",
+     "qualifies": true,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "c261455:99",
+     "strength": "medium"
+    }
+   },
+   {
+    "name": "kv_claim_ipaddr_ascii_port_hits",
+    "source": "kv",
+    "cell": "c261455@fceb8a6c854a|c261455:99@a",
+    "drop": false,
+    "expect": {
+     "attributed": true,
+     "claimed": false,
+     "clause": "",
+     "ioc": "c261455:99@a",
+     "qualifies": true,
+     "roles": "",
+     "shared_egress": false,
+     "slot": "c261455:99@a",
+     "strength": "weak"
+    }
+   }
+  ],
+  "validate": [
+   [
+    "c261455@fceb8a6c854a|c261455:315;c261455:320",
+    "c261455:315;c261455:320",
+    ""
+   ],
+   [
+    "",
+    "",
+    ""
+   ],
+   [
+    "c261455@fceb8a6c854a|c261455:320;c261455:99999",
+    "c261455:320",
+    ""
+   ],
+   [
+    "c261455@000000000000|c261455:320",
+    "",
+    "digest"
+   ],
+   [
+    "garbage",
+    "",
+    "bad"
+   ],
+   [
+    "c261455@fceb8a6c854a|c261455:87@a;c261455:2",
+    "c261455:2;c261455:87@a",
+    ""
+   ],
+   [
+    "c261455@fceb8a6c854a|c261455:87@c",
+    "",
+    "bad"
+   ]
+  ],
+  "slices": [
+   [
+    "c261455@fceb8a6c854a",
+    "on"
+   ],
+   [
+    "off",
+    "off"
+   ],
+   [
+    "",
+    "untagged"
+   ],
+   [
+    "c261455@000000000000",
+    "stale"
+   ],
+   [
+    "junk",
+    "untagged"
+   ]
+  ]
+ }
 }

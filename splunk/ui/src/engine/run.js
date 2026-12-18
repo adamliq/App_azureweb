@@ -29,8 +29,8 @@ export async function runIr({ cfg, baseline, live, baselineWindow = null, liveWi
   const irstats = {}, lstats = {};
   const bcfg = Config.fromDict(base.toDict());
   step("baseline");
-  const brecs = [...recordsOf(baseline, { windows: baselineWindow, stats: irstats })];
-  const lrecs = [...recordsOf(live, { windows: liveWindow ? [liveWindow] : null, stats: lstats })];
+  const brecs = [...recordsOf(baseline, { windows: baselineWindow, stats: irstats, slices: true })];
+  const lrecs = [...recordsOf(live, { windows: liveWindow ? [liveWindow] : null, stats: lstats, slices: true })];
   const brun = runPlan(brecs, bcfg, { purpose: "baseline" });
   brecs.length = 0;
   if (brun.sessions === 0) throw new Error("no sessions to build a baseline from");

@@ -1,0 +1,13 @@
+{
+  "author": "CISA",
+  "incident": "261455.r1.v1",
+  "licence": "No LICENSE file in cisagov/Detection_Rules. Likely public domain as a work of the US Government (17 U.S.C. 105); TLP:CLEAR permits unrestricted disclosure. Vendored unmodified with CISA attribution; compiled outputs are derived data.",
+  "modified": false,
+  "raw_url": "https://raw.githubusercontent.com/cisagov/Detection_Rules/develop/Sigma_Rules/2026/ARTEX/CISA_SIGMA_261455_r1v1_ARTEX_TLP_CLEAR",
+  "ref": "develop (commit sha not recorded: the vendoring session had no GitHub API access; record it with `gh api repos/cisagov/Detection_Rules/commits/develop --jq .sha`)",
+  "retrieved": "2026-12-18",
+  "rule_id": "33349375-104b-44f2-a4b2-040c7fd0cac5",
+  "sha256": "96969c4fa87c60628847d2c47c1352b588de9ca61674187b0eff39a9bf7a0767",
+  "source_url": "https://github.com/cisagov/Detection_Rules/blob/develop/Sigma_Rules/2026/ARTEX/CISA_SIGMA_261455_r1v1_ARTEX_TLP_CLEAR",
+  "tlp": "CLEAR"
+}

@@ -1,0 +1,8249 @@
+{
+ "anchor": {
+  "keywords_3": "keywords_4"
+ },
+ "cache_max_len": 512,
+ "clause_strength": {
+  "keywords_1+keywords_2": {
+   "ARTEX": "medium",
+   "UNTRUSTED_OUTPUT": "strong"
+  },
+  "keywords_3+keywords_4+keywords_5+keywords_6+keywords_7": "strong"
+ },
+ "clauses": [
+  [
+   "keywords_sha256"
+  ],
+  [
+   "keywords_md5"
+  ],
+  [
+   "keywords_ips"
+  ],
+  [
+   "keywords_domains"
+  ],
+  [
+   "keywords_other"
+  ],
+  [
+   "keywords_1",
+   "keywords_2"
+  ],
+  [
+   "keywords_3",
+   "keywords_4",
+   "keywords_5",
+   "keywords_6",
+   "keywords_7"
+  ]
+ ],
+ "condition": "keywords_sha256 or keywords_md5 or keywords_ips or keywords_domains or keywords_other or keywords_1 and keywords_2 or keywords_3 and keywords_4 and keywords_5 and keywords_6 and keywords_7",
+ "coverage": {
+  "account": {
+   "aad_audit": "initiator, targets",
+   "aad_signin": "UPN, display name",
+   "afd": "URI",
+   "apim": "url, userId",
+   "app": "csUsername, query",
+   "graph": "requestUri",
+   "kv": "identity",
+   "mde_proc": "account names",
+   "waf": "details"
+  },
+  "domain": {
+   "aad_audit": "details",
+   "afd": "URI, referer, origin, SNI",
+   "apim": "url, Host/Referer/Origin",
+   "app": "csHost, referer",
+   "graph": "requestUri",
+   "kv": "requestUri",
+   "mde_proc": "command lines",
+   "waf": "URI, details"
+  },
+  "hash": {
+   "aad_audit": "details",
+   "afd": "URI",
+   "apim": "url, opaque headers",
+   "app": "query, cookie",
+   "graph": "requestUri",
+   "mde_proc": "image hashes, command lines",
+   "waf": "details"
+  },
+  "header names": {
+   "afd": "gap",
+   "apim": "gap unless the header is in the APIM diagnostic headers list",
+   "app": "gap",
+   "waf": "details (only if a rule inspected and matched it)"
+  },
+  "ip (field)": {
+   "aad_audit": "initiator ip",
+   "aad_signin": "ipAddress",
+   "afd": "socketIp / clientIp",
+   "apim": "trusted hop / caller / XFF",
+   "app": "cIp",
+   "graph": "ipAddress",
+   "kv": "callerIpAddress, claim ipaddr",
+   "mde_proc": "RemoteSessionIP",
+   "waf": "socketIP / clientIP"
+  },
+  "ip (mention)": {
+   "aad_audit": "details",
+   "afd": "URI, referer",
+   "apim": "url, kept headers",
+   "app": "query, referer",
+   "graph": "requestUri",
+   "kv": "requestUri",
+   "mde_proc": "command lines",
+   "waf": "URI, details"
+  },
+  "ja4": {
+   "afd": "sslJa4 where logged"
+  },
+  "query / token": {
+   "afd": "URI",
+   "apim": "url, Authorization, Cookie (>= 16 chars)",
+   "app": "query, cookie",
+   "graph": "requestUri",
+   "kv": "requestUri",
+   "mde_proc": "command lines",
+   "waf": "details"
+  },
+  "tool / banner / repo / file / cmdline / string": {
+   "aad_audit": "text fields",
+   "aad_signin": "text fields",
+   "afd": "text fields",
+   "apim": "text fields",
+   "app": "text fields",
+   "graph": "text fields",
+   "kv": "text fields",
+   "mde_proc": "text fields",
+   "waf": "text fields"
+  },
+  "ua": {
+   "aad_signin": "userAgent, deviceDetail",
+   "afd": "userAgent",
+   "apim": "User-Agent",
+   "app": "userAgent",
+   "graph": "userAgent",
+   "kv": "clientInfo",
+   "mde_proc": "command lines",
+   "waf": "details (UA header when inspected)"
+  }
+ },
+ "digest": "fceb8a6c854a1e1c45fce076c183b0a754717feb26e6d02cb4ed3347b822f70e",
+ "egress": [
+  "104.16.0.0/12",
+  "172.64.0.0/13",
+  "162.158.0.0/15",
+  "141.101.64.0/18",
+  "2606:4700::/32",
+  "2a06:98c0::/29",
+  "2a09:bac0::/29"
+ ],
+ "fields": {
+  "aad_audit": [
+   [
+    "initiatedBy",
+    "T",
+    ""
+   ],
+   [
+    "targetResources",
+    "T",
+    ""
+   ],
+   [
+    "additionalDetails",
+    "T",
+    ""
+   ],
+   [
+    "initiatedBy.user.ipAddress",
+    "I",
+    "a"
+   ],
+   [
+    "initiatedBy.app.ipAddress",
+    "I",
+    "a"
+   ]
+  ],
+  "aad_signin": [
+   [
+    "userPrincipalName",
+    "T",
+    ""
+   ],
+   [
+    "userDisplayName",
+    "T",
+    ""
+   ],
+   [
+    "userAgent",
+    "T",
+    ""
+   ],
+   [
+    "appDisplayName",
+    "T",
+    ""
+   ],
+   [
+    "servicePrincipalName",
+    "T",
+    ""
+   ],
+   [
+    "resourceDisplayName",
+    "T",
+    ""
+   ],
+   [
+    "deviceDetail",
+    "T",
+    ""
+   ],
+   [
+    "r.identity",
+    "T",
+    ""
+   ],
+   [
+    "ipAddress",
+    "I",
+    "a"
+   ],
+   [
+    "r.callerIpAddress",
+    "I",
+    "c"
+   ]
+  ],
+  "afd": [
+   [
+    "requestUri",
+    "T",
+    ""
+   ],
+   [
+    "userAgent",
+    "T",
+    ""
+   ],
+   [
+    "hostName",
+    "T",
+    ""
+   ],
+   [
+    "referer",
+    "T",
+    ""
+   ],
+   [
+    "referrer",
+    "T",
+    ""
+   ],
+   [
+    "originUrl",
+    "T",
+    ""
+   ],
+   [
+    "backendHostname",
+    "T",
+    ""
+   ],
+   [
+    "sni",
+    "T",
+    ""
+   ],
+   [
+    "sslJa4",
+    "T",
+    ""
+   ],
+   [
+    "socketIp",
+    "I",
+    "a"
+   ],
+   [
+    "clientIp",
+    "I",
+    "c"
+   ]
+  ],
+  "apim": [
+   [
+    "url",
+    "T",
+    ""
+   ],
+   [
+    "backendUrl",
+    "T",
+    ""
+   ],
+   [
+    "userId",
+    "T",
+    ""
+   ],
+   [
+    "lastError",
+    "T",
+    ""
+   ],
+   [
+    "@hdr",
+    "T",
+    ""
+   ],
+   [
+    "callerIpAddress",
+    "I",
+    "a"
+   ],
+   [
+    "@xff",
+    "I",
+    "c"
+   ]
+  ],
+  "app": [
+   [
+    "csUriStem",
+    "T",
+    ""
+   ],
+   [
+    "csUriQuery",
+    "T",
+    ""
+   ],
+   [
+    "csHost",
+    "T",
+    ""
+   ],
+   [
+    "userAgent",
+    "T",
+    ""
+   ],
+   [
+    "referer",
+    "T",
+    ""
+   ],
+   [
+    "csUsername",
+    "T",
+    ""
+   ],
+   [
+    "cookie",
+    "O",
+    ""
+   ],
+   [
+    "cIp",
+    "I",
+    "a"
+   ]
+  ],
+  "graph": [
+   [
+    "requestUri",
+    "T",
+    ""
+   ],
+   [
+    "userAgent",
+    "T",
+    ""
+   ],
+   [
+    "ipAddress",
+    "I",
+    "a"
+   ]
+  ],
+  "kv": [
+   [
+    "r.identity",
+    "T",
+    ""
+   ],
+   [
+    "clientInfo",
+    "T",
+    ""
+   ],
+   [
+    "requestUri",
+    "T",
+    ""
+   ],
+   [
+    "id",
+    "T",
+    ""
+   ],
+   [
+    "r.callerIpAddress",
+    "I",
+    "a"
+   ],
+   [
+    "r.identity.claim.ipaddr",
+    "S",
+    "a"
+   ]
+  ],
+  "mde_proc": [
+   [
+    "ProcessCommandLine",
+    "T",
+    ""
+   ],
+   [
+    "InitiatingProcessCommandLine",
+    "T",
+    ""
+   ],
+   [
+    "FileName",
+    "T",
+    ""
+   ],
+   [
+    "FolderPath",
+    "T",
+    ""
+   ],
+   [
+    "InitiatingProcessFileName",
+    "T",
+    ""
+   ],
+   [
+    "InitiatingProcessFolderPath",
+    "T",
+    ""
+   ],
+   [
+    "InitiatingProcessParentFileName",
+    "T",
+    ""
+   ],
+   [
+    "AccountName",
+    "T",
+    ""
+   ],
+   [
+    "AccountUpn",
+    "T",
+    ""
+   ],
+   [
+    "InitiatingProcessAccountName",
+    "T",
+    ""
+   ],
+   [
+    "InitiatingProcessAccountUpn",
+    "T",
+    ""
+   ],
+   [
+    "ProcessVersionInfoOriginalFileName",
+    "T",
+    ""
+   ],
+   [
+    "ProcessVersionInfoProductName",
+    "T",
+    ""
+   ],
+   [
+    "ProcessVersionInfoCompanyName",
+    "T",
+    ""
+   ],
+   [
+    "ProcessVersionInfoFileDescription",
+    "T",
+    ""
+   ],
+   [
+    "ProcessRemoteSessionDeviceName",
+    "T",
+    ""
+   ],
+   [
+    "InitiatingProcessRemoteSessionDeviceName",
+    "T",
+    ""
+   ],
+   [
+    "SHA256",
+    "T",
+    ""
+   ],
+   [
+    "SHA1",
+    "T",
+    ""
+   ],
+   [
+    "MD5",
+    "T",
+    ""
+   ],
+   [
+    "InitiatingProcessSHA256",
+    "T",
+    ""
+   ],
+   [
+    "InitiatingProcessSHA1",
+    "T",
+    ""
+   ],
+   [
+    "InitiatingProcessMD5",
+    "T",
+    ""
+   ],
+   [
+    "ProcessRemoteSessionIP",
+    "S",
+    "a"
+   ],
+   [
+    "InitiatingProcessRemoteSessionIP",
+    "S",
+    "a"
+   ]
+  ],
+  "waf": [
+   [
+    "requestUri",
+    "T",
+    ""
+   ],
+   [
+    "host",
+    "T",
+    ""
+   ],
+   [
+    "details",
+    "T",
+    ""
+   ],
+   [
+    "socketIP",
+    "I",
+    "a"
+   ],
+   [
+    "clientIP",
+    "I",
+    "c"
+   ]
+  ]
+ },
+ "fold_extra": {
+  "ſ": "s",
+  "K": "k"
+ },
+ "format": 1,
+ "headers_opaque": [
+  "authorization",
+  "cookie"
+ ],
+ "headers_text": [
+  "user-agent",
+  "referer",
+  "origin",
+  "host",
+  "x-forwarded-host",
+  "x-forwarded-for"
+ ],
+ "host_sources": [
+  "mde_proc"
+ ],
+ "indicators": [
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:1",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "c7a884afcd7f91408921890d9617bef6bfac3dae992bc25bb9c48c0395a60842"
+   ],
+   "shared_egress": false,
+   "value": "C7A884AFCD7F91408921890D9617BEF6BFAC3DAE992BC25BB9C48C0395A60842"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:2",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "3f64b0146b323c5716043360e84384a5a197a897f46088df93a910470a29e1a0"
+   ],
+   "shared_egress": false,
+   "value": "3f64b0146b323c5716043360e84384a5a197a897f46088df93a910470a29e1a0"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:3",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "2a23e10bfc097e98295cbff8124bd403c4cb677e709b48ccc53d6aca216c3061"
+   ],
+   "shared_egress": false,
+   "value": "2a23e10bfc097e98295cbff8124bd403c4cb677e709b48ccc53d6aca216c3061"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:4",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "da4128aa5d006e05c58f0d240c2d8e5fb02774b6acf314f1230059c7a3498724"
+   ],
+   "shared_egress": false,
+   "value": "da4128aa5d006e05c58f0d240c2d8e5fb02774b6acf314f1230059c7a3498724"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:5",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "d5070f52262effe216b840711343bff8f2787f39208d887d8dfd9c673f8d1573"
+   ],
+   "shared_egress": false,
+   "value": "d5070f52262effe216b840711343bff8f2787f39208d887d8dfd9c673f8d1573"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:6",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "49fe70419fd19b81ca8d730a6ef7c1ec71b681d60b390761070d42686c7d2068"
+   ],
+   "shared_egress": false,
+   "value": "49fe70419fd19b81ca8d730a6ef7c1ec71b681d60b390761070d42686c7d2068"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:7",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "3fb5a9fb3e2cb1d6208966bd4e55d10282d19c7250d827efa560463d60a12ee4"
+   ],
+   "shared_egress": false,
+   "value": "3fb5a9fb3e2cb1d6208966bd4e55d10282d19c7250d827efa560463d60a12ee4"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:8",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "364251838edfcf5ef1107fa692da3c5bd9a540482449f645992830134bf807ab"
+   ],
+   "shared_egress": false,
+   "value": "364251838edfcf5ef1107fa692da3c5bd9a540482449f645992830134bf807ab"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:9",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "8b567c0244f2dbee787165aea9c4ddabaaafb0fdb3b29899ac898c60a589856b"
+   ],
+   "shared_egress": false,
+   "value": "8b567c0244f2dbee787165aea9c4ddabaaafb0fdb3b29899ac898c60a589856b"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:10",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "c5f96fe44bb95f24efe844a2c8f492501a28ccedf57c1fd488b707c0e2cc1eaa"
+   ],
+   "shared_egress": false,
+   "value": "c5f96fe44bb95f24efe844a2c8f492501a28ccedf57c1fd488b707c0e2cc1eaa"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:11",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "63a35d14f74313299a1f79a5caea4b74f88ba77734234aace15b512db79ff808"
+   ],
+   "shared_egress": false,
+   "value": "63a35d14f74313299a1f79a5caea4b74f88ba77734234aace15b512db79ff808"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:12",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "90e20973d4fbdc7b30b700d05777e233d44958eec8cfaa4759872b351f6f8907"
+   ],
+   "shared_egress": false,
+   "value": "90e20973d4fbdc7b30b700d05777e233d44958eec8cfaa4759872b351f6f8907"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:13",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "55efde710accb5b818af94a1c6c29f00a865e89f0719692b76585d44fce14168"
+   ],
+   "shared_egress": false,
+   "value": "55efde710accb5b818af94a1c6c29f00a865e89f0719692b76585d44fce14168"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:14",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "7836c216bebc774fa86de522a00b78c8b80f8e2da3141fe79d1d454289f98a84"
+   ],
+   "shared_egress": false,
+   "value": "7836c216bebc774fa86de522a00b78c8b80f8e2da3141fe79d1d454289f98a84"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:15",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "68e261808e123d7f33675acac8ca66132fcbc4e4c70a11c5b76487736b221c68"
+   ],
+   "shared_egress": false,
+   "value": "68e261808e123d7f33675acac8ca66132fcbc4e4c70a11c5b76487736b221c68"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:16",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "3e8f0d584403e3ce6793f8e6041f8b1ebf8c987663ff83aa189d883c6e475cc6"
+   ],
+   "shared_egress": false,
+   "value": "3e8f0d584403e3ce6793f8e6041f8b1ebf8c987663ff83aa189d883c6e475cc6"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:17",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "445c165a11d9ab41d11cd50cf446f69e138d827bea4f6ca5f4907968a57f668d"
+   ],
+   "shared_egress": false,
+   "value": "445c165a11d9ab41d11cd50cf446f69e138d827bea4f6ca5f4907968a57f668d"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:18",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "3826c1dbff1f58007c2bc5b2991692605cf3b2b6c70f9e62051e71407853a7e9"
+   ],
+   "shared_egress": false,
+   "value": "3826c1dbff1f58007c2bc5b2991692605cf3b2b6c70f9e62051e71407853a7e9"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:19",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "001eb437c20805fb94e8e7014c019318f0f3186bc0cd2ea3508245aafbf0c248"
+   ],
+   "shared_egress": false,
+   "value": "001eb437c20805fb94e8e7014c019318f0f3186bc0cd2ea3508245aafbf0c248"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:20",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "014154af33662f55901a20902b9deae23a63fe3817fad44a2718f6e30e7a9cb1"
+   ],
+   "shared_egress": false,
+   "value": "014154af33662f55901a20902b9deae23a63fe3817fad44a2718f6e30e7a9cb1"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:21",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "01edf9d0f41a7f527c935bb95974402cf1667635e32111b063eecf8b19f0e322"
+   ],
+   "shared_egress": false,
+   "value": "01edf9d0f41a7f527c935bb95974402cf1667635e32111b063eecf8b19f0e322"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:22",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "047da1e769cc583b2f697e9d6c5043b8aa004a7bff4870718850900cd64836b5"
+   ],
+   "shared_egress": false,
+   "value": "047da1e769cc583b2f697e9d6c5043b8aa004a7bff4870718850900cd64836b5"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:23",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "04f1f1c54918c16db83d82362a8bd14a2ad9441b5654627889d96a8b7a2d33dd"
+   ],
+   "shared_egress": false,
+   "value": "04f1f1c54918c16db83d82362a8bd14a2ad9441b5654627889d96a8b7a2d33dd"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:24",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "0640d39ec254fffea1c2aefe3d44659ba31dc9dd62db75d0b0ab480592ddd619"
+   ],
+   "shared_egress": false,
+   "value": "0640d39ec254fffea1c2aefe3d44659ba31dc9dd62db75d0b0ab480592ddd619"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:25",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "080a0c302f4ed5499ad9cbedfd8dfd1e10d813351774b35884d8c088ba705410"
+   ],
+   "shared_egress": false,
+   "value": "080a0c302f4ed5499ad9cbedfd8dfd1e10d813351774b35884d8c088ba705410"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:26",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "0a43907be0bec39e8e17da86eeb681eaee68e4d3d2dc527e58f4d7590833ecfd"
+   ],
+   "shared_egress": false,
+   "value": "0a43907be0bec39e8e17da86eeb681eaee68e4d3d2dc527e58f4d7590833ecfd"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:27",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "0c7f958f59af463d81a158400e254a87a68855ba8c30d9939d299dfb82ec59b2"
+   ],
+   "shared_egress": false,
+   "value": "0c7f958f59af463d81a158400e254a87a68855ba8c30d9939d299dfb82ec59b2"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:28",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "0c84527c81534d06f31acd35a498e7f7df71110034dae34b3171f57b169780ce"
+   ],
+   "shared_egress": false,
+   "value": "0c84527c81534d06f31acd35a498e7f7df71110034dae34b3171f57b169780ce"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:29",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "0ced4f0ae55582381d810f07cb21101d3e25cfbc915e9890547e728c5cbc19fc"
+   ],
+   "shared_egress": false,
+   "value": "0ced4f0ae55582381d810f07cb21101d3e25cfbc915e9890547e728c5cbc19fc"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:30",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "0ec720ed1f51fa8522a5f0cfecfa71e449141baaaad194ecf9bb907aa291079f"
+   ],
+   "shared_egress": false,
+   "value": "0ec720ed1f51fa8522a5f0cfecfa71e449141baaaad194ecf9bb907aa291079f"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:31",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "0f8b606b7532d04d4aa36a6339777b9cbf6f320cc700d90a67f580f75b3c9843"
+   ],
+   "shared_egress": false,
+   "value": "0f8b606b7532d04d4aa36a6339777b9cbf6f320cc700d90a67f580f75b3c9843"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:32",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "0fd9bd3adcaccd65e7dae5e37dbbdb352c37a753298458065ac11f4f6e548c0e"
+   ],
+   "shared_egress": false,
+   "value": "0fd9bd3adcaccd65e7dae5e37dbbdb352c37a753298458065ac11f4f6e548c0e"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:33",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "0ff7ebc88eaf10679d67498ca0a4fe3f682a6abf6158a2c53e0ac0a54085d097"
+   ],
+   "shared_egress": false,
+   "value": "0ff7ebc88eaf10679d67498ca0a4fe3f682a6abf6158a2c53e0ac0a54085d097"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:34",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "10318e642fdbf39e46800621bc27e0b7fdd2e23c562cdc5473998bc212dab034"
+   ],
+   "shared_egress": false,
+   "value": "10318e642fdbf39e46800621bc27e0b7fdd2e23c562cdc5473998bc212dab034"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:35",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "14e8d3f73d03b745bd29b0a397aab157a37089f65f64519f836889e5c9219a49"
+   ],
+   "shared_egress": false,
+   "value": "14e8d3f73d03b745bd29b0a397aab157a37089f65f64519f836889e5c9219a49"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:36",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "15f2c050d974edc60298dc3555a3f6887a80d10853b611d1355cb2674844dee0"
+   ],
+   "shared_egress": false,
+   "value": "15f2c050d974edc60298dc3555a3f6887a80d10853b611d1355cb2674844dee0"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:37",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "16f12d805d44cb6f0559451ec4a692069c37f0d118bdf7feabda6b9c32535a3e"
+   ],
+   "shared_egress": false,
+   "value": "16f12d805d44cb6f0559451ec4a692069c37f0d118bdf7feabda6b9c32535a3e"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:38",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "18de42e9541c741aba1efef1885beaab359065e7139632dfbec151c7b7fe1093"
+   ],
+   "shared_egress": false,
+   "value": "18de42e9541c741aba1efef1885beaab359065e7139632dfbec151c7b7fe1093"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:39",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "1af499b6a896b591d0ced4d37f08f7e38a672b50fefce30dd0b74e39803a8ca6"
+   ],
+   "shared_egress": false,
+   "value": "1af499b6a896b591d0ced4d37f08f7e38a672b50fefce30dd0b74e39803a8ca6"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:40",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "217d03398123ca50ce0109f438897ebaaaeb207f6cda4a7bed0f63bbb15321c4"
+   ],
+   "shared_egress": false,
+   "value": "217d03398123ca50ce0109f438897ebaaaeb207f6cda4a7bed0f63bbb15321c4"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:41",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "2345276e7d0fc9e5215c70a56b752d2f743d6171084ca2088065499788bc94ca"
+   ],
+   "shared_egress": false,
+   "value": "2345276e7d0fc9e5215c70a56b752d2f743d6171084ca2088065499788bc94ca"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:42",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "26c9c3a17dfe5a4882384492e9ecc6cd28646c159e8116d258a621cccee6b3de"
+   ],
+   "shared_egress": false,
+   "value": "26c9c3a17dfe5a4882384492e9ecc6cd28646c159e8116d258a621cccee6b3de"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:43",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "2968118ecddff20b947466531a8079fd77686f57b41601993e17f62344fad353"
+   ],
+   "shared_egress": false,
+   "value": "2968118ecddff20b947466531a8079fd77686f57b41601993e17f62344fad353"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:44",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "2a0980fd128f21710f2dd43ccb5c6c48742741e9bb642a5ab32ce46aa6995362"
+   ],
+   "shared_egress": false,
+   "value": "2a0980fd128f21710f2dd43ccb5c6c48742741e9bb642a5ab32ce46aa6995362"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:45",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "2b2140cd6e30e2263963db48808ed0341108f067cdb725cd109215b1b54fa321"
+   ],
+   "shared_egress": false,
+   "value": "2b2140cd6e30e2263963db48808ed0341108f067cdb725cd109215b1b54fa321"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:46",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "2be8e1a61aaa40092c92a91612fe8b9aacb0213aee20b97e67b14f863d83b77c"
+   ],
+   "shared_egress": false,
+   "value": "2be8e1a61aaa40092c92a91612fe8b9aacb0213aee20b97e67b14f863d83b77c"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:47",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "2c2a98f29116c2fe99dad2af20e0ba8f2e1c8ac0fe2fb29c20f9addada18adfe"
+   ],
+   "shared_egress": false,
+   "value": "2c2a98f29116c2fe99dad2af20e0ba8f2e1c8ac0fe2fb29c20f9addada18adfe"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:48",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "2ca4d627ec984033938ff45dd70e31e7b8ccd6ef190f9a5a39c84d9fe913ae37"
+   ],
+   "shared_egress": false,
+   "value": "2ca4d627ec984033938ff45dd70e31e7b8ccd6ef190f9a5a39c84d9fe913ae37"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:49",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "2d2b32c115c606e33cabd48e0b132e5515fd7bb33827ad17191fb37356a121b9"
+   ],
+   "shared_egress": false,
+   "value": "2d2b32c115c606e33cabd48e0b132e5515fd7bb33827ad17191fb37356a121b9"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:50",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "2dea5549a9765c1b9d8da5e5590af6bf631bdf05f7074365510c72b6ff11ec8c"
+   ],
+   "shared_egress": false,
+   "value": "2dea5549a9765c1b9d8da5e5590af6bf631bdf05f7074365510c72b6ff11ec8c"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:51",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "2fcccfc4cb1e58a974bad00f148f2c057d8f4062633c9ee873612cbc6dfaf07a"
+   ],
+   "shared_egress": false,
+   "value": "2fcccfc4cb1e58a974bad00f148f2c057d8f4062633c9ee873612cbc6dfaf07a"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:52",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "337b310ea48d2d686e4ba1e4f2bfce4e04788e7db16be5b04f533950b4664728"
+   ],
+   "shared_egress": false,
+   "value": "337b310ea48d2d686e4ba1e4f2bfce4e04788e7db16be5b04f533950b4664728"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:53",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "341696595b5ff430b9b09c2d688a814062e50d4dee56cd823052a3a3426da605"
+   ],
+   "shared_egress": false,
+   "value": "341696595b5ff430b9b09c2d688a814062e50d4dee56cd823052a3a3426da605"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:54",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "34696f6a26b97fd056e717095c462117299c7affdcd58d514c9bf9419472c612"
+   ],
+   "shared_egress": false,
+   "value": "34696f6a26b97fd056e717095c462117299c7affdcd58d514c9bf9419472c612"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:55",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "3604a12e4e13a3e6d8166dd999b9b1e0d981f0dafd2d3f6faa04f686d0f6fbf5"
+   ],
+   "shared_egress": false,
+   "value": "3604a12e4e13a3e6d8166dd999b9b1e0d981f0dafd2d3f6faa04f686d0f6fbf5"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:56",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "364acf32a9e5557efbe6c9b360f41c010f3450388bc8cc73c20c799697f8e92d"
+   ],
+   "shared_egress": false,
+   "value": "364acf32a9e5557efbe6c9b360f41c010f3450388bc8cc73c20c799697f8e92d"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:57",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "372b1611564b54d0e35b1c6e58d2ef94bca896fbf223dcbe9fd13c1bbc230938"
+   ],
+   "shared_egress": false,
+   "value": "372b1611564b54d0e35b1c6e58d2ef94bca896fbf223dcbe9fd13c1bbc230938"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:58",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "37c6f69f8ab92d3fc2abc94f5205fa163576420d8fcd819adab8edc38722dadc"
+   ],
+   "shared_egress": false,
+   "value": "37c6f69f8ab92d3fc2abc94f5205fa163576420d8fcd819adab8edc38722dadc"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:59",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "3906ce6f6662c12b72d61228a4d19ac9a55d922e8d90b339c8ae266e7ed02c04"
+   ],
+   "shared_egress": false,
+   "value": "3906ce6f6662c12b72d61228a4d19ac9a55d922e8d90b339c8ae266e7ed02c04"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:60",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "3bc0bf20e659f2bc4d1b27c9b0b3e6eac77435b56caaf374dba8b90ee3f01793"
+   ],
+   "shared_egress": false,
+   "value": "3bc0bf20e659f2bc4d1b27c9b0b3e6eac77435b56caaf374dba8b90ee3f01793"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:61",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "c5d1358ece7dff7834507a29f59fdc35a1a2afa3045ae8d754fb497f6f999296"
+   ],
+   "shared_egress": false,
+   "value": "c5d1358ece7dff7834507a29f59fdc35a1a2afa3045ae8d754fb497f6f999296"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:62",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "0319739869e1aadb2d598152a0290215c057c8364257f3a84a42164cf863019f"
+   ],
+   "shared_egress": false,
+   "value": "0319739869e1aadb2d598152a0290215c057c8364257f3a84a42164cf863019f"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:63",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "a49f43d0ae373cb35df2cb7a5542bc58234764dad15a628d28a5c67fc6834357"
+   ],
+   "shared_egress": false,
+   "value": "a49f43d0ae373cb35df2cb7a5542bc58234764dad15a628d28a5c67fc6834357"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:64",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "cb85a7206290dc1813e3203e044741054b26c7a7c557c7d9d6d91af20aeb232b"
+   ],
+   "shared_egress": false,
+   "value": "cb85a7206290dc1813e3203e044741054b26c7a7c557c7d9d6d91af20aeb232b"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:65",
+   "list": "keywords_sha256",
+   "mode": "hash",
+   "needles": [
+    "ce85d8369ccc1a85423f1f75d2f3afaa2fab759e580da37a6891af2f7392745e"
+   ],
+   "shared_egress": false,
+   "value": "ce85d8369ccc1a85423f1f75d2f3afaa2fab759e580da37a6891af2f7392745e"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:66",
+   "list": "keywords_md5",
+   "mode": "hash",
+   "needles": [
+    "085f53a1ce8c634ac7b0d63e42b56b15"
+   ],
+   "shared_egress": false,
+   "value": "085f53a1ce8c634ac7b0d63e42b56b15"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:67",
+   "list": "keywords_md5",
+   "mode": "hash",
+   "needles": [
+    "0c501aca4fc29efe47f122ddc9c1af85"
+   ],
+   "shared_egress": false,
+   "value": "0c501aca4fc29efe47f122ddc9c1af85"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:68",
+   "list": "keywords_md5",
+   "mode": "hash",
+   "needles": [
+    "0eb259067e565221109a3ee988e1faa3"
+   ],
+   "shared_egress": false,
+   "value": "0eb259067e565221109a3ee988e1faa3"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:69",
+   "list": "keywords_md5",
+   "mode": "hash",
+   "needles": [
+    "220a1465b2c5ee3ec86861ee17a91e2f"
+   ],
+   "shared_egress": false,
+   "value": "220a1465b2c5ee3ec86861ee17a91e2f"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:70",
+   "list": "keywords_md5",
+   "mode": "hash",
+   "needles": [
+    "2d13374c14bcaaa99ab00f16cc18b300"
+   ],
+   "shared_egress": false,
+   "value": "2d13374c14bcaaa99ab00f16cc18b300"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:71",
+   "list": "keywords_md5",
+   "mode": "hash",
+   "needles": [
+    "326bb512422930f723e8434d219bea15"
+   ],
+   "shared_egress": false,
+   "value": "326bb512422930f723e8434d219bea15"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:72",
+   "list": "keywords_md5",
+   "mode": "hash",
+   "needles": [
+    "4fff3a0e67210deea726a3bd8c0b625f"
+   ],
+   "shared_egress": false,
+   "value": "4fff3a0e67210deea726a3bd8c0b625f"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:73",
+   "list": "keywords_md5",
+   "mode": "hash",
+   "needles": [
+    "5881f74d3bb167e48f6e61c8d9c220e7"
+   ],
+   "shared_egress": false,
+   "value": "5881f74d3bb167e48f6e61c8d9c220e7"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:74",
+   "list": "keywords_md5",
+   "mode": "hash",
+   "needles": [
+    "5a38c92fcf2772f65517485f3a23810e"
+   ],
+   "shared_egress": false,
+   "value": "5a38c92fcf2772f65517485f3a23810e"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:75",
+   "list": "keywords_md5",
+   "mode": "hash",
+   "needles": [
+    "5d151bb4512fc48932a83d3bc24ea806"
+   ],
+   "shared_egress": false,
+   "value": "5d151bb4512fc48932a83d3bc24ea806"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:76",
+   "list": "keywords_md5",
+   "mode": "hash",
+   "needles": [
+    "6593d2601f967566ae1efe521ec7b470"
+   ],
+   "shared_egress": false,
+   "value": "6593d2601f967566ae1efe521ec7b470"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:77",
+   "list": "keywords_md5",
+   "mode": "hash",
+   "needles": [
+    "773dc8997a50425fb4146161d747c10f"
+   ],
+   "shared_egress": false,
+   "value": "773dc8997a50425fb4146161d747c10f"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:78",
+   "list": "keywords_md5",
+   "mode": "hash",
+   "needles": [
+    "78c3efc26c8db056933da58032361706"
+   ],
+   "shared_egress": false,
+   "value": "78c3efc26c8db056933da58032361706"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:79",
+   "list": "keywords_md5",
+   "mode": "hash",
+   "needles": [
+    "8858508e75ac58ce586631101be87973"
+   ],
+   "shared_egress": false,
+   "value": "8858508e75ac58ce586631101be87973"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:80",
+   "list": "keywords_md5",
+   "mode": "hash",
+   "needles": [
+    "912e8bb04a86f34c76d7d9bad8b67685"
+   ],
+   "shared_egress": false,
+   "value": "912e8bb04a86f34c76d7d9bad8b67685"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:81",
+   "list": "keywords_md5",
+   "mode": "hash",
+   "needles": [
+    "baddd4d75a6980e0df8d47333d9472c3"
+   ],
+   "shared_egress": false,
+   "value": "baddd4d75a6980e0df8d47333d9472c3"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:82",
+   "list": "keywords_md5",
+   "mode": "hash",
+   "needles": [
+    "be4033d98dd65437516a94048adc8ac5"
+   ],
+   "shared_egress": false,
+   "value": "be4033d98dd65437516a94048adc8ac5"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:83",
+   "list": "keywords_md5",
+   "mode": "hash",
+   "needles": [
+    "fec5d7eb6cf4ed6cfbcd2c588bb761af"
+   ],
+   "shared_egress": false,
+   "value": "fec5d7eb6cf4ed6cfbcd2c588bb761af"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:84",
+   "list": "keywords_md5",
+   "mode": "hash",
+   "needles": [
+    "8211127a7bc385bc784822d22f69c426"
+   ],
+   "shared_egress": false,
+   "value": "8211127a7bc385bc784822d22f69c426"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:85",
+   "list": "keywords_md5",
+   "mode": "hash",
+   "needles": [
+    "e9a03f331f3d737a2dcf479a54b94fd7"
+   ],
+   "shared_egress": false,
+   "value": "e9a03f331f3d737a2dcf479a54b94fd7"
+  },
+  {
+   "category": "hash",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:86",
+   "list": "keywords_md5",
+   "mode": "hash",
+   "needles": [
+    "97669d76529bc5efd4fa6506de13fb71"
+   ],
+   "shared_egress": false,
+   "value": "97669d76529bc5efd4fa6506de13fb71"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:87",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "38.244.50.120"
+   ],
+   "shared_egress": false,
+   "value": "38.244.50.120"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:88",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "101.53.80.20"
+   ],
+   "shared_egress": false,
+   "value": "101.53.80.20"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:89",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "205.214.59.31"
+   ],
+   "shared_egress": false,
+   "value": "205.214.59.31"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:90",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "124.155.252.63"
+   ],
+   "shared_egress": false,
+   "value": "124.155.252.63"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:91",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "154.201.79.246"
+   ],
+   "shared_egress": false,
+   "value": "154.201.79.246"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:92",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "23.248.249.90"
+   ],
+   "shared_egress": false,
+   "value": "23.248.249.90"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:93",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "23.158.220.98"
+   ],
+   "shared_egress": false,
+   "value": "23.158.220.98"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:94",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "103.248.148.84"
+   ],
+   "shared_egress": false,
+   "value": "103.248.148.84"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:95",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "203.160.133.172"
+   ],
+   "shared_egress": false,
+   "value": "203.160.133.172"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:96",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "209.209.85.38"
+   ],
+   "shared_egress": false,
+   "value": "209.209.85.38"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:97",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "144.172.64.60"
+   ],
+   "shared_egress": false,
+   "value": "144.172.64.60"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:98",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "144.172.64.99"
+   ],
+   "shared_egress": false,
+   "value": "144.172.64.99"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:99",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "144.172.64.128"
+   ],
+   "shared_egress": false,
+   "value": "144.172.64.128"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:100",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "187.15.88.186"
+   ],
+   "shared_egress": false,
+   "value": "187.15.88.186"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:101",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "187.15.90.217"
+   ],
+   "shared_egress": false,
+   "value": "187.15.90.217"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:102",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "187.15.89.186"
+   ],
+   "shared_egress": false,
+   "value": "187.15.89.186"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:103",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "199.19.95.66"
+   ],
+   "shared_egress": false,
+   "value": "199.19.95.66"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:104",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "199.19.95.67"
+   ],
+   "shared_egress": false,
+   "value": "199.19.95.67"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:105",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "199.19.95.68"
+   ],
+   "shared_egress": false,
+   "value": "199.19.95.68"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:106",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "91.92.240.238"
+   ],
+   "shared_egress": false,
+   "value": "91.92.240.238"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:107",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "85.11.168.45"
+   ],
+   "shared_egress": false,
+   "value": "85.11.168.45"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:108",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "178.16.54.129"
+   ],
+   "shared_egress": false,
+   "value": "178.16.54.129"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:109",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "31.77.229.35"
+   ],
+   "shared_egress": false,
+   "value": "31.77.229.35"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:110",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "85.11.167.52"
+   ],
+   "shared_egress": false,
+   "value": "85.11.167.52"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:111",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "169.128.55.214"
+   ],
+   "shared_egress": false,
+   "value": "169.128.55.214"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:112",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "154.64.252.77"
+   ],
+   "shared_egress": false,
+   "value": "154.64.252.77"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:113",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "154.36.136.197"
+   ],
+   "shared_egress": false,
+   "value": "154.36.136.197"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:114",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "154.36.136.23"
+   ],
+   "shared_egress": false,
+   "value": "154.36.136.23"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:115",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "102.216.154.102"
+   ],
+   "shared_egress": false,
+   "value": "102.216.154.102"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:116",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "82.158.88.233"
+   ],
+   "shared_egress": false,
+   "value": "82.158.88.233"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:117",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "88.229.22.232"
+   ],
+   "shared_egress": false,
+   "value": "88.229.22.232"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:118",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "103.54.154.40"
+   ],
+   "shared_egress": false,
+   "value": "103.54.154.40"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:119",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "103.54.154.32"
+   ],
+   "shared_egress": false,
+   "value": "103.54.154.32"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:120",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "45.145.228.25"
+   ],
+   "shared_egress": false,
+   "value": "45.145.228.25"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:121",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "104.194.150.21"
+   ],
+   "shared_egress": false,
+   "value": "104.194.150.21"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:122",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "167.88.172.97"
+   ],
+   "shared_egress": false,
+   "value": "167.88.172.97"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:123",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "23.248.226.250"
+   ],
+   "shared_egress": false,
+   "value": "23.248.226.250"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:124",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "23.248.226.251"
+   ],
+   "shared_egress": false,
+   "value": "23.248.226.251"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:125",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "23.248.226.252"
+   ],
+   "shared_egress": false,
+   "value": "23.248.226.252"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:126",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "23.248.226.253"
+   ],
+   "shared_egress": false,
+   "value": "23.248.226.253"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:127",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "23.248.226.254"
+   ],
+   "shared_egress": false,
+   "value": "23.248.226.254"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:128",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "161.8.161.140"
+   ],
+   "shared_egress": false,
+   "value": "161.8.161.140"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:129",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "134.122.137.132"
+   ],
+   "shared_egress": false,
+   "value": "134.122.137.132"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:130",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "204.194.51.54"
+   ],
+   "shared_egress": false,
+   "value": "204.194.51.54"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:131",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "104.28.225.223"
+   ],
+   "shared_egress": true,
+   "value": "104.28.225.223"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:132",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "31.22.91.156"
+   ],
+   "shared_egress": false,
+   "value": "31.22.91.156"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:133",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "150.136.38.110"
+   ],
+   "shared_egress": false,
+   "value": "150.136.38.110"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:134",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "128.242.115.131"
+   ],
+   "shared_egress": false,
+   "value": "128.242.115.131"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:135",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "216.176.239.231"
+   ],
+   "shared_egress": false,
+   "value": "216.176.239.231"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:136",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "212.107.28.51"
+   ],
+   "shared_egress": false,
+   "value": "212.107.28.51"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:137",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "103.142.140.158"
+   ],
+   "shared_egress": false,
+   "value": "103.142.140.158"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:138",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "104.28.251.98"
+   ],
+   "shared_egress": true,
+   "value": "104.28.251.98"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:139",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "104.28.251.99"
+   ],
+   "shared_egress": true,
+   "value": "104.28.251.99"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:140",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "104.28.219.97"
+   ],
+   "shared_egress": true,
+   "value": "104.28.219.97"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:141",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "125.103.213.41"
+   ],
+   "shared_egress": false,
+   "value": "125.103.213.41"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:142",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "45.153.126.223"
+   ],
+   "shared_egress": false,
+   "value": "45.153.126.223"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:143",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "89.46.234.50"
+   ],
+   "shared_egress": false,
+   "value": "89.46.234.50"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:144",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "192.121.47.20"
+   ],
+   "shared_egress": false,
+   "value": "192.121.47.20"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:145",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "103.72.98.156"
+   ],
+   "shared_egress": false,
+   "value": "103.72.98.156"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:146",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "109.123.250.22"
+   ],
+   "shared_egress": false,
+   "value": "109.123.250.22"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:147",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "132.243.238.34"
+   ],
+   "shared_egress": false,
+   "value": "132.243.238.34"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:148",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "141.147.178.203"
+   ],
+   "shared_egress": false,
+   "value": "141.147.178.203"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:149",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "15.235.160.67"
+   ],
+   "shared_egress": false,
+   "value": "15.235.160.67"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:150",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "158.220.83.23"
+   ],
+   "shared_egress": false,
+   "value": "158.220.83.23"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:151",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "192.241.102.190"
+   ],
+   "shared_egress": false,
+   "value": "192.241.102.190"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:152",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "2.56.127.146"
+   ],
+   "shared_egress": false,
+   "value": "2.56.127.146"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:153",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "209.38.44.23"
+   ],
+   "shared_egress": false,
+   "value": "209.38.44.23"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:154",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "217.76.54.42"
+   ],
+   "shared_egress": false,
+   "value": "217.76.54.42"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:155",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "77.42.39.177"
+   ],
+   "shared_egress": false,
+   "value": "77.42.39.177"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:156",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "8.217.226.218"
+   ],
+   "shared_egress": false,
+   "value": "8.217.226.218"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:157",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "83.229.121.12"
+   ],
+   "shared_egress": false,
+   "value": "83.229.121.12"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:158",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "102.220.160.54"
+   ],
+   "shared_egress": false,
+   "value": "102.220.160.54"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:159",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "102.220.160.56"
+   ],
+   "shared_egress": false,
+   "value": "102.220.160.56"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:160",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "102.220.160.65"
+   ],
+   "shared_egress": false,
+   "value": "102.220.160.65"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:161",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "103.27.108.213"
+   ],
+   "shared_egress": false,
+   "value": "103.27.108.213"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:162",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "154.12.61.65"
+   ],
+   "shared_egress": false,
+   "value": "154.12.61.65"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:163",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "154.26.214.22"
+   ],
+   "shared_egress": false,
+   "value": "154.26.214.22"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:164",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "154.26.214.75"
+   ],
+   "shared_egress": false,
+   "value": "154.26.214.75"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:165",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "156.240.236.18"
+   ],
+   "shared_egress": false,
+   "value": "156.240.236.18"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:166",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "162.217.248.165"
+   ],
+   "shared_egress": false,
+   "value": "162.217.248.165"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:167",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "168.138.192.210"
+   ],
+   "shared_egress": false,
+   "value": "168.138.192.210"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:168",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "177.74.185.216"
+   ],
+   "shared_egress": false,
+   "value": "177.74.185.216"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:169",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "185.19.40.39"
+   ],
+   "shared_egress": false,
+   "value": "185.19.40.39"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:170",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "185.38.142.63"
+   ],
+   "shared_egress": false,
+   "value": "185.38.142.63"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:171",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "202.61.160.141"
+   ],
+   "shared_egress": false,
+   "value": "202.61.160.141"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:172",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "202.61.160.143"
+   ],
+   "shared_egress": false,
+   "value": "202.61.160.143"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:173",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "202.61.160.146"
+   ],
+   "shared_egress": false,
+   "value": "202.61.160.146"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:174",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "207.180.249.248"
+   ],
+   "shared_egress": false,
+   "value": "207.180.249.248"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:175",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "31.56.209.81"
+   ],
+   "shared_egress": false,
+   "value": "31.56.209.81"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:176",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "64.90.7.157"
+   ],
+   "shared_egress": false,
+   "value": "64.90.7.157"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:177",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "85.189.58.207"
+   ],
+   "shared_egress": false,
+   "value": "85.189.58.207"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:178",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "89.117.145.158"
+   ],
+   "shared_egress": false,
+   "value": "89.117.145.158"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:179",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "50.236.159.26"
+   ],
+   "shared_egress": false,
+   "value": "50.236.159.26"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:180",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "203.160.86.12"
+   ],
+   "shared_egress": false,
+   "value": "203.160.86.12"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:181",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "104.192.80.202"
+   ],
+   "shared_egress": false,
+   "value": "104.192.80.202"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:182",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "204.194.50.136"
+   ],
+   "shared_egress": false,
+   "value": "204.194.50.136"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:183",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "204.194.54.78"
+   ],
+   "shared_egress": false,
+   "value": "204.194.54.78"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:184",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "36.50.135.20"
+   ],
+   "shared_egress": false,
+   "value": "36.50.135.20"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:185",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "95.133.168.226"
+   ],
+   "shared_egress": false,
+   "value": "95.133.168.226"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:186",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "177.104.169.18"
+   ],
+   "shared_egress": false,
+   "value": "177.104.169.18"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:187",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "103.229.52.185"
+   ],
+   "shared_egress": false,
+   "value": "103.229.52.185"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:188",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "172.86.84.225"
+   ],
+   "shared_egress": false,
+   "value": "172.86.84.225"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:189",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "37.122.150.15"
+   ],
+   "shared_egress": false,
+   "value": "37.122.150.15"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:190",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "74.211.97.67"
+   ],
+   "shared_egress": false,
+   "value": "74.211.97.67"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:191",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "118.100.234.120"
+   ],
+   "shared_egress": false,
+   "value": "118.100.234.120"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:192",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "95.40.73.129"
+   ],
+   "shared_egress": false,
+   "value": "95.40.73.129"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:193",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "183.1.65.106"
+   ],
+   "shared_egress": false,
+   "value": "183.1.65.106"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:194",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "95.169.20.166"
+   ],
+   "shared_egress": false,
+   "value": "95.169.20.166"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:195",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "203.190.1.60"
+   ],
+   "shared_egress": false,
+   "value": "203.190.1.60"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:196",
+   "list": "keywords_ips",
+   "mode": "ipv6",
+   "needles": [
+    "240e:03b2:1959:e4b0:b282:e2ff:fe48:d1ca",
+    "240e:3b2:1959:e4b0:b282:e2ff:fe48:d1ca"
+   ],
+   "shared_egress": false,
+   "value": "240e:3b2:1959:e4b0:b282:e2ff:fe48:d1ca"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:197",
+   "list": "keywords_ips",
+   "mode": "ipv6",
+   "needles": [
+    "240e:03b2:195a:8b20:b282:e2ff:fe48:d1ca",
+    "240e:3b2:195a:8b20:b282:e2ff:fe48:d1ca"
+   ],
+   "shared_egress": false,
+   "value": "240e:3b2:195a:8b20:b282:e2ff:fe48:d1ca"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:198",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "192.236.187.90"
+   ],
+   "shared_egress": false,
+   "value": "192.236.187.90"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:199",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "104.223.50.72"
+   ],
+   "shared_egress": false,
+   "value": "104.223.50.72"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:200",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "107.172.5.167"
+   ],
+   "shared_egress": false,
+   "value": "107.172.5.167"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:201",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "107.173.104.66"
+   ],
+   "shared_egress": false,
+   "value": "107.173.104.66"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:202",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "130.94.102.111"
+   ],
+   "shared_egress": false,
+   "value": "130.94.102.111"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:203",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "130.94.103.64"
+   ],
+   "shared_egress": false,
+   "value": "130.94.103.64"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:204",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "130.94.109.218"
+   ],
+   "shared_egress": false,
+   "value": "130.94.109.218"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:205",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "38.60.171.222"
+   ],
+   "shared_egress": false,
+   "value": "38.60.171.222"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:206",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "172.86.80.80"
+   ],
+   "shared_egress": false,
+   "value": "172.86.80.80"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:207",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "172.86.82.159"
+   ],
+   "shared_egress": false,
+   "value": "172.86.82.159"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:208",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "172.86.82.160"
+   ],
+   "shared_egress": false,
+   "value": "172.86.82.160"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:209",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "172.86.82.161"
+   ],
+   "shared_egress": false,
+   "value": "172.86.82.161"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:210",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "172.86.82.163"
+   ],
+   "shared_egress": false,
+   "value": "172.86.82.163"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:211",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "172.86.82.164"
+   ],
+   "shared_egress": false,
+   "value": "172.86.82.164"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:212",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "172.86.82.178"
+   ],
+   "shared_egress": false,
+   "value": "172.86.82.178"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:213",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "172.86.82.179"
+   ],
+   "shared_egress": false,
+   "value": "172.86.82.179"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:214",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "118.107.19.99"
+   ],
+   "shared_egress": false,
+   "value": "118.107.19.99"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:215",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "137.220.202.200"
+   ],
+   "shared_egress": false,
+   "value": "137.220.202.200"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:216",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "134.122.173.40"
+   ],
+   "shared_egress": false,
+   "value": "134.122.173.40"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:217",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "134.122.163.240"
+   ],
+   "shared_egress": false,
+   "value": "134.122.163.240"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:218",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "143.92.37.131"
+   ],
+   "shared_egress": false,
+   "value": "143.92.37.131"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:219",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "68.166.169.20"
+   ],
+   "shared_egress": false,
+   "value": "68.166.169.20"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:220",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "134.222.209.136"
+   ],
+   "shared_egress": false,
+   "value": "134.222.209.136"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:221",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "129.80.215.35"
+   ],
+   "shared_egress": false,
+   "value": "129.80.215.35"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:222",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "129.121.162.36"
+   ],
+   "shared_egress": false,
+   "value": "129.121.162.36"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:223",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "43.172.40.251"
+   ],
+   "shared_egress": false,
+   "value": "43.172.40.251"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:224",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "129.226.56.74"
+   ],
+   "shared_egress": false,
+   "value": "129.226.56.74"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:225",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "142.86.89.21"
+   ],
+   "shared_egress": false,
+   "value": "142.86.89.21"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:226",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "168.143.104.44"
+   ],
+   "shared_egress": false,
+   "value": "168.143.104.44"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:227",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "103.27.80.145"
+   ],
+   "shared_egress": false,
+   "value": "103.27.80.145"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:228",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "216.203.20.186"
+   ],
+   "shared_egress": false,
+   "value": "216.203.20.186"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:229",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "66.179.31.32"
+   ],
+   "shared_egress": false,
+   "value": "66.179.31.32"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:230",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "8.208.101.210"
+   ],
+   "shared_egress": false,
+   "value": "8.208.101.210"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:231",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "8.222.148.117"
+   ],
+   "shared_egress": false,
+   "value": "8.222.148.117"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:232",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "47.79.40.236"
+   ],
+   "shared_egress": false,
+   "value": "47.79.40.236"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:233",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "47.84.82.39"
+   ],
+   "shared_egress": false,
+   "value": "47.84.82.39"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:234",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "47.79.89.122"
+   ],
+   "shared_egress": false,
+   "value": "47.79.89.122"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:235",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "58.243.42.153"
+   ],
+   "shared_egress": false,
+   "value": "58.243.42.153"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:236",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "123.116.51.114"
+   ],
+   "shared_egress": false,
+   "value": "123.116.51.114"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:237",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "5.181.181.168"
+   ],
+   "shared_egress": false,
+   "value": "5.181.181.168"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:238",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "37.77.150.119"
+   ],
+   "shared_egress": false,
+   "value": "37.77.150.119"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:239",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "45.76.225.196"
+   ],
+   "shared_egress": false,
+   "value": "45.76.225.196"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:240",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "72.57.131.24"
+   ],
+   "shared_egress": false,
+   "value": "72.57.131.24"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:241",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "149.255.35.138"
+   ],
+   "shared_egress": false,
+   "value": "149.255.35.138"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:242",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "154.86.0.28"
+   ],
+   "shared_egress": false,
+   "value": "154.86.0.28"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:243",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "157.22.126.128"
+   ],
+   "shared_egress": false,
+   "value": "157.22.126.128"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:244",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "162.251.248.190"
+   ],
+   "shared_egress": false,
+   "value": "162.251.248.190"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:245",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "166.0.23.89"
+   ],
+   "shared_egress": false,
+   "value": "166.0.23.89"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:246",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "180.178.51.150"
+   ],
+   "shared_egress": false,
+   "value": "180.178.51.150"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:247",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "187.77.250.192"
+   ],
+   "shared_egress": false,
+   "value": "187.77.250.192"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:248",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "194.59.30.231"
+   ],
+   "shared_egress": false,
+   "value": "194.59.30.231"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:249",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "199.19.77.84"
+   ],
+   "shared_egress": false,
+   "value": "199.19.77.84"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:250",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "45.199.130.250"
+   ],
+   "shared_egress": false,
+   "value": "45.199.130.250"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:251",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "111.223.247.165"
+   ],
+   "shared_egress": false,
+   "value": "111.223.247.165"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:252",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "45.38.20.153"
+   ],
+   "shared_egress": false,
+   "value": "45.38.20.153"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:253",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "85.193.69.250"
+   ],
+   "shared_egress": false,
+   "value": "85.193.69.250"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:254",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "68.68.250.114"
+   ],
+   "shared_egress": false,
+   "value": "68.68.250.114"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:255",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "192.238.246.157"
+   ],
+   "shared_egress": false,
+   "value": "192.238.246.157"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:256",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "104.207.150.173"
+   ],
+   "shared_egress": false,
+   "value": "104.207.150.173"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:257",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "2.26.225.135"
+   ],
+   "shared_egress": false,
+   "value": "2.26.225.135"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:258",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "109.238.87.4"
+   ],
+   "shared_egress": false,
+   "value": "109.238.87.4"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:259",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "111.223.247.202"
+   ],
+   "shared_egress": false,
+   "value": "111.223.247.202"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:260",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "130.94.108.151"
+   ],
+   "shared_egress": false,
+   "value": "130.94.108.151"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:261",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "161.77.116.139"
+   ],
+   "shared_egress": false,
+   "value": "161.77.116.139"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:262",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "185.87.121.140"
+   ],
+   "shared_egress": false,
+   "value": "185.87.121.140"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:263",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "45.199.130.245"
+   ],
+   "shared_egress": false,
+   "value": "45.199.130.245"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:264",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "2.26.226.17"
+   ],
+   "shared_egress": false,
+   "value": "2.26.226.17"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:265",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "2.26.225.235"
+   ],
+   "shared_egress": false,
+   "value": "2.26.225.235"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:266",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "134.122.173.60"
+   ],
+   "shared_egress": false,
+   "value": "134.122.173.60"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:267",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "130.94.103.197"
+   ],
+   "shared_egress": false,
+   "value": "130.94.103.197"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:268",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "76.13.169.197"
+   ],
+   "shared_egress": false,
+   "value": "76.13.169.197"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:269",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "82.29.131.60"
+   ],
+   "shared_egress": false,
+   "value": "82.29.131.60"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:270",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "65.87.223.26"
+   ],
+   "shared_egress": false,
+   "value": "65.87.223.26"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:271",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "199.19.77.18"
+   ],
+   "shared_egress": false,
+   "value": "199.19.77.18"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:272",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "185.209.178.153"
+   ],
+   "shared_egress": false,
+   "value": "185.209.178.153"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:273",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "56.10.188.158"
+   ],
+   "shared_egress": false,
+   "value": "56.10.188.158"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:274",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "74.82.199.230"
+   ],
+   "shared_egress": false,
+   "value": "74.82.199.230"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:275",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "185.197.251.16"
+   ],
+   "shared_egress": false,
+   "value": "185.197.251.16"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:276",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "1.14.104.208"
+   ],
+   "shared_egress": false,
+   "value": "1.14.104.208"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:277",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "1.14.193.53"
+   ],
+   "shared_egress": false,
+   "value": "1.14.193.53"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:278",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "101.42.4.91"
+   ],
+   "shared_egress": false,
+   "value": "101.42.4.91"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:279",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "192.210.193.156"
+   ],
+   "shared_egress": false,
+   "value": "192.210.193.156"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:280",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "45.87.53.3"
+   ],
+   "shared_egress": false,
+   "value": "45.87.53.3"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:281",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "45.87.53.4"
+   ],
+   "shared_egress": false,
+   "value": "45.87.53.4"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:282",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "45.87.53.6"
+   ],
+   "shared_egress": false,
+   "value": "45.87.53.6"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:283",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "45.87.53.10"
+   ],
+   "shared_egress": false,
+   "value": "45.87.53.10"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:284",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "45.87.53.14"
+   ],
+   "shared_egress": false,
+   "value": "45.87.53.14"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:285",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "104.250.149.210"
+   ],
+   "shared_egress": false,
+   "value": "104.250.149.210"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:286",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "104.250.149.211"
+   ],
+   "shared_egress": false,
+   "value": "104.250.149.211"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:287",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "104.250.149.212"
+   ],
+   "shared_egress": false,
+   "value": "104.250.149.212"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:288",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "104.250.149.213"
+   ],
+   "shared_egress": false,
+   "value": "104.250.149.213"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:289",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "110.42.215.163"
+   ],
+   "shared_egress": false,
+   "value": "110.42.215.163"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:290",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "111.68.4.13"
+   ],
+   "shared_egress": false,
+   "value": "111.68.4.13"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:291",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "108.165.147.226"
+   ],
+   "shared_egress": false,
+   "value": "108.165.147.226"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:292",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "206.187.215.173"
+   ],
+   "shared_egress": false,
+   "value": "206.187.215.173"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:293",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "181.41.194.136"
+   ],
+   "shared_egress": false,
+   "value": "181.41.194.136"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:294",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "203.195.243.103"
+   ],
+   "shared_egress": false,
+   "value": "203.195.243.103"
+  },
+  {
+   "category": "ip",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:295",
+   "list": "keywords_ips",
+   "mode": "ipv4",
+   "needles": [
+    "154.12.86.207"
+   ],
+   "shared_egress": false,
+   "value": "154.12.86.207"
+  },
+  {
+   "category": "domain",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:296",
+   "list": "keywords_domains",
+   "mode": "domain",
+   "needles": [
+    "xcai.pro"
+   ],
+   "shared_egress": false,
+   "value": "xcai.pro"
+  },
+  {
+   "category": "domain",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:297",
+   "list": "keywords_domains",
+   "mode": "domain",
+   "needles": [
+    "direct.xcai.pro"
+   ],
+   "shared_egress": false,
+   "value": "direct.xcai.pro"
+  },
+  {
+   "category": "domain",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:298",
+   "list": "keywords_domains",
+   "mode": "domain",
+   "needles": [
+    "u6ud2s.dnslog.cn"
+   ],
+   "shared_egress": false,
+   "value": "u6ud2s.dnslog.cn"
+  },
+  {
+   "category": "domain",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:299",
+   "list": "keywords_domains",
+   "mode": "domain",
+   "needles": [
+    "fofoapi.com"
+   ],
+   "shared_egress": false,
+   "value": "fofoapi.com"
+  },
+  {
+   "category": "domain",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:300",
+   "list": "keywords_domains",
+   "mode": "domain",
+   "needles": [
+    "jiancai008.com"
+   ],
+   "shared_egress": false,
+   "value": "jiancai008.com"
+  },
+  {
+   "category": "domain",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:301",
+   "list": "keywords_domains",
+   "mode": "domain",
+   "needles": [
+    "nginxmysql.com"
+   ],
+   "shared_egress": false,
+   "value": "nginxmysql.com"
+  },
+  {
+   "category": "domain",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:302",
+   "list": "keywords_domains",
+   "mode": "domain",
+   "needles": [
+    "ddduuuppp.com"
+   ],
+   "shared_egress": false,
+   "value": "ddduuuppp.com"
+  },
+  {
+   "category": "domain",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:303",
+   "list": "keywords_domains",
+   "mode": "domain",
+   "needles": [
+    "bloonspace.com"
+   ],
+   "shared_egress": false,
+   "value": "bloonspace.com"
+  },
+  {
+   "category": "domain",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:304",
+   "list": "keywords_domains",
+   "mode": "domain",
+   "needles": [
+    "fldubai.com"
+   ],
+   "shared_egress": false,
+   "value": "fldubai.com"
+  },
+  {
+   "category": "domain",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:305",
+   "list": "keywords_domains",
+   "mode": "domain",
+   "needles": [
+    "vietnam852.com"
+   ],
+   "shared_egress": false,
+   "value": "vietnam852.com"
+  },
+  {
+   "category": "domain",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:306",
+   "list": "keywords_domains",
+   "mode": "domain",
+   "needles": [
+    "zhzy999.net"
+   ],
+   "shared_egress": false,
+   "value": "zhzy999.net"
+  },
+  {
+   "category": "domain",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:307",
+   "list": "keywords_domains",
+   "mode": "domain",
+   "needles": [
+    "down.zhzy999.net"
+   ],
+   "shared_egress": false,
+   "value": "down.zhzy999.net"
+  },
+  {
+   "category": "favicon",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:308",
+   "list": "keywords_other",
+   "mode": "substring",
+   "needles": [
+    "mmh3%3a-576220750",
+    "mmh3:-576220750"
+   ],
+   "shared_egress": false,
+   "value": "mmh3:-576220750"
+  },
+  {
+   "category": "banner",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:309",
+   "list": "keywords_other",
+   "mode": "substring",
+   "needles": [
+    "artex - autonomous penetration testing console",
+    "artex%20-%20autonomous%20penetration%20testing%20console",
+    "artex+-+autonomous+penetration+testing+console"
+   ],
+   "shared_egress": false,
+   "value": "ARTEX - Autonomous Penetration Testing Console"
+  },
+  {
+   "category": "banner",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:310",
+   "list": "keywords_other",
+   "mode": "substring",
+   "needles": [
+    "autonomous penetration testing console",
+    "autonomous%20penetration%20testing%20console",
+    "autonomous+penetration+testing+console"
+   ],
+   "shared_egress": false,
+   "value": "Autonomous Penetration Testing Console"
+  },
+  {
+   "category": "banner",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:311",
+   "list": "keywords_other",
+   "mode": "substring",
+   "needles": [
+    "%e8%87%aa%e4%b8%bb%e6%b8%97%e9%80%8f%e6%b5%8b%e8%af%95%e6%8e%a7%e5%88%b6%e5%8f%b0",
+    "\\u81ea\\u4e3b\\u6e17\\u900f\\u6d4b\\u8bd5\\u63a7\\u5236\\u53f0",
+    "自主渗透测试控制台"
+   ],
+   "shared_egress": false,
+   "value": "自主渗透测试控制台"
+  },
+  {
+   "category": "banner",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:312",
+   "list": "keywords_other",
+   "mode": "substring",
+   "needles": [
+    "llm \\u9a71\\u52a8\\u7684\\u81ea\\u4e3b\\u6e17\\u900f\\u6d4b\\u8bd5\\u7cfb\\u7edf\\u63a7\\u5236\\u53f0",
+    "llm 驱动的自主渗透测试系统控制台",
+    "llm%20%e9%a9%b1%e5%8a%a8%e7%9a%84%e8%87%aa%e4%b8%bb%e6%b8%97%e9%80%8f%e6%b5%8b%e8%af%95%e7%b3%bb%e7%bb%9f%e6%8e%a7%e5%88%b6%e5%8f%b0",
+    "llm+%e9%a9%b1%e5%8a%a8%e7%9a%84%e8%87%aa%e4%b8%bb%e6%b8%97%e9%80%8f%e6%b5%8b%e8%af%95%e7%b3%bb%e7%bb%9f%e6%8e%a7%e5%88%b6%e5%8f%b0"
+   ],
+   "shared_egress": false,
+   "value": "LLM 驱动的自主渗透测试系统控制台"
+  },
+  {
+   "category": "banner",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:313",
+   "list": "keywords_other",
+   "mode": "substring",
+   "needles": [
+    "%e8%af%b7%e8%be%93%e5%85%a5%e5%af%86%e7%a0%81%e4%bb%a5%e7%bb%a7%e7%bb%ad%e4%bd%bf%e7%94%a8%20artex",
+    "%e8%af%b7%e8%be%93%e5%85%a5%e5%af%86%e7%a0%81%e4%bb%a5%e7%bb%a7%e7%bb%ad%e4%bd%bf%e7%94%a8+artex",
+    "\\u8bf7\\u8f93\\u5165\\u5bc6\\u7801\\u4ee5\\u7ee7\\u7eed\\u4f7f\\u7528 artex",
+    "请输入密码以继续使用 artex"
+   ],
+   "shared_egress": false,
+   "value": "请输入密码以继续使用 ARTEX"
+  },
+  {
+   "category": "banner",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:314",
+   "list": "keywords_other",
+   "mode": "substring",
+   "needles": [
+    "artex \\u4f7f\\u7528\\u987b\\u77e5\\u4e0e\\u514d\\u8d23\\u58f0\\u660e",
+    "artex 使用须知与免责声明",
+    "artex%20%e4%bd%bf%e7%94%a8%e9%a1%bb%e7%9f%a5%e4%b8%8e%e5%85%8d%e8%b4%a3%e5%a3%b0%e6%98%8e",
+    "artex+%e4%bd%bf%e7%94%a8%e9%a1%bb%e7%9f%a5%e4%b8%8e%e5%85%8d%e8%b4%a3%e5%a3%b0%e6%98%8e"
+   ],
+   "shared_egress": false,
+   "value": "ARTEX 使用须知与免责声明"
+  },
+  {
+   "category": "string",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:315",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "artex"
+   ],
+   "shared_egress": false,
+   "value": "ARTEX"
+  },
+  {
+   "category": "ua",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:316",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "norma%2f0.4",
+    "norma/0.4"
+   ],
+   "shared_egress": false,
+   "value": "norma/0.4"
+  },
+  {
+   "category": "ua",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:317",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "mozilla%2f5.0%20%28spa-api-recon%29",
+    "mozilla%2f5.0%20(spa-api-recon)",
+    "mozilla%2f5.0+%28spa-api-recon%29",
+    "mozilla/5.0 (spa-api-recon)"
+   ],
+   "shared_egress": false,
+   "value": "Mozilla/5.0 (spa-api-recon)"
+  },
+  {
+   "category": "ua",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:318",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "mozilla%2f5.0%20%28spa-api-recon%20spider%29",
+    "mozilla%2f5.0%20(spa-api-recon%20spider)",
+    "mozilla%2f5.0+%28spa-api-recon+spider%29",
+    "mozilla/5.0 (spa-api-recon spider)"
+   ],
+   "shared_egress": false,
+   "value": "Mozilla/5.0 (spa-api-recon spider)"
+  },
+  {
+   "category": "tool",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:319",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "artex-pentest"
+   ],
+   "shared_egress": false,
+   "value": "artex-pentest"
+  },
+  {
+   "category": "ua",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:320",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "artex-agent"
+   ],
+   "shared_egress": false,
+   "value": "artex-agent"
+  },
+  {
+   "category": "ua",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:321",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "artexverify"
+   ],
+   "shared_egress": false,
+   "value": "ArtExVerify"
+  },
+  {
+   "category": "ua",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:322",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "artex%2f1.0",
+    "artex/1.0"
+   ],
+   "shared_egress": false,
+   "value": "ArtEx/1.0"
+  },
+  {
+   "category": "ua",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:323",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "reconprobe%2f1.0",
+    "reconprobe/1.0"
+   ],
+   "shared_egress": false,
+   "value": "ReconProbe/1.0"
+  },
+  {
+   "category": "tool",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:324",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "scopeweaver"
+   ],
+   "shared_egress": false,
+   "value": "scopeweaver"
+  },
+  {
+   "category": "header",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:325",
+   "list": "keywords_other",
+   "mode": "substring",
+   "needles": [
+    "x-artx-key"
+   ],
+   "shared_egress": false,
+   "value": "X-ARTX-KEY"
+  },
+  {
+   "category": "header",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:326",
+   "list": "keywords_other",
+   "mode": "substring",
+   "needles": [
+    "artx-agent"
+   ],
+   "shared_egress": false,
+   "value": "ARTX-AGENT"
+  },
+  {
+   "category": "query",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:327",
+   "list": "keywords_other",
+   "mode": "substring",
+   "needles": [
+    "code%3daaaa%26state%3dnotvalidb64!!",
+    "code%3daaaa%26state%3dnotvalidb64%21%21",
+    "code=aaaa&state=notvalidb64!!",
+    "code=aaaa&state=notvalidb64%21%21"
+   ],
+   "shared_egress": false,
+   "value": "code=AAAA&state=notvalidb64!!"
+  },
+  {
+   "category": "query",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:328",
+   "list": "keywords_other",
+   "mode": "substring",
+   "needles": [
+    "custom%3aisadmin",
+    "custom:isadmin"
+   ],
+   "shared_egress": false,
+   "value": "custom:isAdmin"
+  },
+  {
+   "category": "token",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:329",
+   "list": "keywords_other",
+   "mode": "substring",
+   "needles": [
+    "eyjhbgcioijub25lin0.eyjlbwfpbci6inrlc3radgvzdc5jb20ifq"
+   ],
+   "shared_egress": false,
+   "value": "eyJhbGciOiJub25lIn0.eyJlbWFpbCI6InRlc3RAdGVzdC5jb20ifQ"
+  },
+  {
+   "category": "cmdline",
+   "confidence": {
+    "host": "high",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:330",
+   "list": "keywords_other",
+   "mode": "substring",
+   "needles": [
+    "%3a%5cwindows%5ctemp%5cartx",
+    ":\\\\windows\\\\temp\\\\artx",
+    ":\\windows\\temp\\artx"
+   ],
+   "shared_egress": false,
+   "value": ":\\Windows\\Temp\\artx"
+  },
+  {
+   "category": "cmdline",
+   "confidence": {
+    "host": "high",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:331",
+   "list": "keywords_other",
+   "mode": "substring",
+   "needles": [
+    "%3a%5cprogramdata%5cartx",
+    ":\\\\programdata\\\\artx",
+    ":\\programdata\\artx"
+   ],
+   "shared_egress": false,
+   "value": ":\\ProgramData\\artx"
+  },
+  {
+   "category": "cmdline",
+   "confidence": {
+    "host": "high",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:332",
+   "list": "keywords_other",
+   "mode": "substring",
+   "needles": [
+    "%3a%5cprogramdata%5cartx5v%5c",
+    ":\\\\programdata\\\\artx5v\\\\",
+    ":\\programdata\\artx5v\\"
+   ],
+   "shared_egress": false,
+   "value": ":\\ProgramData\\artx5v\\"
+  },
+  {
+   "category": "cmdline",
+   "confidence": {
+    "host": "high",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:333",
+   "list": "keywords_other",
+   "mode": "substring",
+   "needles": [
+    "%3a%5cprojectx%5cmerman_new%5c",
+    ":\\\\projectx\\\\merman_new\\\\",
+    ":\\projectx\\merman_new\\"
+   ],
+   "shared_egress": false,
+   "value": ":\\ProjectX\\Merman_New\\"
+  },
+  {
+   "category": "string",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:334",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "art18-"
+   ],
+   "shared_egress": false,
+   "value": "art18-"
+  },
+  {
+   "category": "repo",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:335",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "autumn-27%2fartex",
+    "autumn-27/artex"
+   ],
+   "shared_egress": false,
+   "value": "Autumn-27/artex"
+  },
+  {
+   "category": "repo",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:336",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "github.com%2fautumn-27%2fnorma",
+    "github.com/autumn-27/norma"
+   ],
+   "shared_egress": false,
+   "value": "github.com/Autumn-27/norma"
+  },
+  {
+   "category": "tool",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:337",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "artex-selfupdate"
+   ],
+   "shared_egress": false,
+   "value": "artex-selfupdate"
+  },
+  {
+   "category": "tool",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:338",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "artex-update-check"
+   ],
+   "shared_egress": false,
+   "value": "artex-update-check"
+  },
+  {
+   "category": "repo",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:339",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "%2fcmd%2fartex",
+    "/cmd/artex"
+   ],
+   "shared_egress": false,
+   "value": "/cmd/artex"
+  },
+  {
+   "category": "repo",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:340",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "autumn-27%2fartex",
+    "autumn-27/artex"
+   ],
+   "shared_egress": false,
+   "value": "Autumn-27/ARTEX"
+  },
+  {
+   "category": "file",
+   "confidence": {
+    "host": "high",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:341",
+   "list": "keywords_other",
+   "mode": "substring",
+   "needles": [
+    "pivot_relay.ps1"
+   ],
+   "shared_egress": false,
+   "value": "pivot_relay.ps1"
+  },
+  {
+   "category": "file",
+   "confidence": {
+    "host": "high",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:342",
+   "list": "keywords_other",
+   "mode": "substring",
+   "needles": [
+    "extract_hprof.py"
+   ],
+   "shared_egress": false,
+   "value": "extract_hprof.py"
+  },
+  {
+   "category": "file",
+   "confidence": {
+    "host": "high",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:343",
+   "list": "keywords_other",
+   "mode": "substring",
+   "needles": [
+    "proxypool_enum.py"
+   ],
+   "shared_egress": false,
+   "value": "proxypool_enum.py"
+  },
+  {
+   "category": "repo",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:344",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "tomicdd%2fartex",
+    "tomicdd/artex"
+   ],
+   "shared_egress": false,
+   "value": "tomicdd/artex"
+  },
+  {
+   "category": "token",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:345",
+   "list": "keywords_other",
+   "mode": "substring",
+   "needles": [
+    "3ac1db3ggu08o4uhbat4j"
+   ],
+   "shared_egress": false,
+   "value": "3aC1db3gGU08O4UHbAt4J"
+  },
+  {
+   "category": "favicon",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:346",
+   "list": "keywords_other",
+   "mode": "substring",
+   "needles": [
+    "mmh3%3a-1356779733",
+    "mmh3:-1356779733"
+   ],
+   "shared_egress": false,
+   "value": "mmh3:-1356779733"
+  },
+  {
+   "category": "favicon",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:347",
+   "list": "keywords_other",
+   "mode": "substring",
+   "needles": [
+    "mmh3%3a-397770841",
+    "mmh3:-397770841"
+   ],
+   "shared_egress": false,
+   "value": "mmh3:-397770841"
+  },
+  {
+   "category": "commit",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:348",
+   "list": "keywords_other",
+   "mode": "hash",
+   "needles": [
+    "f585e980a16e52b8da2d2328dc5688cb0a1dc5cd"
+   ],
+   "shared_egress": false,
+   "value": "f585e980a16e52b8da2d2328dc5688cb0a1dc5cd"
+  },
+  {
+   "category": "commit",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:349",
+   "list": "keywords_other",
+   "mode": "hash",
+   "needles": [
+    "7e9fd6f02d35806af0b7447038322fdf0eed4318"
+   ],
+   "shared_egress": false,
+   "value": "7e9fd6f02d35806af0b7447038322fdf0eed4318"
+  },
+  {
+   "category": "commit",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:350",
+   "list": "keywords_other",
+   "mode": "hash",
+   "needles": [
+    "2cbeaed3a591219c0eca708b4cb9f4e249231b89"
+   ],
+   "shared_egress": false,
+   "value": "2cbeaed3a591219c0eca708b4cb9f4e249231b89"
+  },
+  {
+   "category": "cmdline",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:351",
+   "list": "keywords_other",
+   "mode": "substring",
+   "needles": [
+    "%2fmemfd%3aa%20%28deleted%29",
+    "%2fmemfd%3aa%20(deleted)",
+    "%2fmemfd%3aa+%28deleted%29",
+    "/memfd:a (deleted)"
+   ],
+   "shared_egress": false,
+   "value": "/memfd:a (deleted)"
+  },
+  {
+   "category": "account",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:352",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "bitrise-pentest-probe"
+   ],
+   "shared_egress": false,
+   "value": "bitrise-pentest-probe"
+  },
+  {
+   "category": "account",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:353",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "pentest-probe-readonly"
+   ],
+   "shared_egress": false,
+   "value": "pentest-probe-readonly"
+  },
+  {
+   "category": "account",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:354",
+   "list": "keywords_other",
+   "mode": "substring",
+   "needles": [
+    "wanyyj999%40gmail.com",
+    "wanyyj999@gmail.com"
+   ],
+   "shared_egress": false,
+   "value": "wanyyj999@gmail.com"
+  },
+  {
+   "category": "account",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:355",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "auwiqns"
+   ],
+   "shared_egress": false,
+   "value": "auwiqns"
+  },
+  {
+   "category": "account",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:356",
+   "list": "keywords_other",
+   "mode": "substring",
+   "needles": [
+    "pentest-probe-1d2bf9%40maxxspace.com",
+    "pentest-probe-1d2bf9@maxxspace.com"
+   ],
+   "shared_egress": false,
+   "value": "pentest-probe-1d2bf9@maxxspace.com"
+  },
+  {
+   "category": "account",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:357",
+   "list": "keywords_other",
+   "mode": "substring",
+   "needles": [
+    "pentest-probe-9cede9%40maxxspace.com",
+    "pentest-probe-9cede9@maxxspace.com"
+   ],
+   "shared_egress": false,
+   "value": "pentest-probe-9cede9@maxxspace.com"
+  },
+  {
+   "category": "account",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:358",
+   "list": "keywords_other",
+   "mode": "substring",
+   "needles": [
+    "test-5fowzn6%40srv1.mail-tester.com",
+    "test-5fowzn6@srv1.mail-tester.com"
+   ],
+   "shared_egress": false,
+   "value": "test-5fowzn6@srv1.mail-tester.com"
+  },
+  {
+   "category": "account",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:359",
+   "list": "keywords_other",
+   "mode": "substring",
+   "needles": [
+    "pentestprobeq7m4z2%40olipii.com",
+    "pentestprobeq7m4z2@olipii.com"
+   ],
+   "shared_egress": false,
+   "value": "pentestprobeq7m4z2@olipii.com"
+  },
+  {
+   "category": "account",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:360",
+   "list": "keywords_other",
+   "mode": "substring",
+   "needles": [
+    "pentestprobv2mbjlcuxr%40ruutukf.com",
+    "pentestprobv2mbjlcuxr@ruutukf.com"
+   ],
+   "shared_egress": false,
+   "value": "pentestprobv2mbjlcuxr@ruutukf.com"
+  },
+  {
+   "category": "account",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:361",
+   "list": "keywords_other",
+   "mode": "substring",
+   "needles": [
+    "bsd3b8a0f967%40maxxspace.com",
+    "bsd3b8a0f967@maxxspace.com"
+   ],
+   "shared_egress": false,
+   "value": "bsd3b8a0f967@maxxspace.com"
+  },
+  {
+   "category": "account",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:362",
+   "list": "keywords_other",
+   "mode": "substring",
+   "needles": [
+    "bsc69064bfb3%40maxxspace.com",
+    "bsc69064bfb3@maxxspace.com"
+   ],
+   "shared_egress": false,
+   "value": "bsc69064bfb3@maxxspace.com"
+  },
+  {
+   "category": "account",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:363",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "pentestprobe-1d2bf9"
+   ],
+   "shared_egress": false,
+   "value": "pentestprobe-1d2bf9"
+  },
+  {
+   "category": "account",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:364",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "pentestprobe-9cede9"
+   ],
+   "shared_egress": false,
+   "value": "pentestprobe-9cede9"
+  },
+  {
+   "category": "account",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:365",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "pentestprobe-280c2cfd"
+   ],
+   "shared_egress": false,
+   "value": "pentestprobe-280c2cfd"
+  },
+  {
+   "category": "account",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:366",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "pentestprobe-q7m4z2"
+   ],
+   "shared_egress": false,
+   "value": "pentestprobe-q7m4z2"
+  },
+  {
+   "category": "account",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:367",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "pentest-probe-v2-mbjlcuxr"
+   ],
+   "shared_egress": false,
+   "value": "pentest-probe-v2-mbjlcuxr"
+  },
+  {
+   "category": "account",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:368",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "pqprobe386873"
+   ],
+   "shared_egress": false,
+   "value": "pqprobe386873"
+  },
+  {
+   "category": "account",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:369",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "probe387344"
+   ],
+   "shared_egress": false,
+   "value": "probe387344"
+  },
+  {
+   "category": "account",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:370",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "pqp390718"
+   ],
+   "shared_egress": false,
+   "value": "pqp390718"
+  },
+  {
+   "category": "account",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:371",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "pqp391294"
+   ],
+   "shared_egress": false,
+   "value": "pqp391294"
+  },
+  {
+   "category": "account",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:372",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "pqp391428"
+   ],
+   "shared_egress": false,
+   "value": "pqp391428"
+  },
+  {
+   "category": "account",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:373",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "pqp391973"
+   ],
+   "shared_egress": false,
+   "value": "pqp391973"
+  },
+  {
+   "category": "account",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:374",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "pqp394149"
+   ],
+   "shared_egress": false,
+   "value": "pqp394149"
+  },
+  {
+   "category": "account",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:375",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "pqp394257"
+   ],
+   "shared_egress": false,
+   "value": "pqp394257"
+  },
+  {
+   "category": "account",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:376",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "pqp394365"
+   ],
+   "shared_egress": false,
+   "value": "pqp394365"
+  },
+  {
+   "category": "account",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:377",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "pqp394473"
+   ],
+   "shared_egress": false,
+   "value": "pqp394473"
+  },
+  {
+   "category": "account",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:378",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "pqp394581"
+   ],
+   "shared_egress": false,
+   "value": "pqp394581"
+  },
+  {
+   "category": "account",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:379",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "probe3196914374"
+   ],
+   "shared_egress": false,
+   "value": "probe3196914374"
+  },
+  {
+   "category": "account",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:380",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "probe2229013017"
+   ],
+   "shared_egress": false,
+   "value": "probe2229013017"
+  },
+  {
+   "category": "account",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:381",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "probe2640930265"
+   ],
+   "shared_egress": false,
+   "value": "probe2640930265"
+  },
+  {
+   "category": "account",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:382",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "probe1140114712"
+   ],
+   "shared_egress": false,
+   "value": "probe1140114712"
+  },
+  {
+   "category": "account",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:383",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "probe1114832364"
+   ],
+   "shared_egress": false,
+   "value": "probe1114832364"
+  },
+  {
+   "category": "account",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:384",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "probe2618023238"
+   ],
+   "shared_egress": false,
+   "value": "probe2618023238"
+  },
+  {
+   "category": "account",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:385",
+   "list": "keywords_other",
+   "mode": "substring",
+   "needles": [
+    "u04tjp6%40gmail.com",
+    "u04tjp6@gmail.com"
+   ],
+   "shared_egress": false,
+   "value": "u04tjp6@gmail.com"
+  },
+  {
+   "category": "account",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:386",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "zzq-random-nonexist-9182"
+   ],
+   "shared_egress": false,
+   "value": "zzq-random-nonexist-9182"
+  },
+  {
+   "category": "account",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:387",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "idor-probe-812"
+   ],
+   "shared_egress": false,
+   "value": "idor-probe-812"
+  },
+  {
+   "category": "account",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:388",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "probe-1592"
+   ],
+   "shared_egress": false,
+   "value": "probe-1592"
+  },
+  {
+   "category": "string",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:389",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "i901a"
+   ],
+   "shared_egress": false,
+   "value": "i901a"
+  },
+  {
+   "category": "string",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:390",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "i901b"
+   ],
+   "shared_egress": false,
+   "value": "i901b"
+  },
+  {
+   "category": "account",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:391",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "i901probe"
+   ],
+   "shared_egress": false,
+   "value": "i901probe"
+  },
+  {
+   "category": "account",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:392",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "i1040probe"
+   ],
+   "shared_egress": false,
+   "value": "i1040probe"
+  },
+  {
+   "category": "account",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:393",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "i1170certs"
+   ],
+   "shared_egress": false,
+   "value": "i1170certs"
+  },
+  {
+   "category": "account",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:394",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "i1170den"
+   ],
+   "shared_egress": false,
+   "value": "i1170den"
+  },
+  {
+   "category": "account",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:395",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "i1170den2"
+   ],
+   "shared_egress": false,
+   "value": "i1170den2"
+  },
+  {
+   "category": "account",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:396",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "i1170den3"
+   ],
+   "shared_egress": false,
+   "value": "i1170den3"
+  },
+  {
+   "category": "string",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:397",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "i1222"
+   ],
+   "shared_egress": false,
+   "value": "i1222"
+  },
+  {
+   "category": "string",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:398",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "i1222b"
+   ],
+   "shared_egress": false,
+   "value": "i1222b"
+  },
+  {
+   "category": "string",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:399",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "i1222c"
+   ],
+   "shared_egress": false,
+   "value": "i1222c"
+  },
+  {
+   "category": "account",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:400",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "i1246net"
+   ],
+   "shared_egress": false,
+   "value": "i1246net"
+  },
+  {
+   "category": "account",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:401",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "i1246net2"
+   ],
+   "shared_egress": false,
+   "value": "i1246net2"
+  },
+  {
+   "category": "account",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:402",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "i1246net3"
+   ],
+   "shared_egress": false,
+   "value": "i1246net3"
+  },
+  {
+   "category": "account",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:403",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "i1294probe"
+   ],
+   "shared_egress": false,
+   "value": "i1294probe"
+  },
+  {
+   "category": "account",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:404",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "i1655nodeopt"
+   ],
+   "shared_egress": false,
+   "value": "i1655nodeopt"
+  },
+  {
+   "category": "ja4",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:405",
+   "list": "keywords_other",
+   "mode": "substring",
+   "needles": [
+    "t13d3013h1_1d37bd780c83_8537cf56674e"
+   ],
+   "shared_egress": false,
+   "value": "t13d3013h1_1d37bd780c83_8537cf56674e"
+  },
+  {
+   "category": "ja4",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:406",
+   "list": "keywords_other",
+   "mode": "substring",
+   "needles": [
+    "t13d3013h2_1d37bd780c83_8537cf56674e"
+   ],
+   "shared_egress": false,
+   "value": "t13d3013h2_1d37bd780c83_8537cf56674e"
+  },
+  {
+   "category": "ja4",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:407",
+   "list": "keywords_other",
+   "mode": "substring",
+   "needles": [
+    "t13d3014h1_1d37bd780c83_5ae85263eb3b"
+   ],
+   "shared_egress": false,
+   "value": "t13d3014h1_1d37bd780c83_5ae85263eb3b"
+  },
+  {
+   "category": "banner",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:408",
+   "list": "keywords_other",
+   "mode": "substring",
+   "needles": [
+    "%e6%8e%88%e6%9d%83%e6%b8%97%e9%80%8f%e6%b5%8b%e8%af%95%e7%b3%bb%e7%bb%9f",
+    "\\u6388\\u6743\\u6e17\\u900f\\u6d4b\\u8bd5\\u7cfb\\u7edf",
+    "授权渗透测试系统"
+   ],
+   "shared_egress": false,
+   "value": "授权渗透测试系统"
+  },
+  {
+   "category": "file",
+   "confidence": {
+    "host": "high",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:409",
+   "list": "keywords_other",
+   "mode": "substring",
+   "needles": [
+    "tunnel-watchdog.sh"
+   ],
+   "shared_egress": false,
+   "value": "tunnel-watchdog.sh"
+  },
+  {
+   "category": "file",
+   "confidence": {
+    "host": "high",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:410",
+   "list": "keywords_other",
+   "mode": "substring",
+   "needles": [
+    "sync-memory.sh"
+   ],
+   "shared_egress": false,
+   "value": "sync-memory.sh"
+  },
+  {
+   "category": "file",
+   "confidence": {
+    "host": "high",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:411",
+   "list": "keywords_other",
+   "mode": "substring",
+   "needles": [
+    "fofa2.py"
+   ],
+   "shared_egress": false,
+   "value": "fofa2.py"
+  },
+  {
+   "category": "file",
+   "confidence": {
+    "host": "high",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:412",
+   "list": "keywords_other",
+   "mode": "substring",
+   "needles": [
+    "proxypool.py"
+   ],
+   "shared_egress": false,
+   "value": "proxypool.py"
+  },
+  {
+   "category": "file",
+   "confidence": {
+    "host": "high",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:413",
+   "list": "keywords_other",
+   "mode": "substring",
+   "needles": [
+    "cl1217.jsp"
+   ],
+   "shared_egress": false,
+   "value": "cl1217.jsp"
+  },
+  {
+   "category": "file",
+   "confidence": {
+    "host": "high",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:414",
+   "list": "keywords_other",
+   "mode": "substring",
+   "needles": [
+    "f1219a.jsp"
+   ],
+   "shared_egress": false,
+   "value": "f1219a.jsp"
+  },
+  {
+   "category": "file",
+   "confidence": {
+    "host": "high",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:415",
+   "list": "keywords_other",
+   "mode": "substring",
+   "needles": [
+    "z1219.jsp"
+   ],
+   "shared_egress": false,
+   "value": "z1219.jsp"
+  },
+  {
+   "category": "token",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:416",
+   "list": "keywords_other",
+   "mode": "substring",
+   "needles": [
+    "42ecb092-44f0-4a9c-9b62-696d1405d911"
+   ],
+   "shared_egress": false,
+   "value": "42ecb092-44f0-4a9c-9b62-696d1405d911"
+  },
+  {
+   "category": "ja4",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:417",
+   "list": "keywords_other",
+   "mode": "substring",
+   "needles": [
+    "t13d3112h2_e8f1e7e78f70_b26ce05bbdd6"
+   ],
+   "shared_egress": false,
+   "value": "t13d3112h2_e8f1e7e78f70_b26ce05bbdd6"
+  },
+  {
+   "category": "ja4",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:418",
+   "list": "keywords_other",
+   "mode": "substring",
+   "needles": [
+    "t13d1813h1_85036bcba153_d339722ba4af"
+   ],
+   "shared_egress": false,
+   "value": "t13d1813h1_85036bcba153_d339722ba4af"
+  },
+  {
+   "category": "banner",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:419",
+   "list": "keywords_other",
+   "mode": "substring",
+   "needles": [
+    "superagent \\u4e3b\\u76d1\\u7763",
+    "superagent 主监督",
+    "superagent%20%e4%b8%bb%e7%9b%91%e7%9d%a3",
+    "superagent+%e4%b8%bb%e7%9b%91%e7%9d%a3"
+   ],
+   "shared_egress": false,
+   "value": "SuperAgent 主监督"
+  },
+  {
+   "category": "file",
+   "confidence": {
+    "host": "high",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:420",
+   "list": "keywords_other",
+   "mode": "substring",
+   "needles": [
+    "harvest_static.py"
+   ],
+   "shared_egress": false,
+   "value": "harvest_static.py"
+  },
+  {
+   "category": "file",
+   "confidence": {
+    "host": "high",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:421",
+   "list": "keywords_other",
+   "mode": "substring",
+   "needles": [
+    "spider_mpa.py"
+   ],
+   "shared_egress": false,
+   "value": "spider_mpa.py"
+  },
+  {
+   "category": "cmdline",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:422",
+   "list": "keywords_other",
+   "mode": "substring",
+   "needles": [
+    "-o bbot-output",
+    "-o%20bbot-output",
+    "-o+bbot-output"
+   ],
+   "shared_egress": false,
+   "value": "-o bbot-output"
+  },
+  {
+   "category": "tool",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:423",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "artex-pace"
+   ],
+   "shared_egress": false,
+   "value": "artex-pace"
+  },
+  {
+   "category": "repo",
+   "confidence": {
+    "host": "medium",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:424",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "congdonglinux%2fartex",
+    "congdonglinux/artex"
+   ],
+   "shared_egress": false,
+   "value": "congdonglinux/artex"
+  },
+  {
+   "category": "tool",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:425",
+   "list": "keywords_other",
+   "mode": "substring",
+   "needles": [
+    "v0.3.16-0.20261008134550-5c0dbd4bec94%2bdirty",
+    "v0.3.16-0.20261008134550-5c0dbd4bec94+dirty"
+   ],
+   "shared_egress": false,
+   "value": "v0.3.16-0.20261008134550-5c0dbd4bec94+dirty"
+  },
+  {
+   "category": "cmdline",
+   "confidence": {
+    "host": "high",
+    "web": "medium"
+   },
+   "gate": true,
+   "id": "c261455:426",
+   "list": "keywords_other",
+   "mode": "substring",
+   "needles": [
+    "%2fapp%2fartex%20-%3e%20sh%20-c",
+    "%2fapp%2fartex+-%3e+sh+-c",
+    "/app/artex -> sh -c"
+   ],
+   "shared_egress": false,
+   "value": "/app/artex -> sh -c"
+  },
+  {
+   "category": "string",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:427",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "zzz-nonexistent"
+   ],
+   "shared_egress": false,
+   "value": "zzz-nonexistent"
+  },
+  {
+   "category": "string",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:428",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "notexist-xyz"
+   ],
+   "shared_egress": false,
+   "value": "Notexist-xyz"
+  },
+  {
+   "category": "string",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:429",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "authorized-pentest"
+   ],
+   "shared_egress": false,
+   "value": "authorized-pentest"
+  },
+  {
+   "category": "string",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:430",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "authorized-security-research"
+   ],
+   "shared_egress": false,
+   "value": "authorized-security-research"
+  },
+  {
+   "category": "tool",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:431",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "artex-exec-drop"
+   ],
+   "shared_egress": false,
+   "value": "artex-exec-drop"
+  },
+  {
+   "category": "string",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:432",
+   "list": "keywords_other",
+   "mode": "token",
+   "needles": [
+    "zammad"
+   ],
+   "shared_egress": false,
+   "value": "zammad"
+  },
+  {
+   "category": "string",
+   "confidence": {
+    "host": "low",
+    "web": "low"
+   },
+   "gate": true,
+   "id": "c261455:433",
+   "list": "keywords_1",
+   "mode": "token",
+   "needles": [
+    "artex"
+   ],
+   "shared_egress": false,
+   "value": "ARTEX"
+  },
+  {
+   "category": "tool",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:434",
+   "list": "keywords_1",
+   "mode": "token",
+   "needles": [
+    "untrusted_output"
+   ],
+   "shared_egress": false,
+   "value": "UNTRUSTED_OUTPUT"
+  },
+  {
+   "category": "tool",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:435",
+   "list": "keywords_2",
+   "mode": "token",
+   "needles": [
+    "record_fact"
+   ],
+   "shared_egress": false,
+   "value": "record_fact"
+  },
+  {
+   "category": "tool",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:436",
+   "list": "keywords_2",
+   "mode": "token",
+   "needles": [
+    "insert_assets"
+   ],
+   "shared_egress": false,
+   "value": "insert_assets"
+  },
+  {
+   "category": "tool",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:437",
+   "list": "keywords_2",
+   "mode": "token",
+   "needles": [
+    "save_task_credential"
+   ],
+   "shared_egress": false,
+   "value": "save_task_credential"
+  },
+  {
+   "category": "tool",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:438",
+   "list": "keywords_2",
+   "mode": "token",
+   "needles": [
+    "search_all_worker_traces"
+   ],
+   "shared_egress": false,
+   "value": "search_all_worker_traces"
+  },
+  {
+   "category": "tool",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:439",
+   "list": "keywords_2",
+   "mode": "token",
+   "needles": [
+    "graph_overview"
+   ],
+   "shared_egress": false,
+   "value": "graph_overview"
+  },
+  {
+   "category": "tool",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:440",
+   "list": "keywords_2",
+   "mode": "token",
+   "needles": [
+    "add_intent"
+   ],
+   "shared_egress": false,
+   "value": "add_intent"
+  },
+  {
+   "category": "tool",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:441",
+   "list": "keywords_2",
+   "mode": "token",
+   "needles": [
+    "prove_goal"
+   ],
+   "shared_egress": false,
+   "value": "prove_goal"
+  },
+  {
+   "category": "tool",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:442",
+   "list": "keywords_2",
+   "mode": "token",
+   "needles": [
+    "steer_work"
+   ],
+   "shared_egress": false,
+   "value": "steer_work"
+  },
+  {
+   "category": "tool",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:443",
+   "list": "keywords_2",
+   "mode": "token",
+   "needles": [
+    "shell_open"
+   ],
+   "shared_egress": false,
+   "value": "shell_open"
+  },
+  {
+   "category": "tool",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:444",
+   "list": "keywords_2",
+   "mode": "token",
+   "needles": [
+    "shell_send"
+   ],
+   "shared_egress": false,
+   "value": "shell_send"
+  },
+  {
+   "category": "tool",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:445",
+   "list": "keywords_2",
+   "mode": "token",
+   "needles": [
+    "traffic_search"
+   ],
+   "shared_egress": false,
+   "value": "traffic_search"
+  },
+  {
+   "category": "tool",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:446",
+   "list": "keywords_2",
+   "mode": "token",
+   "needles": [
+    "traffic_blob"
+   ],
+   "shared_egress": false,
+   "value": "traffic_blob"
+  },
+  {
+   "category": "tool",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:447",
+   "list": "keywords_2",
+   "mode": "token",
+   "needles": [
+    "list_untested_assets"
+   ],
+   "shared_egress": false,
+   "value": "list_untested_assets"
+  },
+  {
+   "category": "tool",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:448",
+   "list": "keywords_2",
+   "mode": "token",
+   "needles": [
+    "report_finding"
+   ],
+   "shared_egress": false,
+   "value": "report_finding"
+  },
+  {
+   "category": "tool",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:449",
+   "list": "keywords_2",
+   "mode": "token",
+   "needles": [
+    "list_findings"
+   ],
+   "shared_egress": false,
+   "value": "list_findings"
+  },
+  {
+   "category": "cmdline",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": false,
+   "id": "c261455:450",
+   "list": "keywords_3",
+   "mode": "token",
+   "needles": [
+    "session"
+   ],
+   "shared_egress": false,
+   "value": "session"
+  },
+  {
+   "category": "cmdline",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:451",
+   "list": "keywords_4",
+   "mode": "token",
+   "needles": [
+    "--noform"
+   ],
+   "shared_egress": false,
+   "value": "--noform"
+  },
+  {
+   "category": "cmdline",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:452",
+   "list": "keywords_5",
+   "mode": "token",
+   "needles": [
+    "--nopidfile"
+   ],
+   "shared_egress": false,
+   "value": "--nopidfile"
+  },
+  {
+   "category": "cmdline",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:453",
+   "list": "keywords_6",
+   "mode": "token",
+   "needles": [
+    "--systemd-activation"
+   ],
+   "shared_egress": false,
+   "value": "--systemd-activation"
+  },
+  {
+   "category": "cmdline",
+   "confidence": {
+    "host": "high",
+    "web": "high"
+   },
+   "gate": true,
+   "id": "c261455:454",
+   "list": "keywords_7",
+   "mode": "token",
+   "needles": [
+    "--syslog-only"
+   ],
+   "shared_egress": false,
+   "value": "--syslog-only"
+  }
+ ],
+ "ipset": {
+  "v4": [
+   "1.14.104.208",
+   "1.14.193.53",
+   "2.26.225.135",
+   "2.26.225.235",
+   "2.26.226.17",
+   "2.56.127.146",
+   "5.181.181.168",
+   "8.208.101.210",
+   "8.217.226.218",
+   "8.222.148.117",
+   "15.235.160.67",
+   "23.158.220.98",
+   "23.248.226.250",
+   "23.248.226.251",
+   "23.248.226.252",
+   "23.248.226.253",
+   "23.248.226.254",
+   "23.248.249.90",
+   "31.22.91.156",
+   "31.56.209.81",
+   "31.77.229.35",
+   "36.50.135.20",
+   "37.77.150.119",
+   "37.122.150.15",
+   "38.60.171.222",
+   "38.244.50.120",
+   "43.172.40.251",
+   "45.38.20.153",
+   "45.76.225.196",
+   "45.87.53.3",
+   "45.87.53.4",
+   "45.87.53.6",
+   "45.87.53.10",
+   "45.87.53.14",
+   "45.145.228.25",
+   "45.153.126.223",
+   "45.199.130.245",
+   "45.199.130.250",
+   "47.79.40.236",
+   "47.79.89.122",
+   "47.84.82.39",
+   "50.236.159.26",
+   "56.10.188.158",
+   "58.243.42.153",
+   "64.90.7.157",
+   "65.87.223.26",
+   "66.179.31.32",
+   "68.68.250.114",
+   "68.166.169.20",
+   "72.57.131.24",
+   "74.82.199.230",
+   "74.211.97.67",
+   "76.13.169.197",
+   "77.42.39.177",
+   "82.29.131.60",
+   "82.158.88.233",
+   "83.229.121.12",
+   "85.11.167.52",
+   "85.11.168.45",
+   "85.189.58.207",
+   "85.193.69.250",
+   "88.229.22.232",
+   "89.46.234.50",
+   "89.117.145.158",
+   "91.92.240.238",
+   "95.40.73.129",
+   "95.133.168.226",
+   "95.169.20.166",
+   "101.42.4.91",
+   "101.53.80.20",
+   "102.216.154.102",
+   "102.220.160.54",
+   "102.220.160.56",
+   "102.220.160.65",
+   "103.27.80.145",
+   "103.27.108.213",
+   "103.54.154.32",
+   "103.54.154.40",
+   "103.72.98.156",
+   "103.142.140.158",
+   "103.229.52.185",
+   "103.248.148.84",
+   "104.28.219.97",
+   "104.28.225.223",
+   "104.28.251.98",
+   "104.28.251.99",
+   "104.192.80.202",
+   "104.194.150.21",
+   "104.207.150.173",
+   "104.223.50.72",
+   "104.250.149.210",
+   "104.250.149.211",
+   "104.250.149.212",
+   "104.250.149.213",
+   "107.172.5.167",
+   "107.173.104.66",
+   "108.165.147.226",
+   "109.123.250.22",
+   "109.238.87.4",
+   "110.42.215.163",
+   "111.68.4.13",
+   "111.223.247.165",
+   "111.223.247.202",
+   "118.100.234.120",
+   "118.107.19.99",
+   "123.116.51.114",
+   "124.155.252.63",
+   "125.103.213.41",
+   "128.242.115.131",
+   "129.80.215.35",
+   "129.121.162.36",
+   "129.226.56.74",
+   "130.94.102.111",
+   "130.94.103.64",
+   "130.94.103.197",
+   "130.94.108.151",
+   "130.94.109.218",
+   "132.243.238.34",
+   "134.122.137.132",
+   "134.122.163.240",
+   "134.122.173.40",
+   "134.122.173.60",
+   "134.222.209.136",
+   "137.220.202.200",
+   "141.147.178.203",
+   "142.86.89.21",
+   "143.92.37.131",
+   "144.172.64.60",
+   "144.172.64.99",
+   "144.172.64.128",
+   "149.255.35.138",
+   "150.136.38.110",
+   "154.12.61.65",
+   "154.12.86.207",
+   "154.26.214.22",
+   "154.26.214.75",
+   "154.36.136.23",
+   "154.36.136.197",
+   "154.64.252.77",
+   "154.86.0.28",
+   "154.201.79.246",
+   "156.240.236.18",
+   "157.22.126.128",
+   "158.220.83.23",
+   "161.8.161.140",
+   "161.77.116.139",
+   "162.217.248.165",
+   "162.251.248.190",
+   "166.0.23.89",
+   "167.88.172.97",
+   "168.138.192.210",
+   "168.143.104.44",
+   "169.128.55.214",
+   "172.86.80.80",
+   "172.86.82.159",
+   "172.86.82.160",
+   "172.86.82.161",
+   "172.86.82.163",
+   "172.86.82.164",
+   "172.86.82.178",
+   "172.86.82.179",
+   "172.86.84.225",
+   "177.74.185.216",
+   "177.104.169.18",
+   "178.16.54.129",
+   "180.178.51.150",
+   "181.41.194.136",
+   "183.1.65.106",
+   "185.19.40.39",
+   "185.38.142.63",
+   "185.87.121.140",
+   "185.197.251.16",
+   "185.209.178.153",
+   "187.15.88.186",
+   "187.15.89.186",
+   "187.15.90.217",
+   "187.77.250.192",
+   "192.121.47.20",
+   "192.210.193.156",
+   "192.236.187.90",
+   "192.238.246.157",
+   "192.241.102.190",
+   "194.59.30.231",
+   "199.19.77.18",
+   "199.19.77.84",
+   "199.19.95.66",
+   "199.19.95.67",
+   "199.19.95.68",
+   "202.61.160.141",
+   "202.61.160.143",
+   "202.61.160.146",
+   "203.160.86.12",
+   "203.160.133.172",
+   "203.190.1.60",
+   "203.195.243.103",
+   "204.194.50.136",
+   "204.194.51.54",
+   "204.194.54.78",
+   "205.214.59.31",
+   "206.187.215.173",
+   "207.180.249.248",
+   "209.38.44.23",
+   "209.209.85.38",
+   "212.107.28.51",
+   "216.176.239.231",
+   "216.203.20.186",
+   "217.76.54.42"
+  ],
+  "v6": [
+   "240e:3b2:1959:e4b0:b282:e2ff:fe48:d1ca",
+   "240e:3b2:195a:8b20:b282:e2ff:fe48:d1ca"
+  ]
+ },
+ "lists": [
+  "keywords_sha256",
+  "keywords_md5",
+  "keywords_ips",
+  "keywords_domains",
+  "keywords_other",
+  "keywords_1",
+  "keywords_2",
+  "keywords_3",
+  "keywords_4",
+  "keywords_5",
+  "keywords_6",
+  "keywords_7"
+ ],
+ "max_ids": 64,
+ "not_observable": [
+  "mmh3 favicon hashes: computed over console responses; no request log carries them.",
+  "git commit SHAs: matched only if they appear in a URL or command line.",
+  "Console banners: response bodies are not logged; matched only if echoed.",
+  "JA4: Front Door only, tier and setting dependent.",
+  "File hashes: executed images only; files written but not executed need DeviceFileEvents, which is not ingested.",
+  "Host artefacts: only through process events naming them; no file, registry or cron telemetry.",
+  "Destination IPs and domains (C2, dnslog.cn): no DNS, proxy, NSG flow or DeviceNetworkEvents; matched only as mentions.",
+  "Request bodies (registration emails, custom:isAdmin JSON, POST tokens): not logged.",
+  "keywords_2 tool names and UNTRUSTED_OUTPUT: internal to the agent runtime; the clause is implemented for completeness.",
+  "Header names (X-ARTX-KEY, ARTX-AGENT): a gap unless a log carries them (a log-only Front Door WAF custom rule, or the APIM diagnostic headers list); WAF log scrubbing may mask match values.",
+  "Mixed partial percent-encodings; non-canonical IPv6 spellings in text and slot-only fields.",
+  "Categories webprint does not project, and records the Splunk category prefilter drops."
+ ],
+ "opaque_min_len": 16,
+ "prefix": "c261455",
+ "provenance": {
+  "author": "CISA",
+  "incident": "261455.r1.v1",
+  "licence": "No LICENSE file in cisagov/Detection_Rules. Likely public domain as a work of the US Government (17 U.S.C. 105); TLP:CLEAR permits unrestricted disclosure. Vendored unmodified with CISA attribution; compiled outputs are derived data.",
+  "modified": false,
+  "raw_url": "https://raw.githubusercontent.com/cisagov/Detection_Rules/develop/Sigma_Rules/2026/ARTEX/CISA_SIGMA_261455_r1v1_ARTEX_TLP_CLEAR",
+  "ref": "develop (commit sha not recorded: the vendoring session had no GitHub API access; record it with `gh api repos/cisagov/Detection_Rules/commits/develop --jq .sha`)",
+  "retrieved": "2026-12-18",
+  "rule_id": "33349375-104b-44f2-a4b2-040c7fd0cac5",
+  "sha256": "96969c4fa87c60628847d2c47c1352b588de9ca61674187b0eff39a9bf7a0767",
+  "source_url": "https://github.com/cisagov/Detection_Rules/blob/develop/Sigma_Rules/2026/ARTEX/CISA_SIGMA_261455_r1v1_ARTEX_TLP_CLEAR",
+  "tlp": "CLEAR"
+ },
+ "retired": [],
+ "rule": {
+  "author": "CISA",
+  "date": "2026-11-25",
+  "description": "Detects ARTEX-related indicators and behavioral activity. ARTEX is an open-source, AI-driven penetration testing framework that uses autonomous agents to identify, chain, and exploit vulnerabilities with minimal human interaction. This rule includes known and associated ARTEX infrastructure, hashes, domains, host and runtime artifacts, plus behavioral manifestations covering execution, cloud permission probing, identity abuse, GitHub App abuse, ARTEX runtime activity, and ZQAgent persistence.",
+  "falsepositives": [
+   "Rate of FP low-moderate. Authorized ARTEX penetration testing, development environments, exposed research consoles, historical cloud/VPS infrastructure, public forks, malware research, and lab/reference artifacts can match this rule.",
+   "Bitrise low-confidence correlation addresses require corroboration and should not be blocked on a single match.",
+   "Use this rule in an infected environment/logs.",
+   "Analyst may need to make adjustments to the query as required.",
+   "Authorized ARTEX penetration testing, research environments, red-team infrastructure, and other automated security tooling can produce similar behaviors."
+  ],
+  "id": "33349375-104b-44f2-a4b2-040c7fd0cac5",
+  "incident": "261455.r1.v1",
+  "level": "high",
+  "logsource": {
+   "product": "cisa"
+  },
+  "modified": "2026-12-02",
+  "references": [
+   "https://www.ic3.gov/CSA/2026/261113.pdf",
+   "https://threatdefence.com/article/artex-agentic-attack-framework-detection-hunting",
+   "https://threatdefence.com/article/artex-source-code-signals-deep-hunting",
+   "https://raw.githubusercontent.com/ThreatDefence/agentic-attack-detections/main/iocs/indicators.csv",
+   "https://www.crowdstrike.com/en-us/blog/unknown-threat-actor-uses-artex-to-target-south-korean-finance/",
+   "https://www.microsoft.com/en-us/security/blog/2026/10/21/storm-0940-uses-artex-agentic-ai-connectwise-supply-chain-compromise/",
+   "https://www.microsoft.com/en-us/security/blog/2026/11/25/what-defenders-need-to-know-artex-agentic-ai-framework-threat-actors-abuse/",
+   "https://socradar.io/blog/artex-ai-pentest-tool-what-security-teams-need-to-know/",
+   "https://asec.ahnlab.com/en/95845/",
+   "https://aws.amazon.com/blogs/security/amazon-threat-intelligence-observes-threat-actors-running-cybercrime-campaigns-with-artex-ai-agents/",
+   "https://securitylabs.datadoghq.com/articles/artex-agentic-attacks-aws-environments/",
+   "https://www.wiz.io/blog/agentic-attacks-artex-offensive-ai-frameworks",
+   "https://www.reversinglabs.com/blog/threat-researchers-notebook-detection-strategies-for-artex-and-related-forks",
+   "https://hunt.io/blog/artex-south-korea-bank-infrastructure",
+   "https://raw.githubusercontent.com/theori-io/aipt-detections/main/yara/aipt_artex.yar",
+   "https://raw.githubusercontent.com/theori-io/aipt-detections/main/yara/aipt_memory.yar",
+   "https://github.com/unixfreaxjp/malwaremustdie/tree/master/etc/artex-stix-osquery-sigma-kql-snort-suricata-yara",
+   "https://blog.nviso.eu/2026/11/23/artex-fog0003-zqagent-backdoor/",
+   "https://bitrise.io/artex-incident-report",
+   "https://research.cafesecurity.com/artex/study/",
+   "https://research.cafesecurity.com/artex/indicators/",
+   "https://dosu.dev/security/incident-2026-11-02",
+   "https://www.censys.com/blog/artex-agentic-asbestos/",
+   "https://blog.ostorlab.co/artex-backdoored-docker-image-root-shell.html"
+  ],
+  "status": "test",
+  "tags": [
+   "attack.reconnaissance",
+   "attack.resource-development",
+   "attack.initial-access",
+   "attack.execution",
+   "attack.persistence",
+   "attack.privilege-escalation",
+   "attack.credential-access",
+   "attack.discovery",
+   "attack.lateral-movement",
+   "attack.collection",
+   "attack.command-and-control",
+   "attack.exfiltration",
+   "attack.t1543.002",
+   "attack.t1053.003",
+   "attack.t1036.005",
+   "attack.t1027",
+   "attack.t1095",
+   "detection.emerging-threats",
+   "framework.artex"
+  ],
+  "title": "Detects ARTEX Framework IOCs and TTPs",
+  "tlp": "CLEAR"
+ },
+ "sep": "\n"
+}

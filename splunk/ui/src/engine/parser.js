@@ -12,6 +12,7 @@ import { FLAG_BIT, FLAGS, apiRoute, classify, normalisePath, queryKeys, redacted
 import { MAX_MATCH_VARS, normaliseAction, normaliseMode, parseRuleName, redactMatchValue, wafHit } from "./waf.js";
 import { pyStrip, lower, upper, pyInt, pyFloat as pyParseFloat, isDigit, cpSlice, cmpStr } from "./pystr.js";
 import { PyFloat, pyStr, pyLoads } from "./pyjson.js";
+import * as cisa from "./cisa.js";
 import { sha1Hex, utf8 } from "./hash.js";
 import { parseTime } from "./ir.js";
 import { reprFloat } from "./pyfmt.js";
@@ -35,11 +36,11 @@ export const WEB_FIELDS = ["id", "category", "ts", "resource", "host", "method",
   "tracking_ref", "ref", "corr", "origin_forwarded", "origin_status", "cache", "http_version",
   "tls", "ja4", "sni", "result", "pop", "referer_host", "api", "operation", "subscription",
   "product", "user", "backend_host", "backend_path", "computer", "waf", "flags", "sensitive",
-  "asn", "country", "threat", "resource_id", "origin_rid"];
+  "asn", "country", "threat", "resource_id", "origin_rid", "ioc"];
 // Field defaults of the NamedTuple (WebRequest(...) with fewer positional values).
 const WEB_DEFAULTS = ["", "", 0, "", "", "", "", "", [], [], 0, "", "", "", null, 0, 0, 0.0, "",
   "none", "", "", "", "", "", "", false, null, "", "", "", "", "", "", "", "", "", "", "", "",
-  "", "", "", "", null, 0, "", 0, "", "", "", ""];
+  "", "", "", "", null, 0, "", 0, "", "", "", "", ""];
 
 /** A WebRequest from positional values (Python field order); missing ones take the defaults.
  * Written as one object literal (keys in WEB_FIELDS order, test/engine.test.mjs checks it): a
@@ -70,7 +71,7 @@ export function webRequest(...v) {
     computer: n > 43 ? v[43] : D[43], waf: n > 44 ? v[44] : D[44], flags: n > 45 ? v[45] : D[45],
     sensitive: n > 46 ? v[46] : D[46], asn: n > 47 ? v[47] : D[47], country: n > 48 ? v[48] : D[48],
     threat: n > 49 ? v[49] : D[49], resource_id: n > 50 ? v[50] : D[50],
-    origin_rid: n > 51 ? v[51] : D[51],
+    origin_rid: n > 51 ? v[51] : D[51], ioc: n > 52 ? v[52] : D[52],
   };
 }
 
@@ -208,7 +209,7 @@ function canon(kl) {
   return "";
 }
 
-function levelMap(keys) {
+export function levelMap(keys) {
   const m = new Map(), alias = new Map();
   for (const k of keys) {
     const kl = lower(k);
@@ -335,13 +336,15 @@ export const inc = (stats, k, n = 1) => { stats[k] = (stats[k] || 0) + n; };
 // -------------------------------------------------------------------------- configuration
 
 const CTX = new WeakMap();
-const CTX_FIELDS = ["categories", "extra_categories", "allow_cidrs", "afd_backend", "trusted_proxies"];
+const CTX_FIELDS = ["categories", "extra_categories", "allow_cidrs", "afd_backend", "trusted_proxies",
+  "cisa_rules", "cisa_suppress"];
 function ctxOf(cfg) {
   let c = CTX.get(cfg);
   // per record: the cached context holds while the five lists are the same arrays of the same
   // length; otherwise compare their contents (a JSON key, as before)
   if (c && CTX_FIELDS.every((f, i) => c.refs[i] === cfg[f] && c.lens[i] === (cfg[f] ? cfg[f].length : -1))) return c;
-  const key = JSON.stringify([cfg.categories, cfg.extra_categories, cfg.allow_cidrs, cfg.afd_backend, cfg.trusted_proxies]);
+  const key = JSON.stringify([cfg.categories, cfg.extra_categories, cfg.allow_cidrs, cfg.afd_backend, cfg.trusted_proxies,
+    cfg.cisa_rules, cfg.cisa_suppress]);
   if (c && c.key === key) {
     c.refs = CTX_FIELDS.map((f) => cfg[f]);
     c.lens = CTX_FIELDS.map((f) => (cfg[f] ? cfg[f].length : -1));
@@ -352,6 +355,7 @@ function ctxOf(cfg) {
     cats: new Set(cfg.categories), extras: new Set(cfg.extra_categories || []),
     allow: cfg.allow_cidrs && cfg.allow_cidrs.length ? classifier(cfg.allow_cidrs) : null,
     probeSrc: classifier([...(cfg.afd_backend || []), ...(cfg.trusted_proxies || [])]),
+    cisa: cisa.forCfg(cfg), suppress: cisa.suppressMap(cfg.cisa_suppress),
   };
   CTX.set(cfg, c);
   return c;
@@ -650,6 +654,11 @@ export function parseRecord(rec, cfg, stats = {}, { keep = false } = {}) {
       if (ev !== null) inc(stats, src);
       return ev;
     }
+    if (raw === cisa.SLICE_CATEGORY) {                 // an IR slice end (read_ir slices)
+      stats.records -= 1;
+      cisa.countSlice(c.cisa, rec, stats);
+      return null;
+    }
     inc(stats, "skipped_category");
     return null;
   }
@@ -658,7 +667,14 @@ export function parseRecord(rec, cfg, stats = {}, { keep = false } = {}) {
     inc(stats, "bad_json");
     return null;
   }
-  const item = NORMALISERS[cat](rec, props, c, stats, keep);
-  if (item !== null) inc(stats, cat);
+  let item = NORMALISERS[cat](rec, props, c, stats, keep);
+  if (item !== null) {
+    inc(stats, cat);
+    if (c.cisa !== null) {
+      const ioc = cisa.recordSlot(c.cisa, rec, cat, stats, c.suppress);
+      if (ioc) item = replace(item, { ioc });
+      cisa.countHits(stats, cat, ioc, cisa.itemIpIds(c.cisa, item, c.suppress));
+    }
+  }
   return item;
 }

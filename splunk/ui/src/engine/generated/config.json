@@ -1049,6 +1049,26 @@
    "type": "bool"
   },
   {
+   "default": [
+    "c261455"
+   ],
+   "exec": false,
+   "name": "cisa_rules",
+   "type": "list"
+  },
+  {
+   "default": [],
+   "exec": false,
+   "name": "cisa_authorized",
+   "type": "list"
+  },
+  {
+   "default": [],
+   "exec": false,
+   "name": "cisa_suppress",
+   "type": "list"
+  },
+  {
    "default": 0,
    "exec": true,
    "name": "workers",

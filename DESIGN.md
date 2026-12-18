@@ -5358,3 +5358,220 @@ service, the App Service site). Now the whole id is carried as well:
   `malicious_ips` is null until `finish`, which counts the likely-malicious rows listing the
   resource (or one in the subscription or group): exact unless such a row lists more than 16
   resources (`resources_more`) or the anomaly cap cut rows (`verdicts_complete`).
+
+## 26. CISA rule indicators (`webprint/rules`, `cisa.py`)
+
+webprint vendors CISA's Sigma rule 261455 r1v1 ("Detects ARTEX Framework IOCs and TTPs",
+TLP:CLEAR, level high) and matches its keyword lists against every record the engine reads.
+The rule is data: it is never executed, its values never leave the report's indicator table,
+and only indicator **ids** travel through the pipeline. The browser port is `engine/cisa.js`;
+the shared contract (IR slot, SPL, parity) is `splunk/DESIGN.md` section 24.
+
+### 26.1 Vendoring and the compiler
+
+```
+rules/sigma/cisa/261455/
+  CISA_SIGMA_261455_r1v1_ARTEX_TLP_CLEAR.txt   the rule, byte for byte (.gitattributes -text)
+  provenance.json                              source URL, ref, retrieval date, sha256, licence
+  overrides.yaml                               reviewed category / mode / confidence of the
+                                               free-form values (keywords_other, keywords_1)
+webprint/rules/
+  sigma.py      keyword lists and the condition (and/or/parentheses, `1 of x*`; `not`,
+                field selections and unknown lists are errors), DNF
+  compile.py    the table (format 1): ids, categories, modes, confidence, needles, clauses,
+                field map, coverage; errors for non-NFC, newline/`$`, cased non-ASCII,
+                control characters, short alphanumeric substring needles, unreviewed values
+  egress.py     shared-egress ranges (Cloudflare WARP / 104.16.0.0/12 ...)
+  compiled/c261455.py   GENERATED: the canonical table text, parsed at import
+  __main__.py   python -m webprint.rules (also `webprint rules`)
+NOTICE          CISA attribution (US Government work, TLP:CLEAR)
+```
+
+`webprint rules compile` writes `compiled/c261455.py`, the browser copy
+`splunk/ui/src/engine/generated/cisa_c261455.json` and `macros.conf`; `check` verifies the
+sha256, a byte-identical recompile, the overrides and the egress agreement; `list [--json]`,
+`show ID`, `vectors [--write]` (the frozen vectors, copied to
+`splunk/ui/test/fixtures/cisa_vectors.json`) and `test FILE...` (ids per raw record). The table
+digest (sha256 of the canonical table) names the revision: tag `c261455@<digest12>`.
+
+Ids are `c261455:<n>`, n the 1-based position across the lists (`--keep-ids` keeps the numbers
+of a previous table and records retired ones). 454 indicators: account 48, banner 8, cmdline
+12, commit 3, domain 12, favicon 3, file 12, hash 86, header 2, ip 209, ja4 5, query 2, repo 6,
+string 13, token 3, tool 23, ua 7. Modes: ipv4 207, ipv6 2, hash 89, domain 12, token 92,
+substring 52. Shared egress: `:131 :138 :139 :140`.
+
+### 26.2 Matching (`cisa.Matcher`)
+
+* **Event** (per source, `FIELDS` in the table): T text fields, O opaque fields (Authorization,
+  Cookie; only needles of 16+ characters), I IP fields with an engine role, S slot-only IP
+  fields (KV `identity.claim.ipaddr`, Defender `*RemoteSessionIP`, emitted as `id@a`). Web
+  sources use the parser's own case-insensitive key lookup; `resourceId` is never matched.
+* **Fold**: ASCII A-Z plus the table's `fold_extra` = {U+212A KELVIN SIGN: `k`, U+017F LONG S:
+  `s`}: Splunk's caseless `match()` folds exactly these two onto an ASCII letter (docker e2e,
+  Splunk 10.6, `splunk/docker/RESULTS.md` step 4c), so every engine does (vector
+  `fold_kelvin_sign_folds_to_k` matches `:338`). U+0130 and U+0131 do not
+  fold; other letters cannot meet an ASCII needle.
+* **Modes**: `token` (alphanumeric boundary on a side whose needle edge is alphanumeric;
+  keywords_2 also counts `_`), `substring`, typed `ipv4` / `ipv6` / `hash` / `domain`; left
+  boundaries are escape-aware (`%40`, `%2F`, `%3D`, `%20` before a needle count as a boundary).
+* **Gate and scan**: the gated needles per field value (O fields: the opaque ones), an
+  `lru_cache` for values shorter than 512 characters. The scan is by occurrence, not by needle:
+  Python groups the needles by first character (one trie regex and one trie per group; a
+  literal first character lets the regex engine skip fast) and walks each start a group's regex
+  finds in its trie; the browser tests the one trie gate and then enumerates the starts with it
+  as a lookahead. Every occurrence is confirmed with its mode's boundaries, so the work grows
+  with the occurrences, not with one `find` per needle over the whole value (review F4: a long
+  unique URI or UA with `artex` in it cost 834 µs/record in Python and 598 µs in the browser;
+  now about 370 and 250, against 75 / 8 with CISA off). keywords_3 (`session`) has no gate and
+  is tested only after keywords_4 hits.
+* **Object and array values** are matched as compact JSON exactly as Splunk's `json_extract`
+  writes them (`cisa.splunk_json`): `ensure_ascii` off, but U+0008 as `\u0008` (not `\b`) and
+  U+2028 / U+2029 escaped (a docker check of 170 characters: the only three that differ). A
+  needle right of such an escape then has a hex digit as its left neighbour in every engine,
+  so the SPL slot and the Python / browser slot agree (review F3).
+* **Slot-only IP fields** (S) use an anchored regex with an ASCII port, `(?::[0-9]+)?`, in all
+  three engines (PCRE's `\d` is ASCII; review F5).
+* **Clauses**: keywords_1 + keywords_2 in one record is strong with `UNTRUSTED_OUTPUT`, else
+  medium; keywords_3..7 together is strong. A k2 id alone is dropped (clause filter).
+* **Cap**: 64 ids per record, by priority tier (high or strong-clause member, medium, low),
+  then id number; emitted in id-number order.
+* **Strength** (record, request, session): strong if any high-confidence hit, a strong clause,
+  or medium hits in two or more categories; medium if any medium hit or a medium clause; weak
+  otherwise. A listed address mentioned in text is medium, a shared-egress one low (as egress.py
+  weighs it: shown, never an anomaly on its own; review F2); a role (`@a`, `@c`) is low.
+* Throughput (synthetic estate, 167 466 records, parse only, one core): 18.7-20.2 µs/record
+  with CISA off, 32.8-36.9 µs/record on (about +14 µs, +60-90 %); the matcher's event extraction
+  dominates (pre-split field plans). Design budget: <= 100 µs all-unique values.
+
+### 26.3 The item field `ioc` and IP roles
+
+`WebRequest`, `WafHit` and `ExtraEvent` end with `ioc: str = ""`: ids `<id>[@a|@c]` joined by
+`;`, sorted by id number (`cisa.merge`: one entry per id, `@a` > `@c` > a text mention).
+
+* Parser: `cisa.record_slot` (the slot ids, text and S fields) before any redaction. Every
+  record with hits is counted: `cisa_records`, `cisa_records_<src>` and per id
+  `cisa_hit:<id>|<src>` (text ids plus the listed addresses of the record's IP fields; the
+  per-id counters leave `parse_stats` for `report.cisa.indicators[].by_source`).
+* Web roles (`correlate.premark` -> `_ioc_roles`, after the X-Forwarded-For trust): the
+  request's best address (`best_ip`: Front Door socket IP, else a trusted forwarded hop, else
+  the logged client IP) is `@a`; the other listed IP fields (client IP, socket IP, every logged
+  XFF hop) are `@c`. Join 1 merges the WAF rows' ids into the access row they judged (and a
+  WAF-only request takes the union of its rows); join 2 merges the Front Door socket address
+  into the exactly joined APIM row as `@a`.
+* Extras (`parse_extra`): the slot merged with the record's own roles (sign-in `ipAddress`, KV
+  `callerIpAddress`, Graph `ipAddress`, audit initiator `@a`; other IP fields `@c`).
+  **Keep rule**: a record a cheap reject would drop (`extras_rejected_parent`/`_child`,
+  `_kv_*`, `_audit_op`) is kept as `kind="ioc_event"` when its slot or the anchored IP-set
+  test hits (`extras_kept_ioc`); the IR's `~drop` rows use the same test.
+* `cisa_suppress` (`[{id, sources?}]`) silences an id for some sources; silenced slot ids are
+  counted `cisa_suppressed` (role ids of web requests are dropped silently).
+
+### 26.4 Stored key, redaction and the IR
+
+* `redact_record` / `redact_extra` compute the slot on the raw record and write
+  `webprintCisa = "" | "<tag>|<ids>"` on every record they emit (`webprintcisa` is in
+  `_ENVELOPE`). A record with the key is never matched again: the ids are validated
+  (`CELL_RE`, unknown ids dropped); another table digest is ignored (`cisa_stale_key`), a
+  malformed key too (`cisa_bad_key`). Old sink files without the key are re-evaluated on the
+  redacted text (documented limitation). No redaction mask string hits the table (test).
+* IR v3 (`ir.IR_VERSION = 3`, `NSLOTS = 30`, `IOC_SLOT = 29`): `project_record` writes the
+  cell into f29; `row_to_record` writes `webprintCisa` from f29 on every row; the `~end` row's
+  f29 is the tag (`off` from the `_nocisa` macros). `read_ir(slices=True)` yields one
+  `webprint:slice` record per complete file, counted by the parser as `cisa_slices_on`, `_off`,
+  `_stale` or `_untagged` (IR v1/v2), from which `cisa.status` derives `report.cisa.status`
+  (`on`, `off`, `partial: <reasons>`). `report_base` then drops `cisa_slices_on` from
+  `parse_stats`, so a run on complete IR slices and the same run on raw records keep identical
+  reports (`ipstats.build` reads the status from `report.cisa`).
+
+### 26.5 Engine effects
+
+* **Session summary** (`aggregate.SessionAcc.cx`, a `cisa.SummaryAcc`; `SessionAgg.cisa`):
+  `{"cats": {cat: [high, medium, low]}, "roles": [attributed, shared, claimed], "clause",
+  "ids" (<= 32 by priority, id order), "req", "first", "last", "authorized"}`; counters are
+  requests, strength is recomputed from them, never from the capped ids. APIM rows with an
+  exact Front Door join are skipped in `ip:` views (the Front Door row carries their ids).
+* **Sessionizer** (`sessionize.cisa_keep`): an `ip:` session under `min_events_ip` is kept when
+  its summary qualifies (medium / strong, or an attributed non-shared address); weak-only ones
+  stay thin and are counted through `ipstats` `T_CISA`.
+* **Signal** `cisa_ioc` (appended last to `SIGNAL_KINDS`): severity 3 strong, 2 medium, 1 weak
+  or authorized; text names categories and roles only; details are the ids; tags `cisa:<cat>`,
+  `cisa:<strength>`, `cisa:ip_attributed|ip_shared|ip_claimed` (none when authorized) and
+  `cisa:authorized`; refs from `catalogue.CISA_CATEGORY_IDS`.
+* **Pattern** `cisa_artex_ioc` (attack): any of `cisa_ioc` severity >= 2 or tag
+  `cisa:ip_attributed`; support weights total 0.2 so the match alone scores 0.83. A matched
+  `cisa_artex_ioc` at or above `pattern_flag_score` is flagged PATTERN even below high
+  confidence and wherever it ranks (a browser session from a listed address; its score is
+  carried as the 7th element of the live `pat` tuple). Ranking (`Matcher.match`): when
+  another attack/abuse pattern matched, `cisa_artex_ioc` sorts by `min(its score, the best
+  other attack/abuse score)` and after a pattern with an equal key; so an indicator hit adds
+  to the verdict without replacing the behavioural attribution (top pattern, the session's
+  attack `pat[1]`, Threat IPs `attacks`, MITRE, campaign key `P`). Scores, confidence and
+  margins are unchanged.
+* **Campaign signature** `P` (`patterns.sig_attack`, `summary()` / `PatternRun._cand`) never
+  comes from an indicator: it names the best attack/abuse match other than `cisa_artex_ioc`,
+  else `anom:<strongest signal other than cisa_ioc>`, else `-`. Indicator ids never link
+  campaigns on their own (review F1: before, weak IP-only sessions from listed addresses were
+  banded with a strong ARTEX actor through `P=cisa_artex_ioc` and inherited its campaign,
+  joined stages and corroboration, lifting the cap of 6). `campaign.cisa` stays the union of
+  the members actually linked by behaviour.
+* **Catalogue** CISA-001..013 (CISA-013 favicon / git / banners: gap).
+* **Verdict** (`analyst._factors`): strong +4; medium +2 corroborated, +1 not; weak with an
+  attributed non-shared address +2; other weak +0; cap 6 ("CISA: IP-only or low-confidence
+  match without behavioural corroboration; ...") for weak or medium without corroboration;
+  authorized (`cisa_authorized` `{cidr | identity, ua?, until?}`, a UA-only entry is a config
+  error): the `cisa_ioc` severity is not added, factor 0 "Authorized ARTEX testing
+  (cisa_authorized)". Corroborated (`analyst.cisa_corroborated`): a non-churn signal other than
+  `cisa_ioc` with severity >= 2, an attack pattern other than `cisa_artex_ioc`, a kill-chain
+  stage beyond the web, or two or more CISA categories. Actions: block and hunt (strong), do not
+  block on this match alone (weak / medium), shared-egress warning.
+* **Anomaly** `cisa`: `{"tables", "ids", "categories": {cat: requests}, "strength", "ip":
+  "attributed|shared|claimed|", "clause", "corroborated", "authorized"}`.
+* **Episodes** (`extras.EpisodeAcc.cx`, ids <= 16): an episode with a qualifying summary
+  qualifies; its dict gains `cisa` (summary fields plus `categories`, `strength`, `ip`) only
+  when it has hits. **Campaigns** gain `cisa` (`cisa.union_cisa` of member sessions, merged
+  campaigns and joined episodes; ids <= 32; idempotent: counters take the maximum, not the
+  sum, because a campaign re-absorbs its members on every detect); indicator ids never link
+  campaigns.
+* **Baseline**: sessions with strong or medium hits are never learned (`cisa_excluded`).
+* **Prompt**: `EVIDENCE_KEYS` gains `cisa`, sent as `{id, category, confidence}` triples and
+  `[category, requests]` pairs, never values; `CISA_CONTEXT` (a hand-written constant) is
+  appended to the context. No rule text enters a prompt.
+
+### 26.6 `report.cisa` and `report.ips`
+
+`report.cisa` (`cisa.report_base`, filled by `ipstats.build`, `cisa.report_final`):
+
+```
+{"status": "on" | "off" | "partial: ...",
+ "tables": [Matcher.meta(): tag, prefix, digest, rule{...}, provenance, indicators,
+            by_category, coverage, not_observable],
+ "hits": {"records", "requests", "by_source": {src: records}, "by_category": {cat:
+          {"requests", "sessions", "ips"}}, "by_strength": {"strong", "medium", "weak"}
+          (sessions), "sessions", "ips", "ips_attributed", "ips_shared_egress", "ips_claimed",
+          "extras_events", "weak_only_sessions", "suppressed", "authorized_sessions"},
+ "indicators": [{"id", "list", "category", "confidence", "value", "by_source", "sessions",
+                 "ips", "first", "last", "shared_egress"}]}   # hit ids, id order, <= 500
+```
+
+With `cisa_rules: []`: `{"status": "off", "tables": [], "hits": null, "indicators": []}`.
+`records` / `by_source` count parsed records (text ids and listed IP fields); the session,
+request and address fields come from the web `ip:` sessions (kept and thin), so a request seen
+by Front Door and the WAF counts once; extras-only addresses are in `extras_events` and the
+indicators' `by_source` only.
+
+`report.ips` (`IPS_VERSION = 2`): `rows[].cisa` (`cisa.ip_row`: ids <= 16 by priority, `ids_more`,
+`categories`, `strength`, `attributed`, `claimed`, `shared_egress`, `authorized`, `requests`,
+`first`, `last`, or null), `totals.cisa` (null when off: `tables`, `status`, `ips_matching`,
+`ips_qualifying`, `ips_strong|medium|weak`, `ips_attributed`, `ips_shared_egress`,
+`ips_claimed`, `ips_authorized`, `thin_ips`, `requests`, `by_category`), `caps.cisa =
+IPS_CISA_MAX` (2000), `other.cisa_ips`, `data.cisa`. The keep set is anomalous addresses, then
+CISA-qualifying ones (strength, requests, address; beyond the cap they compete for the top),
+then `IPS_TOP` by requests. `IpAcc.cisa` and the thin tally's `T_CISA` (index 11) hold
+`cisa.ip_new()` tallies (`sum`, `ses`, `auth`, `cats`, `ids`).
+
+### 26.7 Configuration and CLI
+
+`cisa_rules: ["c261455"]` (`[]` or `--no-cisa`: off), `cisa_authorized`, `cisa_suppress`
+(validated by `config.check_cisa`), all in the config hash. `webprint rules ...` as 26.1.
+Tests: `tests/test_rules.py` (vendoring, compiler, CLI), `tests/test_cisa.py` (vectors,
+boundaries, random tokens, redaction, IR, roles, engine verdicts, report, prompt).

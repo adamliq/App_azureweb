@@ -7,6 +7,10 @@ import { NetClassifier } from "../engine/net.js";
 
 export const MACROS = Object.freeze({ web: "webprint_ir_web", extras: "webprint_ir_extras",
   census: "webprint_census", extrasCensus: "webprint_extras_census", skew: "webprint_skew" });
+/** The `_nocisa` variants (app setting cisa = off, design 11.4): the same IR without the CISA
+ * block; f29 stays empty and the `~end` row's f29 says "off". */
+export const NOCISA = "_nocisa";
+const variant = (name, cisa) => (cisa === false ? name + NOCISA : name);
 
 /** Expand `name` references (no arguments) with given definitions (tests, the docker harness). */
 export function expandMacros(search, defs, depth = 8) {
@@ -27,11 +31,11 @@ export function expandMacros(search, defs, depth = 8) {
  * engine/target.js), the web search is the targeted one (splunk/DESIGN.md 22.3); the extras
  * search is never filtered.
  */
-export function irSearch(kind, defs = null, { target = null } = {}) {
+export function irSearch(kind, defs = null, { target = null, cisa = true } = {}) {
   const m = MACROS[kind];
   if (!m || (kind !== "web" && kind !== "extras")) throw new Error(`unknown IR kind ${kind}`);
-  if (kind === "web" && target && target.length) return expandMacros(targetWebSearch(target), defs);
-  return expandMacros("`" + m + "`", defs);
+  if (kind === "web" && target && target.length) return expandMacros(targetWebSearch(target, { cisa }), defs);
+  return expandMacros("`" + variant(m, cisa) + "`", defs);
 }
 
 /**
@@ -97,10 +101,10 @@ export function targetWhere(cidrs) {
 }
 
 /** The targeted web IR search: raw-term prefilter, the projection, wp_ips, the exact filter */
-export function targetWebSearch(cidrs) {
+export function targetWebSearch(cidrs, { cisa = true } = {}) {
   const terms = targetTerms(cidrs);
-  return ["`webprint_base` `webprint_web_terms`", terms, "| `webprint_ir_web_body` | `webprint_target_ips` |",
-    targetWhere(cidrs), "`webprint_ir_tail`"].filter((x) => x !== "").join(" ");
+  return ["`webprint_base` `webprint_web_terms`", terms, "| `" + variant("webprint_ir_web_body", cisa) + "` | `webprint_target_ips` |",
+    targetWhere(cidrs), "`" + variant("webprint_ir_tail", cisa) + "`"].filter((x) => x !== "").join(" ");
 }
 
 /** The targeted census (today's census when the prefilter is empty) */

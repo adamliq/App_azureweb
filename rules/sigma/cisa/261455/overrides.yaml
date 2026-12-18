@@ -1,0 +1,651 @@
+# Reviewed per-value metadata for CISA Sigma rule 261455 r1v1 (ARTEX), DESIGN.md section 26.
+# Every free-form value of keywords_other and keywords_1 needs an entry (`webprint rules check`
+# fails otherwise); typed lists (sha256, md5, ips, domains, keywords_2..7) are categorised by
+# list name in webprint/rules/compile.py.
+#
+# category: ip|domain|hash|ua|header|query|token|banner|tool|cmdline|file|account|repo|ja4|
+#           favicon|commit|string
+# mode:     ipv4|ipv6|hash|domain|token|substring (design 1.6.3; token = alphanumeric boundary
+#           on a side whose edge character is alphanumeric)
+# confidence: web = afd/waf/apim/app/graph/kv/aad_*, host = mde_proc
+# Estate-specific silencing (e.g. zammad) is cisa_suppress in the webprint config, not here.
+#
+# Review notes (design 11.10): tool names are token mode (substring made `artex-pacemaker` hit
+# `artex-pace`); git commit SHAs are hash mode; `-o bbot-output` and `/memfd:a (deleted)` are
+# generic (medium everywhere); scripts are high only on hosts (mde_proc).
+
+- list: keywords_other
+  value: "mmh3:-576220750"
+  category: favicon
+  mode: substring
+  confidence: {web: high, host: high}
+- list: keywords_other
+  value: "ARTEX - Autonomous Penetration Testing Console"
+  category: banner
+  mode: substring
+  confidence: {web: high, host: high}
+- list: keywords_other
+  value: "Autonomous Penetration Testing Console"
+  category: banner
+  mode: substring
+  confidence: {web: high, host: high}
+- list: keywords_other
+  value: "自主渗透测试控制台"
+  category: banner
+  mode: substring
+  confidence: {web: high, host: high}
+- list: keywords_other
+  value: "LLM 驱动的自主渗透测试系统控制台"
+  category: banner
+  mode: substring
+  confidence: {web: high, host: high}
+- list: keywords_other
+  value: "请输入密码以继续使用 ARTEX"
+  category: banner
+  mode: substring
+  confidence: {web: high, host: high}
+- list: keywords_other
+  value: "ARTEX 使用须知与免责声明"
+  category: banner
+  mode: substring
+  confidence: {web: high, host: high}
+- list: keywords_other
+  value: "ARTEX"
+  category: string
+  mode: token
+  confidence: {web: low, host: low}
+- list: keywords_other
+  value: "norma/0.4"
+  category: ua
+  mode: token
+  confidence: {web: high, host: high}
+- list: keywords_other
+  value: "Mozilla/5.0 (spa-api-recon)"
+  category: ua
+  mode: token
+  confidence: {web: high, host: high}
+- list: keywords_other
+  value: "Mozilla/5.0 (spa-api-recon spider)"
+  category: ua
+  mode: token
+  confidence: {web: high, host: high}
+- list: keywords_other
+  value: "artex-pentest"
+  category: tool
+  mode: token
+  confidence: {web: high, host: high}
+- list: keywords_other
+  value: "artex-agent"
+  category: ua
+  mode: token
+  confidence: {web: high, host: high}
+- list: keywords_other
+  value: "ArtExVerify"
+  category: ua
+  mode: token
+  confidence: {web: high, host: high}
+- list: keywords_other
+  value: "ArtEx/1.0"
+  category: ua
+  mode: token
+  confidence: {web: high, host: high}
+- list: keywords_other
+  value: "ReconProbe/1.0"
+  category: ua
+  mode: token
+  confidence: {web: high, host: high}
+- list: keywords_other
+  value: "scopeweaver"
+  category: tool
+  mode: token
+  confidence: {web: high, host: high}
+- list: keywords_other
+  value: "X-ARTX-KEY"
+  category: header
+  mode: substring
+  confidence: {web: high, host: high}
+- list: keywords_other
+  value: "ARTX-AGENT"
+  category: header
+  mode: substring
+  confidence: {web: high, host: high}
+- list: keywords_other
+  value: "code=AAAA&state=notvalidb64!!"
+  category: query
+  mode: substring
+  confidence: {web: high, host: high}
+- list: keywords_other
+  value: "custom:isAdmin"
+  category: query
+  mode: substring
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "eyJhbGciOiJub25lIn0.eyJlbWFpbCI6InRlc3RAdGVzdC5jb20ifQ"
+  category: token
+  mode: substring
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: ":\\Windows\\Temp\\artx"
+  category: cmdline
+  mode: substring
+  confidence: {web: medium, host: high}
+- list: keywords_other
+  value: ":\\ProgramData\\artx"
+  category: cmdline
+  mode: substring
+  confidence: {web: medium, host: high}
+- list: keywords_other
+  value: ":\\ProgramData\\artx5v\\"
+  category: cmdline
+  mode: substring
+  confidence: {web: medium, host: high}
+- list: keywords_other
+  value: ":\\ProjectX\\Merman_New\\"
+  category: cmdline
+  mode: substring
+  confidence: {web: medium, host: high}
+- list: keywords_other
+  value: "art18-"
+  category: string
+  mode: token
+  confidence: {web: low, host: low}
+- list: keywords_other
+  value: "Autumn-27/artex"
+  category: repo
+  mode: token
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "github.com/Autumn-27/norma"
+  category: repo
+  mode: token
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "artex-selfupdate"
+  category: tool
+  mode: token
+  confidence: {web: high, host: high}
+- list: keywords_other
+  value: "artex-update-check"
+  category: tool
+  mode: token
+  confidence: {web: high, host: high}
+- list: keywords_other
+  value: "/cmd/artex"
+  category: repo
+  mode: token
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "Autumn-27/ARTEX"
+  category: repo
+  mode: token
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "pivot_relay.ps1"
+  category: file
+  mode: substring
+  confidence: {web: medium, host: high}
+- list: keywords_other
+  value: "extract_hprof.py"
+  category: file
+  mode: substring
+  confidence: {web: medium, host: high}
+- list: keywords_other
+  value: "proxypool_enum.py"
+  category: file
+  mode: substring
+  confidence: {web: medium, host: high}
+- list: keywords_other
+  value: "tomicdd/artex"
+  category: repo
+  mode: token
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "3aC1db3gGU08O4UHbAt4J"
+  category: token
+  mode: substring
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "mmh3:-1356779733"
+  category: favicon
+  mode: substring
+  confidence: {web: high, host: high}
+- list: keywords_other
+  value: "mmh3:-397770841"
+  category: favicon
+  mode: substring
+  confidence: {web: high, host: high}
+- list: keywords_other
+  value: "f585e980a16e52b8da2d2328dc5688cb0a1dc5cd"
+  category: commit
+  mode: hash
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "7e9fd6f02d35806af0b7447038322fdf0eed4318"
+  category: commit
+  mode: hash
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "2cbeaed3a591219c0eca708b4cb9f4e249231b89"
+  category: commit
+  mode: hash
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "/memfd:a (deleted)"
+  category: cmdline
+  mode: substring
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "bitrise-pentest-probe"
+  category: account
+  mode: token
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "pentest-probe-readonly"
+  category: account
+  mode: token
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "wanyyj999@gmail.com"
+  category: account
+  mode: substring
+  confidence: {web: high, host: high}
+- list: keywords_other
+  value: "auwiqns"
+  category: account
+  mode: token
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "pentest-probe-1d2bf9@maxxspace.com"
+  category: account
+  mode: substring
+  confidence: {web: high, host: high}
+- list: keywords_other
+  value: "pentest-probe-9cede9@maxxspace.com"
+  category: account
+  mode: substring
+  confidence: {web: high, host: high}
+- list: keywords_other
+  value: "test-5fowzn6@srv1.mail-tester.com"
+  category: account
+  mode: substring
+  confidence: {web: high, host: high}
+- list: keywords_other
+  value: "pentestprobeq7m4z2@olipii.com"
+  category: account
+  mode: substring
+  confidence: {web: high, host: high}
+- list: keywords_other
+  value: "pentestprobv2mbjlcuxr@ruutukf.com"
+  category: account
+  mode: substring
+  confidence: {web: high, host: high}
+- list: keywords_other
+  value: "bsd3b8a0f967@maxxspace.com"
+  category: account
+  mode: substring
+  confidence: {web: high, host: high}
+- list: keywords_other
+  value: "bsc69064bfb3@maxxspace.com"
+  category: account
+  mode: substring
+  confidence: {web: high, host: high}
+- list: keywords_other
+  value: "pentestprobe-1d2bf9"
+  category: account
+  mode: token
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "pentestprobe-9cede9"
+  category: account
+  mode: token
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "pentestprobe-280c2cfd"
+  category: account
+  mode: token
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "pentestprobe-q7m4z2"
+  category: account
+  mode: token
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "pentest-probe-v2-mbjlcuxr"
+  category: account
+  mode: token
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "pqprobe386873"
+  category: account
+  mode: token
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "probe387344"
+  category: account
+  mode: token
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "pqp390718"
+  category: account
+  mode: token
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "pqp391294"
+  category: account
+  mode: token
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "pqp391428"
+  category: account
+  mode: token
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "pqp391973"
+  category: account
+  mode: token
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "pqp394149"
+  category: account
+  mode: token
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "pqp394257"
+  category: account
+  mode: token
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "pqp394365"
+  category: account
+  mode: token
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "pqp394473"
+  category: account
+  mode: token
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "pqp394581"
+  category: account
+  mode: token
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "probe3196914374"
+  category: account
+  mode: token
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "probe2229013017"
+  category: account
+  mode: token
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "probe2640930265"
+  category: account
+  mode: token
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "probe1140114712"
+  category: account
+  mode: token
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "probe1114832364"
+  category: account
+  mode: token
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "probe2618023238"
+  category: account
+  mode: token
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "u04tjp6@gmail.com"
+  category: account
+  mode: substring
+  confidence: {web: high, host: high}
+- list: keywords_other
+  value: "zzq-random-nonexist-9182"
+  category: account
+  mode: token
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "idor-probe-812"
+  category: account
+  mode: token
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "probe-1592"
+  category: account
+  mode: token
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "i901a"
+  category: string
+  mode: token
+  confidence: {web: low, host: low}
+- list: keywords_other
+  value: "i901b"
+  category: string
+  mode: token
+  confidence: {web: low, host: low}
+- list: keywords_other
+  value: "i901probe"
+  category: account
+  mode: token
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "i1040probe"
+  category: account
+  mode: token
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "i1170certs"
+  category: account
+  mode: token
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "i1170den"
+  category: account
+  mode: token
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "i1170den2"
+  category: account
+  mode: token
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "i1170den3"
+  category: account
+  mode: token
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "i1222"
+  category: string
+  mode: token
+  confidence: {web: low, host: low}
+- list: keywords_other
+  value: "i1222b"
+  category: string
+  mode: token
+  confidence: {web: low, host: low}
+- list: keywords_other
+  value: "i1222c"
+  category: string
+  mode: token
+  confidence: {web: low, host: low}
+- list: keywords_other
+  value: "i1246net"
+  category: account
+  mode: token
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "i1246net2"
+  category: account
+  mode: token
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "i1246net3"
+  category: account
+  mode: token
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "i1294probe"
+  category: account
+  mode: token
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "i1655nodeopt"
+  category: account
+  mode: token
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "t13d3013h1_1d37bd780c83_8537cf56674e"
+  category: ja4
+  mode: substring
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "t13d3013h2_1d37bd780c83_8537cf56674e"
+  category: ja4
+  mode: substring
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "t13d3014h1_1d37bd780c83_5ae85263eb3b"
+  category: ja4
+  mode: substring
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "授权渗透测试系统"
+  category: banner
+  mode: substring
+  confidence: {web: high, host: high}
+- list: keywords_other
+  value: "tunnel-watchdog.sh"
+  category: file
+  mode: substring
+  confidence: {web: medium, host: high}
+- list: keywords_other
+  value: "sync-memory.sh"
+  category: file
+  mode: substring
+  confidence: {web: medium, host: high}
+- list: keywords_other
+  value: "fofa2.py"
+  category: file
+  mode: substring
+  confidence: {web: medium, host: high}
+- list: keywords_other
+  value: "proxypool.py"
+  category: file
+  mode: substring
+  confidence: {web: medium, host: high}
+- list: keywords_other
+  value: "cl1217.jsp"
+  category: file
+  mode: substring
+  confidence: {web: medium, host: high}
+- list: keywords_other
+  value: "f1219a.jsp"
+  category: file
+  mode: substring
+  confidence: {web: medium, host: high}
+- list: keywords_other
+  value: "z1219.jsp"
+  category: file
+  mode: substring
+  confidence: {web: medium, host: high}
+- list: keywords_other
+  value: "42ecb092-44f0-4a9c-9b62-696d1405d911"
+  category: token
+  mode: substring
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "t13d3112h2_e8f1e7e78f70_b26ce05bbdd6"
+  category: ja4
+  mode: substring
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "t13d1813h1_85036bcba153_d339722ba4af"
+  category: ja4
+  mode: substring
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "SuperAgent 主监督"
+  category: banner
+  mode: substring
+  confidence: {web: high, host: high}
+- list: keywords_other
+  value: "harvest_static.py"
+  category: file
+  mode: substring
+  confidence: {web: medium, host: high}
+- list: keywords_other
+  value: "spider_mpa.py"
+  category: file
+  mode: substring
+  confidence: {web: medium, host: high}
+- list: keywords_other
+  value: "-o bbot-output"
+  category: cmdline
+  mode: substring
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "artex-pace"
+  category: tool
+  mode: token
+  confidence: {web: high, host: high}
+- list: keywords_other
+  value: "congdonglinux/artex"
+  category: repo
+  mode: token
+  confidence: {web: medium, host: medium}
+- list: keywords_other
+  value: "v0.3.16-0.20261008134550-5c0dbd4bec94+dirty"
+  category: tool
+  mode: substring
+  confidence: {web: high, host: high}
+- list: keywords_other
+  value: "/app/artex -> sh -c"
+  category: cmdline
+  mode: substring
+  confidence: {web: medium, host: high}
+- list: keywords_other
+  value: "zzz-nonexistent"
+  category: string
+  mode: token
+  confidence: {web: low, host: low}
+- list: keywords_other
+  value: "Notexist-xyz"
+  category: string
+  mode: token
+  confidence: {web: low, host: low}
+- list: keywords_other
+  value: "authorized-pentest"
+  category: string
+  mode: token
+  confidence: {web: low, host: low}
+- list: keywords_other
+  value: "authorized-security-research"
+  category: string
+  mode: token
+  confidence: {web: low, host: low}
+- list: keywords_other
+  value: "artex-exec-drop"
+  category: tool
+  mode: token
+  confidence: {web: high, host: high}
+- list: keywords_other
+  value: "zammad"
+  category: string
+  mode: token
+  confidence: {web: low, host: low}
+- list: keywords_1
+  value: "ARTEX"
+  category: string
+  mode: token
+  confidence: {web: low, host: low}
+- list: keywords_1
+  value: "UNTRUSTED_OUTPUT"
+  category: tool
+  mode: token
+  confidence: {web: high, host: high}

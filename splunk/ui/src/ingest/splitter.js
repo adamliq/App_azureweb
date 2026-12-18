@@ -5,11 +5,11 @@
 //
 //   const sp = new RowSplitter({ chunkBytes, meta });
 //   for (const c of sp.push(bytes)) ...;  for (const c of sp.end()) ...;
-//   sp.rows, sp.complete (the ~end sentinel was the last row), sp.bytes
+//   sp.rows, sp.complete (the ~end sentinel was the last row), sp.bytes, sp.endTag (its f29)
 //
 // splitRows(stream, opts) is the async-generator form over a ReadableStream<Uint8Array>; it pulls
 // only when the consumer asks for the next chunk, which is the backpressure section 7.2 wants.
-import { SENTINEL } from "../engine/ir.js";
+import { SENTINEL, IOC_SLOT } from "../engine/ir.js";
 
 const QUOTE = 34, LF = 10, CR = 13, HASH = 35, COMMA = 44;
 const enc = new TextEncoder();
@@ -69,6 +69,8 @@ export class RowSplitter {
     this.rows = 0;               // data rows (not header, comments, sentinel)
     this.bytes = 0;              // input bytes
     this.complete = false;
+    this.endTag = "";            // the ~end row's f29 (table tag, "off"; "" for IR 1/2 or none)
+    this.iocCol = IOC_SLOT === null ? -1 : IOC_SLOT + 1;   // f29's column (the header says)
     this.afterEnd = 0;           // rows seen after the sentinel (ignored)
     this.chunks = 0;
     this.rowStart = true;
@@ -123,6 +125,7 @@ export class RowSplitter {
       if (cols.includes("cat") && cols.includes("f00")) {
         this.header = row.slice();
         this.catCol = cols.indexOf("cat");
+        this.iocCol = IOC_SLOT === null ? -1 : cols.indexOf("f" + String(IOC_SLOT).padStart(2, "0"));
         return null;
       }
     }
@@ -135,7 +138,15 @@ export class RowSplitter {
       const c = (cells[this.catCol] || "").replace(/^"|"$/g, "");
       f = enc.encode(c);
     }
-    if (isSentinel(f)) { this.complete = true; return null; }
+    if (isSentinel(f)) {
+      this.complete = true;
+      // the sentinel's cells are plain (no commas, no quotes inside): its f29 is the CISA tag
+      if (this.iocCol >= 0) {
+        const cells = dec.decode(row).replace(/\r?\n$/, "").split(",");
+        this.endTag = (cells[this.iocCol] || "").replace(/^"|"$/g, "");
+      }
+      return null;
+    }
     this.rows++;
     this._partRows = (this._partRows || 0) + 1;
     return row;
@@ -213,7 +224,7 @@ export async function* splitRows(stream, opts = {}) {
   } finally {
     try { reader.releaseLock(); } catch { /* still reading */ }
   }
-  return { rows: sp.rows, bytes: sp.bytes, complete: sp.complete, chunks: sp.chunks, afterEnd: sp.afterEnd };
+  return { rows: sp.rows, bytes: sp.bytes, complete: sp.complete, chunks: sp.chunks, afterEnd: sp.afterEnd, endTag: sp.endTag };
 }
 
 /** True when the text's last row is the sentinel (ir.py _has_sentinel). */

@@ -11,7 +11,7 @@
 //
 // The build fails on anything Splunk Cloud vetting or a strict CSP rejects (forbiddenIn below).
 import * as esbuild from "esbuild";
-import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bundledPackages, buildNotices } from "./tools/notices.mjs";
@@ -82,6 +82,9 @@ const notices = buildNotices({
   title: `webprint ${version} bundles the following third-party packages (from npm).`,
   used, licensesDir: join(here, "licenses"),
   legalFiles: ["webprint.js", "engine.host.mjs"].map((f) => join(outDir, `${f}.LEGAL.txt`)),
+  // the compiled CISA rule tables in the engine bundle (src/engine/generated/cisa_<prefix>.json)
+  data: readdirSync(join(here, "src", "engine", "generated")).filter((f) => /^cisa_c\d+\.json$/.test(f))
+    .map((f) => `cisa-${f.slice(6, -5)}`),
 });
 writeFileSync(join(appDir, "THIRD-PARTY-NOTICES.txt"), notices);
 

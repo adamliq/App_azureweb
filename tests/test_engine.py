@@ -298,8 +298,8 @@ def _signals(a: SessionAgg, profiles=None, cfg=None) -> set[str]:
 
 
 def test_signal_kinds_are_unique_and_in_table_order():
-    assert len(SIGNAL_KINDS) == len(set(SIGNAL_KINDS)) == 53
-    assert SIGNAL_KINDS[0] == "new_client" and SIGNAL_KINDS[-1] == "agent_ua"
+    assert len(SIGNAL_KINDS) == len(set(SIGNAL_KINDS)) == 54
+    assert SIGNAL_KINDS[0] == "new_client" and SIGNAL_KINDS[-2:] == ("agent_ua", "cisa_ioc")
 
 
 @pytest.mark.parametrize("build,kind,near", [

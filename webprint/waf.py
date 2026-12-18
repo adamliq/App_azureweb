@@ -51,6 +51,7 @@ class WafHit(NamedTuple):
     match_vars: tuple[str, ...]    # matchVariableName, <= 8
     match_values: tuple[str, ...]  # redacted (section 5.2), aligned with match_vars
     resource_id: str = ""      # the whole resourceId, lower-cased (parser._resource_id)
+    ioc: str = ""              # CISA rule indicator ids of the row (cisa.py; DESIGN.md 26)
 
 
 class WafVerdict(NamedTuple):

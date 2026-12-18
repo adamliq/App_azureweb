@@ -8,6 +8,20 @@ import { fmtNum, fmtTime, fmtDur, fmtBytes, fmtPct, DASH } from "../format.js";
 import { patternLabel, stageLabel, BASELINE_LABEL, BASELINE_NOTE, AGGR_LABEL, AGGR_NOTE, RES_TYPE_LABEL } from "../labels.js";
 import { themeVars } from "../charts.jsx";
 import { PortalLink, capText, ttbText, typesText, hostsText } from "../views/ips.jsx";
+import { CisaBadge, cisaCatsText, cisaTitle, cisaIdsText, cisaSourcesText } from "./CisaBadge.jsx";
+
+/** The "CISA ARTEX" line of an address (11.7): its row's cisa, or "none" / "not evaluated". */
+export function CisaLine({ c, data }) {
+  if (!c) return <span class="wp-muted">{data?.cisa ? "no rule indicator" : "not evaluated in this run"}</span>;
+  const ids = c.ids || [];
+  return (
+    <span data-testid="ip-metrics-cisa">
+      <CisaBadge c={c} showStrength />{" "}
+      <span class="wp-small">{fmtNum(c.requests)} requests {"\u00b7"} {cisaCatsText(c) || DASH}</span>
+      <div class="wp-small wp-muted wp-mono" title={cisaTitle(c)}>{cisaIdsText(ids)}{c.ids_more ? ` +${fmtNum(c.ids_more)} more` : ""}{c.first ? <span style={{ fontFamily: "inherit" }}> {"\u00b7"} {fmtTime(c.first)} {"\u2192"} {fmtTime(c.last)}</span> : null}</div>
+    </span>
+  );
+}
 
 /** The single address of an ip search (the /32 or /128 cidr), or null. */
 export function addressOf(r) {
@@ -50,6 +64,7 @@ function Row({ row, data, onCampaign }) {
         : <>blocked {fmtNum(waf.block)}{waf.detect ? ` \u00b7 detection mode ${fmtNum(waf.detect)}` : ""} {"\u00b7"} logged {fmtNum(waf.log)} {"\u00b7"} allowed {fmtNum(waf.allow)}{waf.challenge ? ` \u00b7 challenged ${fmtNum(waf.challenge)}` : ""} {"\u00b7"} <b>{fmtNum(row.success_after_block)}</b> succeeded after a block</>}</dd>
       <dt>Entra sign-ins</dt><dd>{row.signins ? `${fmtNum(row.signins.failed)} failed \u00b7 ${fmtNum(row.signins.ok)} succeeded` : <span class="wp-muted">{data?.signin === false ? "no sign-in logs" : "none"}</span>}</dd>
       <dt>Verdict</dt><dd data-testid="ip-metrics-verdict"><span class="wp-row" style={{ gap: "12px" }}>{row.verdict ? <Verdict verdict={row.verdict} /> : <span class="wp-muted">{row.anomalies ? "not triaged" : "no anomaly"}</span>}{row.max_risk !== null && <Risk score={row.max_risk} />}<span class="wp-muted">{fmtNum(row.anomalies)} {row.anomalies === 1 ? "anomaly" : "anomalies"}</span></span></dd>
+      <dt>CISA ARTEX</dt><dd><CisaLine c={row.cisa} data={data} /></dd>
       <dt>Attacks</dt><dd>{row.attacks?.length ? <span class="wp-ev">{row.attacks.map((a) => <span class="wp-tag" key={a.id} title={`${a.id}: ${fmtNum(a.requests)} requests, blocked ${fmtNum(a.blocked)}, failed ${fmtNum(a.failed)}, succeeded ${fmtNum(a.succeeded)}`}>{patternLabel(a.id)}{a.mitre?.length ? ` \u00b7 ${a.mitre.join(", ")}` : ""}</span>)}</span> : none}</dd>
       <dt>Stages</dt><dd>{list(row.stages, stageLabel) || none}{row.mitre?.length ? <div class="wp-small wp-muted wp-mono">{row.mitre.join(", ")}</div> : null}</dd>
       <dt>Assets</dt><dd data-testid="ip-metrics-assets">{hostsText(as)}
@@ -91,12 +106,15 @@ export function IpMetrics({ r }) {
       <div data-testid="ip-metrics">
         {!d ? <div class="wp-muted">Loading{"\u2026"}</div>
           : d.available === false ? <div class="wp-muted">{noRowText({ reason: "no_ips" })}</div>
-            : kind === "ip" ? (d.row ? <Row row={d.row} data={d.data} onCampaign={openCampaign} /> : <div class="wp-muted" data-testid="ip-metrics-none">{noRowText(d)}</div>)
+            : kind === "ip" ? (d.row ? <Row row={d.row} data={d.data} onCampaign={openCampaign} /> : <>
+              <div class="wp-muted" data-testid="ip-metrics-none">{noRowText(d)}</div>
+              {d.cisa?.length > 0 && <div class="wp-small" style={{ marginTop: "6px" }} data-testid="ip-metrics-cisa-extra">
+                <b>CISA ARTEX:</b> the address is on the rule's IP list ({d.cisa.map((x) => x.id).join(", ")}), seen in {cisaSourcesText(d.cisa) || "the logs"} without a web session.</div>}</>)
               : d.rows?.length ? <div class="wp-table-wrap" style={{ maxHeight: "300px" }}><table class="wp-table" aria-label="Addresses in the range">
-                <thead><tr><th>IP</th><th>Verdict</th><th class="num">Risk</th><th class="num">Reqs</th><th>Types (MITRE)</th><th class="num">Time to block</th></tr></thead>
+                <thead><tr><th>IP</th><th>Verdict</th><th class="num">Risk</th><th class="num">Reqs</th><th>Types (MITRE)</th><th>CISA</th><th class="num">Time to block</th></tr></thead>
                 <tbody>{d.rows.map((x) => <tr key={x.ip} class="clickable" tabIndex={0} onClick={() => investigate(x.ip)} onKeyDown={(e) => { if (e.key === "Enter") investigate(x.ip); }}>
                   <td class="wp-mono">{x.ip}</td><td>{x.verdict ? <Verdict verdict={x.verdict} /> : <span class="wp-muted">{DASH}</span>}</td><td class="num">{x.max_risk ?? DASH}</td>
-                  <td class="num">{fmtNum(x.requests)}</td><td class="wp-wrap">{typesText(x) || DASH}</td><td class="num">{ttbText(x, null)}</td></tr>)}</tbody></table></div>
+                  <td class="num">{fmtNum(x.requests)}</td><td class="wp-wrap">{typesText(x) || DASH}</td><td>{x.cisa ? <CisaBadge c={x.cisa} compact /> : ""}</td><td class="num">{ttbText(x, null)}</td></tr>)}</tbody></table></div>
                 : <div class="wp-muted">No listed address in this range.</div>}
       </div>
     </Card>

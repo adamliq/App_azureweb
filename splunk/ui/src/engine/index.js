@@ -8,6 +8,7 @@
 
 import { Config, FIELD_TYPES } from "./config.js";
 import { RecordReader } from "./records.js";
+import { SLICE_CATEGORY, KEY as CISA_KEY, tables as cisaTables, matcherOfIds as cisaMatcherOfIds } from "./cisa.js";
 import { PlanBuilder } from "./plan.js";
 import { buildBaseline, detect, extendBaseline, tune } from "./pipeline.js";
 import { analyseAll } from "./analyst.js";
@@ -201,7 +202,7 @@ export class EngineSession {
     const tk = new Ticker(16);               // freeze gate (sleeping tabs) and page-thread yields
     if (files) {
       for (const f of files) {
-        const rr = new RecordReader(onRecord, { onRow });
+        const rr = new RecordReader(onRecord, { onRow, slices: true });   // + its ~end tag record
         for await (const piece of fileTextPieces(f.data)) {
           rr.push(piece);
           await tk.maybe();
@@ -225,6 +226,9 @@ export class EngineSession {
         got.texts[i] = null;                 // let the chunk go
         await tk.maybe();
       }
+      // ir.read_ir(slices=True): one record per complete slice with its ~end f29 (the chunks
+      // carry no sentinel; the splitter kept the tag), from which report.cisa.status is derived
+      for (const s of got.slices) if (s.complete) onRecord({ category: SLICE_CATEGORY, [CISA_KEY]: s.endTag || "" });
     } else throw new Error(`${what}: no files and no plan`);
     this.lastIr = diag.result();
     return pb;
@@ -356,6 +360,9 @@ export function engineMethods() {
   // the Splunk source of this engine (one per init; it remembers the export → jobs fallback)
   const source = (host) => {
     if (host.wpSourceFor !== host.args) { host.wpSource = splunkSource(host.args); host.wpSourceFor = host.args; }
+    // cisa_rules empty (Settings > Detection rules off): the `_nocisa` IR searches, so Splunk
+    // skips the CISA macros (design 11.4; the slices' ~end tag "off" gives report.cisa off)
+    if (host.wpSource && host.args?.cisa !== false) host.wpSource.cisa = ((sess(host).cfg || {}).cisa_rules || []).length > 0;
     return host.wpSource;
   };
   const m = {
@@ -375,6 +382,14 @@ export function engineMethods() {
         req.target = [...Target.parse(ips ?? []).cidrs];
       }
       return src.plan(req, { signal: x.signal });
+    },
+    // the bundled CISA rule tables and the ones the config enables (settings view); describe:
+    // display fields of hit ids ({ids, source}) -> [{id, list, category, confidence, value, ...}]
+    cisaTables: async (a, host) => ({ enabled: [...(sess(host).cfg.cisa_rules || [])], tables: cisaTables() }),
+    cisaDescribe: async (a, host) => {
+      const ids = (a && a.ids) || [];
+      const mm = cisaMatcherOfIds(ids);
+      return mm === null ? [] : ids.filter((x) => mm.ind.has(String(x).split("@")[0])).map((x) => mm.describe(String(x), (a && a.source) || "afd"));
     },
     irDiagnostics: async (a, host) => sess(host).lastIr || null,
     baselineSummary: async (a, host) => sess(host).summary(),

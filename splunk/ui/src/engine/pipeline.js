@@ -21,8 +21,9 @@ import { BatchStats, Fingerprint, fingerprintAgg, docFreq, learnStopTokens, sign
 import { HashingEmbedder, dot, percentile } from "./embed.js";
 import { EDGE_FIELDS } from "./aggregate.js";
 import { signalIds } from "./catalogue.js";
-import { heuristicRisk } from "./analyst.js";
+import { heuristicRisk, cisaCorroborated } from "./analyst.js";
 import * as IPS from "./ipstats.js";
+import * as cisa from "./cisa.js";
 import { PyRandom } from "./pyrandom.js";
 import { SparseStore, takeCsr, normCsr } from "../vdb/store.js";
 import { scoreRow } from "../vdb/links.js";
@@ -97,6 +98,14 @@ const rowOf = (Q, j) => ({ cols: Q.indices.subarray(Q.indptr[j], Q.indptr[j + 1]
 
 /** build_baseline: FPRINT in order per partition, stop tokens, EMBED, store rows in
  * (start, entity) order, profiles from the partitions, popularity from FirstUse, evict. */
+/** A session with strong or medium CISA indicators is never learned as normal (DESIGN.md 26.5;
+ * counted parse_stats.cisa_excluded) */
+export function cisaExcluded(a) {
+  if (!a.cisa) return false;
+  const st = cisa.summaryStrength(a.cisa);
+  return st === "strong" || st === "medium";
+}
+
 export function buildBaseline(run, cfg = null, { progress = null } = {}) {
   cfg = cfg || run.cfg;
   const step = progress || (() => {});
@@ -113,8 +122,10 @@ export function buildBaseline(run, cfg = null, { progress = null } = {}) {
   profiles.frontedOverride = (s) => fronted.fronted(s);
   const df = new Map();
   const recs = [];
+  let excl = 0;
   for (const part of run.parts) {
     for (const a of run.iterPart(part)) {
+      if (cisaExcluded(a)) { excl++; continue; }
       const fp = fingerprintAgg(a, profiles, cfg, null, run.first_use);
       profiles.update(a);
       docFreq(df, fp.tokens);
@@ -123,6 +134,7 @@ export function buildBaseline(run, cfg = null, { progress = null } = {}) {
     }
   }
   profiles.frontedOverride = null;
+  if (excl && run.parse_stats) run.parse_stats.cisa_excluded = (run.parse_stats.cisa_excluded || 0) + excl;
   const total = recs.length;
   profiles.site_via = new Map([...run.site_via].map(([k, v]) => [k, [...v]]));
   profiles.popularityFromFirstUse(run.first_use);
@@ -339,6 +351,7 @@ export async function detect(run, state, { learn = false, detail = false, patter
     const d = { session_id: fp.session_id, entity: fp.entity, display: fp.display, kind: fp.kind, start: fp.start,
       end: fp.end, features: fp.features, signals: fp.signals.map(signalToDict), tokens: fp.tokens,
       edges: a.edges.slice(0, EDGES_REPORTED).map(edgeDict), peers: new Map(a.peers) };
+    if (a.cisa) d.cisa = a.cisa;
     if (extra) Object.assign(d, extra);
     fps.set(a.session_id, d);
   }
@@ -405,6 +418,10 @@ export async function detect(run, state, { learn = false, detail = false, patter
       features: fpd ? fpd.features : {},
       edges: fpd ? fpd.edges : [] };
     if (prun) prun.annotate(a, j, fpd || {});
+    if (fpd && fpd.cisa) {
+      a.cisa = cisa.anomalyCisa(fpd.cisa);
+      a.cisa.corroborated = cisaCorroborated(a);
+    }
     return a;
   };
   let trunc = 0;
@@ -431,12 +448,15 @@ export async function detect(run, state, { learn = false, detail = false, patter
     anomalies,
     sources: Object.fromEntries(srcKeys.map((s) => [s, Math.trunc(sources.get(s) || 0)])),
   };
+  // report.cisa (DESIGN.md 26.6): the parse counters now, the sessions with ipstats.build
+  report.cisa = cisa.reportBase(cisa.forCfg(cfg), report.parse_stats);
   if (target !== null) report.target = target.report(stats, lives);
   if (prun) prun.finish(report, anomalies);
   if (trunc) report.anomalies_truncated = trunc;
   if (clTrunc) report.clusters_truncated = clTrunc;
   if (wafTrunc) report.waf_index_truncated = wafTrunc;
   report.ips = IPS.build({ fold: ipFold, lives, types, prun, run, state, report, window, targeted: target !== null });
+  cisa.reportFinal(report.cisa);
   if (detail) {
     const results = lives.map((x, j) => {
       const fpd = fps.get(x.sid) || null;
@@ -477,6 +497,7 @@ export function extendBaseline(state, aggs) {
   let newest = null;
   for (const a of aggs) {
     if (have.has(a.session_id)) continue;
+    if (cisaExcluded(a)) continue;
     const fp = fingerprintAgg(a, state.profiles, cfg);
     state.profiles.update(a);
     recs.push({ start: fp.start, entity: fp.entity, row: emb.embedOne(fp.tokens), meta: rowMeta(fp) });

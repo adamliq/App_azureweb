@@ -12,7 +12,10 @@
 #
 # Steps: 1 container, 2 data (synth seed 7 through HEC in the three Event Hub shapes), 3 app
 # (installed from splunk/dist/webprint-*.spl when D's package exists), 4-5 SPL fidelity and the
-# Python engine on the SPL output (test_e2e.py), 5a the targeted reference (ir fetch/run
+# Python engine on the SPL output (test_e2e.py, with the CISA indicator slot f29 row for row and
+# the search time with and without the CISA macros), 4c the CISA vectors through the SPL
+# projection (cisa_e2e.py, makeresults: nothing indexed), 4d the CISA extra fixture through the
+# file path, Python = JS (cisa_fixture.py), 5a the targeted reference (ir fetch/run
 # --target-ip), 5b the JS ingest layer (ingest_e2e.mjs), 6 the page in Chromium (page_e2e.cjs), 7 the
 # AppInspect gate (D's tools/appinspect.sh), 8 RESULTS.md. Exit 1 on any failed check.
 # Needs docker, python3 (with webprint importable) and, for step 6, node with playwright.
@@ -118,6 +121,12 @@ fi
 python3 splunk/docker/test_e2e.py --work "$WORK" --synth "$WORK/synth" --inline-macros \
   --results splunk/docker/RESULTS.md || status=1
 
+# 4c-4d. CISA ARTEX: the frozen vectors through the SPL projection (makeresults, nothing indexed),
+# the extra fixture through the file path (Python = JS; the page opens the report in step 6)
+python3 splunk/docker/cisa_e2e.py --results splunk/docker/RESULTS.md || status=1
+python3 splunk/docker/cisa_fixture.py --work "$WORK" --baseline "$WORK"/ir/baseline/*.wpir.csv* \
+  --config "$WORK/synth/config.json" --results splunk/docker/RESULTS.md || status=1
+
 # 5a. the targeted reference (splunk/DESIGN.md 22.9): only TARGET's web rows from Splunk, then
 # baseline -> tune --apply -> targeted detect over the live day; step 6 compares the page with it
 TARGET=${TARGET:-203.0.113.150}
@@ -139,6 +148,7 @@ RESULTS=splunk/docker/RESULTS.md node splunk/docker/ingest_e2e.mjs --work "$WORK
 # 6. the page in Chromium ----------------------------------------------------------------
 if [ -z "${SKIP_BROWSER:-}" ] && [ -n "$PKG" ] && [ -f splunk/docker/page_e2e.cjs ] && (cd splunk/ui && node -e 'require("playwright")') 2>/dev/null; then
   REPORT_PY="$WORK/report_spl_py.json" CONFIG="$WORK/synth/config.json" OUT="$WORK/page" \
+    FIXTURE_REPORT="$WORK/fixture/report_fixture_py.json" \
     SHOTS=splunk/app RESULTS=splunk/docker/RESULTS.md node splunk/docker/page_e2e.cjs \
     | tee "$WORK/page.log" || status=1
 else

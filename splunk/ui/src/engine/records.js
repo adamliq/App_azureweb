@@ -2,7 +2,7 @@
 // with Python's JSON types kept (pyLoads: integral floats and big ints stay distinguishable),
 // since the Python engine reads them back from JSON with those types.
 
-import { SCHEMA, DROP } from "./ir.js";
+import { SCHEMA, DROP, IOC_SLOT, CISA_KEY } from "./ir.js";
 import { pyLoads } from "./pyjson.js";
 import { lower } from "./pystr.js";
 
@@ -72,6 +72,9 @@ export function recordOf(row) {
       else setdefault(slot.level === "p" ? props : rec, slot.name, v);
     }
     if (props) rec.properties = props;
+    // IR 3: the CISA cell as the record key (present = evaluated before projection, never
+    // re-matched on the reduced record; "" = no hit, or an IR 1/2 row: no f29)
+    if (IOC_SLOT !== null) rec[CISA_KEY] = row[IOC_SLOT + 1] || "";
     return rec;
   }
   if (cat === DROP) {
@@ -83,6 +86,7 @@ export function recordOf(row) {
 }
 
 import { IrReader, makeRowFilter } from "./ir.js";
+import { SLICE_CATEGORY } from "./cisa.js";
 
 /**
  * One IR file (or Splunk chunk) -> typed flat records, pushed as text pieces split anywhere:
@@ -92,7 +96,9 @@ import { IrReader, makeRowFilter } from "./ir.js";
  *   const rr = new RecordReader((rec) => ...);  rr.push(piece); ...; rr.end();
  */
 export class RecordReader {
-  constructor(onRecord, { windows = null, stats = null, onRow = null } = {}) {
+  constructor(onRecord, { windows = null, stats = null, onRow = null, slices = false } = {}) {
+    this.onRecord = onRecord;
+    this.slices = slices;
     let filter = null;
     const r = this.reader = new IrReader((row) => {
       if (onRow) onRow(row);
@@ -104,14 +110,19 @@ export class RecordReader {
     });
   }
   push(text) { this.reader.push(text); }
-  end() { this.reader.end(); }
+  end() {
+    this.reader.end();
+    // read_ir(slices=True): a complete input ends with one record carrying its ~end f29 (the
+    // table tag, "off", or "" for IR 1/2), from which the parser counts cisa_slices_*
+    if (this.slices && this.reader.complete) this.onRecord({ category: SLICE_CATEGORY, [CISA_KEY]: this.reader.endTag });
+  }
 }
 
 /** IR text(s) -> typed flat records, windows applied and counted as ir.read_ir does. */
-export function recordsOf(texts, { windows = null, stats = null } = {}) {
+export function recordsOf(texts, { windows = null, stats = null, slices = false } = {}) {
   const out = [];
   for (const text of Array.isArray(texts) ? texts : [texts]) {
-    const rr = new RecordReader((rec) => out.push(rec), { windows, stats });
+    const rr = new RecordReader((rec) => out.push(rec), { windows, stats, slices });
     rr.push(text);
     rr.end();
   }

@@ -7,7 +7,8 @@ pattern and in the analysis), so a finding can be matched with a detection writt
 Prefixes: `FD-` Front Door access log, `WAF-` the Front Door WAF log, `APIM-` API Management
 gateway log, `APP-` App Service HTTP log, `COR-` correlation across sources, `WEB-` behaviour
 over any web category, and for the optional extra sources `MDE-` Defender XDR, `KV-` Key
-Vault, `AAD-` Entra ID, `GRAPH-` Microsoft Graph activity.
+Vault, `AAD-` Entra ID, `GRAPH-` Microsoft Graph activity, and `CISA-` the vendored CISA rule
+indicators (DESIGN.md section 26).
 
 Three things live here:
 
@@ -28,7 +29,7 @@ from typing import Sequence
 
 WEB_SOURCES = ("afd", "waf", "apim", "app")
 EXTRA_SOURCES = ("mde_proc", "kv", "aad_audit", "aad_signin", "graph")
-PREFIXES = ("FD", "WAF", "APIM", "APP", "COR", "WEB", "MDE", "KV", "AAD", "GRAPH")
+PREFIXES = ("FD", "WAF", "APIM", "APP", "COR", "WEB", "MDE", "KV", "AAD", "GRAPH", "CISA")
 COVERAGE_STATES = ("covered", "partial", "gap")
 
 
@@ -159,6 +160,36 @@ _RULE_LIST: tuple[Rule, ...] = (
     _r("AAD-002", "Privileged role or app role assignment", ("aad_audit",), note="aad_audit episodes"),
     _r("AAD-003", "Sign-in failure burst from one IP", ("aad_signin",), note="aad_signin episodes"),
     _r("GRAPH-001", "Burst of distinct Microsoft Graph operations", ("graph",), note="graph episodes"),
+    # --- CISA ARTEX rule indicators (Sigma 261455, DESIGN.md section 26) ------------------------
+    _r("CISA-001", "Client address on CISA ARTEX list (attributed)", _ALL + EXTRA_SOURCES,
+       ("cisa_ioc",)),
+    _r("CISA-002", "Listed address claimed in a spoofable field, shared egress, or mentioned in "
+       "text", _ALL + EXTRA_SOURCES, ("cisa_ioc",), "partial",
+       "never an anomaly alone: claimed and shared-egress addresses are weak"),
+    _r("CISA-003", "ARTEX tool user agent / client identifier",
+       ("afd", "waf", "apim", "app", "aad_signin", "kv", "graph"), ("cisa_ioc",)),
+    _r("CISA-004", "ARTEX header names", ("apim", "waf"), ("cisa_ioc",), "partial",
+       "APIM logs header names only when the diagnostic setting logs headers; Front Door does "
+       "not log them"),
+    _r("CISA-005", "ARTEX request artefacts (query fragments, tokens)",
+       _ALL + ("graph", "kv"), ("cisa_ioc",), "partial", "no request bodies in the logs"),
+    _r("CISA-006", "ARTEX probe accounts / emails",
+       ("app", "aad_signin", "aad_audit", "kv", "graph") + _ALL, ("cisa_ioc",), "partial",
+       "only where a log field carries the account or email"),
+    _r("CISA-007", "ARTEX infrastructure domains", _ALL + EXTRA_SOURCES, ("cisa_ioc",),
+       "partial", "no DNS or egress logs; domains seen in logged URLs, referers and text"),
+    _r("CISA-008", "ARTEX file hashes", ("mde_proc",), ("cisa_ioc",), "partial",
+       "executed images only"),
+    _r("CISA-009", "ARTEX host and runtime artefacts", ("mde_proc",) + _ALL, ("cisa_ioc",),
+       "partial", "process command lines and logged text only"),
+    _r("CISA-010", "Agent tool names with ARTEX / UNTRUSTED_OUTPUT (keywords_1 and keywords_2)",
+       _ALL + EXTRA_SOURCES, ("cisa_ioc",), "partial", "logged text fields only"),
+    _r("CISA-011", "ZQAgent masquerade flags (keywords_3..7, --noform)", ("mde_proc",),
+       ("cisa_ioc",), note="with the extras keep rule for non-web parents"),
+    _r("CISA-012", "ARTEX JA4 fingerprints", ("afd",), ("cisa_ioc",), "partial",
+       "Front Door logs JA4 only on some SKUs"),
+    _r("CISA-013", "Favicon mmh3, git SHAs, console banners", _ALL, (), "gap",
+       "not observable in these logs (favicon hashes, repositories, commits, console output)"),
 )
 
 RULES: dict[str, Rule] = {r.id: r for r in _RULE_LIST}
@@ -218,6 +249,16 @@ SIGNAL_IDS: dict[str, tuple[str, ...]] = {
     "stage_progression": ("WEB-044",),
     "aspnet_probe": ("WEB-046", "APP-011"),
     "agent_ua": ("WEB-045",),
+    "cisa_ioc": tuple(f"CISA-{i:03d}" for i in range(1, 13)),
+}
+
+# CISA indicator category -> the catalogue id a hit in it evidences (ip: by role; clauses add
+# CISA-010 / CISA-011; fingerprint adds these as signal refs, cisa.catalogue_refs).
+CISA_CATEGORY_IDS: dict[str, str] = {
+    "ua": "CISA-003", "tool": "CISA-003", "header": "CISA-004", "query": "CISA-005",
+    "token": "CISA-005", "account": "CISA-006", "domain": "CISA-007", "hash": "CISA-008",
+    "file": "CISA-009", "cmdline": "CISA-009", "banner": "CISA-009", "string": "CISA-010",
+    "ja4": "CISA-012", "repo": "CISA-009", "commit": "CISA-009", "favicon": "CISA-009",
 }
 
 # Kill-chain stage (canonical order, DESIGN.md section 13.9) -> rule ids that evidence it.
@@ -256,7 +297,8 @@ _HEAD = {"WEB": "Behaviour over any web category", "FD": "Front Door access log"
          "APP": "App Service HTTP log", "COR": "Correlation across sources",
          "MDE": "Defender XDR process events (optional)", "KV": "Key Vault audit events (optional)",
          "AAD": "Entra ID audit and sign-in logs (optional)",
-         "GRAPH": "Microsoft Graph activity logs (optional)"}
+         "GRAPH": "Microsoft Graph activity logs (optional)",
+         "CISA": "CISA ARTEX rule indicators (Sigma 261455, vendored)"}
 _MARK = {"covered": "yes", "partial": "partly", "gap": "no"}
 
 

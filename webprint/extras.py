@@ -37,6 +37,7 @@ from collections import Counter, deque
 from functools import lru_cache
 from typing import Iterable, Iterator, NamedTuple
 
+from . import cisa
 from .config import (APP_CRED_OPS, BENIGN_CHILDREN, KV_READ_OPS, PRIV_OPS, SHELL_PROCS, Config,
                      strip_ip_port, subnet_of, ua_family)
 
@@ -70,6 +71,7 @@ class ExtraEvent(NamedTuple):
     parent: str = ""  # the web-server ancestor of a process event
     detail: str = ""  # verbs csv, operation name, error code
     ok: bool = True
+    ioc: str = ""     # CISA rule indicator ids (slot + IP-field roles; DESIGN.md 26.3)
 
 
 # ----------------------------------------------------------------------- field access
@@ -267,7 +269,7 @@ def _kv_object(oid: str, cfg: Config) -> str:
     return ""
 
 
-def _mde(rec, props, cfg, stats) -> ExtraEvent | None:
+def _mde(rec, props, cfg, stats, force: bool = False) -> ExtraEvent | None:
     low: list = []
     parent = _proc(_s(_get(props, low, "InitiatingProcessFileName")))
     gparent = _proc(_s(_get(props, low, "InitiatingProcessParentFileName")))
@@ -276,11 +278,13 @@ def _mde(rec, props, cfg, stats) -> ExtraEvent | None:
         web = parent
     elif _is_web(gparent, procs):
         web = gparent
+    elif force:
+        web = parent
     else:
         stats["extras_rejected_parent"] += 1
         return None
     child = _proc(_s(_get(props, low, "FileName")))
-    if not child or child in BENIGN_CHILDREN:
+    if (not child or child in BENIGN_CHILDREN) and not force:
         stats["extras_rejected_child"] += 1
         return None
     ts = _time(rec, props)
@@ -294,18 +298,18 @@ def _mde(rec, props, cfg, stats) -> ExtraEvent | None:
            f"mde|{device}|{ts}|{child}|{parent}")
     acct = _s(_get(props, low, "AccountName")).lower()
     via = parent if parent != web else ""
-    return ExtraEvent(eid, "mde_proc", "proc_spawn", ts, "", acct, device, child, web,
-                      ",".join(verbs) + (f";via={via}" if via else ""), True)
+    return ExtraEvent(eid, "mde_proc", "ioc_event" if force else "proc_spawn", ts, "", acct,
+                      device, child, web, ",".join(verbs) + (f";via={via}" if via else ""), True)
 
 
-def _kv(rec, props, cfg, stats) -> ExtraEvent | None:
+def _kv(rec, props, cfg, stats, force: bool = False) -> ExtraEvent | None:
     rid = _s(rec.get("resourceId") or rec.get("ResourceId"))
-    if "/VAULTS/" not in rid.upper():
+    if "/VAULTS/" not in rid.upper() and not force:
         stats["extras_rejected_kv_resource"] += 1
         return None
     op = _s(rec.get("operationName") or rec.get("OperationName"))
     lo = op.lower()
-    if lo not in _KV_READ_LOWER:
+    if lo not in _KV_READ_LOWER and not force:
         stats["extras_rejected_kv_op"] += 1
         return None
     ts = _time(rec, props)
@@ -321,16 +325,18 @@ def _kv(rec, props, cfg, stats) -> ExtraEvent | None:
     actor = _identity(ident.get("claim") if isinstance(ident, dict) else {})
     obj = _kv_object(_s(_get(props, low, "id")), cfg)
     corr = _s(rec.get("correlationId") or rec.get("CorrelationId"))
-    kind = "secret_list" if "list" in lo else "secret_read"
+    kind = "ioc_event" if force else "secret_list" if "list" in lo else "secret_read"
     eid = f"kv|{corr}|{op}|{obj}" if corr else f"kv|{vault}|{ts}|{op}|{obj}|{actor}"
     return ExtraEvent(eid, "kv", kind, ts, ip, actor, vault, obj, "", op, ok)
 
 
-def _audit(rec, props, cfg, stats) -> ExtraEvent | None:
+def _audit(rec, props, cfg, stats, force: bool = False) -> ExtraEvent | None:
     low: list = []
     op = _s(_get(props, low, "activityDisplayName")) or _s(rec.get("operationName"))
     lo = op.lower().replace("\u2013", "-")
-    if lo in _APP_CRED_LOWER:
+    if force:
+        kind = "ioc_event"
+    elif lo in _APP_CRED_LOWER:
         kind = "app_credential_added"
     elif lo in _PRIV_LOWER:
         kind = "privilege_change"
@@ -450,16 +456,57 @@ _PARSERS = {"mde_proc": _mde, "kv": _kv, "aad_audit": _audit, "aad_signin": _sig
             "graph": _graph}
 
 
+# The cheap rejects a CISA indicator overrides (DESIGN.md 26.3, the extras keep rule): a record
+# with a text hit or a listed address in an IP field is kept as an "ioc_event" of its source.
+KEEPABLE = frozenset({"extras_rejected_parent", "extras_rejected_child",
+                      "extras_rejected_kv_resource", "extras_rejected_kv_op",
+                      "extras_rejected_audit_op"})
+_FORCE = frozenset({"mde_proc", "kv", "aad_audit"})
+
+
 def parse_extra(rec: dict, cat: str, cfg: Config, stats: Counter) -> ExtraEvent | None:
-    """One extra-source record -> ExtraEvent, or None (the reason counted in `stats`)."""
+    """One extra-source record -> ExtraEvent, or None (the reason counted in `stats`). With
+    CISA rules on, the event's `ioc` is the record's slot merged with the roles of its IP
+    fields, and a record a cheap reject would drop is kept as kind "ioc_event" when its slot
+    or the IP-set test hits (counted extras_kept_ioc)."""
     fn = _PARSERS.get(cat)
     if fn is None:
         stats["extras_unknown_source"] += 1
         return None
     props = _props(rec) if cat != "kv" else (_props(rec) or {})
+    m = cisa.for_cfg(cfg)
+    if m is None:
+        try:
+            return fn(rec, props, cfg, stats)
+        except (TypeError, AttributeError, KeyError):
+            stats["extras_bad_record"] += 1
+            return None
+    tmp: Counter = Counter()
     try:
-        return fn(rec, props, cfg, stats)
+        ev = fn(rec, props, cfg, tmp)
+        cs: Counter = Counter()
+        sup = cisa.suppress_map(cfg.cisa_suppress) if cfg.cisa_suppress else None
+        slot = cisa.record_slot(m, rec, cat, cs, sup)
+        if ev is None:
+            if cat in _FORCE and KEEPABLE.intersection(tmp) and (slot or m.ipset_hit(rec, cat)):
+                ev = fn(rec, props, cfg, Counter(), force=True)
+                if ev is not None:
+                    tmp = Counter({"extras_kept_ioc": 1})
+        if ev is not None:
+            roles = m.roles(rec, cat)
+            if roles and sup:
+                roles = [x for x in cisa.apply_suppress(";".join(roles), cat, sup, cs).split(";")
+                         if x]
+            ioc = cisa.merge(slot, roles)
+            if ioc:
+                ev = ev._replace(ioc=ioc)
+                cs["cisa_extras_events"] += 1
+            cisa.count_hits(cs, cat, ioc)
+            stats.update(cs)
+        stats.update(tmp)
+        return ev
     except (TypeError, AttributeError, KeyError):
+        stats.update(tmp)
         stats["extras_bad_record"] += 1
         return None
 
@@ -467,6 +514,19 @@ def parse_extra(rec: dict, cat: str, cfg: Config, stats: Counter) -> ExtraEvent 
 # ----------------------------------------------------------------------------- redaction
 
 def redact_extra(rec: dict, cat: str, cfg: Config) -> dict:
+    """redact_extra_body (below) plus the CISA key: the raw record is matched first and its
+    slot stored as webprintCisa ('' when nothing hit; DESIGN.md 26.3), so the redacted text
+    is never matched again. A record that already carries the key keeps it."""
+    out = _redact_extra(rec, cat, cfg)
+    m = cisa.for_cfg(cfg)
+    if m is not None and isinstance(out, dict) and cisa.stored_key(rec) is None:
+        out[cisa.KEY] = m.cell(rec, cat)
+    elif m is not None and isinstance(out, dict):
+        out[cisa.KEY] = cisa.stored_key(rec)
+    return out
+
+
+def _redact_extra(rec: dict, cat: str, cfg: Config) -> dict:
     """A copy of an extra-source record safe to write to disk (eventhub.JsonlSink): command
     lines replaced by their verbs, Key Vault object versions and request queries removed
     (names hashed with extras_hash_names), audit modifiedProperties dropped (they can hold key
@@ -543,7 +603,7 @@ class EpisodeAcc:
     (<= 64), verbs and identities. Closed after cfg.idle_gap without events."""
     __slots__ = ("source", "key", "first", "last", "n", "ok", "fail", "win", "peak", "fwin",
                  "fpeak", "after_burst_ok", "targets", "verbs", "ips", "actors", "device",
-                 "parent", "ops", "rwin", "rcnt", "rpeak", "window", "ids")
+                 "parent", "ops", "rwin", "rcnt", "rpeak", "window", "ids", "cx")
 
     def __init__(self, source: str, key: str, window: float) -> None:
         self.source, self.key, self.window = source, key, window
@@ -561,6 +621,7 @@ class EpisodeAcc:
         self.device = self.parent = ""
         self.ops: Counter = Counter()
         self.ids: list = []
+        self.cx = None                  # cisa.SummaryAcc of the events with indicator hits
 
     def add(self, ev: ExtraEvent, cfg: Config) -> None:
         ts = ev.ts
@@ -609,6 +670,13 @@ class EpisodeAcc:
             self.actors[ev.actor] = self.actors.get(ev.actor, 0) + 1
         if ev.source in ("kv", "aad_audit") and ev.detail and len(self.ops) < 16:
             self.ops[ev.detail] += 1
+        if ev.ioc:
+            m = cisa.for_cfg(cfg)
+            if m is not None:
+                if self.cx is None:
+                    self.cx = cisa.SummaryAcc(m, EPISODE_CISA_IDS)
+                au = cisa.authorizer(cfg)
+                self.cx.add(ev.ioc, ev.source, ts, bool(au) and au(ev.ip, ev.actor, "", ts))
 
     def _routes(self, ts: float, route: str, window: float) -> None:
         dq, c = self.rwin, self.rcnt
@@ -625,7 +693,15 @@ class EpisodeAcc:
             self.rpeak = len(c)
 
     def qualifies(self, cfg: Config) -> tuple[bool, bool]:
-        """(qualifies on its own, worth a novelty check against the extras profile)."""
+        """(qualifies on its own, worth a novelty check against the extras profile). An episode
+        with medium or strong CISA indicators, or an attributed non-shared listed address,
+        qualifies whatever its source (DESIGN.md 26.5)."""
+        q, nov = self._qualifies(cfg)
+        if not q and self.cx is not None and cisa.qualifies(self.cx.to_dict()):
+            q = True
+        return q, nov
+
+    def _qualifies(self, cfg: Config) -> tuple[bool, bool]:
         s = self.source
         if s == "mde_proc":
             return (bool(self.verbs & QUALIFYING_VERBS) or self.peak >= cfg.proc_velocity,
@@ -653,7 +729,12 @@ class EpisodeAcc:
                 "ips": sorted(self.ips, key=lambda k: (-self.ips[k], k)),
                 "actors": sorted(self.actors, key=lambda k: (-self.actors[k], k)),
                 "device": self.device, "parent": self.parent,
-                "ops": dict(sorted(self.ops.items())), "ids": list(self.ids)}
+                "ops": dict(sorted(self.ops.items())), "ids": list(self.ids),
+                **({"cisa": cisa.episode_cisa(self.cx.to_dict())} if self.cx is not None
+                   else {})}
+
+
+EPISODE_CISA_IDS = 16
 
 
 def _window(source: str, cfg: Config) -> float:

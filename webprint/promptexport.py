@@ -25,7 +25,7 @@ def tables() -> dict:
             "type_order": list(analyst.TYPE_ORDER), "evidence_keys": list(analyst.EVIDENCE_KEYS),
             "campaign_keys": list(analyst._CAMPAIGN_KEYS), "chain_keys": list(analyst._CHAIN_KEYS),
             "redacted": sorted(analyst._REDACTED), "query_value": analyst._QUERY_VALUE.pattern,
-            "max_list": analyst._MAX_LIST}
+            "max_list": analyst._MAX_LIST, "cisa_context": analyst.CISA_CONTEXT}
 
 
 def text() -> str:

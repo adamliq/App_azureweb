@@ -117,7 +117,10 @@ export class FileSource {
       const w = Array.isArray(it.meta?.window) ? it.meta.window : win;
       const est = it.size ? Math.round(it.size / (/\.gz$/i.test(it.name) ? 55 : 420)) : 0;
       slices.push({ id, kind, earliest: w[0], latest: w[1], window: w, estRows: est,
-                    sentinel: false, ownMeta: true, name: it.name });
+                    sentinel: false, ownMeta: true, name: it.name,
+                    // the file's IR version and its CISA state as the writer recorded it
+                    // ({state: "on"|"off", tables: [tag]}; informational: the ~end tag decides)
+                    ir: Number.isInteger(it.meta?.ir) ? it.meta.ir : null, cisa: it.meta?.cisa ?? null });
       this.byId.set(id, it.file);
       estRows += est;
     }

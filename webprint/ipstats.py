@@ -27,13 +27,15 @@ from bisect import bisect_right
 from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
 
+from . import cisa
 from .config import KILL_CHAIN, subnet_of
 from .parallel import read_run, write_run
 from .parser import parse_resource_id
 
-IPS_VERSION = 1
+IPS_VERSION = 2                # 2: rows[].cisa, totals.cisa, caps.cisa, other.cisa_ips, data.cisa
 IPS_TOP = 500                 # non-anomalous IPs kept, by requests
 IPS_ANOMALOUS_MAX = 2000      # anomalous IPs kept, by (max severity, anomalies, requests)
+IPS_CISA_MAX = 2000           # CISA-qualifying IPs kept, by (strength, requests, address)
 LIST_CAP = 16                 # names per list in a row
 HOSTS_COUNT_CAP = 256         # assets.n_hosts counts distinct Host values up to this
 THIN_HOURS_CAP = 64           # hours per thin tally (the smallest; every hour of a <= 2-day window)
@@ -64,9 +66,12 @@ _CHALLENGE = ("jschallengeblock", "jschallengeissued", "jschallenge", "redirect"
 _LOG = ("log", "anomalyscoring")
 _ALLOW = ("allow", "jschallengepass", "jschallengevalid")
 # a thin tally: [sessions, requests, first, last, bytes_in, bytes_out, blocked, forwarded,
-#                active, hours, days]; hours and days map an hour (day) number to the requests
-#                of the thin sessions that started in it (0 for the ones a session only spans)
-T_SES, T_REQ, T_FIRST, T_LAST, T_BIN, T_BOUT, T_BLK, T_FWD, T_ACT, T_HOURS, T_DAYS = range(11)
+#                active, hours, days, cisa]; hours and days map an hour (day) number to the
+#                requests of the thin sessions that started in it (0 for the ones a session
+#                only spans); cisa: None or the cisa.ip_new() tally of the thin sessions with
+#                indicator hits (weak only: qualifying ones are kept by the Sessionizer)
+T_SES, T_REQ, T_FIRST, T_LAST, T_BIN, T_BOUT, T_BLK, T_FWD, T_ACT, T_HOURS, T_DAYS, T_CISA = \
+    range(12)
 _AZ_SITE = ".azurewebsites.net"
 
 
@@ -207,7 +212,7 @@ def thin_add(tally: dict, acc) -> None:
     start, last = acc.start, acc.last
     t = tally.get(addr)
     if t is None:
-        t = tally[addr] = [0, 0, start, last, 0, 0, 0, 0, 0.0, {}, {}]
+        t = tally[addr] = [0, 0, start, last, 0, 0, 0, 0, 0.0, {}, {}, None]
     t[T_SES] += 1
     t[T_REQ] += acc.n
     if start < t[T_FIRST]:
@@ -223,6 +228,11 @@ def thin_add(tally: dict, acc) -> None:
               THIN_HOURS_CAP)
     _cap_span(t[T_DAYS], math.floor(start / 86400), math.floor(last / 86400), acc.n,
               THIN_DAYS_CAP)
+    cx = getattr(acc, "cx", None)
+    if cx is not None:
+        if t[T_CISA] is None:
+            t[T_CISA] = cisa.ip_new()
+        cisa.ip_add(t[T_CISA], cx.to_dict())
 
 
 def thin_records(tally: dict) -> list:
@@ -232,7 +242,8 @@ def thin_records(tally: dict) -> list:
     for addr in sorted(tally):
         t = tally[addr]
         out.append((addr, t[:T_HOURS] + [[[k, n] for k, n in sorted(t[T_HOURS].items())],
-                                         [[k, n] for k, n in sorted(t[T_DAYS].items())]]))
+                                         [[k, n] for k, n in sorted(t[T_DAYS].items())],
+                                         t[T_CISA]]))
     return out
 
 
@@ -246,7 +257,7 @@ class IpAcc:
     __slots__ = ("first", "last", "act", "days", "bks", "breq", "req", "ses", "bin", "bout",
                  "st", "waf", "sab", "fbs", "mot", "maxsev", "att", "hosts", "nh", "afd", "apis",
                  "apps", "origins", "direct", "paths", "fwd", "spoof", "known", "asns", "ctry",
-                 "rids", "thin")
+                 "rids", "thin", "cisa")
 
     def __init__(self) -> None:
         self.first = self.last = 0.0
@@ -276,6 +287,7 @@ class IpAcc:
         self.ctry: dict = {}
         self.rids: dict = {}                # "<cat>|<resourceId>" -> [requests, blocked]
         self.thin = None
+        self.cisa = None                    # cisa.ip_new() tally of the sessions with hits
 
     def add(self, a, att: str | None, known: bool, maxsev: int, u: int, b0: int, nb: int,
             geo: bool = False) -> None:
@@ -394,6 +406,11 @@ class IpAcc:
             for src, dst in ((a.asns, self.asns), (a.countries, self.ctry)):
                 for k, n in src.items():
                     dst[k] = dst.get(k, 0) + n
+        d = getattr(a, "cisa", None)
+        if d:
+            if self.cisa is None:
+                self.cisa = cisa.ip_new()
+            cisa.ip_add(self.cisa, d)
 
     def merge(self, o: "IpAcc") -> None:
         """Another partial of the same address (only mixed log + aggregate-file input can split
@@ -443,14 +460,20 @@ class IpAcc:
             m = self.rids.setdefault(k, [0, 0])
             m[0] += c[0]
             m[1] += c[1]
+        if o.cisa is not None:
+            self.cisa = cisa.ip_merge(self.cisa, o.cisa)
         if o.thin is not None:
             self.add_thin(o.thin)
 
     def add_thin(self, t: list) -> None:
+        t = list(t)
+        if len(t) <= T_CISA:            # a thin record written before T_CISA
+            t.append(None)
         if self.thin is None:
-            self.thin = list(t)
+            self.thin = t
             return
         m = self.thin
+        m[T_CISA] = cisa.ip_merge(m[T_CISA], t[T_CISA])
         for i in (T_SES, T_REQ, T_BIN, T_BOUT, T_BLK, T_FWD):
             m[i] += t[i]
         m[T_FIRST] = min(m[T_FIRST], t[T_FIRST])
@@ -467,7 +490,7 @@ class IpAcc:
                 self.ses, self.bin, self.bout, self.st, self.waf, self.sab, self.fbs, self.mot,
                 self.maxsev, self.att, self.hosts, self.nh, self.afd, self.apis, self.apps,
                 self.origins, self.direct, self.paths, self.fwd, self.spoof, self.known,
-                self.asns, self.ctry, self.rids)
+                self.asns, self.ctry, self.rids, self.cisa)
 
     def to_json(self) -> dict:
         """The partial as plain JSON (sets sorted, the bucket map as [bucket, requests] pairs):
@@ -486,17 +509,39 @@ class IpAcc:
                 "forwarded": self.fwd, "spoofed": self.spoof, "known": self.known,
                 "asns": dict(sorted(self.asns.items())),
                 "countries": dict(sorted(self.ctry.items())),
-                "resources": [[k, list(v)] for k, v in sorted(self.rids.items())]}
+                "resources": [[k, list(v)] for k, v in sorted(self.rids.items())],
+                "cisa": _cisa_json(self.cisa)}
 
     @classmethod
     def from_tuple(cls, t: Sequence) -> "IpAcc":
         x = cls.__new__(cls)
         (x.first, x.last, x.act, x.days, x.bks, x.breq, x.req, x.ses, x.bin, x.bout, x.st,
          x.waf, x.sab, x.fbs, x.mot, x.maxsev, x.att, x.hosts, x.nh, x.afd, x.apis, x.apps,
-         x.origins, x.direct, x.paths, x.fwd, x.spoof, x.known, x.asns, x.ctry, x.rids) = t
+         x.origins, x.direct, x.paths, x.fwd, x.spoof, x.known, x.asns, x.ctry, x.rids,
+         x.cisa) = t
         x.st, x.waf = list(x.st), list(x.waf)
         x.thin = None
         return x
+
+
+def _cisa_json(x: dict | None):
+    """A CISA tally as plain sorted JSON (vectors)."""
+    if not x:
+        return None
+    return {"sum": x["sum"], "ses": list(x["ses"]), "auth": x["auth"],
+            "cats": dict(sorted(x["cats"].items())),
+            "ids": [[k, list(x["ids"][k])] for k in sorted(x["ids"], key=cisa.idnum)]}
+
+
+def ip_cisa(acc: IpAcc) -> dict | None:
+    """The address's whole CISA tally: its sessions' and its thin sessions'."""
+    th = acc.thin
+    tc = th[T_CISA] if th and len(th) > T_CISA else None
+    if acc.cisa is None:
+        return tc
+    if tc is None:
+        return acc.cisa
+    return cisa.ip_merge(cisa.ip_merge(None, acc.cisa), tc)
 
 
 class IpPart:
@@ -654,10 +699,16 @@ def build(*, lives, types, prun, spills: Sequence[Path], thins: Sequence[Path] =
     res_rg: dict = {}              # (subscription, resource group) -> ips
     kept: dict[str, IpAcc] = {}
     top: list[_Top] = []
+    cm = cisa.for_cfg(cfg)
+    ct = _CisaTotals() if cm is not None else None
+    ccand: list = []               # (-strength rank, -requests, addr, acc) of qualifying rows
     for addr, acc in _stream(spills, thins):
         th = acc.thin
         reg = acc.ses > 0
         req = acc.req + (th[T_REQ] if th else 0)
+        cx = ip_cisa(acc) if ct is not None else None
+        if cx is not None:
+            ct.add(addr, cx, reg)
         T["ips"] += 1
         T["sessions"] += acc.ses + (th[T_SES] if th else 0)
         T["requests"] += req
@@ -726,11 +777,26 @@ def build(*, lives, types, prun, spills: Sequence[Path], thins: Sequence[Path] =
             if addr in keep_an:
                 kept[addr] = acc
             continue
+        if cx is not None and cisa.qualifies(cx["sum"]):
+            ccand.append((-cisa.RANK[cisa.summary_strength(cx["sum"])], -req, addr, acc))
+            continue
         item = _Top(req, addr, acc)
         if len(top) < IPS_TOP:
             heapq.heappush(top, item)
         elif top[0] < item:
             heapq.heapreplace(top, item)
+    ccand.sort(key=lambda t: t[:3])
+    for _r, nreq, addr, acc in ccand[:IPS_CISA_MAX]:
+        kept[addr] = acc
+    cut_cisa = len(ccand) - min(len(ccand), IPS_CISA_MAX)
+    for _r, nreq, addr, acc in ccand[IPS_CISA_MAX:]:
+        # a qualifying address beyond the CISA cap still competes for the top by requests
+        item = _Top(-nreq, addr, acc)
+        if len(top) < IPS_TOP:
+            heapq.heappush(top, item)
+        elif top[0] < item:
+            heapq.heapreplace(top, item)
+    del ccand
     for it in top:
         kept[it.ip] = it.acc
     del top
@@ -791,6 +857,7 @@ def build(*, lives, types, prun, spills: Sequence[Path], thins: Sequence[Path] =
         row["devices"] = sorted(devs)
         row["campaigns"] = cids[:LIST_CAP]
         row["full_chain"] = full
+        row["cisa"] = cisa.ip_row(ip_cisa(acc)) if ct is not None else None
         rows.append(row)
     rows.sort(key=lambda r: (-r["anomalies"], -r["requests"], r["ip"]))
 
@@ -816,7 +883,16 @@ def build(*, lives, types, prun, spills: Sequence[Path], thins: Sequence[Path] =
         "direct_to_origin": T["direct_to_origin"],
         "signins": None,
         "resources": _resource_totals(res, res_sub, res_rg),
+        "cisa": None,
     }
+    rc0 = report.get("cisa")
+    st = ((rc0.get("status") if isinstance(rc0, dict) else None) or cisa.status(cm, stats)
+          if cm is not None else "off")
+    if ct is not None:
+        totals["cisa"] = ct.totals(cm, st)
+        rc = report.get("cisa")
+        if isinstance(rc, dict) and rc.get("hits") is not None:
+            ct.fill_hits(rc, cm)
     if sig_on:
         totals["signins"] = {
             "failed": sum(c[0] for c in signins.values()),
@@ -828,7 +904,9 @@ def build(*, lives, types, prun, spills: Sequence[Path], thins: Sequence[Path] =
              "bytes_in": T["bytes_in"] - sum(r["bytes_in"] for r in rows),
              "bytes_out": T["bytes_out"] - sum(r["bytes_out"] for r in rows),
              "blocked_requests": T["blocked_requests"] - sum(r["waf"]["block"] for r in rows),
-             "anomalous": cut_an}
+             "anomalous": cut_an,
+             "cisa_ips": (ct.matching - sum(1 for r in rows if r["cisa"] is not None)
+                          if ct is not None else 0)}
     compare = None
     if nb and sides:
         basis = "half" if _n_days(window) == 1 else "day"
@@ -844,8 +922,9 @@ def build(*, lives, types, prun, spills: Sequence[Path], thins: Sequence[Path] =
     out = {
         "version": IPS_VERSION, "unit": unit, "t0": t0, "buckets": nb,
         "data": {"waf": bool(int(stats.get("waf", 0) or 0) or int(sources.get("waf", 0) or 0)),
-                 "signin": sig_on, "defender": n_mde > 0},
-        "caps": {"anomalous": IPS_ANOMALOUS_MAX, "top": IPS_TOP},
+                 "signin": sig_on, "defender": n_mde > 0,
+                 "cisa": st == "on" or st.startswith("partial")},
+        "caps": {"anomalous": IPS_ANOMALOUS_MAX, "top": IPS_TOP, "cisa": IPS_CISA_MAX},
         "rows_total": T["rows_total"], "rows_kept": len(rows),
         "totals": totals,
         "series": {"ips": s_ips, "new": s_new, "requests": s_req, "malicious": None},
@@ -860,6 +939,82 @@ def build(*, lives, types, prun, spills: Sequence[Path], thins: Sequence[Path] =
     if geo_on:
         out["geo"] = {"asn": _geo_list(geo_asn), "country": _geo_list(geo_ctry)}
     return out
+
+
+class _CisaTotals:
+    """totals.cisa and report.cisa.hits from every address's CISA tally (11.5, 11.6)."""
+
+    def __init__(self) -> None:
+        self.matching = self.qualifying = self.thin = self.req = self.auth_ips = 0
+        self.by_st = [0, 0, 0]          # addresses by merged strength
+        self.roles = [0, 0, 0]          # addresses attributed / shared / claimed
+        self.ses = [0, 0, 0]            # sessions by strength
+        self.auth_ses = 0
+        self.cat_ips: dict = {}
+        self.cat_req: dict = {}
+        self.cat_ses: dict = {}
+        self.ids: dict = {}             # base id -> [sessions, ips, first, last]
+
+    def add(self, addr: str, x: dict, reg: bool) -> None:
+        s = x["sum"]
+        if not s:
+            return
+        self.matching += 1
+        if not reg:
+            self.thin += 1
+        if cisa.qualifies(s):
+            self.qualifying += 1
+        stg = cisa.summary_strength(s)
+        if stg in cisa.STRENGTHS:
+            self.by_st[cisa.STRENGTHS.index(stg)] += 1
+        for i in range(3):
+            if s["roles"][i]:
+                self.roles[i] += 1
+            self.ses[i] += x["ses"][i]
+        if s["authorized"]:
+            self.auth_ips += 1
+        self.auth_ses += x["auth"]
+        self.req += s["req"]
+        for c, v in s["cats"].items():
+            self.cat_ips[c] = self.cat_ips.get(c, 0) + 1
+            self.cat_req[c] = self.cat_req.get(c, 0) + v[0] + v[1] + v[2]
+        for c, n in x["cats"].items():
+            self.cat_ses[c] = self.cat_ses.get(c, 0) + n
+        for b, v in x["ids"].items():
+            w = self.ids.get(b)
+            if w is None:
+                self.ids[b] = [v[0], 1, v[1], v[2]]
+            else:
+                w[0] += v[0]
+                w[1] += 1
+                w[2] = min(w[2], v[1])
+                w[3] = max(w[3], v[2])
+
+    def totals(self, m, status: str) -> dict:
+        return {"tables": [m.tag], "status": status, "ips_matching": self.matching,
+                "ips_qualifying": self.qualifying, "ips_strong": self.by_st[0],
+                "ips_medium": self.by_st[1], "ips_weak": self.by_st[2],
+                "ips_attributed": self.roles[0], "ips_shared_egress": self.roles[1],
+                "ips_claimed": self.roles[2], "ips_authorized": self.auth_ips,
+                "thin_ips": self.thin, "requests": self.req,
+                "by_category": dict(sorted(self.cat_ips.items()))}
+
+    def fill_hits(self, rc: dict, m) -> None:
+        """report.cisa.hits (the session and address fields) and the indicators' sessions,
+        ips, first and last (web ip: sessions; ids as kept by the session summaries)."""
+        h = rc["hits"]
+        h["requests"] = self.req
+        h["by_category"] = {c: {"requests": self.cat_req[c], "sessions": self.cat_ses.get(c, 0),
+                                "ips": self.cat_ips[c]} for c in sorted(self.cat_ips)}
+        h["by_strength"] = {"strong": self.ses[0], "medium": self.ses[1], "weak": self.ses[2]}
+        h["sessions"] = sum(self.ses)
+        h["ips"] = self.matching
+        h["ips_attributed"] = self.roles[0]
+        h["ips_shared_egress"] = self.roles[1]
+        h["ips_claimed"] = self.roles[2]
+        h["weak_only_sessions"] = self.ses[2]
+        h["authorized_sessions"] = self.auth_ses
+        cisa.fill_indicators(rc, m, self.ids)
 
 
 def _resource_totals(res: dict, res_sub: dict, res_rg: dict) -> dict:
@@ -1215,7 +1370,7 @@ def run_case(inp: dict) -> dict:
     * thin: {address: thin tally}; signins: {ip: [fail, ok]}; window: [first, last] | None;
     * report: the report fields build/finish read (sources, enrichment, anomalies with
       kind/entity/stages/analysis, anomalies_truncated); stats; targeted; cfg (Config
-      overrides); caps: [IPS_ANOMALOUS_MAX, IPS_TOP] overrides.
+      overrides); caps: [IPS_ANOMALOUS_MAX, IPS_TOP(, IPS_CISA_MAX)] overrides.
 
     Returns {"partials": {address: IpAcc.to_json()}, "ips": the detect block, "finished": the
     block after finish}."""
@@ -1228,9 +1383,10 @@ def run_case(inp: dict) -> dict:
     from .config import Config
 
     g = globals()
-    saved = (g["IPS_ANOMALOUS_MAX"], g["IPS_TOP"])
+    saved = (g["IPS_ANOMALOUS_MAX"], g["IPS_TOP"], g["IPS_CISA_MAX"])
     if inp.get("caps"):
-        g["IPS_ANOMALOUS_MAX"], g["IPS_TOP"] = inp["caps"]
+        c = list(inp["caps"]) + list(saved[len(inp["caps"]):])
+        g["IPS_ANOMALOUS_MAX"], g["IPS_TOP"], g["IPS_CISA_MAX"] = c[:3]
     try:
         cfg = Config(**(inp.get("cfg") or {}))
         aggs = [SessionAgg.from_dict(d) for d in inp.get("aggs", ())]
@@ -1270,4 +1426,4 @@ def run_case(inp: dict) -> dict:
         return {"partials": partials, "ips": built,
                 "finished": json.loads(json.dumps(report["ips"]))}
     finally:
-        g["IPS_ANOMALOUS_MAX"], g["IPS_TOP"] = saved
+        g["IPS_ANOMALOUS_MAX"], g["IPS_TOP"], g["IPS_CISA_MAX"] = saved

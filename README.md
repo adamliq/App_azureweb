@@ -28,7 +28,7 @@ things:
 
 On top of that, it does **pattern identification**:
 
-* it scores each session against a library of 28 known patterns (`vuln_scanner`,
+* it scores each session against a library of 29 known patterns (`vuln_scanner`,
   `credential_stuffing`, `bola_enumeration`, `web_shell_c2`, `agentic_attack`...);
 * it finds new kinds of behaviour (*emerging* archetypes) and behaviour that stopped
   (*vanished* archetypes);
@@ -63,7 +63,8 @@ Results are deterministic and do not depend on `--workers`.
 * [Overview](#overview)
 * [How to use](#how-to-use): [in Splunk Cloud](#a-in-splunk-cloud-the-browser-app),
   [from the command line](#b-from-the-command-line), [live from Event Hub](#c-live-from-event-hub),
-  [investigate one IP](#d-investigate-one-ip), [Threat IPs](#e-threat-ips)
+  [investigate one IP](#d-investigate-one-ip), [Threat IPs](#e-threat-ips),
+  [CISA ARTEX indicators](#f-cisa-artex-indicators)
 * [Command-line quick start](#quick-start), [Connecting to Event Hub](#connecting-to-event-hub),
   [Splunk Cloud app](#splunk-cloud-app), [Command line](#command-line), [Tests](#tests),
   [Known gaps](#known-gaps)
@@ -79,7 +80,7 @@ engine's byte for byte. Click an image for full size. To try it yourself, open t
 |---|---|
 | **Overview**: sessions, anomalies, likely malicious, clusters, campaigns, emerging behaviour; similarity to the baseline with the OUTLIER and CLUSTER thresholds; sessions over time by verdict; top entities by risk | **Anomalies**: every flagged session, sorted by risk, and the session panel with its verdict, the reasons, ATT&CK techniques, catalogue ids and recommended actions (here the ARTEX-style agent `198.51.100.160`) |
 | [![Overview](screenshots/01-overview.png)](screenshots/01-overview.png) | [![Anomalies](screenshots/02-anomalies.png)](screenshots/02-anomalies.png) |
-| **Campaign kill chain**: the AI-agent attack from `203.0.113.150`, all 8 stages in 75 minutes: failed Entra sign-ins, `w3wp.exe → cmd.exe`, Key Vault reads, a new service-principal credential, Graph reconnaissance | **Pattern library**: the 28 known patterns with how many sessions, entities and anomalies each matched, with ATT&CK and catalogue ids |
+| **Campaign kill chain**: the AI-agent attack from `203.0.113.150`, all 8 stages in 75 minutes: failed Entra sign-ins, `w3wp.exe → cmd.exe`, Key Vault reads, a new service-principal credential, Graph reconnaissance | **Pattern library**: the 29 known patterns with how many sessions, entities and anomalies each matched, with ATT&CK and catalogue ids |
 | [![Kill chain](screenshots/07-campaigns-kill-chain.png)](screenshots/07-campaigns-kill-chain.png) | [![Patterns](screenshots/03-patterns.png)](screenshots/03-patterns.png) |
 | **Archetype map**: every session vector projected to 2-D (WebGL2 in a worker), coloured by archetype; anomalies outlined, emerging groups haloed | **Emerging, vanished, drift**: behaviour that is new today, behaviour that stopped, and how the mix shifted |
 | [![Archetype map](screenshots/04-patterns-archetype-map.png)](screenshots/04-patterns-archetype-map.png) | [![Emerging](screenshots/05-patterns-emerging.png)](screenshots/05-patterns-emerging.png) |
@@ -91,8 +92,10 @@ engine's byte for byte. Click an image for full size. To try it yourself, open t
 | [![Investigate one IP](screenshots/11-investigate-ip.png)](screenshots/11-investigate-ip.png) | [![Analyse one IP](screenshots/12-data-analyse-one-ip.png)](screenshots/12-data-analyse-one-ip.png) |
 | **Search**: `198.51.100.160` typed in the header search box on the full run: every session of the address and of its /24, with verdicts and a link to the raw events in Search | **Threat IPs**: one row per client address of the run: tiles with changes against the first half of the day, per-hour series, the top-IP table (a row opens Investigate with the address's metrics), attack types with MITRE ATT&CK ids, outcome per attack type, targeted assets and Azure resources |
 | [![Search](screenshots/13-search.png)](screenshots/13-search.png) | [![Threat IPs](screenshots/14-threat-ips.png)](screenshots/14-threat-ips.png) |
-| **IP metrics**: the Threat IPs row of `203.0.113.150` opens Investigate with its Metrics card: first and last seen, new against the baseline, status and WAF mix, attacks with ATT&CK ids, kill-chain stages, FULL CHAIN, assets, the Azure resources with *Open in Azure portal* links, time to detect and to block | |
-| [![IP metrics](screenshots/15-ip-metrics.png)](screenshots/15-ip-metrics.png) | |
+| **IP metrics**: the Threat IPs row of `203.0.113.150` opens Investigate with its Metrics card: first and last seen, new against the baseline, status and WAF mix, attacks with ATT&CK ids, kill-chain stages, FULL CHAIN, assets, the Azure resources with *Open in Azure portal* links, time to detect and to block | **CISA indicators in Threat IPs**: the CISA tile filters the table to addresses whose sessions matched the CISA ARTEX indicator table (here `203.0.113.150`, strong: a string and a user-agent indicator); the totals line names the table tag `c261455@fceb8a6c854a` |
+| [![IP metrics](screenshots/15-ip-metrics.png)](screenshots/15-ip-metrics.png) | [![CISA Threat IPs](screenshots/16-cisa-threat-ips.png)](screenshots/16-cisa-threat-ips.png) |
+| **CISA indicators in a session**: the Anomalies CISA filter and the session panel's CISA block: strength, requests per category, the indicator ids with links to the CISA rule; only ids are stored, never the matched log text | **CISA rule card**: Settings shows the vendored rule file (sha256, TLP:CLEAR, dates, source), the compiled table digest, the indicator counts by kind, the on/off switch and where each kind can be seen per log source |
+| [![CISA session](screenshots/17-cisa-session.png)](screenshots/17-cisa-session.png) | [![CISA rules](screenshots/18-cisa-rules.png)](screenshots/18-cisa-rules.png) |
 
 ## Overview
 
@@ -111,8 +114,9 @@ engine's byte for byte. Click an image for full size. To try it yourself, open t
 | **Sessionise** | Requests are cut into activity sessions per client IP, API key, user, /24 network and origin site. |
 | **Fingerprint** | Each session gets a fingerprint of novelty, pace and structure signals (new routes, machine-speed crawling, forced browsing, failed logins, WAF matches that still reached the origin, beacons, agent user agents...). |
 | **Detect** | Fingerprints are embedded and compared with the baseline: **OUTLIER** = unlike anything seen before; **CLUSTER** = near-identical sessions from many networks. |
-| **Identify patterns** | A library of 28 known patterns, archetypes (emerging, vanished, drift), request motifs, **campaigns** across days and networks, and **kill chains** that follow an agentic attack from the web tier to the shell, Key Vault, Entra and Graph. |
+| **Identify patterns** | A library of 29 known patterns, archetypes (emerging, vanished, drift), request motifs, **campaigns** across days and networks, and **kill chains** that follow an agentic attack from the web tier to the shell, Key Vault, Entra and Graph. |
 | **Triage** | A heuristic analyst scores risk 0–10 and gives a verdict (*likely malicious*, *suspicious*, *benign*) with reasons, ATT&CK techniques and recommended actions. Optionally Claude does the triage. |
+| **CISA indicators** | Every record is also matched, before redaction, against CISA's Sigma rule 261455 for the ARTEX framework (TLP:CLEAR; 454 indicators: addresses, domains, hashes, tool names, user agents, banners, command lines, accounts). Only the indicator ids travel with the request. A hit adds the signal `cisa_ioc`, the pattern `cisa_artex_ioc` and a CISA block to the anomaly, campaign and Threat IPs row; weak hits never make an anomaly on their own. |
 | **Threat IPs** | Every client address of the window gets its metrics: first and last seen, days, new against the baseline, requests and bytes, status and WAF mix, successes after a block, sign-ins, attack types with ATT&CK ids, assets and Azure resources touched (subscription, resource group, Front Door, APIM, App Service), spray or focused, time to detect and time to block. The window totals include day-by-day (or hour-by-hour) series. All of it comes from the run's own data only: no history across runs and no threat feed. |
 
 Two ways to run the same engine, with the same results:
@@ -291,6 +295,116 @@ reputation feeds, response and ticket metrics (time to acknowledge or close, Ent
 Security or SOAR), and outbound traffic. Geo and ASN appear only when a MaxMind database is
 configured. In a targeted run, the rows and totals cover the targeted addresses only and the
 population numbers are marked partial.
+
+### F. CISA ARTEX indicators
+
+webprint carries CISA's Sigma rule **261455 r1v1, "Detects ARTEX Framework IOCs and TTPs"**
+(TLP:CLEAR, published by CISA; vendored unmodified in `rules/sigma/cisa/261455/` with its
+sha256 and provenance; see [NOTICE](NOTICE)). The rule is data: webprint compiles its keyword
+lists into an indicator table (`c261455`, 454 indicators) and matches that table against the
+log fields it already reads. Nothing is ever fetched from or sent to the listed addresses or
+domains, and no rule text reaches a prompt.
+
+**Where it is matched.** Matching runs on the raw record, before redaction, and only the
+indicator ids (`c261455:<n>`) are kept: in the IR slot `f29` (the SPL macros `webprint_cisa_web`
+and `webprint_cisa_extras` compute the same cell in Splunk), in the item field `ioc`, and in the
+redacted record's key `webprintCisa`. Values never travel.
+
+| Source | Fields matched |
+|---|---|
+| Front Door access log | request URI, user agent, host, referer, origin URL, backend host, SNI, `sslJa4`; socket and client IP |
+| Front Door WAF log | request URI, host, `details` (match values); socket and client IP |
+| API Management | url, backend url, user id, last error, the User-Agent / Referer / Origin / Host / X-Forwarded-Host / X-Forwarded-For headers it logs, Authorization and Cookie (only needles of 16+ characters); caller IP and forwarded hops |
+| App Service | URI stem and query, host, user agent, referer, user name, cookie; client IP |
+| Defender process events | command lines, file names and paths, account names, version info, image hashes; remote-session IP and device |
+| Entra sign-in and audit | UPN, display names, user agent, app and resource names, device detail; initiator, targets, details; the sign-in or initiator IP |
+| Graph activity | request URI, user agent; IP |
+| Key Vault | identity, client info, request URI, id; caller IP and the token's `ipaddr` claim |
+
+`resourceId` is never matched. Text is folded ASCII A-Z plus the two characters Splunk's
+caseless search folds onto ASCII (U+212A KELVIN SIGN as k, U+017F LONG S as s), so the browser,
+Python and the SPL macros give the same ids for every record (checked on the docker Splunk,
+`splunk/docker/RESULTS.md`). Addresses get a role: **attributed** (`@`) when the listed
+address is the one the engine trusts for the request (the Front Door socket address, a trusted
+forwarded hop, the App Service client, the sign-in IP), **claimed** when it appears only in a
+spoofable field (a client IP or X-Forwarded-For hop the engine does not trust), and **shared
+egress** when the indicator is a Cloudflare / WARP address that many unrelated users share
+(`c261455:131`, `:138`, `:139`, `:140`).
+
+**Strength and what to do with it.**
+
+| Strength | When | Typical action |
+|---|---|---|
+| strong (red) | a high-confidence indicator (an ARTEX user agent or tool, a file hash on a host, a ZQAgent command line), the keywords_3..7 clause, or medium hits in two or more categories | block and hunt: the session's verdict and the campaign carry it |
+| medium (amber) | a medium indicator (a listed domain, a generic command line, a listed address mentioned in text) or the keywords_1 + keywords_2 clause | corroborate first; webprint caps the risk at 6 unless behaviour, a kill-chain stage or a second category agrees |
+| weak (grey) | only a low-confidence indicator (the bare word "ARTEX", `zammad`) or only an address role | never an anomaly on its own; an attributed non-shared address adds +2 risk |
+
+False positives to expect: the word **ARTEX** (`c261455:315`) also names companies, products
+and pacemaker models, and `zammad` (`:432`) is a real helpdesk product; both are always weak.
+A listed Cloudflare address is shared by many users, so the badge says *shared* and the analyst
+warns against blocking it. Tool names are matched as whole tokens, so `artex-pacemaker` or
+`SmartEx/1.0` do not hit. In a 1 000 000-record benign corpus there were no hits; in a
+near-miss corpus built to provoke them, only weak `:315` hits.
+
+**In the UI.** A **CISA IOC** badge (red, amber or grey with a 3-bar icon; `@` attributed,
+*shared* chip, dashed outline when only claimed, struck through when authorized) appears in
+Anomalies (filter *CISA IOC*), Investigate, Campaigns and Threat IPs (tile **CISA ARTEX IOC**,
+which filters the table; a second control narrows by strength or role). The session panel's
+**CISA ARTEX indicators** section lists each id with its list, category, value (as text),
+confidence and sources, and links the id to the rule on github.com/cisagov. **Settings >
+Detection rules: CISA indicators** shows the rule's provenance (rule id, TLP, author, dates,
+file sha256, table digest), the coverage matrix and the not-observable list, the run's status
+(`on`, `off`, or `partial` with the reason, e.g. IR files from an older version), and turns
+matching on or off for the next analysis (off also switches the Splunk searches to the
+`_nocisa` macros).
+
+| Threat IPs, CISA filter | Session panel | Settings rule card |
+|---|---|---|
+| [![Threat IPs filtered to CISA ARTEX indicator matches](screenshots/16-cisa-threat-ips.png)](screenshots/16-cisa-threat-ips.png) | [![The session panel's CISA ARTEX indicators section](screenshots/17-cisa-session.png)](screenshots/17-cisa-session.png) | [![Settings, Detection rules: CISA indicators](screenshots/18-cisa-rules.png)](screenshots/18-cisa-rules.png) |
+
+**Cost.** In Splunk the indicator match adds about a third to the web IR search (live day 14.7-15.0
+s against 10.7-11.3 s) and about 0.2 s to the extra-source search; in the browser engine it is
+within noise. See [splunk/PERFORMANCE.md](splunk/PERFORMANCE.md#cisa-artex-indicators-table-c261455fceb8a6c854a-overhead).
+
+**Not observable in these logs** (so a clean report is not a clean bill of health): favicon
+mmh3 hashes and console banners (response bodies are not logged; banners match only if echoed),
+git commit SHAs outside URLs and command lines, JA4 except Front Door's `sslJa4` where logged,
+files written but not executed (needs DeviceFileEvents), other host artefacts (registry, cron),
+destination addresses and domains of C2 or DNS-log callbacks (no DNS, proxy or flow logs; only
+mentions), request bodies, the agent runtime's own keywords_2 strings, and the header names
+`X-ARTX-KEY` / `ARTX-AGENT` unless a log carries them. To log those header names, add a
+log-only Front Door WAF custom rule that matches them, or add them to the APIM diagnostic
+setting's logged headers.
+
+**Suppress or authorize.** In the config (Settings, a dropped config JSON, or `--config`):
+
+```json
+{
+  "cisa_suppress":   [{"id": "c261455:432", "sources": ["app"]}],
+  "cisa_authorized": [{"cidr": "198.51.100.0/24", "ua": "ARTEX-agent", "until": "2027-01-31T00:00:00Z"}]
+}
+```
+
+`cisa_suppress` silences an id (for the listed sources, or everywhere without `sources`); the
+suppressed count is reported. `cisa_authorized` marks an approved ARTEX test: matching sessions
+from the `cidr` (or the `identity`), optionally with that user agent and until that ISO time,
+stay visible but are struck through, get no risk from the match and are explained as
+"Authorized ARTEX testing". A `ua` alone is rejected. `cisa_rules: []` (or `--no-cisa`) turns
+matching off.
+
+**Importing a newer CISA rule.** When CISA publishes a new revision:
+
+1. Download the raw rule into `rules/sigma/cisa/261455/` (or a new `rules/sigma/cisa/<id>/`),
+   unmodified, and update `provenance.json` (URL, ref, retrieval date, sha256).
+2. `python -m webprint.rules check` lists every free-form value that has no reviewed entry in
+   `overrides.yaml`; add each with its category, mode (`token` for tool names) and confidence.
+3. `python -m webprint.rules compile --keep-ids <the previous table JSON>` writes the table
+   (`webprint/rules/compiled/`), the browser copy and `macros.conf`, keeping the ids of values
+   that did not change; `python -m webprint.rules vectors` re-runs the frozen vectors
+   (`--accept --write` once a changed expectation is reviewed).
+4. Rebuild and redeploy the app (`cd splunk/ui && npm run package`). Reports name the table by
+   its digest (`c261455@<digest12>`); IR or redacted records written with another digest are
+   re-evaluated or reported as `partial`.
 
 ## Quick start
 
@@ -548,6 +662,8 @@ webprint catalogue [--out FILE.md]                            the detection cata
 webprint patterns  list | show | explain | refit | export     the pattern library, archetypes,
                                                               campaigns and kill chains
 webprint bench     [--records N] [--workers 1,2,4,8]          measure the pipeline
+webprint rules     compile | check | list [--json] | show ID | vectors [--write] | test FILE...
+                                                              the vendored CISA rule (ARTEX)
 ```
 
 Commands that read logs also take:
@@ -563,7 +679,11 @@ Commands that read logs also take:
 * **pattern flags**: `--patterns FILE` (extra or overriding patterns), `--pattern-layers`,
   `--agent-ua` (more agent user agents), `--extra-category` (`none` for web only),
   `--killchain-window`, `--device-map FILE` (Defender device name → site) and
-  `--site-identity SITE=oid:...|app:...` (the managed identity behind a site).
+  `--site-identity SITE=oid:...|app:...` (the managed identity behind a site);
+* **CISA indicators**: `--no-cisa` turns off matching of the vendored CISA rule 261455 (ARTEX,
+  TLP:CLEAR); the config fields `cisa_authorized` (`[{"cidr": ..., "identity": ..., "ua": ...,
+  "until": ...}]`, a cidr or identity is required) and `cisa_suppress` (`[{"id":
+  "c261455:432", "sources": ["app"]}]`) mark authorized tests and silence known-benign ids.
 
 Other commands and options:
 
@@ -573,6 +693,14 @@ Other commands and options:
 * `--analyst claude` runs the triage on Claude (`pip install -e .[claude]`, then set
   `ANTHROPIC_API_KEY`). This sends fingerprints, which include IPs, hosts, routes and user
   agents, to the API.
+
+* `webprint rules` (or `python -m webprint.rules`, needs `pip install -e .[rules]` for
+  `compile` and `check`) manages the vendored CISA rule in `rules/sigma/cisa/261455/`:
+  `compile` regenerates the table, the browser copy and `macros.conf`; `check` verifies the
+  sha256 and a byte-identical recompile; `list` / `show` print indicators; `test FILE...` prints
+  the ids each raw record matches. Reports gain `report.cisa` and CISA fields in Threat IPs
+  (DESIGN.md section 26). Redacted sink files written before this version have no stored
+  indicator key: re-sink them, or run with `--no-cisa`.
 
 DESIGN.md, section 19, has the full reference.
 

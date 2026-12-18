@@ -1,4 +1,22 @@
 {
+ "CISA_CATEGORY_IDS": {
+  "account": "CISA-006",
+  "banner": "CISA-009",
+  "cmdline": "CISA-009",
+  "commit": "CISA-009",
+  "domain": "CISA-007",
+  "favicon": "CISA-009",
+  "file": "CISA-009",
+  "hash": "CISA-008",
+  "header": "CISA-004",
+  "ja4": "CISA-012",
+  "query": "CISA-005",
+  "repo": "CISA-009",
+  "string": "CISA-010",
+  "token": "CISA-005",
+  "tool": "CISA-003",
+  "ua": "CISA-003"
+ },
  "COVERAGE_STATES": [
   "covered",
   "partial",
@@ -21,7 +39,8 @@
   "MDE",
   "KV",
   "AAD",
-  "GRAPH"
+  "GRAPH",
+  "CISA"
  ],
  "SIGNAL_IDS": {
   "adaptive_mutation": [
@@ -48,6 +67,20 @@
   ],
   "cache_bust": [
    "FD-004"
+  ],
+  "cisa_ioc": [
+   "CISA-001",
+   "CISA-002",
+   "CISA-003",
+   "CISA-004",
+   "CISA-005",
+   "CISA-006",
+   "CISA-007",
+   "CISA-008",
+   "CISA-009",
+   "CISA-010",
+   "CISA-011",
+   "CISA-012"
   ],
   "client_switch": [
    "WEB-028"
@@ -258,6 +291,7 @@
   "AAD": "Entra ID audit and sign-in logs (optional)",
   "APIM": "API Management gateway log",
   "APP": "App Service HTTP log",
+  "CISA": "CISA ARTEX rule indicators (Sigma 261455, vendored)",
   "COR": "Correlation across sources",
   "FD": "Front Door access log",
   "GRAPH": "Microsoft Graph activity logs (optional)",
@@ -296,6 +330,20 @@
   ],
   "cache_bust": [
    "FD-004"
+  ],
+  "cisa_ioc": [
+   "CISA-001",
+   "CISA-002",
+   "CISA-003",
+   "CISA-004",
+   "CISA-005",
+   "CISA-006",
+   "CISA-007",
+   "CISA-008",
+   "CISA-009",
+   "CISA-010",
+   "CISA-011",
+   "CISA-012"
   ],
   "client_switch": [
    "WEB-028"

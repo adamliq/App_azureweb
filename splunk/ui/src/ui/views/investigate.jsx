@@ -16,6 +16,8 @@ import { VERDICT_LABEL, VERDICTS, KIND_LABEL, sigLabel, patternLabel, targetErro
 import { rawEventsSpl } from "../env.js";
 import { summarise, investigateQuery, targetOfQuery, checkTarget, whyNoTarget, analyseLabel } from "../model/lookup.js";
 import { SEARCH_MIN_PREFIX } from "../../engine/target.js";
+import { CisaBadge, cisaTitle } from "../components/CisaBadge.jsx";
+import { cisaRank } from "../model/cisa.js";
 
 const KIND_TEXT = { ip: "IP address", cidr: "Address range", entity: "Entity", text: "Text search" };
 const KIND_NOUN = { ip: "the IP address", cidr: "the range", entity: "the entity", text: "the text" };
@@ -23,7 +25,20 @@ const KIND_PHRASE = { ip: "this IP address", cidr: "this range", entity: "this e
 const SCOPE_TEXT = { ip: "this IP", cidr: "in range", entity: "this entity", text: "match", net: "same network" };
 const SUMMARY_LIMIT = 5000;
 
-function sessionColumns(onInvestigate, current) {
+/** The CISA summary of the search's own sessions: the strongest, and how many sessions hit. */
+export function cisaOfSessions(columns, cisaBySid) {
+  if (!columns || !cisaBySid?.size) return null;
+  let best = null, n = 0;
+  columns.session_id.forEach((sid, i) => {
+    const c = columns.scope[i] === "net" ? null : cisaBySid.get(sid);
+    if (!c) return;
+    n++;
+    if (!best || cisaRank(c) > cisaRank(best)) best = c;
+  });
+  return best ? { best, sessions: n } : null;
+}
+
+function sessionColumns(onInvestigate, current, cisaBySid) {
   return [
     { key: "risk", label: "Risk", width: 80, num: true, render: (r) => <Risk score={r.risk} /> },
     { key: "entity", label: "Entity", width: 210, render: (r) => <EntityCell entity={r.entity} onInvestigate={investigateQuery(r.entity) === current ? null : onInvestigate} /> },
@@ -31,6 +46,8 @@ function sessionColumns(onInvestigate, current) {
       title: (r) => (r.scope === "net" ? "Same /24 (or /64) network, or a network entity that covers the address" : "Matches the search") },
     { key: "verdict", label: "Verdict", width: 132, render: (r) => <Verdict verdict={r.verdict} />, title: (r) => VERDICT_LABEL[r.verdict] || "not an anomaly" },
     { key: "anomaly", label: "Result", width: 96, render: (r) => <TypeChips types={r.types} />, title: (r) => (r.types || []).join(", ") || "normal" },
+    ...(cisaBySid?.size ? [{ key: "cisa", label: "CISA", width: 104, sortable: false, render: (r) => { const c = cisaBySid.get(r.session_id); return c ? <CisaBadge c={c} compact /> : ""; },
+      title: (r) => { const c = cisaBySid.get(r.session_id); return c ? cisaTitle(c) : "no CISA rule indicator"; } }] : []),
     { key: "start", label: "Start (UTC)", width: 150, render: (r) => fmtTime(r.start) },
     { key: "end", label: "End (UTC)", width: 150, render: (r) => fmtTime(r.end) },
     { key: "requests", label: "Requests", width: 80, num: true, render: (r) => fmtNum(r.requests) },
@@ -100,7 +117,15 @@ export function InvestigateView() {
   const queryKey = `${run?.runId}|${query}|${sort.key}:${sort.dir}`;
   const fetchPage = useCallback((offset, limit) => api.q("lookup", { query, offset, limit, sort })
     .then((x) => ({ total: x.sessions.total, columns: x.sessions.columns })), [queryKey]);
-  const columns = useMemo(() => sessionColumns(investigate, investigateQuery(query)), [investigate, query]);
+  // the run's sessions with a CISA rule hit (one anomalies query; few sessions have one)
+  const cisaQ = useAsync(() => (run && api.can("anomalies") && run.cisa?.hits?.sessions
+    ? api.q("anomalies", { filter: { scope: "all", cisa: "any" }, offset: 0, limit: 5000 }) : null), [run?.runId]);
+  const cisaBySid = useMemo(() => {
+    const c = cisaQ.data?.columns;
+    return c?.cisa ? new Map(c.session_id.map((sid, i) => [sid, c.cisa[i]]).filter(([, x]) => x)) : null;
+  }, [cisaQ.data]);
+  const columns = useMemo(() => sessionColumns(investigate, investigateQuery(query), cisaBySid), [investigate, query, cisaBySid]);
+  const cisaSum = useMemo(() => (r && !r.error ? cisaOfSessions(r.sessions.columns, cisaBySid) : null), [r, cisaBySid]);
 
   const tgt = r ? targetOfQuery(r) : null;
   const noTgt = r ? whyNoTarget(r) : null;
@@ -179,6 +204,7 @@ export function InvestigateView() {
             <dt>Sessions</dt><dd data-testid="inv-sessions">{fmtNum(sum.sessions)}{sum.context ? <span class="wp-muted"> (+{fmtNum(sum.context)} in its network)</span> : ""}{" \u00b7 "}{fmtNum(sum.requests)} requests</dd>
             <dt>Anomalies</dt><dd>{fmtNum(sum.anomalies)}{VERDICTS.filter((v) => sum.verdicts[v]).map((v) => ` \u00b7 ${fmtNum(sum.verdicts[v])} ${VERDICT_LABEL[v].toLowerCase()}`).join("")}</dd>
             <dt>Worst verdict</dt><dd data-testid="inv-verdict"><span class="wp-row" style={{ gap: "12px" }}><Verdict verdict={sum.verdict} />{sum.risk !== null && <Risk score={sum.risk} />}</span></dd>
+            {cisaSum && <><dt>CISA ARTEX</dt><dd data-testid="inv-cisa"><CisaBadge c={cisaSum.best} showStrength /> <span class="wp-small">{plural(cisaSum.sessions, "session")} with a rule indicator; open one for the indicators.</span></dd></>}
             <dt>Patterns</dt><dd>{sum.patterns.length ? <span class="wp-ev">{sum.patterns.slice(0, 8).map(([id, n]) => <span class="wp-tag" key={id} title={id}>{patternLabel(id)} ({fmtNum(n)})</span>)}</span> : <span class="wp-muted">none</span>}</dd>
             <dt>Campaigns</dt><dd data-testid="inv-campaigns">{sum.campaigns.length ? <span class="wp-ev">{sum.campaigns.map(([id]) => {
               const c = r.campaigns.find((x) => x.id === id);

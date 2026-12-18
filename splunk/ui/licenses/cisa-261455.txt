@@ -1,0 +1,17 @@
+CISA Sigma rule 261455 r1v1 "Detects ARTEX Framework IOCs and TTPs" (TLP:CLEAR)
+Author:    CISA (Cybersecurity and Infrastructure Security Agency)
+Source:    https://github.com/cisagov/Detection_Rules/blob/develop/Sigma_Rules/2026/ARTEX/CISA_SIGMA_261455_r1v1_ARTEX_TLP_CLEAR
+sha256:    96969c4fa87c60628847d2c47c1352b588de9ca61674187b0eff39a9bf7a0767 (the rule file)
+Retrieved: 2026-12-18
+
+This app carries data derived from the rule: the compiled indicator table inside
+appserver/static/pages/engine.host.mjs (table c261455; its digest is shown in the app's
+Settings > Detection rules card) and the generated search macros webprint_cisa_* in
+default/macros.conf. The indicator values (addresses, domains, hashes, tool names, user
+agents) are detection data: they are matched against log fields in the browser and in the
+search, and never contacted. The rule itself is not shipped and not executed.
+
+Licence: the cisagov/Detection_Rules repository has no LICENSE file. The rule is likely in the
+public domain as a work of the United States Government (17 U.S.C. 105), and TLP:CLEAR permits
+unrestricted disclosure. It is used unmodified, with this attribution to CISA. This notice does
+not imply endorsement by CISA.

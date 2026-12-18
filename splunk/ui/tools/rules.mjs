@@ -1,3 +1,6 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
 // Script rules shared by build.mjs (fails the build) and tools/check_package.mjs (fails the
 // package): DESIGN.md 15.1 and 15.3.
 
@@ -86,4 +89,46 @@ export function strayIps(text, ranges = ALLOWED_IP_RANGES) {
     if (!ipInRanges(m[1], ranges)) out.add(m[1]);
   }
   return [...out].sort();
+}
+
+/**
+ * CISA detection data (APPINSPECT.md, design 7.4): the compiled rule tables the engine bundles
+ * (src/engine/generated/cisa_<prefix>.json) list public indicator addresses and the rule's
+ * reference URLs. They are matched against log fields and shown as text; nothing connects to
+ * them (every fetch is relative, checked separately). They are allowed in a file only when the
+ * file carries that table's digest, so a stray copy of an address elsewhere is still caught.
+ *   -> [{prefix, digest, ips: Set, hosts: Set}]
+ */
+export function cisaTables(dir) {
+  const out = [];
+  let names = [];
+  try { names = readdirSync(dir).filter((n) => /^cisa_c\d+\.json$/.test(n)).sort(); } catch { return out; }
+  for (const n of names) {
+    const t = JSON.parse(readFileSync(join(dir, n), "utf8"));
+    if (typeof t.digest !== "string" || !/^[0-9a-f]{64}$/.test(t.digest)) continue;
+    // every IPv4 literal of the table text: the listed addresses, the shared-egress ranges and
+    // addresses inside other indicator values (URLs, command lines)
+    const text = JSON.stringify(t);
+    const ips = new Set(strayIps(text, []));
+    const hosts = urlHosts(text);
+    out.push({ prefix: t.prefix, digest: t.digest, ips, hosts });
+  }
+  return out;
+}
+
+/** the tables whose digest (full, or the 12-character tag form) a text carries */
+export function cisaTablesIn(text, tables) {
+  return tables.filter((t) => text.includes(t.digest) || text.includes(`${t.prefix}@${t.digest.slice(0, 12)}`));
+}
+
+/** strayIps / urlHosts minus what a carried CISA table lists */
+export function strayIpsCisa(text, tables, ranges = ALLOWED_IP_RANGES) {
+  text = joinContinuations(text);          // esbuild's lineLimit may split a literal address
+  const own = cisaTablesIn(text, tables);
+  return strayIps(text, ranges).filter((ip) => !own.some((t) => t.ips.has(ip)));
+}
+export function urlHostsCisa(text, tables) {
+  text = joinContinuations(text);
+  const own = cisaTablesIn(text, tables);
+  return new Set([...urlHosts(text)].filter((h) => !own.some((t) => t.hosts.has(h))));
 }

@@ -13,6 +13,7 @@ import { HyperLogLog } from "./sketch.js";
 import { cmpStr } from "./pystr.js";
 import { fixed, pyRoundInt } from "./pyfmt.js";
 import { LIBRARY } from "./patterns.js";
+import { unionCisa } from "./cisa.js";
 
 export const HLL_P = 8;
 export const MAX_KEYS = 32;
@@ -39,13 +40,15 @@ export const STAGE_RANK = Object.fromEntries(KILL_CHAIN.map((s, i) => [s, i]));
 const LATE = ["privilege", "credential_access", "cloud_recon"];
 const JOIN_ORDER = ["ip", "device", "identity", "/24"];
 
+const truthyDict = (v) => !!v && typeof v === "object" && Object.keys(v).length > 0;
+
 /** A new campaign (the Campaign dataclass); `_samples` holds [start, entity] pairs */
 export function newCampaign(id, fields = {}) {
   return Object.assign({ id, status: "active", merged_into: "", patterns: {}, signature: {}, keys: [],
     first_seen: 0.0, last_seen: 0.0, days: [], sessions: 0, entities: 0, networks: 0,
     sample_entities: [], sample_networks: [], hosts: {}, categories: {}, ips: [], success: {},
     max_risk: 0, kill_chain: null, live_sessions: [], agentic: false, origins: [], identities: [],
-    created_run: "", _samples: [] }, fields);
+    created_run: "", cisa: null, _samples: [] }, fields);
 }
 
 /** campaign_to_dict */
@@ -190,6 +193,7 @@ function merge(ps, into, other, idx) {
   into.agentic = into.agentic || other.agentic;
   for (const x of other.origins) if (!into.origins.includes(x) && into.origins.length < 16) into.origins.push(x);
   for (const x of other.identities) if (!into.identities.includes(x) && into.identities.length < 32) into.identities.push(x);
+  if (truthyDict(other.cisa)) into.cisa = unionCisa([into.cisa, other.cisa]);
   other.status = "merged";
   other.merged_into = into.id;
 }
@@ -280,6 +284,7 @@ function absorb(ps, camp, members, gkeys, cfg, idx) {
     for (const ip of m.ips || []) if (!camp.ips.includes(ip) && camp.ips.length < cfg.campaign_ips) camp.ips.push(ip);
     for (const o of m.origins || []) if (!camp.origins.includes(o) && camp.origins.length < 16) camp.origins.push(o);
     camp.max_risk = Math.max(camp.max_risk, Math.trunc(m.risk || 0));
+    if (truthyDict(m.cisa)) camp.cisa = unionCisa([camp.cisa, m.cisa]);
     if (m.sig.P === "agentic_attack" || m.agentic || (m.attack && m.attack[0] === "agentic_attack")) camp.agentic = true;
   }
   camp.days = [...days].sort(cmpStr).slice(-MAX_DAYS);
@@ -441,6 +446,7 @@ export function joinEpisodes(camps, t0, eps, cfg) {
       out.get(c.id).push({ ts: d.first, stage: d.stage, source: d.source, join: how,
         joins: [...kinds.get(i)].sort((a, b) => JOIN_ORDER.indexOf(a) - JOIN_ORDER.indexOf(b)),
         confidence: conf, what: what(d), n: d.n, verbs: d.verbs || [], last: d.last, device: d.device || "" });
+      if (truthyDict(d.cisa)) c.cisa = unionCisa([c.cisa, d.cisa]);
       if (d.source === "aad_audit") {
         const fresh = [...epIdents(d)].filter((x) => !idents[i].has(x)).sort(cmpStr);
         for (const x of fresh) idents[i].add(x);

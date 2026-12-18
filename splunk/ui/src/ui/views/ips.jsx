@@ -10,7 +10,9 @@ import { Card, Tile, Seg, Verdict, Risk, EntityCell, Empty, ErrorNote, useAsync,
 import { VirtualTable } from "../components/VirtualTable.jsx";
 import { Chart, rankedBarsOption, ipSeriesOption, stackedBarsOption, outcomeBarsOption, categoryBarsOption, themeVars, bucketLabel } from "../charts.jsx";
 import { fmtNum, fmtPct, fmtDur, fmtBytes, fmtDelta, fmtTime, DASH } from "../format.js";
-import { patternLabel, BASELINE_LABEL, BASELINE_SHORT, BASELINE_NOTE, AGGR_NOTE, ASSET_KIND_LABEL, RES_TYPE_LABEL, IP_FILTERS, VERDICT_LABEL } from "../labels.js";
+import { patternLabel, BASELINE_LABEL, BASELINE_SHORT, BASELINE_NOTE, AGGR_NOTE, ASSET_KIND_LABEL, RES_TYPE_LABEL, IP_FILTERS, VERDICT_LABEL, CISA_FILTERS, cisaCategory } from "../labels.js";
+import { CisaBadge, CisaLegend, cisaTitle } from "../components/CisaBadge.jsx";
+import { cisaPartial } from "../model/cisa.js";
 import { portalUrl } from "../../engine/azres.js";
 
 export const DURATION_LABELS = ["<1 m", "1\u201310 m", "10 m\u20131 h", "1\u20134 h", "4\u201324 h", "\u22651 d"];
@@ -46,7 +48,30 @@ export function ipsNotes(s) {
   if (s.data?.signin === false) out.push("No Entra sign-in logs: sign-in failures per IP are not available.");
   if (s.data?.defender === false) out.push("No Defender logs: compromised devices per IP are not available.");
   if (t.thin_ips > 0) out.push(`${fmtNum(t.thin_ips)} IPs with fewer than 3 requests per session (${fmtNum(t.thin_requests)} requests) are counted but not listed.`);
+  out.push(...cisaNotes(s));
   return out;
+}
+
+/** The CISA lines of the notes (11.7): matching off or partial, addresses cut by the row cap. */
+export function cisaNotes(s) {
+  const out = [], c = s?.cisa, st = s?.cisaStatus;
+  if (st === "off") out.push("CISA rule indicators were not evaluated in this run (cisa_rules is empty or matching was turned off).");
+  const why = cisaPartial(c?.status ?? st);
+  if (why.length) out.push(`CISA rule indicators were evaluated on part of the data only: ${why.join("; ")}.`);
+  if (c && (s.other?.cisa_ips || 0) > 0) out.push(`${fmtNum(s.other.cisa_ips)} addresses with a CISA rule hit are not listed (only weak hits, thin sessions or the cap of ${fmtNum(s.caps?.cisa)}); they are in the CISA totals.`);
+  return out;
+}
+
+/** The CISA tile's note: how many need attention and why (strong, medium, or weak from a listed
+ * connecting address), the weak-only rest that does not, then the address roles. Weak addresses
+ * that need attention are the listed connecting ones: weak = weak and listed + weak only. */
+export function cisaTileNote(c) {
+  if (!c) return "";
+  const q = c.ips_qualifying || 0;
+  const rest = Math.max(0, (c.ips_matching || 0) - q);
+  const weakListed = Math.max(0, (c.ips_weak || 0) - rest);
+  return `${fmtNum(q)} need attention (${fmtNum(c.ips_strong || 0)} strong, ${fmtNum(c.ips_medium || 0)} medium, ${fmtNum(weakListed)} weak from a listed connecting address)`
+    + ` \u00b7 ${fmtNum(rest)} weak only (no attention needed) \u00b7 attributed ${fmtNum(c.ips_attributed)} \u00b7 shared egress ${fmtNum(c.ips_shared_egress)}`;
 }
 
 /** Whether the tiles and the series may show the compare: both sides hold buckets, and the run
@@ -89,6 +114,8 @@ export function ipColumns(onInvestigate, data) {
     { key: "risk", label: "Risk", width: 80, num: true, render: (r) => <Risk score={r.max_risk} />, title: (r) => (r.max_risk === null ? "no anomaly" : `max risk ${r.max_risk}`) },
     { key: "ip", label: "IP", width: 170, render: (r) => <EntityCell entity={r.ip} onInvestigate={onInvestigate} />, title: (r) => `${r.ip} (${r.net})` },
     { key: "verdict", label: "Verdict", width: 132, render: (r) => (r.verdict ? <Verdict verdict={r.verdict} /> : <span class="wp-muted">{r.anomalies ? "not triaged" : "normal"}</span>), title: (r) => VERDICT_LABEL[r.verdict] || (r.anomalies ? "anomalous" : "no anomaly") },
+    ...(data?.cisa ? [{ key: "cisa", label: "CISA", width: 108, render: (r) => (r.cisa ? <CisaBadge c={r.cisa} compact /> : ""),
+      title: (r) => (r.cisa ? cisaTitle(r.cisa) : "no CISA rule indicator") }] : []),
     { key: "requests", label: "Reqs", width: 76, num: true, render: (r) => fmtNum(r.requests), title: (r) => `${fmtNum(r.requests)} requests in ${fmtNum(r.sessions)} sessions` },
     { key: "days", label: "Days", width: 54, num: true, render: (r) => fmtNum(r.days_seen) },
     { key: "baseline", label: "Baseline", width: 122, render: (r) => <span class={`wp-tag${r.baseline === "new" ? " new" : ""}`}>{BASELINE_SHORT[r.baseline] || r.baseline}</span>, title: (r) => BASELINE_NOTE[r.baseline] || "" },
@@ -132,7 +159,7 @@ function Tiles({ s, setFilter }) {
   const lm = t.likely_malicious;
   const ttb = lm === null || lm === undefined ? DASH : t.median_time_to_block_s === null ? (lm && !waf ? "never" : DASH) : fmtDur(t.median_time_to_block_s);
   return (
-    <div class="wp-tiles ips" data-testid="ips-tiles">
+    <div class={`wp-tiles ips${s.cisa ? " n10" : ""}`} data-testid="ips-tiles">
       <Tile label={`Unique IPs${tg}`} value={fmtNum(t.ips)} note={<><Delta d={d("ips")} vs={vs} />{t.thin_ips ? <div>{fmtNum(t.thin_ips)} with under 3 requests</div> : null}</>} />
       <Tile label="Likely malicious" value={fmtNum(lm)} onClick={() => setFilter("malicious")} note={<><Delta d={d("malicious")} vs={vs} /><div>{fmtNum(t.suspicious)} suspicious</div></>} />
       <Tile label="New vs baseline" value={fmtNum(t.baseline?.new)} onClick={() => setFilter("new")}
@@ -143,6 +170,7 @@ function Tiles({ s, setFilter }) {
       <Tile label="Median time to block" value={ttb} note={ttbNote(t)} />
       <Tile label="Median time to detect" value={t.median_time_to_detect_s === null || t.median_time_to_detect_s === undefined ? DASH : fmtDur(t.median_time_to_detect_s)} note="first seen to first malicious request" />
       <Tile label="Success after block" value={fmtNum(t.success_after_block)} onClick={() => setFilter("sab")} note={`requests from ${fmtNum(t.ips_success_after_block)} IPs answered 2xx/3xx after a block`} />
+      {s.cisa && <Tile label="CISA ARTEX IOC" value={fmtNum(s.cisa.ips_matching)} onClick={() => setFilter("cisa")} note={cisaTileNote(s.cisa)} />}
     </div>
   );
 }
@@ -273,11 +301,25 @@ function Resources({ s, theme, sub, rg, setSub, setRg }) {
   );
 }
 
+/** Under the table: what the CISA badge's marks mean and the totals by category. */
+function CisaTotals({ c }) {
+  const cats = Object.entries(c.by_category || {}).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
+  return (
+    <div class="wp-small" data-testid="ips-cisa-totals" style={{ marginTop: "10px" }}>
+      <div class="wp-muted">CISA ARTEX indicators ({(c.tables || []).join(", ") || "no table"}): {fmtNum(c.ips_matching)} {c.ips_matching === 1 ? "address matches" : "addresses match"}
+        ({fmtNum(c.ips_strong)} strong, {fmtNum(c.ips_medium)} medium, {fmtNum(c.ips_weak)} weak; {fmtNum(c.ips_claimed)} claimed only, {fmtNum(c.ips_authorized)} authorized; {fmtNum(c.thin_ips)} with thin sessions only) over {fmtNum(c.requests)} requests.
+        {cats.length ? ` By category (IPs): ${cats.map(([k, n]) => `${cisaCategory(k)} ${fmtNum(n)}`).join(", ")}.` : ""}</div>
+      <CisaLegend />
+    </div>
+  );
+}
+
 export function IpsView() {
   const { api, run, setTab, theme, investigate } = useContext(Ctx);
   const can = !!run && api.can("ipsSummary");
   const sum = useAsync(() => (can ? api.q("ipsSummary") : null), [run?.runId, can]);
   const [filter, setFilter] = useState("all");
+  const [cisaF, setCisaF] = useState("any");
   const [q, setQ] = useState("");
   const [attack, setAttack] = useState(null);
   const [sub, setSub] = useState("");
@@ -288,7 +330,7 @@ export function IpsView() {
   const s = sum.data;
   const onInvestigate = useCallback((ip) => investigate(ip), [investigate]);
   const columns = useMemo(() => ipColumns(onInvestigate, s?.data), [onInvestigate, s]);
-  const args = { filter, q: q.trim(), attack, subscription: sub || null, resource_group: rg || null, sort };
+  const args = { filter, q: q.trim(), attack, subscription: sub || null, resource_group: rg || null, sort, ...(filter === "cisa" && cisaF !== "any" ? { cisa: cisaF } : {}) };
   const queryKey = `${run?.runId}|${JSON.stringify(args)}`;
   const fetchPage = useCallback((offset, limit) => api.q("ips", { ...args, offset, limit }).then((x) => { setTotal(x.total); return { total: x.total, rows: x.rows }; }), [queryKey]);
   const t = useMemo(() => themeVars(), [theme]);
@@ -320,13 +362,15 @@ export function IpsView() {
       <Card id="ips-top" title={`Top IPs (${fmtNum(shown)})`}
         sub={`${fmtNum(shown)} of ${fmtNum(s.rowsKept)} listed IPs shown${s.other?.ips ? ` \u00b7 ${fmtNum(s.other.ips)} others summarised (${fmtNum(s.other.requests)} requests)` : ""}. Sorted by risk; click a column to sort. Click a row (or press Enter) to investigate the address.`}>
         <div ref={tableRef} class="wp-row" style={{ marginBottom: "10px", scrollMarginTop: "calc(var(--wp-top-h, 96px) + 8px)" }}>
-          <Seg value={filter} label="Show" options={IP_FILTERS} onChange={setFilter} />
+          <Seg value={filter} label="Show" options={s.cisa ? IP_FILTERS : IP_FILTERS.filter(([k]) => k !== "cisa")} onChange={setFilter} />
+          {filter === "cisa" && <Seg value={cisaF} label="CISA IOC" options={CISA_FILTERS} onChange={setCisaF} />}
           <input class="wp-input" type="search" placeholder="Filter address, pattern, MITRE id, host, campaign" value={q} onInput={(e) => setQ(e.target.value)} style={{ flex: "1 1 220px" }} aria-label="Filter IPs" data-testid="ips-filter" />
           {attack && <span class="wp-tag own wp-chip">attack: {patternLabel(attack)} <button class="wp-iconbtn x" type="button" aria-label="Clear the attack filter" onClick={() => setAttack(null)}>{"\u2715"}</button></span>}
           {(sub || rg) && <span class="wp-tag own wp-chip" title={sub || ""}>resource: {rg ? capText(rg, 30) : `sub ${shortSub(sub)}`} <button class="wp-iconbtn x" type="button" aria-label="Clear the resource filter" onClick={() => { setSub(""); setRg(""); }}>{"\u2715"}</button></span>}
         </div>
         <VirtualTable columns={columns} fetchPage={fetchPage} queryKey={queryKey} sort={sort} onSort={setSort} height={520} freeze={2}
           rowKey={(r) => r.ip} onRowClick={(r) => investigate(r.ip)} label="Top IPs" />
+        {s.cisa && <CisaTotals c={s.cisa} />}
       </Card>
       <div class="wp-grid cols-2">
         <Card title="Attack types (MITRE ATT&CK)" sub="IPs per matched pattern, labelled with its first MITRE technique. Click a bar to filter the table.">

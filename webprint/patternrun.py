@@ -34,8 +34,8 @@ from . import campaigns as CP
 from . import extras as EX
 from . import parallel
 from .config import MOTIF_SHARDS, Config
-from .patterns import (PatternState, PatternView, Matcher, ProtoSet, build_view, day_of,
-                       learn_prototypes, load_library, library_version, summary)
+from .patterns import (CISA_PATTERN, sig_attack, PatternState, PatternView, Matcher, ProtoSet, build_view,
+                       day_of, learn_prototypes, load_library, library_version, summary)
 from .sketch import KMV, CountMin, HyperLogLog, SpaceSaving, hash32
 
 PATTERN_BLOCK = 1024           # sessions per prototype / archetype score block
@@ -203,7 +203,8 @@ class PatternCtx:
                            for m in ms)
         d["top"] = (ms[0].id, ms[0].family, ms[0].score, ms[0].confidence) if ms else None
         sig = dict(d["sig"])
-        sig["P"] = (att.id if att is not None and att.score >= cfg.campaign_min_score
+        satt = sig_attack(ms)                 # never cisa_artex_ioc (DESIGN.md 26.5)
+        sig["P"] = (satt.id if satt is not None and satt.score >= cfg.campaign_min_score
                     else (f"anom:{d['strongest']}" if d["strongest"] else "-"))
         d["sig"] = sig
         d.update(sid=sid, entity=entity, start=start, end=end, ckey=_ckey(entity, cfg),
@@ -349,8 +350,9 @@ class PatternCtx:
                 cand = self._cand(pre, ms, a.session_id, a.entity, a.start, a.end)
             ltoks = (_label_tokens(fp.tokens)
                      if ai == AR.UNASSIGNED or sim < cfg.emerging_weak_sim else ())
+            cxm = next((m for m in ms if m.id == CISA_PATTERN), None)
             pat = (top, (att.id, att.score, att.confidence) if att else None, ai,
-                   round(float(sim), 4), cand, ltoks)
+                   round(float(sim), 4), cand, ltoks, cxm.score if cxm is not None else None)
             extra = {"matched_patterns": [m.to_dict() for m in ms],
                      "motif_list": [list(m) for m in a.motifs],
                      "route_motif_list": [list(m) for m in a.route_motifs]}
@@ -417,8 +419,18 @@ class PatternRun:
             return
         for j, x in enumerate(self.lives):
             top = x.pat[0] if x.pat else None
+            att = x.pat[1] if x.pat else None
+            if "PATTERN" in types[j]:
+                continue
             if (top and top[1] == "attack" and top[2] >= cfg.pattern_flag_score
-                    and top[3] == "high" and "PATTERN" not in types[j]):
+                    and top[3] == "high"):
+                types[j].append("PATTERN")
+            elif (x.pat and len(x.pat) > 6 and x.pat[6] is not None
+                  and x.pat[6] >= cfg.pattern_flag_score):
+                # a qualifying CISA indicator match (pat[6]: its score; it ranks behind the
+                # behavioural attack, so it need not be top or att) is reported whatever the
+                # behaviour looks like (a browser session from a listed address); the verdict
+                # caps it
                 types[j].append("PATTERN")
 
     # ------------------------------------------------------------------ populations

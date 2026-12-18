@@ -529,6 +529,30 @@ LIBRARY: tuple[PatternDef, ...] = (
         prototype=(("timing:machine", 2.0), ("b:routes:hi", 1.0)),
         note="Machine-speed recon, adaptive retries and fast stage progression (ARTEX, AntiFox)."),
     PatternDef(
+        "cisa_artex_ioc", "CISA ARTEX indicator match (rule 261455)", "attack",
+        ("ip", "key", "user"),
+        # medium or strong indicators, or a listed address the session is attributed to (not
+        # shared egress, not authorized: those carry no cisa:ip_attributed tag); weak-only
+        # sessions stay counters (DESIGN.md 26.5). The support weights are small on purpose:
+        # the indicator match is the evidence, behaviour only orders the matches.
+        any_of=(_sig("cisa_ioc", sev=2, text="CISA ARTEX indicator (medium or strong)"),
+                _sig("cisa_ioc:cisa:ip_attributed", text="client address on the CISA ARTEX list")),
+        support=(_sig("cisa_ioc", 0.06, sev=3, text="strong CISA indicator"),
+                 _sig("agent_ua", 0.03, text="agentic framework user agent"),
+                 _sig("agentic_tempo", 0.03, text="machine tempo"),
+                 _sig("adaptive_mutation", 0.02, text="adaptive retries"),
+                 _sig("stage_progression", 0.02, text="stage progression"),
+                 _sig("waf_attack", 0.01, text="WAF attack rules"),
+                 _sig("sensitive_route_probe", 0.01, text="sensitive paths probed"),
+                 _sig("credential_stuffing", 0.01, text="many failed logins"),
+                 _sig("path_enumeration", 0.01, text="404 sweep")),
+        mitre=("T1543.002 Create or Modify System Process: Systemd Service",
+               "T1053.003 Scheduled Task/Job: Cron",
+               "T1036.005 Masquerading: Match Legitimate Name or Location",
+               "T1027 Obfuscated Files or Information", "T1095 Non-Application Layer Protocol"),
+        catalogue=tuple(f"CISA-{i:03d}" for i in range(1, 13)),
+        note="CISA Sigma 261455 r1v1 (TLP:CLEAR): indicator ids only, never values."),
+    PatternDef(
         "browser_user", "Person in a browser", "benign", ("ip",),
         require=(_ua("browser", text="ordinary browser"),
                  _f("static_share", ">=", 0.1, text="loads page assets ({v:.0%})")),
@@ -621,6 +645,14 @@ def library_version(defs: Sequence[PatternDef]) -> str:
 
 
 LIBRARY_VERSION = library_version(LIBRARY)
+CISA_PATTERN = "cisa_artex_ioc"   # ranks behind the best behavioural attack (Matcher.match)
+
+
+def sig_attack(matches):
+    """The attack / abuse match a campaign signature's P names: the best one that is not the
+    CISA indicator pattern (an indicator match alone never links campaigns, DESIGN.md 26.5)."""
+    return next((m for m in matches if m.family in ("attack", "abuse") and m.id != CISA_PATTERN),
+                None)
 
 
 def load_library(cfg: Config) -> tuple[PatternDef, ...]:
@@ -1008,7 +1040,18 @@ class Matcher:
         for c, r in res:
             if r[1] > best_by_fam.get(c.fam, -1.0):
                 best_by_fam[c.fam] = r[1]
-        res.sort(key=lambda t: (-t[1][1], t[0].fam, t[0].d.id))
+        # the CISA indicator pattern ranks behind the best other attack/abuse match: an
+        # indicator hit adds to the verdict without replacing the behavioural attribution
+        # (top pattern, the session's attack, campaign keys; DESIGN.md 26.5)
+        beh = max((r[1] for c, r in res if c.d.family in ("attack", "abuse")
+                   and c.d.id != CISA_PATTERN), default=None)
+
+        def key(t):
+            s = t[1][1]
+            if t[0].d.id == CISA_PATTERN and beh is not None:
+                return (-min(s, beh), 1, t[0].fam, t[0].d.id)
+            return (-s, 0, t[0].fam, t[0].d.id)
+        res.sort(key=key)
         out = []
         for c, r in res if keep_all else res[:cfg.pattern_top_k]:
             rule, score, pr, cov, because, against, missing = r
@@ -1195,7 +1238,11 @@ def summary(agg: "SessionAgg", fp: "Fingerprint", matches: Sequence[PatternMatch
     top = matches[0] if matches else None
     top_attack = next((m for m in matches if m.family in ("attack", "abuse")), None)
     sigs = sorted(fp.signals, key=lambda s: (-s.severity, s.kind))
-    strongest = sigs[0].kind if sigs and sigs[0].severity >= 2 else ""
+    # the campaign signature's P never comes from a CISA indicator match: indicator ids never
+    # link campaigns on their own (DESIGN.md 26.5), so the cisa_ioc signal and the
+    # cisa_artex_ioc pattern are skipped here (sig_attack)
+    strongest = next((s.kind for s in sigs if s.severity >= 2 and s.kind != "cisa_ioc"), "")
+    sig_att = sig_attack(matches)
     shape = (fp.features or {}).get("timing") or timing_shape(agg, cfg)
     motif = next((m[0] for m in agg.motifs if m[0] not in common), "-")
     uas = sorted(((n, f) for f, n in agg.ua_families.items() if f != OTHER), key=lambda t: (-t[0], t[1]))
@@ -1207,7 +1254,7 @@ def summary(agg: "SessionAgg", fp: "Fingerprint", matches: Sequence[PatternMatch
     host = hosts[0][1] if hosts else "-"
     if agg.kind == "net" and agg.targets:
         host = min(agg.targets.items(), key=lambda kv: (-kv[1], kv[0]))[0]
-    sig = {"P": top_attack.id if top_attack and top_attack.score >= cfg.campaign_min_score
+    sig = {"P": sig_att.id if sig_att and sig_att.score >= cfg.campaign_min_score
            else (f"anom:{strongest}" if strongest else "-"),
            "M": motif, "U": ua, "J": ja4, "T": timing_token(agg, shape), "H": host}
     ips = sorted(agg.ips, key=lambda k: (-agg.ips[k], k))
@@ -1222,7 +1269,8 @@ def summary(agg: "SessionAgg", fp: "Fingerprint", matches: Sequence[PatternMatch
             "nets": sorted(n for n in agg.nets if n != OTHER)[:8],
             "stages": web_stages(agg, fp), "requests": agg.requests,
             "origins": list(getattr(agg, "origins", ()) or ()),
-            "kinds": sorted({s.kind for s in fp.signals})}
+            "kinds": sorted({s.kind for s in fp.signals}),
+            **({"cisa": agg.cisa} if getattr(agg, "cisa", None) else {})}
 
 
 def day_of(ts: float) -> str:

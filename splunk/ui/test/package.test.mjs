@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 
 import { collect, makeSpl, readSpl, parseConf, checkVersions, APP } from "../package.mjs";
 import { checkPackage, summarise } from "../tools/check_package.mjs";
-import { forbiddenIn, badWorkers, strayIps, ipInRanges, urlHosts, joinContinuations } from "../tools/rules.mjs";
+import { forbiddenIn, badWorkers, strayIps, ipInRanges, urlHosts, joinContinuations, cisaTables, strayIpsCisa, urlHostsCisa } from "../tools/rules.mjs";
 import { appVersion, WORKER_SHELL } from "../build.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -73,6 +73,21 @@ test("IP and host rules", () => {
   assert.deepEqual([...urlHosts("x='https://cdn.example.com/a.js' y='http://www.w3.org/2000/svg'")].sort(), ["cdn.example.com", "www.w3.org"]);
 });
 
+test("CISA tables: their addresses and hosts are allowed only next to the table digest", () => {
+  const tables = cisaTables(join(UI, "src", "engine", "generated"));
+  assert.ok(tables.length >= 1);
+  const t = tables[0];
+  const ip = [...t.ips][0];
+  assert.ok(ip && !ipInRanges(ip));
+  assert.deepEqual(strayIpsCisa(`x ${ip} y`, tables), [ip], "no digest: flagged");
+  assert.deepEqual(strayIpsCisa(`x ${ip} y ${t.digest}`, tables), []);
+  assert.deepEqual(strayIpsCisa(`x ${ip} y ${t.prefix}@${t.digest.slice(0, 12)}`, tables), []);
+  assert.deepEqual(strayIpsCisa(`8.8.4.4 ${t.digest}`, tables), ["8.8.4.4"], "unlisted addresses still flagged");
+  const host = [...t.hosts][0];
+  assert.deepEqual([...urlHostsCisa(`https://${host}/a`, tables)], [host]);
+  assert.deepEqual([...urlHostsCisa(`https://${host}/a ${t.digest} https://cdn.example.com/x`, tables)], ["cdn.example.com"]);
+});
+
 test("conf parsing and version checks", () => {
   const conf = parseConf("# c\n[id]\nname = webprint\nversion = 0.1.0\n\n[ui]\nlabel = Webprint\n");
   assert.equal(conf.id.version, "0.1.0");
@@ -92,7 +107,8 @@ test("the build writes the three bundles, the worker shell and the notices, with
     assert.deepEqual(forbiddenIn(text), [], f);
     assert.deepEqual(badWorkers(text), [], f);
     assert.ok(/^[\x09\x0a\x0d\x20-\x7e]*$/.test(text), `${f} is ASCII`);
-    assert.deepEqual(strayIps(text), [], `${f} has no IP literals outside documentation and private ranges`);
+    assert.deepEqual(strayIpsCisa(text, cisaTables(join(UI, "src", "engine", "generated"))), [],
+      `${f} has no IP literals outside documentation and private ranges (and the bundled CISA table's)`);
   }
   const notices = readFileSync(join(APP_DIR, "THIRD-PARTY-NOTICES.txt"), "utf8");
   const used = JSON.parse(readFileSync(join(SPLUNK, "dist", "bundle-packages.json"), "utf8")).packages;

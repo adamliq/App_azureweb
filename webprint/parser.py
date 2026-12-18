@@ -38,7 +38,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Iterable, Iterator, NamedTuple, Union
 
-from . import jsonio
+from . import cisa, jsonio
 from .config import (NetClassifier, extra_category, strip_ip_port, ua_family,
                      ua_family_not_probe, w3c_ua, web_category)
 from .route import (FLAG_BIT, FLAGS, PAYLOAD_KINDS, api_route, classify, normalise_path,  # noqa: F401
@@ -131,6 +131,9 @@ class WebRequest(NamedTuple):
                                 #   segment); `resource` is its last segment (DESIGN.md 25.5)
     origin_rid: str = ""        # "<apim|app>|<resourceId>" of the backend request a join tied
                                 #   to this front request (correlate joins 2, 3 and 5; 25.5)
+    ioc: str = ""               # CISA rule indicator ids: "<id>[@a|@c];..." sorted by id
+                                #   number (the record's slot merged with the engine's IP
+                                #   roles, cisa.merge; DESIGN.md 26.3)
 
     @property
     def status_class(self) -> str:
@@ -623,7 +626,7 @@ def _classifier(cidrs: tuple[str, ...]) -> NetClassifier:
 
 class _Ctx:
     """What the parser needs from a Config, resolved once (sets, the allow classifier)."""
-    __slots__ = ("key", "cfg", "cats", "extras", "allow", "probe_src")
+    __slots__ = ("key", "cfg", "cats", "extras", "allow", "probe_src", "cisa", "suppress")
 
     def __init__(self, cfg: "Config", key: tuple) -> None:
         self.key = key
@@ -632,11 +635,13 @@ class _Ctx:
         self.extras = frozenset(cfg.extra_categories or ())
         self.allow = _classifier(tuple(cfg.allow_cidrs)) if cfg.allow_cidrs else None
         self.probe_src = _classifier(tuple(cfg.afd_backend or ()) + tuple(cfg.trusted_proxies or ()))
+        self.cisa = cisa.for_cfg(cfg)
+        self.suppress = cisa.suppress_map(cfg.cisa_suppress)
 
 
 _CTX: dict[int, _Ctx] = {}
 _CTX_FIELDS = ("categories", "extra_categories", "allow_cidrs", "afd_backend",
-               "trusted_proxies")
+               "trusted_proxies", "cisa_rules", "cisa_suppress")
 
 
 def _ctx(cfg: "Config") -> _Ctx:
@@ -649,12 +654,15 @@ def _ctx(cfg: "Config") -> _Ctx:
                 and k[2] is cfg.extra_categories and k[3] == len(cfg.extra_categories or ())
                 and k[4] is cfg.allow_cidrs and k[5] == len(cfg.allow_cidrs)
                 and k[6] is cfg.afd_backend and k[7] == len(cfg.afd_backend or ())
-                and k[8] is cfg.trusted_proxies and k[9] == len(cfg.trusted_proxies or ())):
+                and k[8] is cfg.trusted_proxies and k[9] == len(cfg.trusted_proxies or ())
+                and k[10] is cfg.cisa_rules and k[11] == len(cfg.cisa_rules or ())
+                and k[12] is cfg.cisa_suppress and k[13] == len(cfg.cisa_suppress or ())):
             return c
     key = (cfg.categories, len(cfg.categories), cfg.extra_categories,
            len(cfg.extra_categories or ()), cfg.allow_cidrs, len(cfg.allow_cidrs),
            cfg.afd_backend, len(cfg.afd_backend or ()), cfg.trusted_proxies,
-           len(cfg.trusted_proxies or ()))
+           len(cfg.trusted_proxies or ()), cfg.cisa_rules, len(cfg.cisa_rules or ()),
+           cfg.cisa_suppress, len(cfg.cisa_suppress or ()))
     if len(_CTX) > 64:
         _CTX.clear()
     c = _CTX[id(cfg)] = _Ctx(cfg, key)
@@ -976,6 +984,10 @@ def parse_record(rec: dict, cfg: "Config", stats: Counter | None = None, *,
             if ev is not None:
                 stats[src] += 1
             return ev
+        if raw == cisa.SLICE_CATEGORY:          # an IR slice end (ir.read_ir(slices=True))
+            stats["records"] -= 1
+            cisa.count_slice(c.cisa, rec, stats)
+            return None
         stats["skipped_category"] += 1
         return None
     props = _properties(rec, stats)
@@ -985,6 +997,11 @@ def parse_record(rec: dict, cfg: "Config", stats: Counter | None = None, *,
     item = _NORMALISERS[cat](rec, props, c, stats, keep)
     if item is not None:
         stats[cat] += 1
+        if c.cisa is not None:
+            ioc = cisa.record_slot(c.cisa, rec, cat, stats, c.suppress)
+            if ioc:
+                item = item._replace(ioc=ioc)
+            cisa.count_hits(stats, cat, ioc, cisa.item_ip_ids(c.cisa, item, c.suppress))
     return item
 
 
@@ -995,7 +1012,7 @@ def parse_record(rec: dict, cfg: "Config", stats: Counter | None = None, *,
 _ENVELOPE = frozenset({"time", "resourceid", "category", "operationname", "calleripaddress",
                        "correlationid", "durationms", "isrequestsuccess", "level", "location",
                        "deploymentversion", "region", "resulttype", "tenantid", "properties",
-                       "timegenerated", "_resourceid", "type", QDIGEST})
+                       "timegenerated", "_resourceid", "type", QDIGEST, cisa.KEY_LOWER})
 _KEEP: dict[str, frozenset[str]] = {
     "afd": frozenset(set(_FIELDS["afd"]) | {
         "clientport", "endpoint", "routingrulename", "routename", "rulesenginematchnames",
@@ -1166,18 +1183,34 @@ def _redact_level(d: dict, keep_set: frozenset, keys: tuple | None = None) -> di
                                                         tuple(d) if keys is None else keys)}
 
 
-def redact_record(rec: dict) -> dict:
+def redact_record(rec: dict, cfg: "Config | None" = None) -> dict:
     """A copy of a raw diagnostic record with secrets and personal data removed or masked, in
     the same shape, so the parser still reads it (DESIGN.md section 5.2). Built from a
     per-category allow-list of keys resolved once per key shape, not by deep-copying and
     deleting. A record of an unknown category is returned as a shallow copy (the sink never
-    writes those). Pure; never raises."""
+    writes those). Pure; never raises.
+
+    CISA indicators (DESIGN.md 26.3) are matched on the raw record first and stored as the
+    top-level key webprintCisa ("" when nothing hit; the rules of `cfg`, default the shipped
+    table; none with cisa_rules []): the redacted text is never matched again. A record that
+    already carries the key (a redacted record redacted again) keeps it."""
     try:
         if not isinstance(rec, dict):
             return {}
         cat = web_category(_category(rec))
         if not cat:
             return dict(rec)
+        out = _redact_web(rec, cat)
+        m = cisa.for_cfg(cfg) if cfg is not None else cisa.default()
+        if m is not None and cisa.KEY not in out and cisa.KEY_LOWER not in out:
+            out[cisa.KEY] = m.cell(rec, cat)
+        return out
+    except Exception:  # noqa: BLE001 - redaction must never stop the sink; drop the record body
+        return {"category": rec.get("category") if isinstance(rec, dict) else None}
+
+
+def _redact_web(rec: dict, cat: str) -> dict:
+    if True:
         keep = _KEEP[cat]
         p = rec.get("properties", rec.get("Properties"))
         if isinstance(p, (str, bytes)):
@@ -1198,8 +1231,6 @@ def redact_record(rec: dict) -> dict:
         out = _redact_level(rec, _KEEP_FLAT[cat], pk)        # flat record
         _store_qdigest(cat, rec, rec, out, (), pk)
         return out
-    except Exception:  # noqa: BLE001 - redaction must never stop the sink; drop the record body
-        return {"category": rec.get("category") if isinstance(rec, dict) else None}
 
 
 # ------------------------------------------------------------------------------ wire format

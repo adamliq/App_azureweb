@@ -21,7 +21,8 @@ export function splunkSource(init, opts = {}) {
   const { client: clientOpts = {}, ...rest } = opts;
   const client = new SplunkClient({ splunkdPath: proxyPath(s.splunkdPath), csrf: s.csrf || null, app: s.app || "webprint",
     user: init.user && init.user !== "anonymous" ? init.user : "-", ...clientOpts });
-  return new SplunkSource({ ...rest, client });
+  // the app setting cisa (design 11.4): false runs the `_nocisa` IR searches
+  return new SplunkSource({ ...(init.cisa === false ? { cisa: false } : {}), ...rest, client });
 }
 
 /** Is `plan` a complete SlicePlan (planned before) rather than a bare request? */
@@ -55,5 +56,6 @@ export async function collect(source, plan, { purpose, signal, progress = () => 
     } });
   const texts = [];
   for (const r of res) texts.push(...(bySlice.get(r.slice.id) || []));
-  return { plan, texts, slices: res.map((r) => ({ id: r.slice.id, rows: r.rows, bytes: r.bytes, complete: r.complete !== false })), rows, bytes };
+  return { plan, texts, slices: res.map((r) => ({ id: r.slice.id, rows: r.rows, bytes: r.bytes, complete: r.complete !== false,
+    endTag: r.endTag || "" })), rows, bytes };
 }

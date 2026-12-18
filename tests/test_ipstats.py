@@ -245,7 +245,7 @@ def test_day_case_totals_series_compare():
     assert t["direct_to_origin"] == 1
     # sign-ins: every tallied IP; one has no web request
     assert t["signins"] == {"failed": 43, "ok": 1, "ips": 2, "ips_without_web": 1}
-    assert b["data"] == {"waf": True, "signin": True, "defender": False}
+    assert b["data"] == {"waf": True, "signin": True, "defender": False, "cisa": True}
     s = b["series"]
     assert len(s["ips"]) == b["buckets"] == 23
     assert s["ips"][1] == 1 and s["ips"][5] == 1 and s["ips"][19] == 1   # thin hours count
@@ -263,7 +263,7 @@ def test_day_case_totals_series_compare():
     assert b["hist"]["requests"] == [2, 1, 1, 0, 0]
     assert b["hist"]["duration"] == [1, 2, 0, 0, 1, 0]
     assert b["other"] == {"ips": 1, "sessions": 2, "requests": 3, "bytes_in": 0, "bytes_out": 0,
-                          "blocked_requests": 0, "anomalous": 0}
+                          "blocked_requests": 0, "anomalous": 0, "cisa_ips": 0}
     assert [a["id"] for a in b["attack_types"]] == ["agentic_attack", "credential_stuffing",
                                                     "origin_bypass"]
     at = b["attack_types"][0]
@@ -329,7 +329,7 @@ def test_three_day_window_is_daily():
 def test_caps_and_other():
     out = case("caps")
     b = out["finished"]
-    assert b["caps"] == {"anomalous": 1, "top": 1}
+    assert b["caps"] == {"anomalous": 1, "top": 1, "cisa": 2000}
     assert b["rows_total"] == 6 and b["rows_kept"] == 2
     # the anomalous IP with the highest severity, and the busiest other IP
     assert sorted(r["ip"] for r in b["rows"]) == ["192.0.2.1", "198.51.100.1"]
@@ -487,7 +487,8 @@ def test_thin_tallies_from_the_sessionizer():
     (addr, t), = ipstats.thin_records(tally)
     assert addr == A
     h, d = math.floor(T0 / 3600), math.floor(T0 / 86400)
-    assert t == [2, 3, T0 + 10, T0 + 9000, 5, 7, 1, 1, 1200.0, [[h, 2], [h + 2, 1]], [[d, 3]]]
+    assert t == [2, 3, T0 + 10, T0 + 9000, 5, 7, 1, 1, 1200.0, [[h, 2], [h + 2, 1]], [[d, 3]],
+                 None]                                         # no CISA hit
 
 
 # =============================================================================== sign-ins
@@ -592,7 +593,9 @@ def test_estate_attackers(estate):
     assert artex["time_to_block_s"] is not None and artex["time_to_block_s"] > 0
     assert {"credential_attack", "foothold", "credential_access", "cloud_recon"} <= \
         set(artex["stages"])
+    # the behavioural pattern stays the attack; the CISA indicator match is the row's cisa
     assert artex["attacks"][0]["id"] == "agentic_attack"
+    assert artex["cisa"] is not None and artex["cisa"]["strength"] == "strong"
     assert {"T1190", "T1110"} <= set(artex["mitre"])
     assert artex["attribution"]["forwarded"] > 0                      # APIM via its XFF hop
     assert rows["198.51.100.23"]["aggressiveness"] == "spray"
@@ -612,7 +615,7 @@ def test_estate_attackers(estate):
     assert t["likely_malicious"] >= 6 and t["verdicts_complete"] is True
     assert sum(b["series"]["requests"]) == t["requests"]
     assert sum(t["baseline"].values()) == b["rows_total"]
-    assert b["data"] == {"waf": True, "signin": True, "defender": True}
+    assert b["data"] == {"waf": True, "signin": True, "defender": True, "cisa": True}
     assert t["signins"]["ips"] >= 1
     assert estate["full"]["requests"] >= t["requests"] - t["thin_requests"]
 

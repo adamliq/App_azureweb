@@ -296,6 +296,33 @@
    "note": "Machine-speed recon, adaptive retries and fast stage progression (ARTEX, AntiFox)."
   },
   {
+   "catalogue": [
+    "CISA-001",
+    "CISA-002",
+    "CISA-003",
+    "CISA-004",
+    "CISA-005",
+    "CISA-006",
+    "CISA-007",
+    "CISA-008",
+    "CISA-009",
+    "CISA-010",
+    "CISA-011",
+    "CISA-012"
+   ],
+   "family": "attack",
+   "id": "cisa_artex_ioc",
+   "mitre": [
+    "T1543.002 Create or Modify System Process: Systemd Service",
+    "T1053.003 Scheduled Task/Job: Cron",
+    "T1036.005 Masquerading: Match Legitimate Name or Location",
+    "T1027 Obfuscated Files or Information",
+    "T1095 Non-Application Layer Protocol"
+   ],
+   "name": "CISA ARTEX indicator match (rule 261455)",
+   "note": "CISA Sigma 261455 r1v1 (TLP:CLEAR): indicator ids only, never values."
+  },
+  {
    "catalogue": [],
    "family": "benign",
    "id": "browser_user",
@@ -352,7 +379,7 @@
    "note": "A load balancer or platform health check."
   }
  ],
- "library_version": "e9d6d0b9e294",
+ "library_version": "94c06aa41367",
  "signal_catalogue": {
   "adaptive_mutation": [
    "WEB-043"
@@ -378,6 +405,20 @@
   ],
   "cache_bust": [
    "FD-004"
+  ],
+  "cisa_ioc": [
+   "CISA-001",
+   "CISA-002",
+   "CISA-003",
+   "CISA-004",
+   "CISA-005",
+   "CISA-006",
+   "CISA-007",
+   "CISA-008",
+   "CISA-009",
+   "CISA-010",
+   "CISA-011",
+   "CISA-012"
   ],
   "client_switch": [
    "WEB-028"
@@ -570,7 +611,8 @@
   "adaptive_mutation",
   "stage_progression",
   "aspnet_probe",
-  "agent_ua"
+  "agent_ua",
+  "cisa_ioc"
  ],
  "stages": [
   "recon",

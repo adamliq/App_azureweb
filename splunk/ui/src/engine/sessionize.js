@@ -8,6 +8,7 @@ import { netKey } from "./enrich.js";
 import { FLAG_BIT } from "./route.js";
 import { lower, partition, pyCmp, sortedBy } from "./pystr.js";
 import { pyRound } from "./pyfmt.js";
+import * as cisa from "./cisa.js";
 
 const B_ALLOW = FLAG_BIT.allow, B_XFF = FLAG_BIT.xff_spoof, B_HOSTILE = FLAG_BIT.hostile;
 const B_VIA_AFD = FLAG_BIT.via_afd, B_VIA_APIM = FLAG_BIT.via_apim;
@@ -178,6 +179,31 @@ export class Session {
   truncate() { this.truncated_events++; }
 }
 
+/** The CISA summary (cisa.SummaryAcc.toDict) of a session accumulator: SessionAcc keeps one
+ * (`cx`); a list Session is summarised from its requests (no authorization) */
+export function cisaSummary(s) {
+  const cx = s.cx;
+  if (cx !== undefined && cx !== null) return cx.toDict();
+  const ev = s.events;
+  if (!ev || !ev.length) return null;
+  let acc = null;
+  for (const r of ev) {
+    if (r.ioc) {
+      if (acc === null) acc = new cisa.SummaryAcc(cisa.defaultMatcher());
+      acc.add(r.ioc, r.category, r.ts);
+    }
+  }
+  return acc !== null ? acc.toDict() : null;
+}
+
+/** An ip: session under min_events_ip is kept when its CISA indicators qualify (medium or
+ * strong, or an attributed non-shared address; DESIGN.md 26.5). Weak-only ones stay thin. */
+export function cisaKeep(s) {
+  if (s.cx === null) return false;
+  const d = cisaSummary(s);
+  return d !== null && cisa.qualifies(d);
+}
+
 /** Batch driver over input sorted by (entity, ts, id) */
 export class Sessionizer {
   /** `onDrop(session)`: called for each ip: session dropped under min_events_ip (the thin
@@ -194,9 +220,12 @@ export class Sessionizer {
     this.cur = null; this.entity = null; this.start = 0; this.last = 0;
   }
   keep(s) {
-    if (s.n >= (s.kind === "ip" ? this.minIp : this.minOther)) return true;
-    if (this.onDrop !== null && s.kind === "ip") this.onDrop(s);
-    return false;
+    if (s.kind === "ip") {
+      if (s.n >= this.minIp || cisaKeep(s)) return true;
+      if (this.onDrop !== null) this.onDrop(s);
+      return false;
+    }
+    return s.n >= this.minOther;
   }
 
   /** The session this request closed, if it was kept, else null */

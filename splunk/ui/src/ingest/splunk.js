@@ -14,6 +14,7 @@ export class SplunkSource {
    *   macros: generated macro definitions to inline (docker tests; the app uses its macros.conf)
    *   mode: "export" (default; falls back to jobs) | "job"
    *   padOverride: seconds, replacing the default pad (3600)
+   *   cisa: false runs the `_nocisa` IR searches (app setting cisa = off, design 11.4)
    *   plan options: sliceRows, blockHours, idleGap, seed
    */
   constructor(o = {}) {
@@ -22,6 +23,7 @@ export class SplunkSource {
     this.macros = o.macros || null;
     this.mode = o.mode || "export";
     this.padOverride = o.padOverride ?? null;
+    this.cisa = o.cisa !== false;
     this.planOpts = { sliceRows: o.sliceRows ?? DEFAULTS.sliceRows, blockHours: o.blockHours ?? DEFAULTS.blockHours,
                       idleGap: o.idleGap ?? DEFAULTS.idleGap, seed: o.seed ?? DEFAULTS.seed };
     this.rowsPerEvent = 1;
@@ -93,7 +95,7 @@ export class SplunkSource {
   }
 
   async open(slice, signal, { attempt = 0 } = {}) {
-    const search = irSearch(slice.kind, this.macros, { target: slice.kind === "web" ? slice.target || null : null });
+    const search = irSearch(slice.kind, this.macros, { target: slice.kind === "web" ? slice.target || null : null, cisa: this.cisa });
     const range = { earliest: slice.earliest, latest: slice.latest, signal };
     if (this.mode === "export") {
       try {

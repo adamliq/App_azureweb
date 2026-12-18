@@ -24,7 +24,7 @@ export const SIGNAL_LABEL = {
   payload_pattern: "Attack payload in URL", distributed_scan: "Distributed scan", distributed_stuffing: "Distributed stuffing",
   waf_then_success: "WAF block then success", threat_intel_ip: "Threat-intel IP", agentic_tempo: "AI-agent tempo",
   adaptive_mutation: "Adaptive mutation", stage_progression: "Attack-stage progression", aspnet_probe: "ASP.NET / IIS probe",
-  agent_ua: "AI-agent user agent",
+  agent_ua: "AI-agent user agent", cisa_ioc: "CISA ARTEX indicator",
 };
 
 export const STAGE_LABEL = {
@@ -118,4 +118,35 @@ export const WAF_LABEL = { block: "Blocked", detect: "Block rule in detection mo
 export const ASSET_KIND_LABEL = { host: "host", api: "API", app: "site", origin: "origin", device: "device" };
 export const RES_TYPE_LABEL = { frontdoor: "Front Door", waf: "WAF policy", apim: "API Management", appservice: "App Service" };
 export const IP_FILTERS = [["all", "All"], ["anomalous", "Anomalous"], ["malicious", "Likely malicious"], ["new", "New"],
-  ["sab", "Blocked then succeeded"], ["direct", "Direct to origin"]];
+  ["sab", "Blocked then succeeded"], ["direct", "Direct to origin"], ["cisa", "CISA IOC"]];
+
+// CISA rule indicators (splunk/DESIGN.md 24, design 11.5-11.7). The badge reads strength first
+// (strong red, medium amber, weak grey), then how the address relates to a listed IP: "@" when
+// the connecting peer itself is listed (attributed), "shared" when the listed address is a shared
+// egress (a cloud or VPN exit many tenants use), dashed when only a forwarded-for claim names it
+// (claimed: the client may have written it), struck through when the config authorizes it.
+export const CISA_STRENGTH_LABEL = { strong: "Strong", medium: "Medium", weak: "Weak" };
+export const CISA_STRENGTH_NOTE = {
+  strong: "a high-confidence indicator, a strong rule clause, or medium-confidence hits in two or more categories",
+  medium: "a medium-confidence indicator or a medium rule clause: corroborate with the session's behaviour",
+  weak: "only low-confidence indicators (common strings, shared egress addresses): context, not evidence",
+};
+export const CISA_ROLE_LABEL = { attributed: "attributed", shared: "shared egress", claimed: "claimed only", "": "" };
+export const CISA_ROLE_NOTE = {
+  attributed: "the connecting address itself is on the rule's IP list",
+  shared: "a listed address that is a shared egress (cloud or VPN exit): many tenants use it",
+  claimed: "only a forwarded-for header names a listed address; the client may have written it",
+};
+export const CISA_CATEGORY_LABEL = {
+  account: "account", banner: "console banner", cmdline: "command line", commit: "git commit", domain: "domain",
+  favicon: "favicon hash", file: "file name", hash: "file hash", header: "header name", ip: "IP address", ja4: "JA4",
+  query: "query string", repo: "repository", string: "string", token: "token", tool: "tool name", ua: "user agent",
+};
+export const cisaCategory = (k) => CISA_CATEGORY_LABEL[k] || humanize(k);
+/** The Anomalies and Threat IPs CISA filter: any hit, by strength, or by the address's role. */
+export const CISA_FILTERS = [["any", "Any"], ["strong", "Strong"], ["medium", "Medium"], ["weak", "Weak"],
+  ["attributed", "Attributed"], ["shared_egress", "Shared egress"], ["claimed", "Claimed"]];
+export const CISA_STATUS_NOTE = {
+  on: "The rule tables were evaluated on every record of this run.",
+  off: "CISA rule matching was off for this run (cisa_rules is empty or --no-cisa).",
+};

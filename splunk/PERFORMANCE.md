@@ -490,6 +490,52 @@ fold is still O(addresses): at about 2.2 KB per address (regular plus thin), a w
 4 GB heap holds roughly 1.5 million distinct addresses. Larger inputs need the Python engine,
 which spills the per-address partials to disk (DESIGN.md 25.4).
 
+## CISA ARTEX indicators (table `c261455@fceb8a6c854a`): overhead
+
+The indicator table (454 indicators) is matched once per record, before redaction, where the
+record is read: in the SPL projection (`webprint_cisa_web` / `webprint_cisa_extras`) for Splunk
+input, in `webprint.cisa` for files read by Python. The browser engine only reads the IR slot
+f29 (indicator ids), so its cost is the aggregation and the `report.cisa` block. Measured
+2026-12-18 on the docker estate (synth seed 7) and the demo data. The design estimate was
++15-25% on the IR search.
+
+**SPL search time** (Splunk 10.6.2.5 in docker, HTTPS, one search at a time, alternating with
+and without the CISA macro; `_nocisa` macros are the same projection with f29 empty, generated
+by `python -m webprint.ir macros`):
+
+| search | window | with CISA (s) | without (s) | overhead |
+|---|---|---|---|---|
+| `ir_web` | live day, 54 453 lines | 15.01, 14.65, 14.66 | 11.33, 10.67, 11.10 | +3.7 s (+33%) |
+| `ir_web` | 10-day baseline, 102 323 lines | 31.34 | 21.40 | +9.9 s (+46%), one run |
+| `ir_extras` | live day, 1 461 lines | 0.66, 0.62, 0.63 | 0.42, 0.56, 0.44 | +0.2 s |
+
+The expanded `ir_web` search is 172 424 characters with the CISA macros and 25 004 without.
+Output grows by 13 865 bytes on the live day (30 026 845 against 30 012 980; only the 301 hit
+rows and the `~end` tag carry text). The overhead is above the estimate: about a third on a web
+day. Not measured: the design's 2-4 KB header variant and whether `if()` short-circuits the
+untaken branches. Operators who do not want the indicators can clear `cisa_rules` in Settings;
+the app then runs the `_nocisa` searches.
+
+**Python file path** (`webprint.cisa` in the parser, seed 7, 167 466 records): about
+17.5-20.1 us per record off against 33.5-33.8 us on (+14-16 us, 1.7x on the parse stage only).
+
+**Browser engine** (`tools/parity_dump.mjs` on `docs/demo/data`, node 22, three alternating
+runs; the IR already carries f29, so this is the engine's own work):
+
+| | ms (3 runs) | report bytes | report sha256 |
+|---|---|---|---|
+| CISA on (default) | 8 126, 8 578, 8 813 | 14 781 586 (`report.cisa` 5.9 KB) | `94d7c00b...` (= Python) |
+| `--set cisa_rules=[]` | 8 211, 8 378, 8 349 | 14 771 279 | `c9aa2c7e...` |
+
+Within run-to-run noise (medians 8.58 s against 8.35 s).
+
+**Docker page run** (`page_e2e.cjs`, RUNGS=gpu,js, live day): Analyse 19.0 s (gpu) and 19.1 s
+(js), canonical report = Python's on both; the earlier Threat IPs runs took 15.3-16.6 s. The
+difference is the `ir_web` search above (+about 4 s), which Analyse waits for.
+
+**Extra fixture** (`cisa_fixture.py`, 59 records against the estate baseline): `ir run` 16.1-17.3
+s (Python), `parity_dump.mjs` 6.0-6.6 s (JS), byte-identical reports.
+
 ## Other checks
 
 * **JIT probe** (16 passes over 64K):

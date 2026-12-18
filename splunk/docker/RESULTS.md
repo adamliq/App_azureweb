@@ -6,35 +6,61 @@ Splunk 10.6.2.5 (splunk/splunk:latest, HTTPS), webprint 0.1.0, macros: inline (g
 
 | window | slices (complete) | rows | expected | equal | missing | extra | bytes/row | fetch s |
 |---|---|---|---|---|---|---|---|---|
-| baseline 2026-12-04..2026-12-14 | 20 (20) | 111556 | 111556 | yes | 0 | 0 | 414 | 24.5 |
-| live 2026-12-14..2026-12-15 | 2 (2) | 55910 | 55910 | yes | 0 | 0 | 437 | 10.9 |
+| baseline 2026-12-04..2026-12-14 | 20 (20) | 111556 | 111556 | yes | 0 | 0 | 518 | 48.0 |
+| live 2026-12-14..2026-12-15 | 2 (2) | 55910 | 55910 | yes | 0 | 0 | 547 | 16.9 |
 
 Rows per code (baseline): aad_signin 50, afd 43891, apim 11932, app 38101, graph 4814, kv 4331, mde_proc 30, waf 8397, ~drop 10
 
 Rows per code (live): aad_audit 1, aad_signin 45, afd 24449, apim 2089, app 16026, graph 798, kv 586, mde_proc 28, waf 11887, ~drop 1
 
+## CISA ARTEX indicator slot f29 (SPL `webprint_cisa_web` / `_extras` against `ir.project_record`)
+
+| window | rows | f29 equal | f29 differ | unmatched | hit rows (expected) | hits by code | ids | `~end` tags |
+|---|---|---|---|---|---|---|---|---|
+| baseline | 111556 | 111556 | 0 | 0 | 0 (0) | - | - | `c261455@fceb8a6c854a` (ok) |
+| live | 55910 | 55910 | 0 | 0 | 301 (301) | afd 140, apim 21, waf 140 | c261455:315 301, c261455:320 301 | `c261455@fceb8a6c854a` (ok) |
+
 ## Search timings (live day, one search each)
 
 | search | seconds | lines | bytes |
 |---|---|---|---|
-| select_web_events | 0.11 | 2 | 12 |
-| records | 2.56 | 2 | 12 |
-| ir_web | 10.51 | 54453 | 23852955 |
-| ir_extras | 0.27 | 1461 | 567536 |
+| select_web_events | 0.48 | 2 | 12 |
+| records | 3.14 | 2 | 12 |
+| ir_web | 14.72 | 54453 | 30026845 |
+| ir_web_nocisa | 11.77 | 54453 | 30012980 |
+| ir_extras | 0.89 | 1461 | 569022 |
+| ir_extras_nocisa | 0.59 | 1461 | 569003 |
 
 Skew (lag between `_time` and the record time, seconds; pad = clamp(ceil(max |lag|) + 60, 300, 3600)):
 
 * macro: count=5000, max=0.999500, min=-1069.319390, p01=-126.447528, p99=0.990000, pad=1130
-* all_events: count=167466, max=0.999993, min=-3541.641442, p01=-389.912235, p99=0.990000, pad=3600
+* all_events: count=167466, max=0.999993, min=-3541.641442, p01=-389.223729, p99=0.990000, pad=3600
 
 ## Step 5: the Python engine on the SPL output
 
-`ir.run` (baseline, tune --apply, detect --detail, heuristic analyst) on the fetched IR: 1267 sessions, 462 anomalies, 23.2 s.
+`ir.run` (baseline, tune --apply, detect --detail, heuristic analyst) on the fetched IR: 1267 sessions, 462 anomalies, 30.0 s.
 
 * report equal to the report on the projected IR (canonical bytes): **yes**
 * tune output equal: **yes**
 
-parse_stats: `{"aad_audit": 1, "aad_signin": 45, "afd": 24161, "allow_rejected": 288, "apim": 2089, "apim_no_ip": 261, "app": 15594, "duplicates": 53, "episodes_aad_audit": 1, "episodes_aad_signin": 6, "episodes_graph": 2, "episodes_kv": 5, "episodes_mde_proc": 1, "extras_aad_audit": 1, "extras_aad_signin": 45, "extras_duplicates": 32, "extras_graph": 798, "extras_kv": 586, "extras_mde_proc": 25, "extras_rejected_audit_op": 1, "extras_rejected_child": 3, "graph": 798, "health_probe": 432, "kv": 586, "mde_proc": 25, "records": 55910, "waf": 11887, "waf_only": 1}`
+parse_stats: `{"aad_audit": 1, "aad_signin": 45, "afd": 24161, "allow_rejected": 288, "apim": 2089, "apim_no_ip": 261, "app": 15594, "cisa_records": 301, "cisa_records_afd": 140, "cisa_records_apim": 21, "cisa_records_waf": 140, "duplicates": 53, "episodes_aad_audit": 1, "episodes_aad_signin": 6, "episodes_graph": 2, "episodes_kv": 5, "episodes_mde_proc": 1, "extras_aad_audit": 1, "extras_aad_signin": 45, "extras_duplicates": 32, "extras_graph": 798, "extras_kv": 586, "extras_mde_proc": 25, "extras_rejected_audit_op": 1, "extras_rejected_child": 3, "graph": 798, "health_probe": 432, "kv": 586, "mde_proc": 25, "records": 55910, "waf": 11887, "waf_only": 1}`
+
+
+## Step 4c: CISA ARTEX vectors through the SPL projection (`cisa_e2e.py`)
+
+The 69 frozen vectors (`tests/fixtures/cisa/vectors.json`, table `c261455@fceb8a6c854a`) fed to the generated macros as `| makeresults | eval _raw=<record>` (nothing indexed; index=azure is unchanged): the row Splunk returns equals `ir.project_record` on the same record (every cell), f29 equals the vector's expected slot under the table tag, and the `~end` row carries `c261455@fceb8a6c854a`.
+
+Result: **69/69 equal**, 47 records with an indicator cell, 35.6 s for 69 searches.
+
+
+## Step 4d: the CISA ARTEX extra fixture through the file path (`cisa_fixture.py`)
+
+`tests/fixtures/cisa/artex_fixture.json` (59 records on 2026-12-20, not indexed) projected with `ir project`, analysed against the estate's baseline IR by `ir run` (Python) and `parity_dump.mjs` (the browser engine).
+
+* canonical reports byte-identical: **yes** (Python 16.6 s, JS 6.9 s)
+* report.cisa.status `on`; 46 records with an indicator (aad_audit 2, aad_signin 1, afd 24, apim 2, app 6, graph 1, kv 3, mde_proc 6, waf 1); 8 sessions, 8 addresses (attributed 4, shared egress 1, claimed 1); by strength {'medium': 1, 'strong': 5, 'weak': 2}; extras events 13
+* indicator ids in the report: 108; every id the fixture's records match (106) is listed: **yes**
+* anomalies with a CISA block: 9
 
 
 ## Step 5b: the browser ingest layer (`ingest_e2e.mjs`, Node)
@@ -44,8 +70,8 @@ streamed every slice through the row splitter, and `readIr` read the chunks back
 
 | path | slices (complete) | rows streamed | outside window | records | expected | equal | rows/s | fetch s |
 |---|---|---|---|---|---|---|---|---|
-| export (`search/v2/jobs/export`) | 5 (5) | 89202 | 33292 | 55910 | 55910 | yes | 9001 | 9.91 |
-| search jobs (CSV pages of 50 000) | 5 (5) | 89202 | 33292 | 55910 | 55910 | yes | 7813 | 11.42 |
+| export (`search/v2/jobs/export`) | 5 (5) | 89202 | 33292 | 55910 | 55910 | yes | 6612 | 13.49 |
+| search jobs (CSV pages of 50 000) | 5 (5) | 89202 | 33292 | 55910 | 55910 | yes | 6175 | 14.45 |
 
 
 ## Step 6: the app in Splunk Web (`page_e2e.cjs`, Chromium, WebGPU on SwiftShader)
@@ -56,16 +82,24 @@ The run's canonical report is compared byte for byte with the Python engine's re
 
 | rung | P | kernel | storage | slices (live) | plan s | baseline s | tune s | analyse s | GPU queries (CPU re-run) | report = Python |
 |---|---|---|---|---|---|---|---|---|---|---|
-| gpu | 3 | wasm | opfs-sync | 2 | 0.7 | 16.5 | 3.0 | 13.5 | 9548 (0) | **yes** |
-| wasm | 3 | wasm | opfs-sync | 2 | 0.6 | 16.6 | 0.5 | 13.4 | - | **yes** |
-| js | 3 | js | opfs-sync | 2 | 0.6 | 16.8 | 0.5 | 13.0 | - | **yes** |
-| single | 0 | wasm | opfs-sync | 2 | 0.6 | 17.3 | 0.5 | 13.1 | - | **yes** |
-| main | 0 | wasm | opfs | 2 | 0.6 | 21.8 | 0.8 | 17.2 | - | **yes** |
-| auto (js) | 3 | js | opfs-sync | 2 | 0.6 | 17.2 | 0.5 | 13.0 | - | **yes** |
+| gpu | 3 | wasm | opfs-sync | 2 | 0.8 | 25.1 | 3.0 | 18.6 | 9549 (0) | **yes** |
+| js | 3 | js | opfs-sync | 2 | 0.6 | 23.2 | 0.5 | 17.6 | - | **yes** |
 
-Start-up benchmark (auto pass): wasm 27.1 ms, js 22.1 ms, single 38.4 ms, gpu 539.5 ms; chose js.
-Classic view: boots. Screenshots: `app/screenshot-overview.png`, `app/screenshot-anomalies.png`, `app/screenshot-patterns.png`, `app/screenshot-patterns-archetype-map.png`, `app/screenshot-patterns-emerging.png`, `app/screenshot-campaigns.png`, `app/screenshot-campaigns-kill-chain.png`, `app/screenshot-graph.png`, `app/screenshot-data.png`, `app/screenshot-settings-capabilities.png`.
-Checks: 26 passed, 0 failed.
+Start-up benchmark (auto pass): -; chose -.
+
+Targeted run on gpu (203.0.113.150, the live day, from the Data view's "Analyse one IP"): 3253 rows in 2 slices against 56185 for the full window; analyse 1.5 s against 18.6 s; report = Python: **yes**.
+
+Targeted run on js (203.0.113.150, the live day, from the Data view's "Analyse one IP"): 3253 rows in 2 slices against 56185 for the full window; analyse 1.4 s against 17.6 s; report = Python: **yes**.
+
+Threat IPs on the full run: 10203.0.113.150Likely maliciousCISA8011new 3AI-agentic attack (ARTEX-style) · T10596m1.9 MB; Azure resources contoso-fd, shop-web, contoso-apim, legacy-reports; 2 portal links in the Metrics card.
+
+CISA ARTEX on the full run: tile 1, 1 Threat IPs row(s) (badge strong), 2 anomalies with a CISA block, ids c261455:315, c261455:320; Settings: Open run: on.
+
+CISA fixture report through the file input: 9 anomalies with a CISA block, 41 indicator ids in their session panels, 108 ids in report.cisa, Threat IPs tile 8.
+
+Header search on the full run: 198.51.100.160 -> Investigate, 21 session rows.
+Classic view: boots. Screenshots: `app/screenshot-overview.png`, `app/screenshot-anomalies.png`, `app/screenshot-patterns.png`, `app/screenshot-patterns-archetype-map.png`, `app/screenshot-patterns-emerging.png`, `app/screenshot-campaigns.png`, `app/screenshot-campaigns-kill-chain.png`, `app/screenshot-graph.png`, `app/screenshot-data.png`, `app/screenshot-settings-capabilities.png`, `app/screenshot-search.png`, `app/screenshot-threat-ips.png`, `app/screenshot-ip-metrics.png`, `app/screenshot-cisa-threat-ips.png`, `app/screenshot-cisa-session.png`, `app/screenshot-cisa-rules.png`, `app/screenshot-data-target.png`, `app/screenshot-investigate-target.png`.
+Checks: 43 passed, 0 failed.
 
 ## Step 6, 2026-12-18: search and single-IP targeting (`page_e2e.cjs`, RUNGS=gpu,js)
 
@@ -151,11 +185,48 @@ Header search on the full run: 198.51.100.160 -> Investigate, 21 session rows.
 Classic view: boots. Screenshots: `app/screenshot-overview.png`, `app/screenshot-anomalies.png`, `app/screenshot-patterns.png`, `app/screenshot-patterns-archetype-map.png`, `app/screenshot-patterns-emerging.png`, `app/screenshot-campaigns.png`, `app/screenshot-campaigns-kill-chain.png`, `app/screenshot-graph.png`, `app/screenshot-data.png`, `app/screenshot-settings-capabilities.png`, `app/screenshot-search.png`, `app/screenshot-threat-ips.png`, `app/screenshot-ip-metrics.png`, `app/screenshot-data-target.png`, `app/screenshot-investigate-target.png`.
 Checks: 33 passed, 0 failed.
 
-## Step 7: AppInspect gate (PASS, `webprint-0.1.0.spl`, 2026-12-18)
+## Step 6, 2026-12-18: CISA ARTEX indicators (`page_e2e.cjs`, RUNGS=gpu,js, Chromium, WebGPU on SwiftShader)
+
+The installed app, opened at `/en-US/app/webprint/webprint?wp_rung=<rung>` and driven through its own controls: the synth
+config dropped on the Data view, Plan, Build (2026-12-04 to 2026-12-14 from Splunk), Tune, Apply, Analyse (2026-12-14).
+The run's canonical report is compared byte for byte with the Python engine's report on the same SPL output.
+
+| rung | P | kernel | storage | slices (live) | plan s | baseline s | tune s | analyse s | GPU queries (CPU re-run) | report = Python |
+|---|---|---|---|---|---|---|---|---|---|---|
+| gpu | 3 | wasm | opfs-sync | 2 | 0.7 | 24.6 | 3.1 | 19.0 | 9549 (0) | **yes** |
+| js | 3 | js | opfs-sync | 2 | 0.6 | 25.0 | 0.5 | 19.1 | - | **yes** |
+
+Start-up benchmark (auto pass): -; chose -.
+
+Targeted run on gpu (203.0.113.150, the live day, from the Data view's "Analyse one IP"): 3253 rows in 2 slices against 56185 for the full window; analyse 1.5 s against 19.0 s; report = Python: **yes**.
+
+Targeted run on js (203.0.113.150, the live day, from the Data view's "Analyse one IP"): 3253 rows in 2 slices against 56185 for the full window; analyse 1.5 s against 19.1 s; report = Python: **yes**.
+
+Threat IPs on the full run: 10203.0.113.150Likely maliciousCISA8011new 3AI-agentic attack (ARTEX-style) · T10596m1.9 MB; Azure resources contoso-fd, shop-web, contoso-apim, legacy-reports; 2 portal links in the Metrics card.
+
+CISA ARTEX on the full run: tile 1, 1 Threat IPs row(s) (badge strong), 2 anomalies with a CISA block, ids c261455:315, c261455:320; Settings: Open run: on (the rule card shows the rule-file sha256, TLP:CLEAR and the table tag).
+
+CISA fixture report through the file input: 9 anomalies with a CISA block, 41 indicator ids in their session panels, 108 ids in report.cisa, Threat IPs tile 8.
+
+Header search on the full run: 198.51.100.160 -> Investigate, 21 session rows.
+Classic view: boots. Screenshots: `app/screenshot-overview.png`, `app/screenshot-anomalies.png`, `app/screenshot-patterns.png`, `app/screenshot-patterns-archetype-map.png`, `app/screenshot-patterns-emerging.png`, `app/screenshot-campaigns.png`, `app/screenshot-campaigns-kill-chain.png`, `app/screenshot-graph.png`, `app/screenshot-data.png`, `app/screenshot-settings-capabilities.png`, `app/screenshot-search.png`, `app/screenshot-threat-ips.png`, `app/screenshot-ip-metrics.png`, `app/screenshot-cisa-threat-ips.png`, `app/screenshot-cisa-session.png`, `app/screenshot-cisa-rules.png`, `app/screenshot-data-target.png`, `app/screenshot-investigate-target.png`.
+Checks: 43 passed, 0 failed (second run; the first run failed one check, a panel-update race in the test fixed in `cisaFixtureFlow`).
+
+## Step 6, 2026-12-18: CISA review fixes (`run_e2e.sh`, RUNGS=gpu,js)
+
+After the review fixes F1-F6 and the four UI findings (campaign signature `P` never from an indicator, shared-egress
+mentions weak, `json_extract` escapes in object cells, ASCII slot-IP ports, the occurrence scan,
+`report.cisa.indicators[].shared_egress`, the badge bars, bidi escaping, source names, the tile note):
+every step above passed on the same estate (69/69 vectors through SPL, fixture Python = JS, both rungs
+canonical-equal with Python, prompts equal, 47 page checks PASS, AppInspect PASS). On the fixture report
+38.244.50.120 and 2.26.225.135 (one GET / each from a listed address) are no longer in a campaign with
+45.87.53.3 and score 5 (suspicious, capped); 198.51.100.9 (one medium token) scores 4.
+
+## Step 7: AppInspect gate (PASS, `webprint-0.1.0.spl`)
 
 ```
 cloud: error 0, failure 0, future_failure 0, warning 1, success 96, not_applicable 150, manual_check 0, skipped 1
-  WARNING check_hostnames_and_ips (justified in APPINSPECT.md): PRIVATE IP 169.254.169.254 is found in appserver/static/pages/engine.host.mjs:422 File: appserver/static/pages/engine.host.mjs Line Number: 422 | PRIVATE IP 10.0.0.0 is found in appserver/static/pages/webprint.js:1527 File: appserver/static/pages/webprint.js Line Number: 1527 | PRIVATE IP 203.0.113.
+  WARNING check_hostnames_and_ips (justified in APPINSPECT.md): PUBLIC IP 38.244.50.120 is found in appserver/static/pages/engine.host.mjs:459 File: appserver/static/pages/engine.host.mjs Line Number: 459 | PUBLIC IP 101.53.80.20 is found in appserver/static/pages/engine.host.mjs:459 File: appserver/static/pages/engine.host.mjs Line Number: 459 | PUBLIC IP 205.2
 private_victoria: error 0, failure 0, future_failure 0, warning 1, success 94, not_applicable 148, manual_check 0, skipped 1
-  WARNING check_hostnames_and_ips (justified in APPINSPECT.md): PRIVATE IP 169.254.169.254 is found in appserver/static/pages/engine.host.mjs:422 File: appserver/static/pages/engine.host.mjs Line Number: 422 | PRIVATE IP 10.0.0.0 is found in appserver/static/pages/webprint.js:1527 File: appserver/static/pages/webprint.js Line Number: 1527 | PRIVATE IP 203.0.113.
+  WARNING check_hostnames_and_ips (justified in APPINSPECT.md): PUBLIC IP 38.244.50.120 is found in appserver/static/pages/engine.host.mjs:459 File: appserver/static/pages/engine.host.mjs Line Number: 459 | PUBLIC IP 101.53.80.20 is found in appserver/static/pages/engine.host.mjs:459 File: appserver/static/pages/engine.host.mjs Line Number: 459 | PUBLIC IP 205.2
 ```

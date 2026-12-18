@@ -28,9 +28,17 @@
 // Screenshots of the targeted Data card, the targeted Investigate view and the search go to SHOTS
 // too. Timings, targeted against full, go to RESULTS.
 //
+// CISA ARTEX indicators (design_final.md 5, 7.3, 11.7), on the first rung after Threat IPs: the
+// "CISA ARTEX IOC" tile filters Threat IPs to the report's matching addresses (203.0.113.150,
+// strong, ids c261455:315 and :320), the Anomalies "CISA IOC" filter opens the session panel with
+// the "CISA ARTEX indicators" section listing the report's ids, and Settings shows the rule card
+// (rule-file sha256, TLP, status on). Screenshots cisa-threat-ips, cisa-session, cisa-rules. With
+// FIXTURE_REPORT (cisa_fixture.py's report on the extra fixture, Python = JS) the report is opened
+// through the Data view's file input and its indicator ids and counts must be shown.
+//
 // Environment: BASE (https://localhost:8000), SPLUNK_USER (admin), SPLUNK_PASSWORD
 // (Webprint-test-1), RUNGS, SHOTS, RESULTS, PLAYWRIGHT_MODULE, TARGET, REPORT_TARGET_PY, TARGET_IR,
-// SEARCH.
+// SEARCH, FIXTURE_REPORT.
 "use strict";
 const fs = require("node:fs");
 const path = require("node:path");
@@ -56,6 +64,7 @@ const BASELINE = ["2026-12-04T00:00", "2026-12-14T00:00"];
 const LIVE = ["2026-12-14T00:00", "2026-12-15T00:00"];
 const TARGET = process.env.TARGET === "none" ? null : (process.env.TARGET || "203.0.113.150");
 const SEARCH = process.env.SEARCH === "none" ? null : (process.env.SEARCH || "198.51.100.160");
+const FIXTURE_REPORT = process.env.FIXTURE_REPORT || null;
 const REPORT_TARGET_PY = process.env.REPORT_TARGET_PY || (process.env.REPORT_PY ? path.join(path.dirname(process.env.REPORT_PY), "report_target_py.json") : null);
 if (!REPORT_PY || !CONFIG) { console.error("set REPORT_PY and CONFIG"); process.exit(2); }
 fs.mkdirSync(OUT, { recursive: true });
@@ -337,6 +346,112 @@ async function threatIpsFlow(page, report) {
     fullChain: await page.locator('[data-testid="ip-metrics-full-chain"]').count() > 0 };
 }
 
+/** CISA ARTEX indicators on the full run (design 5, 11.7): Threat IPs tile and badge, the
+ * session panel's indicator list, the Settings rule card; screenshots of the three. */
+async function cisaFlow(page, report) {
+  const clean = async () => {
+    await page.evaluate(() => { document.activeElement?.blur?.(); document.querySelectorAll(".wp-toast").forEach((el) => el.click()); });
+    await page.waitForTimeout(300);
+  };
+  const out = { shots: [] };
+  const rc = report.cisa || {};
+  const tc = report.ips?.totals?.cisa || {};
+  out.wantIds = (rc.indicators || []).map((x) => x.id);
+  out.matchIps = (report.ips?.rows || []).filter((r) => r.cisa).map((r) => r.ip).sort();
+  // Threat IPs: the tile, the filter, the badge, the totals line
+  await page.click("#tab-ips");
+  await page.waitForSelector('[data-testid="ips-tiles"]', { timeout: 60000 });
+  await page.fill('[data-testid="ips-filter"]', "");
+  out.tile = (await page.locator('.wp-tile:has-text("CISA ARTEX IOC") .value').first().textContent()).trim();
+  await page.click('.wp-tile[role=button]:has-text("CISA ARTEX IOC")');
+  await page.waitForFunction((n) => Number(document.querySelector('.wp-vt[aria-label="Top IPs"]')?.getAttribute("aria-rowcount")) - 1 === n, out.matchIps.length, { timeout: 60000 });
+  out.rows = await page.$$eval('.wp-vt[aria-label="Top IPs"] .wp-vt-row', (rs) => rs.map((r) => r.textContent.replace(/\s+/g, " ")));
+  out.badge = await page.getAttribute('.wp-vt[aria-label="Top IPs"] [data-testid="cisa-badge"]', "data-strength");
+  out.badgeLabel = await page.getAttribute('.wp-vt[aria-label="Top IPs"] [data-testid="cisa-badge"]', "aria-label");
+  out.totals = (await page.textContent('[data-testid="ips-cisa-totals"]')).replace(/\s+/g, " ");
+  await clean();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.waitForTimeout(500);
+  out.shots.push(path.join(SHOTS, "screenshot-cisa-threat-ips.png"));
+  await page.screenshot({ path: out.shots[out.shots.length - 1] });
+  out.tileWant = Number(tc.ips_matching || 0).toLocaleString("en-US");
+  // Anomalies: the CISA IOC filter, the session panel's indicators
+  await page.click("#tab-anomalies");
+  await page.waitForSelector('[data-testid="anom-cisa"]', { timeout: 60000 });
+  await page.selectOption('[data-testid="anom-cisa"]', "any");
+  out.anomWant = (report.anomalies || []).filter((a) => a.cisa).length;
+  await page.waitForFunction((k) => Number(document.querySelector('.wp-vt[aria-label="Anomalies"]')?.getAttribute("aria-rowcount")) - 1 === k, out.anomWant, { timeout: 60000 });
+  await page.locator('.wp-vt[aria-label="Anomalies"] .wp-vt-row[aria-rowindex="2"]').focus();
+  await page.keyboard.press("Enter");
+  await page.waitForSelector('[data-testid="cisa-section"]', { timeout: 60000 });
+  out.section = (await page.textContent('[data-testid="cisa-section"]')).replace(/\s+/g, " ");
+  out.links = await page.$$eval('[data-testid="cisa-indicators"] a', (as) => as.map((a) => a.href));
+  await clean();
+  await page.locator('[data-testid="cisa-section"]').scrollIntoViewIfNeeded();
+  await page.evaluate(() => window.scrollBy(0, 120));
+  await page.waitForTimeout(500);
+  out.shots.push(path.join(SHOTS, "screenshot-cisa-session.png"));
+  await page.screenshot({ path: out.shots[out.shots.length - 1] });
+  // Settings: the rule card
+  await page.click("#tab-settings");
+  await page.waitForSelector('[data-testid="cisa-provenance"]', { timeout: 60000 });
+  out.sha = (await page.textContent('[data-testid="cisa-sha256"]')).trim();
+  out.status = (await page.textContent('[data-testid="cisa-status"]')).replace(/\s+/g, " ");
+  out.provenance = (await page.textContent('[data-testid="cisa-provenance"]')).replace(/\s+/g, " ");
+  out.notObservable = (await page.$$('[data-testid="cisa-not-observable"] li')).length;
+  await clean();
+  await page.locator("#cisa-rules").scrollIntoViewIfNeeded();
+  await page.evaluate(() => { const el = document.getElementById("cisa-rules"); if (el) window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 95); });
+  await page.waitForTimeout(500);
+  out.shots.push(path.join(SHOTS, "screenshot-cisa-rules.png"));
+  await page.screenshot({ path: out.shots[out.shots.length - 1] });
+  return out;
+}
+
+/** The extra fixture's report (cisa_fixture.py, Python = JS) opened through the Data view's file
+ * input: the Anomalies CISA filter count, the Threat IPs tile and every indicator id of the report
+ * in the Settings card's open-run totals or a session panel. */
+async function cisaFixtureFlow(page, file) {
+  const rep = JSON.parse(fs.readFileSync(file, "utf8"));
+  await page.click("#tab-data");
+  await page.setInputFiles('[data-testid="file-input"]', { name: "report_fixture_py.json", mimeType: "application/json", buffer: fs.readFileSync(file) });
+  await page.waitForSelector(".wp-toast:has-text('Opened report_fixture_py.json')", { timeout: 120000 });
+  const out = { ids: (rep.cisa?.indicators || []).map((x) => x.id), anomWant: (rep.anomalies || []).filter((a) => a.cisa).length,
+    tileWant: Number(rep.ips?.totals?.cisa?.ips_matching || 0).toLocaleString("en-US") };
+  await page.click("#tab-anomalies");
+  await page.waitForSelector('[data-testid="anom-cisa"]', { timeout: 60000 });
+  await page.selectOption('[data-testid="anom-cisa"]', "any");
+  await page.waitForFunction((k) => Number(document.querySelector('.wp-vt[aria-label="Anomalies"]')?.getAttribute("aria-rowcount")) - 1 === k, out.anomWant, { timeout: 60000 });
+  out.anomShown = out.anomWant;
+  // every anomaly's panel: the ids it lists, against the report
+  const seen = new Set();
+  let prev = "";
+  for (let i = 0; i < out.anomWant; i++) {
+    await page.locator(`.wp-vt[aria-label="Anomalies"] .wp-vt-row[aria-rowindex="${i + 2}"]`).focus();
+    await page.keyboard.press("Enter");
+    await page.waitForSelector('[data-testid="cisa-section"]', { timeout: 60000 });
+    // the panel of the previous row is still open until the new one renders
+    await page.waitForFunction((p) => (document.querySelector('[data-testid="cisa-section"]')?.textContent || "") !== p, prev, { timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const txt = await page.textContent('[data-testid="cisa-section"]');
+    prev = txt;
+    for (const id of out.ids) if (txt.includes(`${id.split(":")[1]}`) && txt.includes(id)) seen.add(id);
+  }
+  out.sessionIds = [...seen];
+  const anomIds = new Set((rep.anomalies || []).flatMap((a) => (a.cisa?.ids || []).map((x) => x.split("@")[0])));
+  out.anomIds = [...anomIds];
+  out.missingInPanels = out.anomIds.filter((x) => !seen.has(x));
+  await page.click("#tab-ips");
+  await page.waitForSelector('[data-testid="ips-tiles"]', { timeout: 60000 });
+  out.tile = (await page.locator('.wp-tile:has-text("CISA ARTEX IOC") .value').first().textContent().catch(() => "")).trim();
+  await page.click("#tab-settings");
+  await page.waitForSelector('[data-testid="cisa-status"]', { timeout: 60000 });
+  out.status = (await page.textContent('[data-testid="cisa-status"]')).replace(/\s+/g, " ");
+  out.shot = path.join(OUT, "cisa-fixture-settings.png");
+  await page.screenshot({ path: out.shot });
+  return out;
+}
+
 /** The page's "Copy LLM prompt" text for every anomaly against `python -m webprint.promptexport`. */
 async function promptParity(page) {
   const { execFileSync } = require("node:child_process");
@@ -422,6 +537,25 @@ async function promptParity(page) {
         ok &= check("Threat IPs: the Azure resources card lists the estate's resource ids", ti.want.length > 0 && ti.want.every((n) => ti.resText.includes(n)), `${ti.want.join(", ")} in "${ti.resText.slice(0, 160)}"`);
         ok &= check("Threat IPs: the row opens Investigate with the Metrics card (801 requests, FULL CHAIN, portal links)",
           /801 requests/.test(ti.metrics) && ti.fullChain && ti.links.length > 0 && ti.links.every((h) => h.startsWith("https://portal.azure.com/#resource/subscriptions/")), `${ti.links.length} links`);
+        // CISA ARTEX indicators (design 5, 11.7)
+        const cx = await cisaFlow(page, JSON.parse(f.text));
+        result.cisa = { tile: cx.tile, rows: cx.rows.length, badge: cx.badge, ids: cx.wantIds, anomalies: cx.anomWant, sha: cx.sha, status: cx.status };
+        result.screenshots.push(...cx.shots);
+        ok &= check("CISA: the Threat IPs tile equals report.ips.totals.cisa.ips_matching", cx.tile === cx.tileWant, `${cx.tile} (report ${cx.tileWant})`);
+        ok &= check("CISA: the tile filters Threat IPs to the report's matching addresses", cx.rows.length === cx.matchIps.length && cx.matchIps.every((ip) => cx.rows.some((r) => r.includes(ip))), `${cx.matchIps.join(", ")}`);
+        ok &= check("CISA: 203.0.113.150 has the strong CISA IOC badge", cx.matchIps.includes("203.0.113.150") && cx.badge === "strong" && /^CISA ARTEX indicator match, strong/.test(cx.badgeLabel || ""), cx.badgeLabel);
+        ok &= check("CISA: the totals line names the table tag", /CISA ARTEX indicators \(c261455@/.test(cx.totals), cx.totals.slice(0, 160));
+        ok &= check("CISA: the Anomalies filter lists every anomaly with a CISA block, the session panel its indicator ids",
+          cx.anomWant > 0 && ["c261455:315", "c261455:320"].every((id) => cx.wantIds.includes(id) && cx.section.includes(id)), `${cx.anomWant} anomalies; ${cx.wantIds.join(", ")}`);
+        ok &= check("CISA: indicator links go to github.com/cisagov", cx.links.length > 0 && cx.links.every((h) => h.startsWith("https://github.com/cisagov/")), `${cx.links.length} links`);
+        ok &= check("CISA: the Settings rule card shows the rule-file sha256, TLP:CLEAR and status on", cx.sha === "96969c4fa87c60628847d2c47c1352b588de9ca61674187b0eff39a9bf7a0767" && /TLP:CLEAR/.test(cx.provenance) && /Open run: on/.test(cx.status) && cx.notObservable >= 5, cx.status.slice(0, 120));
+        if (FIXTURE_REPORT) {
+          const fx = await cisaFixtureFlow(page, FIXTURE_REPORT);
+          result.cisaFixture = { ids: fx.ids.length, anomalies: fx.anomWant, anomIds: fx.anomIds.length, tile: fx.tile, status: fx.status };
+          ok &= check("CISA fixture (file path): the Anomalies CISA filter shows every anomaly with a CISA block", fx.anomShown === fx.anomWant && fx.anomWant > 0, `${fx.anomWant}`);
+          ok &= check("CISA fixture (file path): every anomaly's indicator id is listed in its session panel", fx.missingInPanels.length === 0, `${fx.anomIds.length} ids${fx.missingInPanels.length ? `; missing ${fx.missingInPanels.join(", ")}` : ""}`);
+          ok &= check("CISA fixture (file path): the Threat IPs tile equals the report", fx.tile === fx.tileWant, `${fx.tile} (report ${fx.tileWant})`);
+        }
       }
       if (TARGET) {
         const tf = f.mid;
@@ -502,6 +636,8 @@ function markdown(r) {
       + ` report = Python: ${t.equal === undefined ? "not compared" : t.equal ? "**yes**" : "**no**"}.`);
   }
   if (r.threatIps) lines.push("", `Threat IPs on the full run: ${r.threatIps.row}; Azure resources ${r.threatIps.resources.join(", ")}; ${r.threatIps.links} portal links in the Metrics card.`);
+  if (r.cisa) lines.push("", `CISA ARTEX on the full run: tile ${r.cisa.tile}, ${r.cisa.rows} Threat IPs row(s) (badge ${r.cisa.badge}), ${r.cisa.anomalies} anomalies with a CISA block, ids ${r.cisa.ids.join(", ")}; Settings: ${r.cisa.status.split(".")[0]}.`);
+  if (r.cisaFixture) lines.push("", `CISA fixture report through the file input: ${r.cisaFixture.anomalies} anomalies with a CISA block, ${r.cisaFixture.anomIds} indicator ids in their session panels, ${r.cisaFixture.ids} ids in report.cisa, Threat IPs tile ${r.cisaFixture.tile}.`);
   if (r.search) lines.push("", `Header search on the full run: ${r.search.ip} -> Investigate, ${r.search.rows} session rows.`);
   lines.push(`Classic view: ${r.classic && !r.classic.err ? "boots" : "FAILED"}. Screenshots: ${r.screenshots.map((x) => `\`${path.relative(path.join(ROOT, "splunk"), x)}\``).join(", ")}.`);
   const failed = r.checks.filter((c) => !c.ok);

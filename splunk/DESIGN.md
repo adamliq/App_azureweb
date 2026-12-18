@@ -2967,3 +2967,105 @@ report once PY regenerates it, and on a hand-written `ips` block before that.
   `ui_audit.cjs` (views `ips` default, malicious, resources; `investigate` metrics) and
   `splunk/docker/page_e2e.cjs` (203.0.113.150 with 801 requests, the estate's resource ids, the
   Metrics card with FULL CHAIN and portal links).
+
+## 24. CISA rule indicators: IR slot, SPL and parity
+
+webprint matches the vendored CISA Sigma rule 261455 (ARTEX, TLP:CLEAR) against the raw
+records in all three engines (Python `webprint/cisa.py`, JS `engine/cisa.js`, the generated
+SPL). Only indicator ids travel; values stay in the compiled table and appear in
+`report.cisa.indicators` for hit ids only. `DESIGN.md` section 26 is the Python half (compiler,
+matching rules, engine effects); this section is the shared contract.
+
+### 24.1 Interfaces (frozen)
+
+1. Compiled table, format 1: `webprint/rules/compiled/c261455.py` and its browser copy
+   `src/engine/generated/cisa_c261455.json` (both from `webprint rules compile`); tag
+   `c261455@<digest12>`.
+2. IR v3: `NSLOTS = 30`, `IOC_SLOT = 29` (`ir_schema.json` `ioc_slot`, `ioc_key`,
+   `slice_category`, type `ioc`). f29 = `""` or `c261455@<digest12>|<id>[@a](;<id>[@a])*`,
+   <= 64 ids by priority tier then id number, emitted in id-number order. `~drop` rows: f29
+   empty (a row with a hit or a listed IP-set address is never dropped). `~end` rows: f29 =
+   the tag, or `off` from the `_nocisa` macros; absent in IR v1/v2.
+3. Record key `webprintCisa` = the cell text; presence means "evaluated": never re-matched,
+   only validated (unknown ids dropped, another digest ignored and counted `cisa_stale_key`,
+   malformed `cisa_bad_key`). `row_to_record` / `records.js` write it on every row.
+4. Item field `ioc` (last field of `WebRequest`, `WafHit`, `ExtraEvent`): slot ids merged with
+   engine roles (`@a` > `@c` > mention), id-number order.
+5. Slice records `{"category": "webprint:slice", "webprintCisa": <~end f29>}` after each
+   complete IR file: counters `cisa_slices_on|off|stale|untagged`, from which
+   `report.cisa.status` is derived (`on`; `off` when every slice is off; otherwise
+   `partial: <reasons>` in the fixed order: some slices off, IR v1/v2 untagged, another table
+   revision, malformed keys). `report_base` derives the status first, then deletes
+   `cisa_slices_on` from `parse_stats` (raw and IR runs keep identical reports); `ipstats`
+   takes the status from `report.cisa.status`.
+6. Parse counters: `cisa_records`, `cisa_records_<src>`, `cisa_hit:<id>|<src>` (moved out of
+   `parse_stats` into `report.cisa`), `cisa_suppressed`, `cisa_bad_key`, `cisa_stale_key`,
+   `cisa_extras_events`, `extras_kept_ioc`, `cisa_excluded`.
+7. Report: `anomaly.cisa`, `episode.cisa` (only when present), `campaign.cisa`,
+   `report.cisa`, `report.ips` v2 CISA fields (`DESIGN.md` 26.5-26.6).
+
+### 24.2 Generated SPL (`ir.spl()`, `macros.conf`)
+
+| macro | definition |
+|---|---|
+| `webprint_ir_web_pre` | `` `webprint_records` | <pre> | <typed> `` |
+| `webprint_cisa_core` | the shared matcher: per-field gate (trie regex chunks <= 8 000 characters), buckets of 32 ids, per-id `match()` with the mode's boundaries, the `session` anchor, clause flags and filter (`mvmap`), `wp_cs` |
+| `webprint_cisa_web` | the web event (`wp_t1` raw `details` / `requestHeaders`, header names `wp_hk`/`wp_hl`), `webprint_cisa_core`, the tier sort (`printf("%05d", tier*10000+n)`, `mvsort`, `mvindex 0..63`, re-sort by number) -> `wp_ioc` |
+| `webprint_ir_web_project` | `eval f00=..., f28=..., f29=wp_ioc` |
+| `webprint_ir_web_body` / `_nocisa` | pre, [cisa], project |
+| `webprint_ir_tail` / `_nocisa` | today's tail with `f29="<tag>"` / `f29="off"` on the `~end` row |
+| `webprint_ir_web` / `_nocisa` | base, terms, body, tail of the same variant |
+| `webprint_ir_extras_pre` | base, extra terms, records, xpre |
+| `webprint_cisa_extras` | the extra-source event, `webprint_cisa_core`, the S-field IP set -> `wp_ioc`, `wp_xipset` |
+| `webprint_ir_extras_project` | the drop guard `isnull(wp_ioc) AND isnull(wp_xipset)`, xtr, `f29=wp_ioc` |
+| `webprint_ir_extras` / `_nocisa` | pre, [cisa], project, tail |
+
+Non-ASCII needles are written as `urldecode("%XX...")` pieces so `macros.conf` stays ASCII.
+`macros.conf` is about 216 KB (`webprint_cisa_core` about 137 KB, shared by web and extras).
+`ingest/spl.js` picks the `_nocisa` names when the app setting `cisa` is off. The 460b53c test
+"the split expansion equals the unsplit text" holds for the `_nocisa` expansion apart from
+`f29`.
+
+Splunk eval typing, pinned by the docker e2e (Splunk 10.6, `splunk/docker/RESULTS.md` step 4c):
+`json_extract` returns a JSON-typed value that `mvmap` refuses ("The arguments to the 'mvmap'
+function are invalid") and `mvappend` refuses or silently drops; `mvappend` needs at least two
+arguments. `cisa_spl.sval` therefore writes every value as `"" . <expr>` (a string, and a null
+stays null; `tostring(null())` would be the text `Null`), and `cisa_spl._mv` leaves a single
+value outside `mvappend`. Splunk's `(?i)` folds U+212A to `k` and U+017F to `s` (also other
+Unicode case pairs, which cannot meet an ASCII needle), so the table carries
+`fold_extra = {"\u212a": "k", "\u017f": "s"}` and the Python and JS matchers fold them too
+(`DESIGN.md` 26.2); with that, the 59 frozen vectors through the SPL projection equal
+`ir.project_record` row for row.
+
+Search time (docker e2e, three alternating runs; see `splunk/PERFORMANCE.md`): the CISA macros
+add about a third to `webprint_ir_web` on the live day (54 453 web rows: 14.7-15.0 s against
+10.7-11.3 s for `_nocisa`), 46 % on the ten-day baseline window (31.3 s against 21.4 s, one run),
+and about 0.2 s to `webprint_ir_extras` (1 461 rows). The design's estimate was +15-25 %.
+
+### 24.3 What JS must match
+
+* `engine/cisa.js`: `slot`, roles, `merge`, `evaluate` (strength, clause, attributed / shared /
+  claimed, qualifies), `cell`, `ipset_hit`, `validate`, `info` (cats, ids in priority order,
+  strength, clause) on `splunk/ui/test/fixtures/cisa_vectors.json` and 4 000 random records
+  (`tests/test_js_parity.py::test_cisa_matcher_identical`).
+* `SummaryAcc` (session ids <= 32, episode ids <= 16): `ids_add` keeps the smallest priority key
+  `(tier, id number)` and the best role per id; `emit_ids` takes the cap best by key and emits
+  in id-number order; `merge_summary` re-keys ids with `_prio(id, "afd", clause)`; counters
+  add, except in `union_cisa` (campaigns), where `cats`, `roles` and `req` take the element-wise
+  maximum so that re-absorbing a member on a later detect changes nothing.
+* Correlate: `_ioc_roles` in premark (best address `@a`, other listed IP fields incl. every raw
+  XFF hop `@c`, suppression), WAF near-hit ids into the access row, WAF-only union, APIM exact
+  join `fid@a` and the APIM ids into the access row; `SessionAcc` skips exact APIM rows in `ip:`
+  views.
+* Sessionize `cisa_keep`, fingerprint `cisa_ioc` (text, tags, refs), pattern
+  `cisa_artex_ioc`, the PATTERN flag fallback (`pat[6]` = the score of a matched
+  `cisa_artex_ioc` or null; `flag_patterns` adds PATTERN when it is >= `pattern_flag_score`,
+  after the high-confidence top-attack rule), the match order (`patterns.Matcher.match`: with
+  `beh` = the best score of another attack/abuse-family match, `cisa_artex_ioc` sorts with key
+  `(-min(score, beh), 1, family order, id)` and every other match with `(-score, 0, family
+  order, id)`; without `beh` it sorts normally; the score itself is not changed), `analyst` factors / cap / actions /
+  `cisa_corroborated`, prompt `cisa` evidence and `CISA_CONTEXT` (`generated/prompt.json`
+  `cisa_context`), ipstats v2 (`IpAcc.cisa`, `T_CISA` = 11 with 11-element thin records still
+  accepted, keep set, `_CisaTotals`), `report.cisa` (`report_base`, `fill_indicators`).
+* Vectors: `tests/fixtures/ir/vectors.json` `cisa` (cells, drops, validation, slices) and the
+  `ipstats` case `cisa` (caps `[anomalous, top, cisa]`).

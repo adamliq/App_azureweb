@@ -68,6 +68,14 @@ function needs(what, arg) {
 
 // ============================================================================ definitions
 
+export const CISA_PATTERN = "cisa_artex_ioc";   // ranks behind the best behavioural attack (Matcher.match)
+
+/** The attack / abuse match a campaign signature's P names: the best one that is not the CISA
+ * indicator pattern (an indicator match alone never links campaigns, DESIGN.md 26.5) */
+export function sigAttack(matches) {
+  return matches.find((m) => (m.family === "attack" || m.family === "abuse") && m.id !== CISA_PATTERN) || null;
+}
+
 /** A predicate as Pred.from_dict reads it (defaults filled in) */
 function predOf(d) {
   return { what: String(d.what ?? ""), arg: String(d.arg ?? ""), op: String(d.op ?? ">="),
@@ -303,10 +311,11 @@ export function compileLibrary(defs) {
         else c.gateUaAny |= p.arg;
       }
     }
-    let T = 1.0;
-    for (const p of c.sup) T += p.weight;
-    T += (c.motifs.length ? 1.0 : 0.0) + (c.timing !== "any" ? 1.0 : 0.0);
-    c.T = T;
+    // Python: 1.0 + sum(sup weights) + motifs + timing, left to right (sum() starts at 0, so
+    // the weights are added among themselves first: 1.0 + 0.2 is not 1.0 + 0.06 + ... + 0.01)
+    let sup = 0;
+    for (const p of c.sup) sup += p.weight;
+    c.T = 1.0 + sup + (c.motifs.length ? 1.0 : 0.0) + (c.timing !== "any" ? 1.0 : 0.0);
     return c;
   });
 }
@@ -467,7 +476,18 @@ export class Matcher {
     if (!res.length) return [];
     const bestByFam = new Map();
     for (const [c, r] of res) if (r[1] > (bestByFam.has(c.fam) ? bestByFam.get(c.fam) : -1.0)) bestByFam.set(c.fam, r[1]);
-    res.sort((x, y) => (y[1][1] - x[1][1]) || (x[0].fam - y[0].fam) || cmpStr(x[0].d.id, y[0].d.id));
+    // the CISA indicator pattern ranks behind the best other attack/abuse match: an indicator
+    // hit adds to the verdict without replacing the behavioural attribution (top pattern, the
+    // session's attack, campaign keys; DESIGN.md 26.5)
+    let beh = null;
+    for (const [c, r] of res) {
+      if ((c.d.family === "attack" || c.d.family === "abuse") && c.d.id !== CISA_PATTERN && (beh === null || r[1] > beh)) beh = r[1];
+    }
+    const sk = (t) => (t[0].d.id === CISA_PATTERN && beh !== null ? [-Math.min(t[1][1], beh), 1] : [-t[1][1], 0]);
+    res.sort((x, y) => {
+      const a = sk(x), b = sk(y);
+      return (a[0] - b[0]) || (a[1] - b[1]) || (x[0].fam - y[0].fam) || cmpStr(x[0].d.id, y[0].d.id);
+    });
     const out = [];
     for (const [c, r] of keepAll ? res : res.slice(0, cfg.pattern_top_k)) {
       const [rule, score, pr, cov, because, against, missing] = r;
@@ -625,7 +645,10 @@ export function summary(agg, fp, matches, cfg, common = new Set()) {
   const top = matches.length ? matches[0] : null;
   const topAttack = matches.find((m) => m.family === "attack" || m.family === "abuse") || null;
   const sigs = [...fp.signals].sort((x, y) => (y.severity - x.severity) || cmpStr(x.kind, y.kind));
-  const strongest = sigs.length && sigs[0].severity >= 2 ? sigs[0].kind : "";
+  // the campaign signature's P never comes from a CISA indicator match (sigAttack, DESIGN.md 26.5)
+  const strongK = sigs.find((s) => s.severity >= 2 && s.kind !== "cisa_ioc");
+  const strongest = strongK ? strongK.kind : "";
+  const sigAtt = sigAttack(matches);
   const shape = featGet(fp, "timing", "") || timingShape(agg, cfg);
   const mm = agg.motifs.find((m) => !common.has(m[0]));
   const motif = mm ? mm[0] : "-";
@@ -637,7 +660,7 @@ export function summary(agg, fp, matches, cfg, common = new Set()) {
   const hosts = byCountThenKey(agg.hosts);
   let host = hosts.length ? hosts[0][0] : "-";
   if (agg.kind === "net" && agg.targets.size) host = [...agg.targets].sort((x, y) => (y[1] - x[1]) || cmpStr(x[0], y[0]))[0][0];
-  const sig = { P: topAttack && topAttack.score >= cfg.campaign_min_score ? topAttack.id
+  const sig = { P: sigAtt && sigAtt.score >= cfg.campaign_min_score ? sigAtt.id
     : (strongest ? `anom:${strongest}` : "-"),
   M: motif, U: ua, J: ja4, T: timingToken(agg, shape), H: host };
   const ips = [...agg.ips].sort((x, y) => (y[1] - x[1]) || cmpStr(x[0], y[0])).map((x) => x[0]);
@@ -654,6 +677,7 @@ export function summary(agg, fp, matches, cfg, common = new Set()) {
     stages: webStages(agg, fp), requests: agg.requests,
     origins: [...(agg.origins || [])],
     kinds: sorted([...new Set(fp.signals.map((s) => s.kind))]),
+    ...(agg.cisa ? { cisa: agg.cisa } : {}),
   };
 }
 

@@ -21,9 +21,11 @@ import { pyRound } from "./pyfmt.js";
 import { subnetOf } from "./net.js";
 import { KILL_CHAIN } from "./config.js";
 import { resourceEntry } from "./azres.js";
+import * as cisa from "./cisa.js";
 
-export const IPS_VERSION = 1;
+export const IPS_VERSION = 2;               // 2: rows[].cisa, totals.cisa, caps.cisa, other.cisa_ips, data.cisa
 export const IPS_TOP = 500;                // non-anomalous IPs kept, by requests
+export const IPS_CISA_MAX = 2000;          // CISA-qualifying IPs kept, by (strength, requests, address)
 export const IPS_ANOMALOUS_MAX = 2000;     // anomalous IPs kept, by (max severity, anomalies, requests)
 export const LIST_CAP = 16;                // names per list in a row
 export const HOSTS_COUNT_CAP = 256;        // assets.n_hosts counts distinct Host values up to this
@@ -134,14 +136,14 @@ function spanPut(m, a, b, n, cap) {
 }
 
 /** ThinIp(addr) = [sessions, requests, first, last, bytes_in, bytes_out, blocked, forwarded,
- * active, hours, days] (Python's T_SES .. T_DAYS): fold one dropped ip: SessionAcc (plan.js
+ * active, hours, days, cisa] (Python's T_SES .. T_CISA): fold one dropped ip: SessionAcc (plan.js
  * REDUCE, purpose "detect"). `active` sums last - start of the thin sessions; hours and days map
  * each hour (UTC day) a thin session covers to the requests of the sessions that started in it. */
 export function thinAdd(map, acc) {
   const ip = acc.addr || addressOf(acc.entity);
   if (!ip) return;
   let t = map.get(ip);
-  if (t === undefined) map.set(ip, t = [0, 0, acc.start, acc.last, 0, 0, 0, 0, 0.0, null, null]);
+  if (t === undefined) map.set(ip, t = [0, 0, acc.start, acc.last, 0, 0, 0, 0, 0.0, null, null, null]);
   const n = acc.n - acc.joined;
   t[0] += 1;
   t[1] += n;
@@ -154,6 +156,12 @@ export function thinAdd(map, acc) {
   t[8] += acc.last - acc.start;
   t[9] = spanPut(t[9], Math.floor(acc.start / 3600), Math.floor(acc.last / 3600), n, THIN_HOURS_CAP);
   t[10] = spanPut(t[10], day(acc.start), day(acc.last), n, THIN_DAYS_CAP);
+  // T_CISA: the cisa.ipNew() tally of the thin sessions with indicator hits (weak only:
+  // qualifying ones are kept by the Sessionizer)
+  if (acc.cx) {
+    if (t[11] === null) t[11] = cisa.ipNew();
+    cisa.ipAdd(t[11], acc.cx.toDict());
+  }
 }
 
 /** The flat [key, count, ...] array as sorted [key, count] pairs, the `cap` smallest keys */
@@ -169,7 +177,7 @@ export function thinSorted(map) {
   const out = new Map();
   for (const ip of [...map.keys()].sort(cmpStr)) {
     const t = map.get(ip);
-    out.set(ip, [...t.slice(0, 9), pairsOf(t[9], THIN_HOURS_CAP), pairsOf(t[10], THIN_DAYS_CAP)]);
+    out.set(ip, [...t.slice(0, 9), pairsOf(t[9], THIN_HOURS_CAP), pairsOf(t[10], THIN_DAYS_CAP), t[11] ?? null]);
   }
   return out;
 }
@@ -224,6 +232,7 @@ export class IpAcc {
     this.paths = 0; this.fwd = 0; this.spoofed = 0;
     this.asns = EMPTY; this.countries = EMPTY;
     this.rids = EMPTY;                   // "<cat>|<resourceId>" -> [requests, blocked]
+    this.cisa = null;                    // cisa.ipNew() tally of the sessions with hits
   }
 
   /** addSmall into the name set `k`, made on first use */
@@ -310,6 +319,80 @@ export class IpAcc {
       if (c === undefined) this.rids.set(k, [v[0], v[1]]);
       else { c[0] += v[0]; c[1] += v[1]; }
     }
+    if (a.cisa) {
+      if (this.cisa === null) this.cisa = cisa.ipNew();
+      cisa.ipAdd(this.cisa, a.cisa);
+    }
+  }
+}
+
+/** The address's whole CISA tally: its sessions' and its thin sessions' (ipstats.ip_cisa) */
+export function ipCisa(p, t) {
+  const tc = t && t.length > 11 ? t[11] : null;
+  const pc = p ? p.cisa : null;
+  if (pc === null) return tc;
+  if (tc === null) return pc;
+  return cisa.ipMerge(cisa.ipMerge(null, pc), tc);
+}
+
+/** totals.cisa and report.cisa.hits from every address's CISA tally (11.5, 11.6) */
+class CisaTotals {
+  constructor() {
+    this.matching = this.qualifying = this.thin = this.req = this.authIps = 0;
+    this.bySt = [0, 0, 0]; this.roles = [0, 0, 0]; this.ses = [0, 0, 0];
+    this.authSes = 0;
+    this.catIps = new Map(); this.catReq = new Map(); this.catSes = new Map();
+    this.ids = new Map();                // base id -> [sessions, ips, first, last]
+  }
+  add(x, reg) {
+    const s = x.sum;
+    if (!s) return;
+    this.matching++;
+    if (!reg) this.thin++;
+    if (cisa.qualifies(s)) this.qualifying++;
+    const k = cisa.STRENGTHS.indexOf(cisa.summaryStrength(s));
+    if (k >= 0) this.bySt[k]++;
+    for (let i = 0; i < 3; i++) {
+      if (s.roles[i]) this.roles[i]++;
+      this.ses[i] += x.ses[i];
+    }
+    if (s.authorized) this.authIps++;
+    this.authSes += x.auth;
+    this.req += s.req;
+    for (const [c, v] of Object.entries(s.cats)) {
+      this.catIps.set(c, (this.catIps.get(c) || 0) + 1);
+      this.catReq.set(c, (this.catReq.get(c) || 0) + v[0] + v[1] + v[2]);
+    }
+    for (const [c, n] of Object.entries(x.cats)) this.catSes.set(c, (this.catSes.get(c) || 0) + n);
+    for (const [b, v] of Object.entries(x.ids)) {
+      const w = this.ids.get(b);
+      if (w === undefined) this.ids.set(b, [v[0], 1, v[1], v[2]]);
+      else { w[0] += v[0]; w[1] += 1; w[2] = Math.min(w[2], v[1]); w[3] = Math.max(w[3], v[2]); }
+    }
+  }
+  totals(m, status) {
+    return { tables: [m.tag], status, ips_matching: this.matching, ips_qualifying: this.qualifying,
+      ips_strong: this.bySt[0], ips_medium: this.bySt[1], ips_weak: this.bySt[2],
+      ips_attributed: this.roles[0], ips_shared_egress: this.roles[1], ips_claimed: this.roles[2],
+      ips_authorized: this.authIps, thin_ips: this.thin, requests: this.req,
+      by_category: Object.fromEntries([...this.catIps.keys()].sort(cmpStr).map((c) => [c, this.catIps.get(c)])) };
+  }
+  /** report.cisa.hits (the session and address fields) and the indicators' sessions, ips,
+   * first and last */
+  fillHits(rc, m) {
+    const h = rc.hits;
+    h.requests = this.req;
+    h.by_category = Object.fromEntries([...this.catIps.keys()].sort(cmpStr).map((c) =>
+      [c, { requests: this.catReq.get(c), sessions: this.catSes.get(c) || 0, ips: this.catIps.get(c) }]));
+    h.by_strength = { strong: this.ses[0], medium: this.ses[1], weak: this.ses[2] };
+    h.sessions = this.ses[0] + this.ses[1] + this.ses[2];
+    h.ips = this.matching;
+    h.ips_attributed = this.roles[0];
+    h.ips_shared_egress = this.roles[1];
+    h.ips_claimed = this.roles[2];
+    h.weak_only_sessions = this.ses[2];
+    h.authorized_sessions = this.authSes;
+    cisa.fillIndicators(rc, m, this.ids);
   }
 }
 
@@ -407,7 +490,7 @@ const topKey = (m) => {
  * report so far (sources, anomalies, campaigns, enrichment, anomalies_truncated).
  */
 export function build({ fold, lives, types, prun = null, run = null, state, report, window, targeted = false,
-  top = IPS_TOP, anomalousMax = IPS_ANOMALOUS_MAX, defs = null }) {
+  top = IPS_TOP, anomalousMax = IPS_ANOMALOUS_MAX, cisaMax = IPS_CISA_MAX, defs = null }) {
   const cfg = state.cfg;
   const W = fold ? fold.W : windowUnit(window);
   const accs = fold ? fold.accs : new Map();
@@ -469,9 +552,14 @@ export function build({ fold, lives, types, prun = null, run = null, state, repo
       if (d.baseline === "new" && d.regular && d.buckets.length && d.buckets[0] >= x.from && d.buckets[0] < x.to) x.nw++;
     }
   };
+  const cm = cisa.forCfg(cfg);
+  const ct = cm !== null ? new CisaTotals() : null;
+  const ccand = [];             // [-strength rank, -requests, ip] of the qualifying regular addresses
   for (const ip of [...accs.keys()].sort(cmpStr)) {
     const p = accs.get(ip), t = thin.get(ip) || null;
     const d = derive(ip, p, t, nets, cfg, W);
+    const cx = ct !== null ? ipCisa(p, t) : null;
+    if (cx !== null) ct.add(cx, true);
     nRegular++;
     addPop(d, t);
     // baseline classes and "new" cover the addresses with a regular session (as Python)
@@ -484,6 +572,7 @@ export function build({ fold, lives, types, prun = null, run = null, state, repo
     RES.add(p);
     const l = L.get(ip);
     if (l && l.anomalies) T.anomalous++;
+    else if (cx !== null && cisa.qualifies(cx.sum)) ccand.push([-cisa.RANK[cisa.summaryStrength(cx.sum)], -d.requests, ip]);
     else others.push([ip, d.requests]);
     if (enriched) {
       const ka = topKey(p.asns), kc = topKey(p.countries);
@@ -494,6 +583,8 @@ export function build({ fold, lives, types, prun = null, run = null, state, repo
   for (const [ip, t] of thin) {
     if (accs.has(ip)) continue;
     const d = derive(ip, null, t, nets, cfg, W);
+    const cx = ct !== null ? ipCisa(null, t) : null;
+    if (cx !== null) ct.add(cx, false);
     T.thin_ips++; T.thin_requests += t[1];
     addPop(d, t);
   }
@@ -505,6 +596,10 @@ export function build({ fold, lives, types, prun = null, run = null, state, repo
     (y[1].req - x[1].req) || cmpStr(x[0], y[0]));
   const cutAnom = Math.max(0, anomalous.length - anomalousMax);
   const keep = new Set(anomalous.slice(0, anomalousMax).map((x) => x[0]));
+  ccand.sort((x, y) => (x[0] - y[0]) || (x[1] - y[1]) || cmpStr(x[2], y[2]));
+  for (const [, , ip] of ccand.slice(0, cisaMax)) keep.add(ip);
+  // a qualifying address beyond the CISA cap still competes for the top by requests
+  for (const [, nreq, ip] of ccand.slice(cisaMax)) others.push([ip, -nreq]);
   others.sort((x, y) => (y[1] - x[1]) || cmpStr(x[0], y[0]));
   for (const [ip] of others.slice(0, top)) keep.add(ip);
 
@@ -593,6 +688,7 @@ export function build({ fold, lives, types, prun = null, run = null, state, repo
       attribution: { direct: d.requests - d.forwarded, forwarded: d.forwarded, spoofed_claims: d.spoofed,
         direct_share: d.requests ? pyRound((d.requests - d.forwarded) / d.requests, 4) : 0.0 },
       ...rowResources(p, RES),
+      cisa: ct !== null ? cisa.ipRow(ipCisa(p, t)) : null,
     };
     if (enriched) { row.asn = topKey(p.asns); row.country = topKey(p.countries); }
     rows.push(row);
@@ -601,7 +697,8 @@ export function build({ fold, lives, types, prun = null, run = null, state, repo
 
   // ---- other, totals
   const other = { ips: T.ips - rows.length, sessions: T.sessions, requests: T.requests, bytes_in: T.bytes_in,
-    bytes_out: T.bytes_out, blocked_requests: T.blocked, anomalous: cutAnom };
+    bytes_out: T.bytes_out, blocked_requests: T.blocked, anomalous: cutAnom,
+    cisa_ips: ct !== null ? ct.matching - rows.filter((r) => r.cisa !== null).length : 0 };
   for (const r of rows) {
     other.sessions -= r.sessions; other.requests -= r.requests; other.bytes_in -= r.bytes_in;
     other.bytes_out -= r.bytes_out; other.blocked_requests -= r.waf.block;
@@ -626,7 +723,17 @@ export function build({ fold, lives, types, prun = null, run = null, state, repo
     direct_to_origin: T.dto,
     signins: signinTotals,
     resources: RES.totals(),
+    cisa: null,
   };
+  const pstats = report.parse_stats instanceof Map ? Object.fromEntries(report.parse_stats) : (report.parse_stats || {});
+  const rc0 = report.cisa;
+  const cst = cm !== null
+    ? ((rc0 && typeof rc0 === "object" && rc0.status) || cisa.status(cm, pstats)) : "off";
+  if (ct !== null) {
+    totals.cisa = ct.totals(cm, cst);
+    const rc = report.cisa;
+    if (rc && typeof rc === "object" && rc.hits !== null && rc.hits !== undefined) ct.fillHits(rc, cm);
+  }
   let compare = null;
   if (ranges) {
     const side = ({ from, to, ips, nw }) => {
@@ -639,8 +746,8 @@ export function build({ fold, lives, types, prun = null, run = null, state, repo
   const out = {
     version: IPS_VERSION, unit: W.unit, t0: W.t0, buckets: W.buckets,
     data: { waf: (src.waf || 0) > 0 || mget(report.parse_stats, "waf") > 0, signin: hasSignin,
-      defender: nMde > 0 },
-    caps: { anomalous: anomalousMax, top },
+      defender: nMde > 0, cisa: cst === "on" || cst.startsWith("partial") },
+    caps: { anomalous: anomalousMax, top, cisa: cisaMax },
     rows_total: nRegular, rows_kept: rows.length,
     totals,
     series: { ...series, malicious: null },

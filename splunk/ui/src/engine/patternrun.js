@@ -16,7 +16,7 @@ import * as AR from "./archetypes.js";
 import * as CP from "./campaigns.js";
 import * as EX from "./extras.js";
 import { MOTIF_SHARDS } from "./config.js";
-import { Matcher, PatternState, ProtoSet, buildView, dayOf, fixedPoint, learnPrototypes,
+import { CISA_PATTERN, sigAttack, Matcher, PatternState, ProtoSet, buildView, dayOf, fixedPoint, learnPrototypes,
   libraryVersion, loadLibrary, summary } from "./patterns.js";
 import { CountMin, HyperLogLog, KMV, SpaceSaving, hash32 } from "./sketch.js";
 import { crc } from "./hash.js";
@@ -160,7 +160,8 @@ export class PatternCtx {
     d.agentic = ms.some((m) => m.id === "agentic_attack" && m.score >= cfg.campaign_min_score);
     d.top = ms.length ? [ms[0].id, ms[0].family, ms[0].score, ms[0].confidence] : null;
     const sig = { ...d.sig };
-    sig.P = att !== null && att.score >= cfg.campaign_min_score ? att.id : (d.strongest ? `anom:${d.strongest}` : "-");
+    const satt = sigAttack(ms);                 // never cisa_artex_ioc (DESIGN.md 26.5)
+    sig.P = satt !== null && satt.score >= cfg.campaign_min_score ? satt.id : (d.strongest ? `anom:${d.strongest}` : "-");
     d.sig = sig;
     Object.assign(d, { sid, entity, start, end, ckey: clusterKey(entity, cfg), day: dayOf(start), risk: 0 });
     return d;
@@ -285,7 +286,9 @@ export class PatternCtx {
           cand = this.cand(pre, ms, a.session_id, a.entity, a.start, a.end);
         }
         const ltoks = ai === AR.UNASSIGNED || sim < cfg.emerging_weak_sim ? labelTokens(fp.tokens) : [];
-        const pat = [top, att ? [att.id, att.score, att.confidence] : null, ai, pyRound(sim, 4), cand, ltoks];
+        const cxm = ms.find((m) => m.id === CISA_PATTERN);
+        const pat = [top, att ? [att.id, att.score, att.confidence] : null, ai, pyRound(sim, 4), cand, ltoks,
+                     cxm !== undefined ? cxm.score : null];
         const extra = { matched_patterns: ms, motif_list: a.motifs.map((m) => [...m]),
           route_motif_list: a.route_motifs.map((m) => [...m]) };
         if (this.detail) extra.pattern_view = v.features();
@@ -353,8 +356,13 @@ export class PatternRun {
     if (!this.ctx.lib) return;
     this.lives.forEach((x, j) => {
       const top = x.pat ? x.pat[0] : null;
-      if (top && top[1] === "attack" && top[2] >= cfg.pattern_flag_score && top[3] === "high" &&
-        !types[j].includes("PATTERN")) types[j].push("PATTERN");
+      const att = x.pat ? x.pat[1] : null;
+      if (types[j].includes("PATTERN")) return;
+      if (top && top[1] === "attack" && top[2] >= cfg.pattern_flag_score && top[3] === "high") types[j].push("PATTERN");
+      // a qualifying CISA indicator match (pat[6]: its score; it ranks behind the behavioural
+      // attack, so it need not be top or att) is reported whatever the behaviour looks like (a
+      // browser session from a listed address); the verdict caps it
+      else if (x.pat && x.pat.length > 6 && x.pat[6] !== null && x.pat[6] >= cfg.pattern_flag_score) types[j].push("PATTERN");
     });
   }
 

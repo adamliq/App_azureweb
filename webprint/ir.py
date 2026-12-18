@@ -57,13 +57,18 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Iterable, Iterator, Sequence
 
-from . import __version__, jsonio, parser
+from . import __version__, cisa, jsonio, parser
 from .config import (APP_CRED_OPS, CATEGORY_ALIASES, EXTRA_CATEGORY_ALIASES, KV_READ_OPS,
                      PRIV_OPS, extra_category, web_category)
 
-IR_VERSION = 2               # 2: the web resourceid slot carries the whole id (lower-cased);
+IR_VERSION = 3               # 3: slot f29 carries the CISA indicator cell (DESIGN.md 26.3);
+                             # 2: the web resourceid slot carries the whole id (lower-cased);
                              #   version 1 carried its last segment and still reads the same
-NSLOTS = 29                                    # f00..f28: the widest category (afd) has 29
+NSLOTS = 30                                    # f00..f29: the widest category (afd) has 29
+IOC_SLOT = 29                # f29 = ioc for every category: "" or "<tag>|<ids>" (cisa.py); the
+                             #   ~end row's f29 is the table tag, or "off" (DESIGN.md 26.3)
+SLICE_CATEGORY = cisa.SLICE_CATEGORY   # read_ir(slices=True): one record per complete IR file,
+                                    #   carrying its ~end tag (parse_record counts cisa_slices_*)
 SLOT_NAMES = tuple(f"f{i:02d}" for i in range(NSLOTS))
 HEADER = ("cat",) + SLOT_NAMES
 SENTINEL = "~end"
@@ -362,9 +367,12 @@ def _s(v) -> str:
     return ""
 
 
-def extra_drop(src: str, vals: Sequence) -> str:
+def extra_drop(src: str, vals: Sequence, ioc: str = "", ipset_hit: bool = False) -> str:
     """The counter SPL rejects an extra-source row under ('' to keep it): the string tests of
-    extras._kv and extras._audit, on the projected values."""
+    extras._kv and extras._audit, on the projected values. A row with a CISA indicator cell or
+    a listed address in an IP field is always kept (the extras keep rule, DESIGN.md 26.3)."""
+    if ioc or ipset_hit:
+        return ""
     sl = EXTRA_SLOTS[src]
     idx = {x.name: i for i, x in enumerate(sl)}
     if src == "kv":
@@ -379,13 +387,29 @@ def extra_drop(src: str, vals: Sequence) -> str:
     return ""
 
 
-def project_record(rec: dict) -> list[str] | None:
-    """The Python reference of the SPL projection: [cat, f00, ..., f28] (strings), a ~drop row
+_DEFAULT = object()
+
+
+def _ioc_cell(m, rec: dict, src: str) -> str:
+    """f29 of a record: its stored key when it has one (a redacted sink record; validated,
+    tagged again), else the match of the raw record."""
+    v = cisa.stored_key(rec)
+    if v is not None:
+        ids, st = m.validate(v)
+        return m.tag + "|" + ids if ids and not st else ""
+    return m.cell(rec, src)
+
+
+def project_record(rec: dict, matcher=_DEFAULT) -> list[str] | None:
+    """The Python reference of the SPL projection: [cat, f00, ..., f29] (strings), a ~drop row
     for an extra-source record SPL rejects, or None for a category the IR does not carry.
     Field lookup is the parser's own (case-insensitive, properties first, Log Analytics
-    spellings), which the generated SPL reproduces with json_keys + mvfind."""
+    spellings), which the generated SPL reproduces with json_keys + mvfind. f29 is the CISA
+    cell of the raw record (`matcher`: default the shipped table; None = the _nocisa macros,
+    f29 empty)."""
     if type(rec) is not dict:
         return None
+    m = cisa.default() if matcher is _DEFAULT else matcher
     raw = parser._category(rec)
     cat = web_category(raw)
     if cat:
@@ -399,6 +423,8 @@ def project_record(rec: dict) -> list[str] | None:
             t = types.get(f)
             out.append(_REDUCERS[t](v) if t in _REDUCERS else cell(v))
         out.extend([""] * (NSLOTS + 1 - len(out)))
+        if m is not None:
+            out[IOC_SLOT + 1] = _ioc_cell(m, rec, cat)
         return out
     src = extra_category(raw) if raw else ""
     if not src:
@@ -408,7 +434,8 @@ def project_record(rec: dict) -> list[str] | None:
     for slot in EXTRA_SLOTS[src]:
         v = _x_lookup(props if slot.level == "p" else rec, slot)
         vals.append(v)
-    drop = extra_drop(src, vals)
+    ioc = _ioc_cell(m, rec, src) if m is not None else ""
+    drop = extra_drop(src, vals, ioc, m is not None and not ioc and m.ipset_hit(rec, src))
     if drop:
         out = [DROP] + [cell(v) for v in vals[:N_TIME]] + [src, drop]
     else:
@@ -416,6 +443,8 @@ def project_record(rec: dict) -> list[str] | None:
         for slot, v in zip(EXTRA_SLOTS[src], vals):
             out.append(_REDUCERS[slot.type](v) if slot.type in _REDUCERS else cell(v))
     out.extend([""] * (NSLOTS + 1 - len(out)))
+    if not drop:
+        out[IOC_SLOT + 1] = ioc
     return out
 
 
@@ -449,8 +478,10 @@ def _decode(t: str, s: str):
 def row_to_record(row: Sequence[str]) -> dict | None:
     """A flat diagnostic record the parser reads ({"category": name, field: value, ...} with
     typed slots decoded and empty cells left out), a stub for a ~drop row, or None for the
-    sentinel and unknown codes."""
+    sentinel and unknown codes. Web and extra records always carry webprintCisa (f29, '' when
+    empty or absent in IR v1/v2): an IR record is never matched again (DESIGN.md 26.3)."""
     cat = row[0] if row else ""
+    ioc = row[IOC_SLOT + 1] if len(row) > IOC_SLOT + 1 else ""
     if cat in WEB_TYPES:
         rec = {"category": CATEGORY_NAME[cat]}
         types = WEB_TYPES[cat]
@@ -459,6 +490,7 @@ def row_to_record(row: Sequence[str]) -> dict | None:
             if s:
                 t = types.get(f)
                 rec[f] = _decode(t, s) if t else s
+        rec[cisa.KEY] = ioc
         return rec
     if cat in EXTRA_SLOTS:
         rec = {"category": CATEGORY_NAME[cat]}
@@ -469,6 +501,7 @@ def row_to_record(row: Sequence[str]) -> dict | None:
                 v = _decode(slot.type, s) if slot.type else s
                 (props if slot.level == "p" else rec).setdefault(slot.name, v)
         rec["properties"] = props
+        rec[cisa.KEY] = ioc
         return rec
     if cat == DROP:
         key = row[DROP_KEY_SLOT + 1] if len(row) > DROP_KEY_SLOT + 1 else ""
@@ -536,9 +569,14 @@ def format_row(row: Sequence[str]) -> str:
 
 
 def write_ir(rows: Iterable[Sequence[str]], path: str | Path, meta: dict | None = None,
-             sentinel: bool = True) -> int:
-    """Write IR rows (meta line, header, rows, sentinel); returns the number of data rows."""
-    m = {"ir": IR_VERSION}
+             sentinel: bool = True, tag: str | None = _DEFAULT) -> int:  # type: ignore[assignment]
+    """Write IR rows (meta line, header, rows, sentinel); returns the number of data rows. The
+    sentinel's f29 is the CISA table tag (`tag`: default the shipped table's; None = "off"),
+    as the SPL tail writes it; the meta line records it as {"cisa": {...}} (informational)."""
+    if tag is _DEFAULT:
+        tag = cisa.default().tag
+    m = {"ir": IR_VERSION, "cisa": {"state": "on" if tag else "off",
+                                    "tables": [tag] if tag else []}}
     m.update(meta or {})
     fp = _open_text(Path(path), "w")
     n = 0
@@ -549,7 +587,7 @@ def write_ir(rows: Iterable[Sequence[str]], path: str | Path, meta: dict | None 
             fp.write(format_row(r))
             n += 1
         if sentinel:
-            fp.write(SENTINEL + "\n")
+            fp.write(format_row([SENTINEL] + [""] * IOC_SLOT + [tag or "off"]))
     finally:
         _close(fp)
     return n
@@ -562,6 +600,7 @@ class IrFile:
     meta: dict = field(default_factory=dict)
     rows: int = 0
     complete: bool = False          # the sentinel row was seen
+    cisa: str = ""                  # the sentinel's f29: table tag, "off", "" (IR v1/v2)
 
 
 def iter_rows(paths: Iterable[str | Path], files: list[IrFile] | None = None
@@ -592,6 +631,7 @@ def iter_rows(paths: Iterable[str | Path], files: list[IrFile] | None = None
                     row = (row + [""] * (NSLOTS + 1 - len(row)))[:NSLOTS + 1]
                 if row[0] == SENTINEL:
                     info.complete = True
+                    info.cisa = row[IOC_SLOT + 1]
                     break
                 info.rows += 1
                 yield row
@@ -620,12 +660,14 @@ def _strip_comments(fp, info: IrFile) -> Iterator[str]:
 
 def read_ir(paths: Iterable[str | Path], *,
             window: tuple[float, float] | Sequence[tuple[float, float]] | None = None,
-            stats: Counter | None = None, files: list[IrFile] | None = None
-            ) -> Iterator[dict]:
+            stats: Counter | None = None, files: list[IrFile] | None = None,
+            slices: bool = False) -> Iterator[dict]:
     """IR files → flat records (section 4.3): window(s) [start, end) applied to the record time
     (rows whose time does not parse are kept), and so is the window a file's metadata names (a
     fetched slice: its _time range is padded, so neighbouring slices overlap). stats counts
-    rows read, rows outside a window and unknown row codes."""
+    rows read, rows outside a window and unknown row codes. `slices`: after each complete file
+    one {"category": "webprint:slice", "webprintCisa": <its ~end f29>} record, from which the
+    engine derives report.cisa.status (parse_record counts cisa_slices_*)."""
     wins = _windows(window)
     for p in paths:
         seen: list[IrFile] = []
@@ -648,6 +690,8 @@ def read_ir(paths: Iterable[str | Path], *,
                     stats["ir_unknown_rows"] += 1
                 continue
             yield rec
+        if slices and seen and seen[0].complete:
+            yield {"category": SLICE_CATEGORY, cisa.KEY: seen[0].cisa}
         if files is not None:
             files.extend(seen)
 
@@ -700,12 +744,12 @@ def project_files(logs: Sequence[str | Path], out: str | Path,
 
 
 def write_records(ir_paths: Sequence[str | Path], out: str | Path, *, window=None,
-                  stats: Counter | None = None) -> int:
+                  stats: Counter | None = None, slices: bool = True) -> int:
     """IR → JSONL of flat records (one per line, ASCII-escaped so lone surrogates survive),
-    which every webprint command reads."""
+    which every webprint command reads; with one slice record per complete file (read_ir)."""
     n = 0
     with open(out, "w", encoding="ascii") as fp:
-        for rec in read_ir(ir_paths, window=window, stats=stats):
+        for rec in read_ir(ir_paths, window=window, stats=stats, slices=slices):
             fp.write(json.dumps(rec, ensure_ascii=True) + "\n")
             n += 1
     return n
@@ -775,9 +819,53 @@ def _spl_term(n: str) -> str:
     return f'"{n}"' if "-" in n else n
 
 
-def spl() -> dict[str, str]:
+def _cisa_web_value(src: str, path: str) -> tuple[list[str], list[str]]:
+    """(T expressions, O expressions) of one CISA field of a web source, on the
+    pre-projection fields of webprint_ir_web_pre (cisa_spl.web_block)."""
+    from .cisa import KEY  # noqa: F401  (documentation: the same fields as Matcher.event)
+    from . import cisa_spl
+    if path == "@hdr":
+        nm = 'coalesce(json_extract(wp_hl, "name"), json_extract(wp_hl, "Name"))'
+        vl = 'coalesce(json_extract(wp_hl, "value"), json_extract(wp_hl, "Value"))'
+        tbl = cisa.default().t
+        # Splunk rejects an mvmap / mvappend whose expression yields json_extract's JSON type
+        # ("The arguments to the 'mvmap' function are invalid"); `"" . x` makes it a string and
+        # keeps a null (tostring(null()) is the text "Null") (docker e2e, RESULTS.md step 4c)
+        def sstr(x: str) -> str:
+            return cisa_spl.sval(x)
+        out = []
+        for names in (tbl["headers_text"], tbl["headers_opaque"]):
+            out.append([f'mvmap(wp_hk, if({_spl_in("lower(wp_hk)", names)}, '
+                        f'{sstr("json_extract(wp_t1, wp_hk)")}, null()))',
+                        f'mvmap(wp_hl, if({_spl_in("lower(" + nm + ")", names)}, {sstr(vl)}, '
+                        'null()))'])
+        return ["wp_hk", f"mvmap(wp_hl, {sstr(nm)})"] + out[0], out[1]
+    if src == "waf" and path == "details":
+        return ["wp_t1"], []
+    if src == "apim" and path == "lastError":
+        return ["wp_t2"], []
+    return [_spl_web_value(path.lower())], []
+
+
+def _cisa_x_value(src: str, path: str) -> str:
+    """One CISA field of an extra source (Matcher._path): properties first, then the top
+    level, keys ignoring case (first in key order); deeper keys exact."""
+    top = path.startswith("r.")
+    parts = (path[2:] if top else path).split(".")
+    f = parts[0].lower()
+    r = f'json_extract(wp_rec, mvindex(wp_rk, mvfind(wp_rl, "^{f}$")))'
+    v = r if top else f'coalesce(json_extract(wp_xp, mvindex(wp_xk, mvfind(wp_xl, "^{f}$"))), {r})'
+    if len(parts) > 1:
+        v = f'json_extract({v}, {_spl_str(".".join(parts[1:]))})'
+    return v
+
+
+def spl(table: dict | None = None) -> dict[str, str]:
     """Macro name → definition (section 6). Every definition is generated from the tables
-    above; splunk/app/webprint/default/macros.conf is its text (macros_conf)."""
+    above and the CISA table (`table`: default the shipped one); splunk/app/webprint/default/
+    macros.conf is its text (macros_conf)."""
+    from . import cisa_spl
+    cm = cisa.Matcher(table) if table is not None else cisa.default()
     m: dict[str, str] = {}
     m["webprint_index"] = "index=azure"
     m["webprint_sourcetype"] = 'sourcetype="mscs:azure:eventhub"'
@@ -837,18 +925,34 @@ def spl() -> dict[str, str]:
 
     slots = []
     for i in range(NSLOTS):
+        if i == IOC_SLOT:
+            slots.append(f"{SLOT_NAMES[i]}=wp_ioc")
+            continue
         br = [(f'cat=="{c}"', web_slot(c, WEB_FIELDS[c][i]))
               for c in WEB_CATS if i < len(WEB_FIELDS[c])]
         slots.append(f"{SLOT_NAMES[i]}={_spl_case(br)}")
     table = "table " + " ".join(HEADER)
-    tail = (f'| {table} | append [| makeresults | eval cat="{SENTINEL}" | table cat]')
-    # webprint_ir_web is split in two so a targeted search (section 22.3) can put its filter
-    # between the projection and the tail; its expansion is the same text as before the split
-    m["webprint_ir_web_body"] = (f"`webprint_records` | {pre} | {typed} | eval "
-                                 + ", ".join(slots))
-    m["webprint_ir_tail"] = tail
+    ioc_end = SLOT_NAMES[IOC_SLOT]
+
+    def tail(tag: str) -> str:
+        return (f'| {table} | append [| makeresults | eval cat="{SENTINEL}", '
+                f'{ioc_end}="{tag}" | table cat {ioc_end}]')
+    # webprint_ir_web is split so a targeted search (section 22.3) can put its filter between
+    # the projection and the tail, and so the CISA block (DESIGN.md 26.5) can be left out:
+    # the _nocisa variants (app setting cisa = off) carry an empty f29 and the tail tag "off"
+    m["webprint_ir_web_pre"] = f"`webprint_records` | {pre} | {typed}"
+    m["webprint_cisa_core"] = cisa_spl.core_block(cm)
+    m["webprint_cisa_web"] = cisa_spl.web_block(cm, _cisa_web_value)
+    m["webprint_ir_web_project"] = "eval " + ", ".join(slots)
+    m["webprint_ir_web_body"] = ("`webprint_ir_web_pre` | `webprint_cisa_web` "
+                                 "| `webprint_ir_web_project`")
+    m["webprint_ir_web_body_nocisa"] = "`webprint_ir_web_pre` | `webprint_ir_web_project`"
+    m["webprint_ir_tail"] = tail(cm.tag)
+    m["webprint_ir_tail_nocisa"] = tail("off")
     m["webprint_ir_web"] = ("`webprint_base` `webprint_web_terms` | `webprint_ir_web_body` "
                             "`webprint_ir_tail`")
+    m["webprint_ir_web_nocisa"] = ("`webprint_base` `webprint_web_terms` "
+                                   "| `webprint_ir_web_body_nocisa` `webprint_ir_tail_nocisa`")
     m["webprint_target_ips"] = _spl_target_ips()
 
     # extra sources
@@ -866,7 +970,7 @@ def spl() -> dict[str, str]:
     kv = {x.name: x for x in EXTRA_SLOTS["kv"]}
     au = {x.name: x for x in EXTRA_SLOTS["aad_audit"]}
     endash = 'urldecode("%E2%80%93")'
-    drop = ('eval wp_drop=case('
+    drop = ('eval wp_drop=if(isnull(wp_ioc) AND isnull(wp_xipset), case('
             f'cat=="kv" AND isnull(mvfind(upper(trim(coalesce({_spl_x_value(kv["resourceId"])}, ""))), '
             '"/VAULTS/")), "extras_rejected_kv_resource", '
             f'cat=="kv" AND NOT {_spl_in("lower(trim(coalesce(" + _spl_x_value(kv["operationName"]) + ", \"\")))", _KV_READ_LOWER)}, '
@@ -874,7 +978,7 @@ def spl() -> dict[str, str]:
             'cat=="aad_audit" AND NOT ' + _spl_in(
                 f'replace(lower(coalesce(nullif(trim({_spl_x_value(au["activityDisplayName"])}), ""), '
                 f'trim({_spl_x_value(au["operationName"])}), "")), {endash}, "-")', _AUDIT_LOWER) +
-            ', "extras_rejected_audit_op")')
+            ', "extras_rejected_audit_op"), null())')
 
     def x_slot(slot: Slot) -> str:
         v = _spl_x_value(slot)
@@ -887,6 +991,9 @@ def spl() -> dict[str, str]:
            f'mvindex(json_array_to_mv({_spl_x_value(tslot)}, true()), 0, 3), null())')
     xslots = []
     for i in range(NSLOTS):
+        if i == IOC_SLOT:
+            xslots.append(f"{SLOT_NAMES[i]}=if(isnull(wp_drop), wp_ioc, null())")
+            continue
         if i < N_TIME:
             br = [("true()", _spl_x_value(TIME_SLOTS[i]))]
         else:
@@ -902,10 +1009,16 @@ def spl() -> dict[str, str]:
                 if i < len(sl):
                     br.append((f'cat=="{s}"', x_slot(sl[i])))
         xslots.append(f"{SLOT_NAMES[i]}={_spl_case(br)}")
-    m["webprint_ir_extras"] = (
-        "`webprint_base` `webprint_extra_terms` | `webprint_records` "
-        f"| {xpre} | {drop} | {xtr} | eval " + ", ".join(xslots) +
-        f' | eval cat=if(isnull(wp_drop), cat, "{DROP}") {tail}')
+    m["webprint_ir_extras_pre"] = ("`webprint_base` `webprint_extra_terms` | `webprint_records` "
+                                   f"| {xpre}")
+    m["webprint_cisa_extras"] = cisa_spl.extras_block(
+        cm, lambda src, path: ([_cisa_x_value(src, path)], []), _cisa_x_value)
+    m["webprint_ir_extras_project"] = (f"{drop} | {xtr} | eval " + ", ".join(xslots) +
+                                       f' | eval cat=if(isnull(wp_drop), cat, "{DROP}")')
+    m["webprint_ir_extras"] = ("`webprint_ir_extras_pre` | `webprint_cisa_extras` "
+                               "| `webprint_ir_extras_project` `webprint_ir_tail`")
+    m["webprint_ir_extras_nocisa"] = ("`webprint_ir_extras_pre` | `webprint_ir_extras_project` "
+                                      "`webprint_ir_tail_nocisa`")
     m["webprint_census"] = "tstats count where `webprint_base` by _time span=1h"   # run as "| `webprint_census`"
     # the extra-source events per hour (run as "| `webprint_extras_census`"): a targeted plan
     # fetches them all (splunk/DESIGN.md 22.3 T4), so its estimate counts them. tstats takes
@@ -1064,12 +1177,12 @@ def target_row_keep(row: Sequence[str], cidrs: Sequence[str]) -> bool:
     return any(v and nc.contains(v) for v in _row_ips(row))
 
 
-def macros_conf() -> str:
+def macros_conf(table: dict | None = None) -> str:
     """The text of splunk/app/webprint/default/macros.conf (generated; do not edit)."""
     lines = ["# Generated by `python -m webprint.ir macros` from webprint/ir.py; do not edit.",
              "# Repoint the app by editing webprint_index and webprint_sourcetype",
              "# (Settings > Advanced search > Search macros).", ""]
-    for name, d in spl().items():
+    for name, d in spl(table).items():
         lines.append(f"[{name}]")
         lines.append(f"definition = {d}")
         lines.append("iseval = 0")
@@ -1081,6 +1194,7 @@ def schema() -> dict:
     """The IR tables as JSON for the browser (splunk/ui/src/engine/ir_schema.json)."""
     return {
         "ir": IR_VERSION, "slots": NSLOTS, "header": list(HEADER), "sentinel": SENTINEL,
+        "ioc_slot": IOC_SLOT, "ioc_key": cisa.KEY, "slice_category": SLICE_CATEGORY,
         "web_cats": list(WEB_CATS), "extra_sources": list(EXTRA_SOURCES),
         "drop": {"code": DROP, "source_slot": DROP_SOURCE_SLOT, "key_slot": DROP_KEY_SLOT,
                  "stubs": DROP_STUBS},
@@ -1100,7 +1214,11 @@ def schema() -> dict:
             "headers": "[[name, value], ...] of the kept headers; decoded as an object, "
                        "first spelling of a name wins",
             "lasterror": "{\"reason\", \"source\"} of APIM lastError",
-            "targets": "the first four Entra audit targets (JSON array), as they are"},
+            "targets": "the first four Entra audit targets (JSON array), as they are",
+            "ioc": "slot f29 (IR 3) of every row: '' or '<table tag>|<id>[@a](;<id>[@a])*' "
+                   "(CISA indicators, <= 64, sorted by id number); written back as the "
+                   "record key webprintCisa ('' when empty or absent, so an IR record is "
+                   "never matched again). The ~end row's f29 is the table tag, or 'off'"},
         "known_differences": KNOWN_DIFFERENCES,
     }
 
@@ -1127,7 +1245,32 @@ def vectors() -> dict:
                        "kept": [i for i, r in enumerate(rows) if in_windows(row_time(r), [win])]},
             "target": target_vectors(),
             "ipstats": ipstats_vectors(),
-            "resource_ids": resource_id_vectors()}
+            "resource_ids": resource_id_vectors(),
+            "cisa": cisa_vectors()}
+
+
+def cisa_vectors() -> dict:
+    """CISA indicator vectors (DESIGN.md 26.9): the frozen matcher cases
+    (tests/fixtures/cisa/vectors.json) with the IR cell each raw record projects to, the
+    stored-key validations, and the slice-end status counters."""
+    m = cisa.default()
+    doc = json.loads((Path(__file__).resolve().parent.parent / "tests" / "fixtures" / "cisa" /
+                      "vectors.json").read_text(encoding="utf-8"))
+    cases = []
+    for c in doc["cases"]:
+        row = project_record(c["record"])
+        cases.append({"name": c["name"], "source": c["source"],
+                      "cell": row[IOC_SLOT + 1] if row else None,
+                      "drop": bool(row and row[0] == DROP), "expect": c["expect"]})
+    t = m.tag
+    stored = [t + "|c261455:315;c261455:320", "", t + "|c261455:320;c261455:99999",
+              "c261455@000000000000|c261455:320", "garbage", t + "|c261455:87@a;c261455:2",
+              t + "|c261455:87@c"]
+    return {"table": t, "cases": cases,
+            "validate": [[x, *m.validate(x)] for x in stored],
+            "slices": [[x, k] for x, k in ((t, "on"), ("off", "off"), ("", "untagged"),
+                                           ("c261455@000000000000", "stale"),
+                                           ("junk", "untagged"))]}
 
 
 # Azure resource ids (DESIGN.md 25.5): [raw resourceId, parser._resource_id (what the parser
@@ -1513,7 +1656,42 @@ def ipstats_cases() -> list[dict]:
                                                "risk_score": 6}}]},
     }
     return [day, midnight, three, caps, ipua, spray, detection, pre_change, empty, geo, week,
-            half]
+            half, _ipstats_cisa_case(portal)]
+
+
+def _cisa_summary(iocs, src: str, ts: float, authorized: bool = False) -> dict:
+    from . import cisa
+    acc = cisa.SummaryAcc(cisa.default())
+    for i, x in enumerate(iocs):
+        acc.add(x, src, ts + i, authorized)
+    return acc.to_dict()
+
+
+def _ipstats_cisa_case(portal: str) -> dict:
+    """report.ips CISA fields (11.6): a strong address, an attributed weak one, a second
+    attributed one cut by the CISA cap (caps [anomalous, top, cisa]), a shared-egress weak one
+    (no keep), and a weak-only thin address counted in totals only."""
+    from . import cisa
+    T0 = _T0
+    strong = _cisa_summary(["c261455:315;c261455:320"] * 3, "afd", T0 + 10)
+    attr = _cisa_summary(["c261455:87@a"], "afd", T0 + 100)
+    attr2 = _cisa_summary(["c261455:88@a"], "afd", T0 + 200)
+    shared = _cisa_summary(["c261455:131@a"], "app", T0 + 300)
+    thin_t = cisa.ip_add(cisa.ip_new(), _cisa_summary(["c261455:315"], "afd", T0 + 400))
+    aggs = [_ipagg("ip:198.51.100.40", T0 + 10, T0 + 20, 3, [_ok_edge(portal, 3)],
+                   hosts={portal: 3}, cisa=strong),
+            _ipagg("ip:38.244.50.120", T0 + 100, T0 + 100, 1, [_ok_edge(portal, 1)],
+                   hosts={portal: 1}, cisa=attr),
+            _ipagg("ip:198.51.100.41", T0 + 200, T0 + 200, 1, [_ok_edge(portal, 1)],
+                   hosts={portal: 1}, cisa=attr2),
+            _ipagg("ip:104.28.225.223", T0 + 300, T0 + 300, 1, [_ok_edge(portal, 1, "app")],
+                   hosts={portal: 1}, cisa=shared),
+            _ipagg("ip:198.51.100.50", T0 + 30, T0 + 90, 40, [_ok_edge(portal, 40)],
+                   hosts={portal: 40})]
+    th = _thin(1, 1, T0 + 400, T0 + 400, 0, 0, 0, 0, 0.0) + [thin_t]
+    return {"name": "cisa", "caps": [5, 1, 2], "window": [T0, T0 + 500], "aggs": aggs,
+            "types": [["PATTERN"], [], [], [], []], "maxsev": [3, 1, 1, 1, 0],
+            "thin": {"192.0.2.88": th}}
 
 
 def ipstats_vectors() -> list:

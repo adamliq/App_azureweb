@@ -453,6 +453,29 @@ def _kinds_set(kinds: str) -> frozenset[str] | None:
     return frozenset(p.strip() for p in k.split(",") if p.strip())
 
 
+def check_cisa(authorized, suppress) -> None:
+    """ValueError for a cisa_authorized entry without a cidr or identity (a user agent is the
+    attacker's to choose, so it can only narrow an entry) or a malformed cisa_suppress entry."""
+    for e in authorized or ():
+        if not isinstance(e, dict):
+            raise ValueError(f"cisa_authorized: not an object: {e!r}")
+        unknown = set(e) - {"cidr", "identity", "ua", "until"}
+        if unknown:
+            raise ValueError(f"cisa_authorized: unknown keys {sorted(unknown)}")
+        if not e.get("cidr") and not e.get("identity"):
+            raise ValueError("cisa_authorized: an entry needs a cidr or an identity "
+                             f"(ua and until only narrow one): {e!r}")
+        if e.get("cidr"):
+            ipaddress.ip_network(str(e["cidr"]), strict=False)
+    for e in suppress or ():
+        if not isinstance(e, dict) or not isinstance(e.get("id"), str) or ":" not in e["id"]:
+            raise ValueError(f"cisa_suppress: an entry needs an id like c261455:432: {e!r}")
+        unknown = set(e) - {"id", "sources"}
+        if unknown:
+            raise ValueError(f"cisa_suppress: unknown keys {sorted(unknown)} (suppression is "
+                             "per id and source; IR rows do not record which field matched)")
+
+
 @dataclass
 class Config:
     # --- sessionization ------------------------------------------------------------------
@@ -641,6 +664,16 @@ class Config:
     extras_max_events: int = 100_000
     extras_hash_names: bool = False   # hash Key Vault object names before they are kept
 
+    # --- CISA rule indicators (DESIGN.md section 26) -------------------------------------
+    cisa_rules: list[str] = field(default_factory=lambda: ["c261455"])   # [] -> off (--no-cisa)
+    # authorized ARTEX testing: [{cidr, identity, ua, until}]; a hit is authorized when the
+    # attributed address is in `cidr` or the identity (UPN / app id) equals `identity`; `ua`
+    # (a substring) and `until` (ISO time or epoch) only narrow an entry with a cidr or identity
+    cisa_authorized: list[dict] = field(default_factory=list)
+    # known-benign ids in this estate: [{id, sources?}] (e.g. zammad for a Zammad customer);
+    # suppressed hits are counted (parse_stats.cisa_suppressed), never silently dropped
+    cisa_suppress: list[dict] = field(default_factory=list)
+
     # --- execution (EXEC_FIELDS: never saved, never change a result) -------------------
     workers: int = 0                  # 0 -> os.cpu_count(); 1 -> in-process, no pool
     partitions: int = 64              # entity partitions (section 2.3.2)
@@ -661,6 +694,9 @@ class Config:
         """Unknown keys are ignored, so state files written by other versions still load."""
         known = {k: v for k, v in (d or {}).items() if k in cls.__dataclass_fields__}
         return cls(**known)
+
+    def __post_init__(self) -> None:
+        check_cisa(self.cisa_authorized, self.cisa_suppress)
 
     def wants(self, kind: str) -> bool:
         """The kinds filter: 'all', or kind in the comma list."""

@@ -51,6 +51,7 @@ from .config import (
     is_bogon,
     subnet_of,
 )
+from . import cisa
 from .enrich import net_key
 from .parser import WebRequest
 from .route import FLAG_BIT, PAYLOAD_KINDS
@@ -298,6 +299,9 @@ class SessionAgg:
     # ip: views only: "<cat>|<resourceId>" -> [requests, blocked], cat afd (WAF-only requests
     # too), apim or app; <= RID_SESSION_CAP ids, the rest under "(other)" (DESIGN.md 25.5)
     resource_ids: dict[str, list] = field(default_factory=dict)
+    # CISA rule indicators (DESIGN.md 26.5): None, or cisa.SummaryAcc.to_dict() of the hit
+    # requests ({"cats", "roles", "clause", "ids" <= 32, "req", "first", "last", "authorized"})
+    cisa: dict | None = None
 
     def to_dict(self) -> dict:
         """Equal to dataclasses.asdict (plus "v"), about 10x faster: the values are plain
@@ -413,7 +417,8 @@ def _net(ip: str, asn: int, v4: int, v6: int) -> str:
 
 class _Params:
     """The Config values the accumulators read per request, resolved once per config."""
-    __slots__ = ("bw", "fw", "aw", "ecap", "small", "pcap", "agents", "v4", "v6", "beacon_min")
+    __slots__ = ("bw", "fw", "aw", "ecap", "small", "pcap", "agents", "v4", "v6", "beacon_min",
+                 "cisa", "auth")
 
     def __init__(self, cfg: Config) -> None:
         self.bw = float(cfg.burst_window)
@@ -426,6 +431,8 @@ class _Params:
         self.v4 = int(cfg.net_prefix_v4)
         self.v6 = int(cfg.net_prefix_v6)
         self.beacon_min = int(cfg.beacon_min)
+        self.cisa = cisa.for_cfg(cfg)
+        self.auth = cisa.authorizer(cfg)
 
 
 _PARAMS: dict[int, tuple] = {}
@@ -681,7 +688,7 @@ class SessionAcc:
                  "xff_n", "xff_ips", "xff_bogon", "dhosts", "threat", "waf_vars", "attack_seen",
                  "s5xx_aa", "waf_through", "waf_through_ok", "bytes_in", "bytes_out", "sni",
                  "old_tls", "http10", "static_n", "last_ok", "scanner", "agent", "mot", "probed",
-                 "sig", "oksig", "joined", "fb", "oab", "fwd", "addr", "nblk", "rids")
+                 "sig", "oksig", "joined", "fb", "oab", "fwd", "addr", "nblk", "rids", "cx")
 
     def __init__(self, view: View, start: float, cfg: Config | None = None) -> None:
         cfg = cfg if cfg is not None else _default_cfg()
@@ -694,6 +701,7 @@ class SessionAcc:
         self.oab = self.fwd = self.nblk = 0
         self.addr = view.entity[3:].split("|", 1)[0] if view.kind == "ip" else ""
         self.rids: dict = {}
+        self.cx = None              # cisa.SummaryAcc of the requests with indicator hits
         self.n = self.truncated = self.late = 0
         self.c: dict = {}
         self.cn = [0] * len(_FIELDS)
@@ -825,6 +833,12 @@ class SessionAcc:
         sc = r.status_class
         fam = r.ua_family
         ip = r.socket_ip or (r.xff if not f & B_XFF else "") or r.client_ip
+        if r.ioc and p.cisa is not None and not (self.kind == "ip" and r.corr == "exact"
+                                                 and r.category == "apim"):
+            cx = self.cx
+            if cx is None:
+                cx = self.cx = cisa.SummaryAcc(p.cisa)
+            cx.add(r.ioc, r.category, ts, bool(p.auth) and p.auth(ip, r.user, r.ua, ts))
         net = _net(ip, r.asn, p.v4, p.v6) if ip else ""
         api = _api_key(r.api, r.operation) if r.api else ""
         # The plain counters of a request go in as one signature tuple: most requests of a
@@ -1056,6 +1070,7 @@ class SessionAcc:
             routes_window=self.rwin, static_requests=self.static_n, agent_ua=sorted(self.agent),
             first_block=self.fb, ok_after_block=self.oab, forwarded=self.fwd,
             resource_ids={k: list(v) for k, v in sorted(self.rids.items())},
+            cisa=self.cx.to_dict() if self.cx is not None else None,
             **d, **okl)
         # the session's timing from its best periodic edge (motifs.py refines this)
         best = None

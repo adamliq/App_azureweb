@@ -94,7 +94,7 @@ test("ipstats: thin tallies of dropped ip: sessions (Sessionizer onDrop)", () =>
   sz.close();
   const t = IPS.thinSorted(thin).get("198.51.100.7");
   const h = Math.floor((D0 + 3590) / 3600), d = Math.floor(D0 / 86400);
-  assert.deepEqual(t, [1, 2, D0 + 3590, D0 + 3700, 10, 105, 1, 0, 110, [[h, 2], [h + 1, 0]], [[d, 2]]]);
+  assert.deepEqual(t, [1, 2, D0 + 3590, D0 + 3700, 10, 105, 1, 0, 110, [[h, 2], [h + 1, 0]], [[d, 2]], null]);
   assert.equal(thin.size, 1);
 });
 
@@ -292,7 +292,7 @@ test("ipstats: per-IP formulas on hand-built aggregates", () => {
   const rep = scenario();
   const ips = rep.ips;
   const t = D0 + 1000;
-  assert.equal(ips.version, 1);
+  assert.equal(ips.version, 2);
   assert.deepEqual([ips.unit, ips.t0, ips.buckets], ["hour", D0, 13]);
   assert.deepEqual([ips.rows_total, ips.rows_kept], [4, 4]);
   const row = (ip) => ips.rows.find((r) => r.ip === ip);
@@ -360,8 +360,8 @@ test("ipstats: per-IP formulas on hand-built aggregates", () => {
   assert.deepEqual(ips.compare.previous, { from: 0, to: 6, ips: 2, new: 1, requests: ips.series.requests.slice(0, 6).reduce((x, y) => x + y, 0), malicious: null });
   assert.deepEqual(ips.compare.current.requests, ips.series.requests.slice(7).reduce((x, y) => x + y, 0));
   assert.deepEqual(ips.hist.requests, [1, 3, 0, 0, 0]);
-  assert.deepEqual(ips.other, { ips: 1, sessions: 2, requests: 3, bytes_in: 0, bytes_out: 0, blocked_requests: 0, anomalous: 0 });
-  assert.deepEqual(ips.data, { waf: false, signin: true, defender: true });
+  assert.deepEqual(ips.other, { ips: 1, sessions: 2, requests: 3, bytes_in: 0, bytes_out: 0, blocked_requests: 0, anomalous: 0, cisa_ips: 0 });
+  assert.deepEqual(ips.data, { waf: false, signin: true, defender: true, cisa: true });
 });
 
 test("ipstats: finish fills the verdict fields, re-sorts, and is idempotent", () => {
@@ -395,7 +395,7 @@ test("ipstats: finish fills the verdict fields, re-sorts, and is idempotent", ()
 test("ipstats: caps cut rows into other and say so; targeted runs", () => {
   const rep = scenario({ top: 1, anomalousMax: 1 });
   const ips = rep.ips;
-  assert.deepEqual(ips.caps, { anomalous: 1, top: 1 });
+  assert.deepEqual(ips.caps, { anomalous: 1, top: 1, cisa: 2000 });
   assert.deepEqual(ips.rows.map((r) => r.ip), ["10.0.0.1", "10.0.1.5"]);   // max severity 3 first, then the top IP
   assert.equal(ips.other.anomalous, 1);
   assert.equal(ips.other.ips, 3);
@@ -483,7 +483,7 @@ function runCase(inp) {
   aggs.forEach((a, i) => fold.add(a, pats[i] ? [pats[i], 0.0, "high"] : null, prof.has(a.entity)));
   const lives = aggs.map((a, i) => ({ kind: a.kind, entity: a.entity, start: a.start, requests: a.requests, maxsev: sevs[i],
     pat: [null, pats[i] ? [pats[i], 0.0, "high"] : null] }));
-  const caps = inp.caps ? { anomalousMax: inp.caps[0], top: inp.caps[1] } : {};
+  const caps = inp.caps ? { anomalousMax: inp.caps[0], top: inp.caps[1], ...(inp.caps.length > 2 ? { cisaMax: inp.caps[2] } : {}) } : {};
   const thin = new Map(Object.entries(inp.thin || {}).sort((x, y) => (x[0] < y[0] ? -1 : 1)));
   const ips = IPS.build({ fold, lives, types, prun: null, run: { thin, signins: new Map(Object.entries(inp.signins || {})) },
     state, report, window, targeted: !!inp.targeted, defs: [...LIBRARY], ...caps });

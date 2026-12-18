@@ -126,6 +126,34 @@ test("splitRows: async generator, pulls lazily, reports completion", async () =>
   assert.equal(res.complete, true);
   assert.equal(res.bytes, oddBytes.length);
   assert.deepEqual(chunkRows(chunks), rowsOf(oddText).rows);
+  assert.equal(res.endTag, parseIr(oddText).endTag, "the ~end row's f29 (CISA tag) is kept");
+});
+
+test("splitter: the ~end f29 tag through any split, a reordered header, IR 2 and runSlice", async () => {
+  const tag = parseIr(oddText).endTag;
+  assert.match(tag, /^c261455@[0-9a-f]{12}$/);
+  for (const step of [1, 13, 4096]) {
+    const sp = new RowSplitter({ chunkBytes: 1024 });
+    for (let i = 0; i < oddBytes.length; i += step) sp.push(oddBytes.subarray(i, i + step));
+    sp.end();
+    assert.equal(sp.complete, true);
+    assert.equal(sp.endTag, tag, `step ${step}`);
+  }
+  const order = [...HEADER].reverse();
+  const end = order.map((h) => (h === "cat" ? SENTINEL : h === "f29" ? "off" : ""));
+  const sp = new RowSplitter();
+  sp.push(new TextEncoder().encode(order.join(",") + "\n" + end.join(",") + "\n"));
+  sp.end();
+  assert.equal(sp.endTag, "off");
+  const v2 = new RowSplitter();
+  v2.push(new TextEncoder().encode(HEADER.slice(0, -1).join(",") + "\n" + SENTINEL + "\n"));
+  v2.end();
+  assert.equal(v2.complete, true);
+  assert.equal(v2.endTag, "");
+  const src = { open: async () => bytesStream(oddBytes, 500) };
+  const r = await runSlice(src, { id: "s1", window: [0, 1], earliest: 0, latest: 1, ownMeta: true }, {});
+  assert.equal(r.complete, true);
+  assert.equal(r.endTag, tag);
 });
 
 // ------------------------------------------------------------------------------- gzip

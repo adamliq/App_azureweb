@@ -10,6 +10,7 @@ import { TABLES, patternInfo } from "../labels.js";
 import { buildPrompt, primaryType, SYSTEM_PROMPT } from "../../engine/prompt.js";
 import { lookupReport, lookupRows } from "../../engine/lookup.js";
 import { ipsPage, ipsSummary, ipRow, ipRows } from "./ips.js";
+import { cisaRow, cisaWant, cisaRank, cisaSummary, cisaSession } from "./cisa.js";
 
 const cmpStr = (a, b) => (a < b ? -1 : a > b ? 1 : 0);   // code-point order, as Python sorts
 const num = (x) => (typeof x === "number" && Number.isFinite(x) ? x : null);
@@ -39,9 +40,9 @@ export function fnv32(s) {
   return h >>> 0;
 }
 
-export const SORT_KEYS = ["risk", "start", "nn_score", "requests", "entity", "types", "verdict", "campaign", "pattern"];
+export const SORT_KEYS = ["risk", "start", "nn_score", "requests", "entity", "types", "verdict", "campaign", "pattern", "cisa"];
 export const ANOMALY_COLUMNS = ["session_id", "entity", "display", "kind", "start", "end", "requests", "nn_score", "risk",
-  "verdict", "types", "cluster", "pattern", "campaign", "archetype", "anomaly", "signals"];
+  "verdict", "types", "cluster", "pattern", "campaign", "archetype", "anomaly", "signals", "cisa"];
 
 export class ReportModel {
   /** report: parsed report JSON; opts: {runId, label, source: "python" | "engine", readOnly} */
@@ -84,7 +85,7 @@ export class ReportModel {
         types, anomaly: !!an, cluster: x.cluster?.id ?? (typeof x.cluster === "string" ? x.cluster : null),
         campaign: x.campaign?.id ?? (typeof x.campaign === "string" ? x.campaign : null),
         pattern: mp[0]?.id || null, patterns: mp.map((m) => m.id),
-        archetype: x.archetype?.id || null, signals: sig,
+        archetype: x.archetype?.id || null, signals: sig, cisa: cisaRow(an?.cisa ?? res?.cisa),
       });
     }
     rows.sort((a, b) => cmpStr(a.sid, b.sid));
@@ -116,6 +117,7 @@ export class ReportModel {
       enrichment: r.enrichment ?? null, layers: r.patterns?.layers || [], library_version: r.patterns?.library_version || null,
       hasResults: Array.isArray(r.results) && r.results.length > 0,
       target: r.target && typeof r.target === "object" ? r.target : null,
+      cisa: cisaSummary(r),
     };
   }
 
@@ -182,6 +184,7 @@ export class ReportModel {
       && (!f.cluster || x.cluster === f.cluster)
       && (!f.archetype || x.archetype === f.archetype)
       && (!f.signal || x.signals.includes(f.signal))
+      && (!f.cisa || cisaWant(x.cisa, f.cisa))
       && (!f.sessions || f.sessions.includes(x.sid))
       && (f.minRisk === undefined || f.minRisk === null || (x.risk ?? 0) >= f.minRisk)
       && (!text || x.entity.toLowerCase().includes(text) || x.sid.toLowerCase().includes(text) || x.display.toLowerCase().includes(text)
@@ -193,7 +196,7 @@ export class ReportModel {
     const val = {
       risk: (x) => x.risk ?? -1, start: (x) => x.start, nn_score: (x) => (x.nn === null ? 2 : x.nn), requests: (x) => x.requests,
       entity: (x) => x.entity, types: (x) => x.types.join(","), verdict: (x) => VERDICT_RANK[x.verdict] || 0,
-      campaign: (x) => x.campaign || "", pattern: (x) => x.pattern || "",
+      campaign: (x) => x.campaign || "", pattern: (x) => x.pattern || "", cisa: (x) => cisaRank(x.cisa),
     }[key];
     if (!val) throw new Error(`unknown sort key ${key}`);
     return (a, b) => {
@@ -217,6 +220,7 @@ export class ReportModel {
       types: page.map((x) => x.types), cluster: page.map((x) => x.cluster), pattern: page.map((x) => x.pattern),
       campaign: page.map((x) => x.campaign), archetype: page.map((x) => x.archetype),
       anomaly: Uint8Array.from(page, (x) => (x.anomaly ? 1 : 0)), signals: page.map((x) => x.signals),
+      cisa: page.map((x) => x.cisa),
     };
     return { total: all.length, offset, columns: cols };
   }
@@ -225,7 +229,7 @@ export class ReportModel {
   facets() {
     const c = (f) => { const m = new Map(); for (const x of this.rows) if (x.anomaly) for (const v of [].concat(f(x))) if (v) m.set(v, (m.get(v) || 0) + 1); return [...m.entries()].sort((a, b) => b[1] - a[1] || cmpStr(a[0], b[0])); };
     return { types: c((x) => x.types), verdicts: c((x) => x.verdict), kinds: c((x) => x.kind), patterns: c((x) => x.patterns),
-      campaigns: c((x) => x.campaign), signals: c((x) => x.signals) };
+      campaigns: c((x) => x.campaign), signals: c((x) => x.signals), cisa: c((x) => (x.cisa ? x.cisa.strength || "weak" : null)) };
   }
 
   /** Everything about one session (anomaly fields win over the plain result). */
@@ -238,6 +242,7 @@ export class ReportModel {
     out.clusterInfo = out.cluster?.id ? (this.r.clusters || []).find((c) => c.id === out.cluster.id) || null
       : typeof out.cluster === "string" ? (this.r.clusters || []).find((c) => c.id === out.cluster) || null : null;
     delete out.vector;
+    out.cisaInfo = cisaSession(this.r, out.cisa);
     return out;
   }
 
@@ -280,7 +285,8 @@ export class ReportModel {
   // ---------------------------------------------------------------- campaigns
   /** Campaign list (sorted by max risk) plus timeline columns: session dots and extra events. */
   campaigns() {
-    const camps = [...(this.r.campaigns || [])].sort((a, b) => (b.max_risk ?? 0) - (a.max_risk ?? 0) || cmpStr(a.id, b.id));
+    const camps = [...(this.r.campaigns || [])].sort((a, b) => (b.max_risk ?? 0) - (a.max_risk ?? 0) || cmpStr(a.id, b.id))
+      .map((c) => (c?.cisa ? { ...c, cisaInfo: cisaSession(this.r, c.cisa) } : c));
     const lane = new Map(camps.map((c, i) => [c.id, i]));
     const dots = { lane: [], ts: [], requests: [], net: [], sid: [], risk: [] };
     const days = { lane: [], day: [] };
@@ -395,11 +401,11 @@ export class ReportModel {
         text: (this.r.results || this.r.anomalies).map((x) => JSON.stringify(x)).join("\n") + "\n" };
     }
     if (format === "csv") {
-      const head = ["session_id", "entity", "kind", "start", "end", "requests", "nn_score", "risk", "verdict", "types", "pattern", "campaign", "cluster"];
+      const head = ["session_id", "entity", "kind", "start", "end", "requests", "nn_score", "risk", "verdict", "types", "pattern", "campaign", "cluster", "cisa"];
       const lines = [head.join(",")];
       for (const x of this._filter({ scope: "anomalies" }).sort(ReportModel.comparator("risk", "desc"))) {
         lines.push([x.sid, x.entity, x.kind, x.start, x.end, x.requests, x.nn ?? "", x.risk ?? "", x.verdict ?? "", x.types.join(" "),
-          x.pattern ?? "", x.campaign ?? "", x.cluster ?? ""].map(csvCell).join(","));
+          x.pattern ?? "", x.campaign ?? "", x.cluster ?? "", x.cisa ? `${x.cisa.strength}${x.cisa.ip ? ` ${x.cisa.ip}` : ""}${x.cisa.authorized ? " authorized" : ""}` : ""].map(csvCell).join(","));
       }
       return { name: `${this.runId}.anomalies.csv`, mime: "text/csv", text: lines.join("\r\n") + "\r\n" };
     }

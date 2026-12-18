@@ -15,13 +15,14 @@ eventhub = ["azure-eventhub>=5.11", "azure-identity>=1.15", "azure-eventhub-chec
 claude = ["anthropic"]
 geo = ["maxminddb>=2.4"]
 fast = ["orjson"]
-dev = ["pytest"]
+dev = ["pytest", "pyyaml"]
+rules = ["pyyaml"]          # `webprint rules compile|check` (the compiled table needs nothing)
 
 [project.scripts]
 webprint = "webprint.cli:main"
 
 [tool.setuptools]
-packages = ["webprint"]
+packages = ["webprint", "webprint.rules", "webprint.rules.compiled"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

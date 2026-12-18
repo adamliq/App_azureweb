@@ -310,3 +310,36 @@
 .wp-reslist { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; }
 .wp-reslist li { overflow-wrap: anywhere; }
 .wp-ips .wp-table-wrap .wp-table td .wp-link { display: inline-block; margin-top: 2px; }
+/* CISA rule indicators: strength in words and bar count as well as colour */
+.wp-cisa { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; line-height: 16px; padding: 0 6px; border-radius: 4px; border: 1px solid; white-space: nowrap; color: var(--text-primary); font-weight: 600; vertical-align: middle; max-width: 100%; }
+.wp-cisa.s-strong { --cz: var(--critical); background: color-mix(in srgb, var(--critical) 14%, transparent); border-color: var(--critical); }
+.wp-cisa.s-medium { --cz: #b87800; background: color-mix(in srgb, var(--warning) 22%, transparent); border-color: color-mix(in srgb, var(--warning) 80%, var(--text-primary)); }
+.wp-cisa.s-weak { --cz: var(--text-secondary); background: var(--surface-3); border-color: var(--border-strong); font-weight: 500; }
+[data-theme="dark"] .wp-cisa.s-medium { --cz: var(--warning); }
+.wp-cisa.claimed { border-style: dashed; }
+.wp-cisa.auth .t { text-decoration: line-through; text-decoration-thickness: 1.5px; }
+/* the bars and the @ mark never shrink: in a narrow cell the chip's text gives way, so the
+   strength still reads by bar count, not colour alone (review ux-shared-badge-bars-squeezed) */
+.wp-cisa { overflow: hidden; }
+.wp-cisa .bars, .wp-cisa .at { flex: none; }
+.wp-cisa .t, .wp-cisa .w, .wp-cisa .sh { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.wp-cisa .bars rect.on { fill: var(--cz); }
+.wp-cisa .bars rect.off { fill: var(--axis); }
+.wp-cisa .at { font-family: var(--mono); font-weight: 700; }
+.wp-cisa .w { font-weight: 500; }
+.wp-cisa .sh { font-size: 10px; font-weight: 500; padding: 0 4px; border-radius: 3px; background: var(--surface-1); color: var(--text-secondary); }
+.wp-cisa-legend { gap: 6px 14px; margin-top: 8px; }
+
+.wp-cisa-val { overflow-wrap: anywhere; word-break: break-all; font-size: 12px; }
+.wp-cisa-cov th, .wp-cisa-cov td { font-size: 12px; }
+.wp-cisa-cov td.gap { color: var(--text-tertiary); font-style: italic; }
+.wp-cisa-cov td:first-child { white-space: nowrap; font-weight: 600; }
+.wp-cisa-prov dd { overflow-wrap: anywhere; }
+.wp-vt .c .wp-cisa { vertical-align: middle; }
+.wp-tiles.ips.n10 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+@media (min-width: 1600px) { .wp-tiles.ips.n10 { grid-template-columns: repeat(10, minmax(0, 1fr)); } }
+@media (max-width: 760px) { .wp-tiles.ips.n10 { grid-template-columns: repeat(auto-fit, minmax(124px, 1fr)); } }
+ul.wp-cisa-ind { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; max-height: 360px; overflow: auto; }
+ul.wp-cisa-ind li { border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; background: var(--surface-2); min-width: 0; }
+ul.wp-cisa-ind .h { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; margin-bottom: 2px; }
+ul.wp-cisa-ind .wp-cisa-val { display: block; margin: 2px 0; }

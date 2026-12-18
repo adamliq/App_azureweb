@@ -28,7 +28,7 @@ test("route: path normalisation as route.normalise_path", () => {
 });
 
 test("patterns: the library and its version are Python's", () => {
-  assert.equal(LIBRARY.length, 28);
+  assert.equal(LIBRARY.length, 29);
   assert.equal(LIBRARY_VERSION, libraryVersion(LIBRARY));
   if (existsSync(join(DEMO, "report.py.json.gz"))) {
     const rep = JSON.parse(gunzipSync(readFileSync(join(DEMO, "report.py.json.gz"))).toString("utf8"));

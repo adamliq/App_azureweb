@@ -150,7 +150,7 @@ Then read the results:
 |---|---|
 | **Overview** | sessions, anomalies by type, likely malicious, clusters, campaigns, emerging archetypes; the similarity histogram with the thresholds; sessions over time; top entities by risk; signals by entity |
 | **Anomalies** | a virtual table of every flagged session (filters by type, verdict, entity kind, pattern, campaign, text) and the session panel: verdict and risk factors, ATT&CK and catalogue ids, recommended actions, signals, fingerprint, edges, neighbours, matched patterns, timing, motifs, stages, **Open raw events in Search**, and **Copy LLM prompt** (the exact system and user prompt the Python Claude analyst would send, to paste into an LLM you are allowed to use) |
-| **Patterns** | the 28-pattern library with counts and explanations; the **archetype map** (PCA of every session vector, drawn with WebGL2 in a worker); emerging, vanished and drift; shared and novel request motifs |
+| **Patterns** | the 29-pattern library with counts and explanations; the **archetype map** (PCA of every session vector, drawn with WebGL2 in a worker); emerging, vanished and drift; shared and novel request motifs |
 | **Campaigns** | the campaign timeline across days, networks and extra-source events; for a selected campaign, the **kill chain** stage by stage with the evidence and how each event was joined |
 | **Threat IPs** | one row per client address of the run (below): tiles with changes against the previous half day or day, per-hour or per-day series, the top-IP table, attack types with MITRE ATT&CK ids, the outcome per attack type, targeted assets and Azure resources, engagement |
 | **Graph** | clients, sessions, routes, hosts, campaigns and clusters as a WebGL network (ForceAtlas2 layout in a worker); an adjacency table without WebGL2 |
@@ -203,6 +203,32 @@ ASN appear only when a MaxMind database is configured.
 ![Threat IPs on the full run of the docker estate](app/screenshot-threat-ips.png)
 
 ![The Metrics card of 203.0.113.150 in Investigate](app/screenshot-ip-metrics.png)
+
+### CISA ARTEX indicators
+
+The app carries CISA's Sigma rule 261455 r1v1 for the ARTEX framework (TLP:CLEAR) as a compiled
+table of 454 indicators (`c261455`). The search computes each record's indicator ids in Splunk
+(macros `webprint_cisa_web` and `webprint_cisa_extras`, IR slot `f29`, before anything leaves the
+search head; only ids travel to the browser); the browser engine adds the address roles
+(attributed, claimed, shared egress) and the strength (strong, medium, weak). Where it shows:
+
+* **Anomalies**: a *CISA IOC* filter and column; the session panel's **CISA ARTEX indicators**
+  section (id linked to the rule on github.com/cisagov, list, category, value as text,
+  confidence, sources).
+* **Threat IPs**: the **CISA ARTEX IOC** tile (click to filter), a second control to narrow by
+  strength or role, a CISA column, totals by category; **Investigate** and **Campaigns** carry the
+  same badge.
+* **Settings > Detection rules: CISA indicators**: provenance (rule id, TLP, author, dates, rule
+  file sha256, table digest), coverage by source, what these logs cannot show, the run's status
+  (`on`, `off`, `partial`), the `cisa_authorized` and `cisa_suppress` entries, and the switch for
+  the next analysis. Off also runs the `_nocisa` searches, which skip the CISA macros in Splunk.
+
+Weak hits (the bare word "ARTEX", `zammad`, a role on a shared address) never make an anomaly on
+their own; medium ones are capped at risk 6 without corroboration. Silence a benign id with
+`cisa_suppress` and mark an approved test with `cisa_authorized` (config JSON, Settings). The
+fields matched, false-positive guidance, the not-observable list and how to import a newer rule
+are in the repository README, "CISA ARTEX indicators". The CISA macros add about a third to the web
+IR search time on the docker estate (PERFORMANCE.md, "CISA ARTEX indicators").
 
 ### Search and investigate one IP
 
@@ -436,8 +462,13 @@ It starts (or reuses) `splunk/splunk:latest` as `wp-https` with Splunk Web on HT
 (`admin` / `Webprint-test-1`, ports 8000 and 8089), loads the synthetic estate (seed 7) through
 HEC in all three Event Hub shapes, builds, packages and installs the app, and then:
 
-1. checks the SPL rows against the Python projection of the same files (`test_e2e.py`);
-2. runs the Python engine on the SPL rows (the reference report);
+1. checks the SPL rows against the Python projection of the same files (`test_e2e.py`),
+   including the CISA indicator slot `f29` row for row and the `~end` tag, and times the web and
+   extras IR searches with and without the CISA macros (`_nocisa`);
+2. runs the Python engine on the SPL rows (the reference report); feeds the 59 frozen CISA
+   vectors to the SPL projection with `makeresults` (nothing indexed) and compares every row with
+   the Python projection (`cisa_e2e.py`); analyses the CISA extra fixture (not indexed) with the
+   Python and the browser engine, which must agree byte for byte (`cisa_fixture.py`);
 3. streams the slices with the browser's ingest layer in Node (`ingest_e2e.mjs`);
 4. logs in with Chromium (WebGPU on SwiftShader), opens the app, and for each rung
    (`gpu, wasm, js, single, main, auto`) drives the Data view (config, Plan, Build, Tune,
@@ -453,7 +484,10 @@ HEC in all three Event Hub shapes, builds, packages and installs the app, and th
    `run_e2e.sh` step 5a with `ir fetch --target-ip` and `ir run --target-ip --live-window`). On
    the first rung it also types `SEARCH` (default `198.51.100.160`) into the header search box
    on the full run and checks that Investigate lists its sessions; the Data card, the targeted
-   Investigate view and the search are screenshotted too (`page_e2e.cjs`);
+   Investigate view and the search are screenshotted too (`page_e2e.cjs`); then the CISA checks:
+   the Threat IPs tile and badge (203.0.113.150 strong), the Anomalies filter and the session
+   panel's indicator ids, the Settings rule card, and the fixture's report opened through the
+   Data view's file input (screenshots `cisa-threat-ips`, `cisa-session`, `cisa-rules`);
 5. runs the AppInspect gate;
 
 and writes [`docker/RESULTS.md`](docker/RESULTS.md). Last run: every rung **identical** to the

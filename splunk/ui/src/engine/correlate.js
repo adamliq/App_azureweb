@@ -9,6 +9,7 @@ import { webRequest, replace, inc } from "./parser.js";
 import { FLAG_BIT, PAYLOAD_MASK, classify, template, memo } from "./route.js";
 import { verdict } from "./waf.js";
 import { lower, cmpStr, sortedBy } from "./pystr.js";
+import * as cisa from "./cisa.js";
 
 const B_STATIC = FLAG_BIT.static, B_HOSTILE = FLAG_BIT.hostile, B_WAF_ONLY = FLAG_BIT.waf_only;
 const B_VIA_AFD = FLAG_BIT.via_afd, B_VIA_APIM = FLAG_BIT.via_apim, B_DIRECT = FLAG_BIT.direct;
@@ -37,13 +38,15 @@ export const classifier = (cidrs) => netClassifier(cidrs);
 const CTX = new WeakMap();
 export function ctx(cfg) {
   const key = JSON.stringify([cfg.afd_backend, cfg.apim_vips, cfg.trusted_proxies, cfg.allow_cidrs,
-    cfg.known_scanners, cfg.apim_behind_afd, cfg.join_ttl]);
+    cfg.known_scanners, cfg.apim_behind_afd, cfg.join_ttl, cfg.cisa_rules, cfg.cisa_suppress]);
   let c = CTX.get(cfg);
   if (c && c.key === key) return c;
   c = {
     key, cfg, afd: classifier(cfg.afd_backend), vips: classifier(cfg.apim_vips),
     trusted: classifier(cfg.trusted_proxies), allow: classifier(cfg.allow_cidrs),
     scanners: classifier(cfg.known_scanners), behind: !!cfg.apim_behind_afd, ttl: Number(cfg.join_ttl),
+    cisa: cisa.forCfg(cfg),
+    sup: cfg.cisa_suppress && cfg.cisa_suppress.length ? cisa.suppressMap(cfg.cisa_suppress) : null,
   };
   CTX.set(cfg, c);
   return c;
@@ -144,11 +147,47 @@ export function premark(r, cfg) {
     const ip = r.socket_ip || (!(f & B_XFF) ? xff : "") || cip;
     if (ip && c.scanners.contains(ip)) f |= B_SCANNER;
   }
+  if (c.cisa !== null) {
+    const ioc = iocRoles(c, r, r.socket_ip || (!(f & B_XFF) ? xff : "") || cip);
+    if (ioc !== r.ioc) r = replace(r, { ioc });
+  }
   if (xff !== r.xff) r = replace(r, { flags: f, xff });
   else if (f !== r.flags) r = replace(r, { flags: f });
   if (!joinKey(r)) r = finalize(r);
   return r;
 }
+
+/** The request's item field `ioc` with the engine's IP roles (DESIGN.md 26.3): a listed best
+ * address is attributed (@a); the other listed IP fields (client IP, socket IP, every
+ * X-Forwarded-For hop as logged) are claimed (@c). Suppressed ids are left out. */
+function iocRoles(c, r, bestIp) {
+  const m = c.cisa;
+  const ips = [r.socket_ip, r.client_ip];
+  if (r.xff) for (const x of r.xff.split(",")) ips.push(stripIpPort(x));
+  const bid = bestIp ? m.ipId(bestIp) : "";
+  let roles = [];
+  for (const ip of ips) {
+    if (ip) {
+      const i = m.ipId(ip);
+      if (i) roles.push(i + (i === bid ? "@a" : "@c"));
+    }
+  }
+  if (!roles.length) return r.ioc;
+  if (c.sup) {
+    const cat = r.category;
+    roles = roles.filter((x) => !suppressed(c.sup, x, cat));
+  }
+  return cisa.merge(r.ioc, roles);
+}
+
+function suppressed(sup, x, cat) {
+  const b = x.split("@")[0];
+  if (!sup.has(b)) return false;
+  const v = sup.get(b);
+  return v === null || v.has(cat);
+}
+
+const hitsIoc = (hits) => hits.filter((h) => h.ioc).flatMap((h) => h.ioc.split(";"));
 
 /** The heuristic-join fact of a front request, or null */
 export function bFact(r, cfg, group = "", entity = "") {
@@ -178,7 +217,7 @@ function wafOnly(hits, cfg) {
     ids, v.blocked ? 403 : 0);
   Object.assign(r, { client_ip: h0.client_ip, socket_ip: h0.socket_ip, tracking_ref: h0.tracking_ref,
     resource_id: h0.resource_id || "",
-    waf: v, flags: bits | B_WAF_ONLY, sensitive: family });
+    waf: v, flags: bits | B_WAF_ONLY, sensitive: family, ioc: cisa.merge("", hitsIoc(hits)) });
   return finalize(premark(r, cfg));
 }
 
@@ -205,7 +244,9 @@ export function joinTGroup(items, cfg, stats) {
       far = hits.filter((h) => Math.abs(h.ts - access.ts) > ttl);
       if (near.length) {
         const v = verdict(near);
-        afd = afd.map((a) => replace(a, { waf: v }));
+        const hio = hitsIoc(near);
+        // the WAF rows' text indicators (details) belong to the request they judged
+        afd = afd.map((a) => (hio.length ? replace(a, { waf: v, ioc: cisa.merge(a.ioc, hio) }) : replace(a, { waf: v })));
       }
     }
     if (apim.length) {
@@ -218,6 +259,15 @@ export function joinTGroup(items, cfg, stats) {
         xff: fip || (!(a.flags & B_XFF) ? a.xff : ""),
         flags: fip ? a.flags & ~(B_DIRECT | B_XFF) : a.flags & ~B_DIRECT,
       }));
+      if (fip && c.cisa !== null) {
+        // the Front Door socket IP is now the APIM request's attributed address
+        const fid = c.cisa.ipId(fip);
+        if (fid && !(c.sup && suppressed(c.sup, fid, "apim"))) apim = apim.map((a) => replace(a, { ioc: cisa.merge(a.ioc, [fid + "@a"]) }));
+      }
+      const aio = apim.filter((a) => a.ioc).flatMap((a) => a.ioc.split(";"));
+      // one request seen by Front Door and APIM: the access row carries the APIM row's ids too
+      // (ip: sessions count the request once, aggregate.SessionAcc)
+      if (aio.length) afd[0] = replace(afd[0], { ioc: cisa.merge(afd[0].ioc, aio) });
     }
     for (const a of afd) out.push(finalize(a));
   } else if (apim.length && c.behind) {

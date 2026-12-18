@@ -1477,6 +1477,114 @@
   "timing": "machine"
  },
  {
+  "against": [],
+  "any_of": [
+   {
+    "arg": "cisa_ioc",
+    "text": "CISA ARTEX indicator (medium or strong)",
+    "value": 2,
+    "what": "sig"
+   },
+   {
+    "arg": "cisa_ioc:cisa:ip_attributed",
+    "text": "client address on the CISA ARTEX list",
+    "what": "sig"
+   }
+  ],
+  "catalogue": [
+   "CISA-001",
+   "CISA-002",
+   "CISA-003",
+   "CISA-004",
+   "CISA-005",
+   "CISA-006",
+   "CISA-007",
+   "CISA-008",
+   "CISA-009",
+   "CISA-010",
+   "CISA-011",
+   "CISA-012"
+  ],
+  "family": "attack",
+  "id": "cisa_artex_ioc",
+  "kinds": [
+   "ip",
+   "key",
+   "user"
+  ],
+  "max_confidence": "high",
+  "mitre": [
+   "T1543.002 Create or Modify System Process: Systemd Service",
+   "T1053.003 Scheduled Task/Job: Cron",
+   "T1036.005 Masquerading: Match Legitimate Name or Location",
+   "T1027 Obfuscated Files or Information",
+   "T1095 Non-Application Layer Protocol"
+  ],
+  "motifs": [],
+  "name": "CISA ARTEX indicator match (rule 261455)",
+  "note": "CISA Sigma 261455 r1v1 (TLP:CLEAR): indicator ids only, never values.",
+  "prototype": [],
+  "require": [],
+  "support": [
+   {
+    "arg": "cisa_ioc",
+    "text": "strong CISA indicator",
+    "value": 3,
+    "weight": 0.06,
+    "what": "sig"
+   },
+   {
+    "arg": "agent_ua",
+    "text": "agentic framework user agent",
+    "weight": 0.03,
+    "what": "sig"
+   },
+   {
+    "arg": "agentic_tempo",
+    "text": "machine tempo",
+    "weight": 0.03,
+    "what": "sig"
+   },
+   {
+    "arg": "adaptive_mutation",
+    "text": "adaptive retries",
+    "weight": 0.02,
+    "what": "sig"
+   },
+   {
+    "arg": "stage_progression",
+    "text": "stage progression",
+    "weight": 0.02,
+    "what": "sig"
+   },
+   {
+    "arg": "waf_attack",
+    "text": "WAF attack rules",
+    "weight": 0.01,
+    "what": "sig"
+   },
+   {
+    "arg": "sensitive_route_probe",
+    "text": "sensitive paths probed",
+    "weight": 0.01,
+    "what": "sig"
+   },
+   {
+    "arg": "credential_stuffing",
+    "text": "many failed logins",
+    "weight": 0.01,
+    "what": "sig"
+   },
+   {
+    "arg": "path_enumeration",
+    "text": "404 sweep",
+    "weight": 0.01,
+    "what": "sig"
+   }
+  ],
+  "timing": "any"
+ },
+ {
   "against": [
    {
     "arg": "path_enumeration",

@@ -4,14 +4,15 @@
 // the page's ReportModel answer the same. A report from before Threat IPs has no `ips`: every
 // function answers `available: false` / empty instead of throwing.
 
-import { patternInfo } from "../labels.js";
+import { patternInfo, cisaCategory } from "../labels.js";
+import { cisaWant, cisaRank, cisaIpIndicators } from "./cisa.js";
 
 const cmpStr = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const num = (x) => (typeof x === "number" && Number.isFinite(x) ? x : null);
 const VERDICT_RANK = { likely_malicious: 3, suspicious: 2, benign: 1 };
 const BASELINE_RANK = { new: 3, new_in_known_net: 2, returning: 1 };
-export const IPS_SORT_KEYS = ["risk", "ip", "verdict", "requests", "days", "baseline", "assets", "types", "ttb", "bytes", "first_seen"];
-export const IPS_FILTERS = ["all", "anomalous", "malicious", "new", "sab", "direct"];
+export const IPS_SORT_KEYS = ["risk", "ip", "verdict", "requests", "days", "baseline", "assets", "types", "ttb", "bytes", "first_seen", "cisa"];
+export const IPS_FILTERS = ["all", "anomalous", "malicious", "new", "sab", "direct", "cisa"];
 const MAX_PAGE = 5000;
 
 /** The `ips` block of a report, or null when it has none (an older report). */
@@ -31,6 +32,10 @@ function haystack(row) {
   const as = row.assets || {};
   parts.push(...(as.hosts || []), ...(as.apim_apis || []), ...(as.app_sites || []), ...(as.origins || []));
   for (const x of row.resources || []) parts.push(x.name || "", x.resource_group || "");
+  if (row.cisa) {
+    parts.push("cisa", ...(row.cisa.ids || []));
+    for (const k of Object.keys(row.cisa.categories || {})) parts.push(k, cisaCategory(k));
+  }
   return parts.filter(Boolean).join("\n").toLowerCase();
 }
 
@@ -40,7 +45,7 @@ const SORT_VAL = {
   assets: (x) => x.assets?.n_hosts || 0, types: (x) => x.attacks?.[0]?.id || "",
   // never blocked sorts after any time; no anomaly (no time at all) after that
   ttb: (x) => (num(x.time_to_block_s) ?? (x.anomalies ? 1e15 : 2e15)), bytes: (x) => x.bytes_out || 0,
-  first_seen: (x) => x.first_seen || 0,
+  first_seen: (x) => x.first_seen || 0, cisa: (x) => cisaRank(x.cisa),
 };
 
 /** Does a row touch the subscription / resource group filter? */
@@ -48,10 +53,12 @@ const inScope = (row, sub, rg) => !sub && !rg ? true
   : (row.resources || []).some((r) => (!sub || r.subscription === sub) && (!rg || r.resource_group === rg));
 
 /**
- * The top-IP rows: {filter, q, attack, subscription, resource_group, sort: {key, dir}, offset, limit}
- * -> {available, total, offset, rows, rowsTotal, rowsKept, other}
+ * The top-IP rows: {filter, cisa, q, attack, subscription, resource_group, sort: {key, dir}, offset, limit}
+ * -> {available, total, offset, rows, rowsTotal, rowsKept, other}. `cisa` ("any" | "strong" |
+ * "medium" | "weak" | "attributed" | "shared_egress" | "claimed") narrows the rows to addresses
+ * with a CISA rule hit (design 11.7); filter "cisa" is the same as cisa "any".
  */
-export function ipsPage(r, { filter = "all", q = "", attack = null, subscription = null, resource_group = null,
+export function ipsPage(r, { filter = "all", cisa = null, q = "", attack = null, subscription = null, resource_group = null,
   sort = { key: "risk", dir: "desc" }, offset = 0, limit = 200 } = {}) {
   const ips = ipsBlock(r);
   if (!ips) return { available: false, total: 0, offset: 0, rows: [], rowsTotal: 0, rowsKept: 0, other: null };
@@ -59,8 +66,10 @@ export function ipsPage(r, { filter = "all", q = "", attack = null, subscription
   const want = {
     all: () => true, anomalous: (x) => x.anomalies > 0, malicious: (x) => x.verdict === "likely_malicious",
     new: (x) => x.baseline === "new", sab: (x) => (x.success_after_block || 0) > 0, direct: (x) => !!x.direct_to_origin,
+    cisa: (x) => x.cisa != null,
   }[filter] || (() => true);
   let rows = ips.rows.filter((x) => x && typeof x.ip === "string" && want(x)
+    && (!cisa || cisaWant(x.cisa, cisa))
     && (!attack || (x.attacks || []).some((a) => a.id === attack))
     && inScope(x, subscription, resource_group)
     && (!text || haystack(x).includes(text)));
@@ -108,6 +117,9 @@ export function ipsSummary(r) {
     subscriptions: [...subs.keys()],
     resourceGroups: [...rgs.values()].map((x) => ({ subscription: x.subscription || null, resource_group: x.resource_group })),
     topMitre,
+    // CISA rule hits (11.6): null when the run did not evaluate them (CISA off, an older report)
+    cisa: ips.totals?.cisa ?? null,
+    cisaStatus: r.cisa && typeof r.cisa === "object" ? r.cisa.status ?? null : null,
   };
 }
 
@@ -123,7 +135,7 @@ export function ipRow(r, { ip = "" } = {}) {
   const seen = [...(Array.isArray(r.results) ? r.results : []), ...(r.anomalies || [])]
     .some((x) => typeof x?.entity === "string" && (x.entity.toLowerCase() === ent || x.entity.toLowerCase().startsWith(`${ent}|`)));
   return { available: true, row: null, reason: seen ? "not_listed" : "absent", other: ips.other || null, data: ips.data || {},
-    thin: ips.totals?.thin_ips ?? 0, caps: ips.caps || {} };
+    thin: ips.totals?.thin_ips ?? 0, caps: ips.caps || {}, cisa: cisaIpIndicators(r, a) };
 }
 
 /** The kept rows of several addresses (the cidr form of the Metrics card), in table order. */

@@ -8,6 +8,7 @@ import { Card, useAsync, ErrorNote } from "../components/basic.jsx";
 import { fmtNum, fmtBytes, fmtMs, rungLabel, storageLabel } from "../format.js";
 import { download } from "../download.js";
 import { esmBanner } from "../../app/esm.js";
+import { CisaRulesCard } from "../components/CisaRules.jsx";
 
 const RUNGS = ["gpu", "wasm", "js", "single", "main"];
 const RUNG_NOTE = {
@@ -151,6 +152,7 @@ export function SettingsView() {
       <Card title="Privacy" sub="Data stays in this browser profile, under your Splunk user. Browser storage is shared by everyone who uses this profile on this Splunk site.">
         <button class="wp-btn danger" type="button" disabled={!api.has("clear")} onClick={() => api.call("clear", { scope: "all" }).then(() => toast("Cleared this user's webprint data"), (e) => toast(e.message, "error"))}>Clear my data</button>
       </Card>
+      <CisaRulesCard />
     </div>
   );
 }

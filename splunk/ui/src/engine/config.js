@@ -3,9 +3,10 @@
 
 import CONFIG_TABLE from "./generated/config.json" with { type: "json" };
 import { pyre, pyFull } from "./pyre.js";
-import { capitalize, pyStrip, lower, cpSlice } from "./pystr.js";
+import { capitalize, pyStrip, lower, cpSlice, cmpStr } from "./pystr.js";
 import { PyFloat } from "./pyjson.js";
 export { subnetOf, stripIpPort, isBogon, NetClassifier, classifier } from "./net.js";
+import { parseNet } from "./net.js";
 
 export const CATEGORY_ALIASES = {
   frontdooraccesslog: "afd", frontdoorwebapplicationfirewalllog: "waf", gatewaylogs: "apim",
@@ -229,12 +230,38 @@ function kindsSet(kinds) {
   return new Set(k.split(",").map((p) => pyStrip(p)).filter(Boolean));
 }
 
+const reprKeys = (o) => "[" + Object.keys(o).sort(cmpStr).map((k) => `'${k}'`).join(", ") + "]";
+
+/**
+ * config.check_cisa: an Error for a cisa_authorized entry without a cidr or identity (a user
+ * agent is the attacker's to choose, so it can only narrow an entry) or a malformed
+ * cisa_suppress entry.
+ */
+export function checkCisa(authorized, suppress) {
+  const isObj = (e) => e !== null && typeof e === "object" && !Array.isArray(e);
+  for (const e of authorized || []) {
+    if (!isObj(e)) throw new Error(`cisa_authorized: not an object: ${JSON.stringify(e)}`);
+    const unknown = Object.keys(e).filter((k) => !["cidr", "identity", "ua", "until"].includes(k));
+    if (unknown.length) throw new Error(`cisa_authorized: unknown keys ${reprKeys(Object.fromEntries(unknown.map((k) => [k, 1])))}`);
+    if (!e.cidr && !e.identity) throw new Error(`cisa_authorized: an entry needs a cidr or an identity (ua and until only narrow one): ${JSON.stringify(e)}`);
+    if (e.cidr && parseNet(String(e.cidr)) === null) throw new Error(`cisa_authorized: not a network: ${JSON.stringify(e.cidr)}`);
+  }
+  for (const e of suppress || []) {
+    if (!isObj(e) || typeof e.id !== "string" || !e.id.includes(":")) throw new Error(`cisa_suppress: an entry needs an id like c261455:432: ${JSON.stringify(e)}`);
+    const unknown = Object.keys(e).filter((k) => !["id", "sources"].includes(k));
+    if (unknown.length) {
+      throw new Error(`cisa_suppress: unknown keys ${reprKeys(Object.fromEntries(unknown.map((k) => [k, 1])))} (suppression is per id and source; IR rows do not record which field matched)`);
+    }
+  }
+}
+
 export class Config {
   constructor(d = {}) {
     for (const f of FIELDS) this[f.name] = clone(f.default);
     for (const [k, v] of Object.entries(d || {})) {
       if (k in FIELD_TYPES) this[k] = clone(v instanceof PyFloat ? v.v : v);
     }
+    checkCisa(this.cisa_authorized, this.cisa_suppress);
   }
 
   /** Every setting that can change a result (EXEC_FIELDS left out), in declaration order. */

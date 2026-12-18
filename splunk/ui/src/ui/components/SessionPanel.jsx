@@ -6,6 +6,7 @@ import { PatternEvidence } from "./Explain.jsx";
 import { fmtNum, fmtScore, fmtTime, fmtBytes, fmtDur, plural } from "../format.js";
 import { sigLabel, stageLabel } from "../labels.js";
 import { rawEventsSpl } from "../env.js";
+import { CisaBadge, CisaSection } from "./CisaBadge.jsx";
 
 function Neighbours({ title, hits, onOpen }) {
   if (!hits?.length) return <div class="wp-small wp-muted">{title}: none</div>;
@@ -64,7 +65,7 @@ export function SessionPanel({ detail, onOpen, env, toast, api, onCampaign, onGr
       <dl class="wp-kv" style={{ margin: "8px 0" }}>
         <dt>Entity</dt><dd><span class="wp-mono">{d.entity}</span> <span class="wp-muted">({d.kind})</span>{onInvestigate && <>{" "}<InvestigateButton entity={d.entity} onInvestigate={onInvestigate} /></>}</dd>
         <dt>Window</dt><dd>{fmtTime(d.start)} {"\u2192"} {fmtTime(d.end)} ({fmtDur((d.end || d.start) - d.start)})</dd>
-        <dt>Result</dt><dd><TypeBadges types={d.types} /></dd>
+        <dt>Result</dt><dd><TypeBadges types={d.types} />{d.cisaInfo && <>{" "}<CisaBadge c={d.cisaInfo} showStrength /></>}</dd>
         <dt>NN similarity</dt><dd>{fmtScore(d.nn_score)} (own history {fmtScore(d.own_history_score)}){d.nn_session ? <> to <button class="wp-link wp-mono" type="button" onClick={() => onOpen?.(d.nn_session)}>{d.nn_session}</button></> : ""}</dd>
         {d.cluster && <><dt>Cluster</dt><dd>{d.cluster.id || d.cluster}{d.clusterInfo ? `: ${d.clusterInfo.size} sessions, similarity ${d.clusterInfo.min_similarity}\u2013${d.clusterInfo.max_similarity}` : ""}</dd></>}
         {d.campaign && <><dt>Campaign</dt><dd><button class="wp-link" type="button" onClick={() => onCampaign?.(d.campaign.id)}>{d.campaign.id}</button>
@@ -84,6 +85,7 @@ export function SessionPanel({ detail, onOpen, env, toast, api, onCampaign, onGr
           {a.recommended_actions?.length > 0 && <details class="wp-details" open><summary>Recommended actions</summary><ul style={{ margin: "0 0 0 18px", padding: 0 }}>{a.recommended_actions.map((x, i) => <li key={i}>{x}</li>)}</ul></details>}
         </>
       )}
+      {d.cisaInfo && <CisaSection info={d.cisaInfo} />}
       <h3>Key signals</h3>
       {d.signals?.length ? d.signals.map((s, i) => (
         <div class="wp-sig" key={i}><span class="sev">{s.pillar || "signal"} {"\u00b7"} sev {s.severity ?? "?"}</span><span><b>{sigLabel(s.kind)}</b>{s.text ? `: ${s.text}` : ""}</span></div>

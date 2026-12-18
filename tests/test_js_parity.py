@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import random
 import shutil
 import subprocess
 import sys
@@ -232,7 +233,7 @@ def assert_ips_same(py_text: str, js_text: str, what: str) -> dict:
 def test_demo_ips_identical(demo):
     ips = assert_ips_same(demo["py"]["report"], (demo["js"] / "report.json").read_text(encoding="utf-8"),
                           "demo report.ips")
-    assert ips["version"] == 1 and ips["unit"] == "hour" and ips["buckets"] == 24
+    assert ips["version"] == 2 and ips["unit"] == "hour" and ips["buckets"] == 24
     rows = {r["ip"]: r for r in ips["rows"]}
     a = rows["203.0.113.150"]
     assert (a["requests"], a["full_chain"], a["devices"], a["aggressiveness"]) == (801, True, ["web-iis01"], "spray")
@@ -510,6 +511,252 @@ def test_targeted_ipv6_identical(demo_v6, tmp_path):
     ents = {a["entity"] for a in rep["anomalies"]}
     assert "ip:2001:db8:5::96" in ents
 
+
+# --------------------------------------------------------------- CISA matcher (design 7.2)
+
+CISA_DUMP = UI / "tools" / "cisa_dump.mjs"
+CISA_VECTORS = ROOT / "tests" / "fixtures" / "cisa" / "vectors.json"
+
+
+def _cisa_fuzz(n: int, seed: int) -> list[dict]:
+    """Random raw records built on the frozen vector records: every string leaf replaced by a
+    mix of table needles (any case, encoded, between boundary characters), listed addresses in
+    IP spellings, look-alikes, non-ASCII, astral and lone-surrogate characters, numbers, nested
+    JSON text; keys in other cases; APIM headers as objects and as name/value lists."""
+    import random
+    from webprint import cisa
+    rnd = random.Random(seed)
+    m = cisa.default()
+    inds = m.t["indicators"]
+    edges = ["", " ", "/", "-", "_", ".", "a", "Z", "0", "9", "%2F", "%3d", "%2", "x%41", "\u212a",
+             "\u0130", "\u00e9", "\U0001F600", "\ud800", "\"", "\\", ",", ":", "@", "=", "&", "\n", "%40"]
+    ips = [i["value"] for i in inds if i["category"] == "ip"]
+
+    def needle() -> str:
+        i = rnd.choice(inds)
+        v = rnd.choice(i["needles"]) if rnd.random() < 0.6 else i["value"]
+        if rnd.random() < 0.3:
+            v = "".join(c.upper() if rnd.random() < 0.5 else c for c in v)
+        if rnd.random() < 0.15 and len(v) > 2:                 # look-alikes
+            k = rnd.randrange(len(v))
+            v = v[:k] + rnd.choice("aZ09-_.") + v[k + 1:]
+        return v
+
+    def ipspell() -> str:
+        v = rnd.choice(ips)
+        r = rnd.random()
+        if r < 0.15 and ":" not in v:
+            return "::ffff:" + v
+        if r < 0.3:
+            return f"[{v}]:{rnd.randrange(65536)}" if ":" in v else f"{v}:{rnd.randrange(65536)}"
+        if r < 0.4 and ":" in v:
+            import ipaddress
+            return ipaddress.ip_address(v).exploded.upper()
+        if r < 0.5 and ":" not in v:
+            return "0" + v
+        if r < 0.55:
+            return f" {v}%eth0 " if ":" in v else f" {v} "
+        return v
+
+    def text() -> str:
+        parts = []
+        for _ in range(rnd.randrange(1, 5)):
+            r = rnd.random()
+            if r < 0.55:
+                parts.append(rnd.choice(edges) + needle() + rnd.choice(edges))
+            elif r < 0.7:
+                parts.append(rnd.choice(edges) + ipspell() + rnd.choice(edges))
+            else:
+                parts.append("".join(rnd.choice("abcXYZ019-_./%=&:;é ") for _ in range(rnd.randrange(0, 12))))
+        return "".join(parts)
+
+    def leaf(v):
+        if isinstance(v, str):
+            r = rnd.random()
+            if r < 0.6:
+                return text()
+            if r < 0.7:
+                return ipspell()
+            if r < 0.75:
+                return json.dumps({"k": text(), "n": [1, 1.0, 12345678901234567890, True, None]},
+                                  ensure_ascii=rnd.random() < 0.5)
+            return v
+        if isinstance(v, dict):
+            out = {}
+            for k, x in v.items():
+                k2 = k.upper() if rnd.random() < 0.1 else k.lower() if rnd.random() < 0.1 else k
+                out.setdefault(k2, leaf(x))
+            return out
+        if isinstance(v, list):
+            return [leaf(x) for x in v]
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and rnd.random() < 0.3:
+            return rnd.choice([1.0, 2 ** 70, -3, 0.1])
+        return v
+
+    base = json.loads(CISA_VECTORS.read_text(encoding="utf-8"))["cases"]
+    out = []
+    for k in range(n):
+        c = base[k % len(base)]
+        rec = leaf(c["record"])
+        if c["source"] == "apim" and rnd.random() < 0.3:          # list form of headers
+            p = rec.get("properties", {})
+            h = p.get("requestHeaders")
+            if isinstance(h, dict):
+                p["requestHeaders"] = [{"name": a, "value": b} for a, b in h.items()]
+        if rnd.random() < 0.1 and isinstance(rec.get("properties"), dict):
+            rec["properties"] = json.dumps(rec["properties"])       # properties as JSON text
+        out.append({"source": c["source"], "record": rec})
+    return out
+
+
+def _cisa_py(case: dict) -> dict:
+    from webprint import cisa
+    m = cisa.default()
+    rec, src = case["record"], case["source"]
+    r = m.evaluate(rec, src)
+    cell = m.cell(rec, src)
+    inf = m.info(r.ioc, src) if r.ioc else None
+    return {"slot": r.slot, "roles": list(r.roles), "ioc": r.ioc, "strength": r.strength,
+            "clause": r.clause, "attributed": r.attributed, "shared_egress": r.shared_egress,
+            "claimed": r.claimed, "qualifies": r.qualifies, "cell": cell,
+            "ipset_hit": m.ipset_hit(rec, src), "validate": list(m.validate(cell)),
+            "info": None if inf is None else {"cats": [list(x) for x in inf.cats],
+                                              "ids": list(inf.ids), "strength": inf.strength,
+                                              "clause": inf.clause}}
+
+
+@needs_node
+def test_cisa_matcher_identical(tmp_path):
+    """engine/cisa.js == webprint/cisa.py on the frozen vectors and on random records (slot,
+    roles, ioc, strength, cell, IP-set keep test, validation, per-request info)."""
+    pytest.importorskip("webprint.cisa")
+    base = json.loads(CISA_VECTORS.read_text(encoding="utf-8"))["cases"]
+    cases = [{"source": c["source"], "record": c["record"]} for c in base] + _cisa_fuzz(4000, 11)
+    inp, out = tmp_path / "in.jsonl", tmp_path / "out.jsonl"
+    inp.write_text("".join(json.dumps(c) + "\n" for c in cases), encoding="utf-8")
+    p = subprocess.run([NODE, str(CISA_DUMP), str(inp), str(out)], cwd=str(UI),
+                       capture_output=True, text=True, timeout=600)
+    assert p.returncode == 0, p.stderr[-4000:]
+    js = [json.loads(x) for x in out.read_text(encoding="utf-8").splitlines() if x]
+    assert len(js) == len(cases)
+    hits = 0
+    for k, (c, j) in enumerate(zip(cases, js)):
+        py = _cisa_py(c)
+        hits += bool(py["slot"] or py["roles"])
+        d = first_diff(py, j)
+        assert d is None, f"case {k} ({c['source']}): {d}\nrecord: {json.dumps(c['record'])[:600]}"
+    assert hits > len(cases) // 4, "the random records exercise the matcher"
+
+
+def _cisa_summary_py(doc: dict) -> dict:
+    from webprint import cisa
+    from webprint.ipstats import _cisa_json
+    m = cisa.default()
+    cap = doc["cap"]
+
+    def acc(items):
+        a = cisa.SummaryAcc(m, cap)
+        for ioc, src, ts, au in items:
+            a.add(ioc, src, ts, au)
+        return a.to_dict()
+
+    items, split = doc["summary"], doc["split"]
+    whole, a, b = acc(items), acc(items[:split]), acc(items[split:])
+    t1 = cisa.ip_add(cisa.ip_add(cisa.ip_new(), a), b)
+    t2 = cisa.ip_merge(cisa.ip_merge(None, cisa.ip_add(cisa.ip_new(), a)),
+                       cisa.ip_add(cisa.ip_new(), b))
+    return {"whole": whole, "merged": cisa.merge_summary(a, b, m, cap), "row": cisa.ip_row(t1),
+            "row2": cisa.ip_row(t2), "tally": _cisa_json(t1), "refs": cisa.catalogue_refs(whole),
+            "anomaly": cisa.anomaly_cisa(whole) if whole else None,
+            "episode": cisa.episode_cisa(whole),
+            "union": cisa.union_cisa([cisa.episode_cisa(a), cisa.episode_cisa(b)]),
+            "qualifies": cisa.qualifies(whole), "strength": cisa.summary_strength(whole),
+            "role": cisa.summary_role(whole)}
+
+
+@needs_node
+def test_cisa_summaries_identical(tmp_path):
+    """The engine summaries (DESIGN.md 4.1, 11.6) of random request sequences: SummaryAcc,
+    merge_summary, the per-address tallies and rows, catalogue refs, anomaly / episode /
+    campaign cisa dicts: engine/cisa.js == webprint/cisa.py."""
+    pytest.importorskip("webprint.cisa")
+    from webprint import cisa
+    m = cisa.default()
+    rnd = random.Random(5)
+    iocs = []
+    for c in _cisa_fuzz(3000, 7):
+        r = m.evaluate(c["record"], c["source"])
+        if r.ioc:
+            iocs.append((r.ioc, c["source"]))
+    assert len(iocs) > 300
+    docs = []
+    for _ in range(300):
+        n = rnd.randrange(1, 40)
+        items = [[*rnd.choice(iocs), 1765800000 + rnd.randrange(86400) + rnd.random(),
+                  rnd.random() < 0.1] for _ in range(n)]
+        docs.append({"summary": items, "split": rnd.randrange(0, n + 1),
+                     "cap": rnd.choice((2, 4, 16, 32))})
+    inp, out = tmp_path / "in.jsonl", tmp_path / "out.jsonl"
+    inp.write_text("".join(json.dumps(d) + "\n" for d in docs), encoding="utf-8")
+    p = subprocess.run([NODE, str(CISA_DUMP), str(inp), str(out)], cwd=str(UI),
+                       capture_output=True, text=True, timeout=600)
+    assert p.returncode == 0, p.stderr[-4000:]
+    js = [json.loads(x) for x in out.read_text(encoding="utf-8").splitlines() if x]
+    assert len(js) == len(docs)
+    for k, (d, j) in enumerate(zip(docs, js)):
+        py = json.loads(json.dumps(_cisa_summary_py(d)))
+        diff = first_diff(py, j)
+        assert diff is None, f"doc {k}: {diff}"
+
+
+
+@needs_node
+def test_cisa_fixture_report_identical(tmp_path):
+    """The CISA extra fixture (tests/fixtures/cisa/artex_fixture.json: every category, IP roles,
+    shared egress, Defender, sign-in, audit, Graph, Key Vault) projected to IR and analysed
+    against the demo baseline: the canonical reports of both engines are byte-identical, and
+    report.cisa lists every id the fixture's records match. (It found the JS pattern total T
+    summed in another order than Python's, 1.2000000000000002 against 1.2: a score of 0.912
+    against 0.913.)"""
+    from webprint import cisa, ir, parser
+    from webprint.config import extra_category, web_category
+    recs = json.loads((ROOT / "tests" / "fixtures" / "cisa" / "artex_fixture.json")
+                      .read_text(encoding="utf-8"))["records"]
+    data = tmp_path / "data"
+    data.mkdir()
+    for f in FILES[:2]:
+        shutil.copy(DEMO / f, data / f)
+    rows = [r for r in (ir.project_record(x) for x in recs) if r is not None]
+    web = [r for r in rows if r[0] in ir.WEB_FIELDS]
+    ext = [r for r in rows if r[0] not in ir.WEB_FIELDS]
+    ir.write_ir(web, data / "live_fx.wpir.csv", {"kind": "web"})
+    ir.write_ir(ext, data / "live_fx_extras.wpir.csv", {"kind": "extras"})
+    day = (parser.parse_time("2026-12-20T00:00:00Z"), parser.parse_time("2026-12-21T00:00:00Z"))
+    cfg = json.loads((DEMO / "config.json").read_text(encoding="utf-8"))
+    cfgp = tmp_path / "config.json"
+    cfgp.write_text(json.dumps(cfg), encoding="utf-8")
+    out = tmp_path / "js"
+    p = subprocess.Popen([NODE, str(DUMP), "--dir", str(data), "--out", str(out), "--config", str(cfgp),
+                          "--baseline", ",".join(FILES[:2]),
+                          "--live", "live_fx.wpir.csv,live_fx_extras.wpir.csv",
+                          "--live-window", f"{int(day[0])},{int(day[1])}"],
+                         cwd=str(UI), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    res = ir.run(cfg=cfg, baseline=[data / f for f in FILES[:2]],
+                 live=[data / "live_fx.wpir.csv", data / "live_fx_extras.wpir.csv"], live_window=day)
+    wait_node(p)
+    py = ir.canonical(res["report"])
+    assert_same(py, (out / "report.json").read_text(encoding="utf-8"), "cisa fixture report")
+    rep = json.loads(py)
+    got = {x["id"] for x in rep["cisa"]["indicators"]}
+    m = cisa.default()
+    want = set()
+    for r in recs:
+        raw = parser._category(r)
+        src = web_category(raw) or extra_category(raw)
+        if src:
+            want |= {x.split("@")[0] for x in m.evaluate(r, src).slot.split(";") if x}
+    assert rep["cisa"]["status"] == "on" and len(want) > 90 and not (want - got), sorted(want - got)
+    assert sum(1 for a in rep["anomalies"] if a.get("cisa")) >= 5
 
 if __name__ == "__main__":  # pragma: no cover
     sys.exit(pytest.main([__file__, "-q"]))

@@ -1,7 +1,10 @@
 """Command line (DESIGN.md section 19).
 
     webprint synth | consume | watch | baseline | tune | detect | show | export | graph |
-             catalogue | patterns | bench
+             catalogue | patterns | bench | rules
+
+`webprint rules compile|check|list|show|vectors|test` is `python -m webprint.rules` (the
+vendored CISA rule, DESIGN.md section 26).
 
 Configuration precedence: defaults < the state's config < --config FILE < individual flags.
 List flags extend the list rather than replace it; file flags read one entry per line with `#`
@@ -98,6 +101,8 @@ def _config_flags(p: argparse.ArgumentParser, entity_alias: bool = True) -> None
     g.add_argument("--threat-ips")
     g.add_argument("--mmdb-asn")
     g.add_argument("--mmdb-city")
+    g.add_argument("--no-cisa", action="store_true",
+                   help="do not match the vendored CISA rule indicators (cisa_rules [])")
 
 
 def _pattern_flags(p: argparse.ArgumentParser) -> None:
@@ -306,6 +311,8 @@ def make_config(args, base: dict | None = None):
         cfg.pattern_flag_score = 2.0            # no score reaches it: PATTERN never flagged
     if getattr(args, "no_flag_campaigns", False):
         cfg.flag_campaigns = False
+    if getattr(args, "no_cisa", False):
+        cfg.cisa_rules = []
     if getattr(args, "extra_category", None):
         ec = args.extra_category
         cfg.extra_categories = [] if ec == "none" else [c.strip() for c in ec.split(",")]
@@ -841,6 +848,10 @@ COMMANDS = {"synth": cmd_synth, "consume": cmd_consume, "watch": cmd_watch,
 
 
 def main(argv: list[str] | None = None) -> int:
+    av = sys.argv[1:] if argv is None else list(argv)
+    if av and av[0] == "rules":
+        from .rules.__main__ import main as rules_main
+        return rules_main(av[1:])
     ap = build_parser()
     try:
         args = ap.parse_args(argv)

@@ -13,6 +13,7 @@ import { pyStrip, lower, upper, pyInt, cmpStr, pyCmp, sortedBy } from "./pystr.j
 import { PyFloat, pyLoads } from "./pyjson.js";
 import { reprFloat } from "./pyfmt.js";
 import { blake2bHex, utf8 } from "./hash.js";
+import * as cisa from "./cisa.js";
 
 export const SOURCES = ["mde_proc", "kv", "aad_audit", "aad_signin", "graph"];
 export const STAGE_OF = { mde_proc: "foothold", kv: "credential_access", aad_audit: "privilege",
@@ -20,12 +21,12 @@ export const STAGE_OF = { mde_proc: "foothold", kv: "credential_access", aad_aud
 export const TARGETS_CAP = 64, EXAMPLES = 5, PROFILE_NETS = 16, PROFILE_CHILDREN = 32;
 export const PROFILE_KEYS = 1_000_000;
 export const EXTRA_FIELDS = ["id", "source", "ev_kind", "ts", "ip", "actor", "device", "target",
-  "parent", "detail", "ok"];
+  "parent", "detail", "ok", "ioc"];
 
 /** An ExtraEvent from positional values (Python field order) */
 export function extraEvent(id, source, evKind, ts, ip = "", actor = "", device = "", target = "",
-  parent = "", detail = "", ok = true) {
-  return { kind: "x", id, source, ev_kind: evKind, ts, ip, actor, device, target, parent, detail, ok };
+  parent = "", detail = "", ok = true, ioc = "") {
+  return { kind: "x", id, source, ev_kind: evKind, ts, ip, actor, device, target, parent, detail, ok, ioc };
 }
 
 const APP_CRED_LOWER = new Set([...APP_CRED_OPS].map((x) => lower(x).replaceAll("\u2013", "-")));
@@ -213,7 +214,7 @@ function kvObject(oid, cfg) {
 const tsStr = (ts) => reprFloat(ts);
 const orv = (a, b) => (truthy(a) ? a : b);
 
-function mde(rec, props, cfg, stats) {
+function mde(rec, props, cfg, stats, force = false) {
   const low = [];
   const parent = proc(s_(getf(props, low, "InitiatingProcessFileName")));
   const gparent = proc(s_(getf(props, low, "InitiatingProcessParentFileName")));
@@ -221,9 +222,10 @@ function mde(rec, props, cfg, stats) {
   let web;
   if (isWeb(parent, procs)) web = parent;
   else if (isWeb(gparent, procs)) web = gparent;
+  else if (force) web = parent;
   else { inc(stats, "extras_rejected_parent"); return null; }
   const child = proc(s_(getf(props, low, "FileName")));
-  if (!child || BENIGN_CHILDREN.has(child)) { inc(stats, "extras_rejected_child"); return null; }
+  if ((!child || BENIGN_CHILDREN.has(child)) && !force) { inc(stats, "extras_rejected_child"); return null; }
   const ts = timeOf(rec, props);
   if (ts === null) { inc(stats, "extras_bad_time"); return null; }
   const dev = device(s_(getf(props, low, "DeviceName")));
@@ -232,16 +234,16 @@ function mde(rec, props, cfg, stats) {
   const eid = rid ? `mde|${s_(getf(props, low, "DeviceId"))}|${rid}` : `mde|${dev}|${tsStr(ts)}|${child}|${parent}`;
   const acct = lower(s_(getf(props, low, "AccountName")));
   const via = parent !== web ? parent : "";
-  return extraEvent(eid, "mde_proc", "proc_spawn", ts, "", acct, dev, child, web,
+  return extraEvent(eid, "mde_proc", force ? "ioc_event" : "proc_spawn", ts, "", acct, dev, child, web,
     verbs.join(",") + (via ? `;via=${via}` : ""), true);
 }
 
-function kv(rec, props, cfg, stats) {
+function kv(rec, props, cfg, stats, force = false) {
   const rid = s_(orv(own(rec, "resourceId"), own(rec, "ResourceId")));
-  if (!upper(rid).includes("/VAULTS/")) { inc(stats, "extras_rejected_kv_resource"); return null; }
+  if (!upper(rid).includes("/VAULTS/") && !force) { inc(stats, "extras_rejected_kv_resource"); return null; }
   const op = s_(orv(own(rec, "operationName"), own(rec, "OperationName")));
   const lo = lower(op);
-  if (!KV_READ_LOWER.has(lo)) { inc(stats, "extras_rejected_kv_op"); return null; }
+  if (!KV_READ_LOWER.has(lo) && !force) { inc(stats, "extras_rejected_kv_op"); return null; }
   const ts = timeOf(rec, props);
   if (ts === null) { inc(stats, "extras_bad_time"); return null; }
   const low = [];
@@ -255,17 +257,18 @@ function kv(rec, props, cfg, stats) {
   const actor = identity(isDict(ident) ? own(ident, "claim") : {});
   const obj = kvObject(s_(getf(props, low, "id")), cfg);
   const corr = s_(orv(own(rec, "correlationId"), own(rec, "CorrelationId")));
-  const kind = lo.includes("list") ? "secret_list" : "secret_read";
+  const kind = force ? "ioc_event" : lo.includes("list") ? "secret_list" : "secret_read";
   const eid = corr ? `kv|${corr}|${op}|${obj}` : `kv|${vault}|${tsStr(ts)}|${op}|${obj}|${actor}`;
   return extraEvent(eid, "kv", kind, ts, ip, actor, vault, obj, "", op, ok);
 }
 
-function audit(rec, props, cfg, stats) {
+function audit(rec, props, cfg, stats, force = false) {
   const low = [];
   const op = s_(getf(props, low, "activityDisplayName")) || s_(own(rec, "operationName"));
   const lo = lower(op).replaceAll("\u2013", "-");
   let kind;
-  if (APP_CRED_LOWER.has(lo)) kind = "app_credential_added";
+  if (force) kind = "ioc_event";
+  else if (APP_CRED_LOWER.has(lo)) kind = "app_credential_added";
   else if (PRIV_LOWER.has(lo)) kind = "privilege_change";
   else { inc(stats, "extras_rejected_audit_op"); return null; }
   const ts = timeOf(rec, props);
@@ -386,16 +389,61 @@ function graph(rec, props, cfg, stats) {
 
 const PARSERS = { mde_proc: mde, kv, aad_audit: audit, aad_signin: signin, graph };
 
-/** One extra-source record -> ExtraEvent, or null (the reason counted in stats). */
+// The cheap rejects a CISA indicator overrides (DESIGN.md 26.3, the extras keep rule): a record
+// with a text hit or a listed address in an IP field is kept as an "ioc_event" of its source.
+export const KEEPABLE = new Set(["extras_rejected_parent", "extras_rejected_child",
+  "extras_rejected_kv_resource", "extras_rejected_kv_op", "extras_rejected_audit_op"]);
+const FORCE = new Set(["mde_proc", "kv", "aad_audit"]);
+const update = (stats, c) => { for (const k of Object.keys(c)) inc(stats, k, c[k]); };
+
+/**
+ * One extra-source record -> ExtraEvent, or null (the reason counted in stats). With CISA rules
+ * on, the event's `ioc` is the record's slot merged with the roles of its IP fields, and a
+ * record a cheap reject would drop is kept as kind "ioc_event" when its slot or the IP-set test
+ * hits (counted extras_kept_ioc).
+ */
 export function parseExtra(rec, cat, cfg, stats) {
   const fn = Object.hasOwn(PARSERS, cat) ? PARSERS[cat] : null;
   if (fn === null) { inc(stats, "extras_unknown_source"); return null; }
   let props = propsOf(rec);
   if (cat === "kv" && !truthy(props)) props = {};
+  const m = cisa.forCfg(cfg);
+  if (m === null) {
+    try {
+      return fn(rec, props, cfg, stats);
+    } catch (e) {
+      if (!(e instanceof TypeError)) throw e;
+      inc(stats, "extras_bad_record");
+      return null;
+    }
+  }
+  let tmp = {};
   try {
-    return fn(rec, props, cfg, stats);
+    let ev = fn(rec, props, cfg, tmp);
+    const cs = {};
+    const sup = cfg.cisa_suppress && cfg.cisa_suppress.length ? cisa.suppressMap(cfg.cisa_suppress) : null;
+    const slot = cisa.recordSlot(m, rec, cat, cs, sup);
+    if (ev === null && FORCE.has(cat) && Object.keys(tmp).some((k) => tmp[k] && KEEPABLE.has(k)) &&
+        (slot || m.ipsetHit(rec, cat))) {
+      ev = fn(rec, props, cfg, {}, true);
+      if (ev !== null) tmp = { extras_kept_ioc: 1 };
+    }
+    if (ev !== null) {
+      let roles = m.roles(rec, cat);
+      if (roles.length && sup) roles = cisa.applySuppress(roles.join(";"), cat, sup, cs).split(";").filter(Boolean);
+      const ioc = cisa.merge(slot, roles);
+      if (ioc) {
+        ev = { ...ev, ioc };
+        inc(cs, "cisa_extras_events");
+      }
+      cisa.countHits(cs, cat, ioc);
+      update(stats, cs);
+    }
+    update(stats, tmp);
+    return ev;
   } catch (e) {
     if (!(e instanceof TypeError)) throw e;
+    update(stats, tmp);
     inc(stats, "extras_bad_record");
     return null;
   }
@@ -429,6 +477,8 @@ class Deque {
 
 const cntSorted = (m) => [...m.keys()].sort((a, b) => (m.get(b) - m.get(a)) || cmpStr(a, b));
 
+export const EPISODE_CISA_IDS = 16;
+
 export class EpisodeAcc {
   constructor(source, key, window) {
     this.source = source; this.key = key; this.window = window;
@@ -440,6 +490,7 @@ export class EpisodeAcc {
     this.ips = new Map(); this.actors = new Map();
     this.device = ""; this.parent = "";
     this.ops = new Map(); this.ids = [];
+    this.cx = null;                // cisa.SummaryAcc of the events with indicator hits
   }
 
   add(ev, cfg) {
@@ -482,6 +533,14 @@ export class EpisodeAcc {
     if ((ev.source === "kv" || ev.source === "aad_audit") && ev.detail && this.ops.size < 16) {
       this.ops.set(ev.detail, (this.ops.get(ev.detail) || 0) + 1);
     }
+    if (ev.ioc) {
+      const m = cisa.forCfg(cfg);
+      if (m !== null) {
+        if (this.cx === null) this.cx = new cisa.SummaryAcc(m, EPISODE_CISA_IDS);
+        const au = cisa.authorizer(cfg);
+        this.cx.add(ev.ioc, ev.source, ts, au.size > 0 && au.test(ev.ip, ev.actor, "", ts));
+      }
+    }
   }
 
   routes(ts, route, window) {
@@ -497,7 +556,15 @@ export class EpisodeAcc {
     if (c.size > this.rpeak) this.rpeak = c.size;
   }
 
+  /** (qualifies on its own, worth a novelty check). An episode with medium or strong CISA
+   * indicators, or an attributed non-shared listed address, qualifies whatever its source */
   qualifies(cfg) {
+    const r = this._qualifies(cfg);
+    if (!r[0] && this.cx !== null && cisa.qualifies(this.cx.toDict())) r[0] = true;
+    return r;
+  }
+
+  _qualifies(cfg) {
     const s = this.source;
     if (s === "mde_proc") {
       return [[...this.verbs].some((v) => QUALIFYING_VERBS.has(v)) || this.peak >= cfg.proc_velocity, this.targets.size > 0];
@@ -523,6 +590,7 @@ export class EpisodeAcc {
       verbs: [...this.verbs].sort(cmpStr),
       ips: cntSorted(this.ips), actors: cntSorted(this.actors),
       device: this.device, parent: this.parent, ops, ids: [...this.ids],
+      ...(this.cx !== null ? { cisa: cisa.episodeCisa(this.cx.toDict()) } : {}),
     };
   }
 }

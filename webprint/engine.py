@@ -35,7 +35,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable, Iterator, Sequence
 
-from . import __version__, ipstats, jsonio, parallel
+from . import __version__, cisa, ipstats, jsonio, parallel
 from .aggregate import (BlockIndex, SessionAgg, acc_factory, drop_benign_nets, iter_aggs,
                         mark_distributed, mark_waf_then_success, projections)
 from .baseline import FirstUse, ProfileStore
@@ -499,7 +499,11 @@ def _build_part(args) -> tuple:
     df: Counter = Counter()
     recs = []
     pv = _CTX.get("pviews")
+    excl = 0
     for a in run.iter_part(Path(path)):
+        if cisa_excluded(a):
+            excl += 1
+            continue
         fp = fingerprint_agg(a, ps, cfg, None, run.first_use)
         ps.update(a)
         doc_freq(df, fp.tokens)
@@ -509,7 +513,13 @@ def _build_part(args) -> tuple:
             recs.append(((fp.start, fp.entity), _meta(fp), fp.tokens))
     del ps.fronted
     parallel.write_run(Path(out), recs, cfg.spill_compress)
-    return df, len(recs), ps
+    return df, len(recs), ps, excl
+
+
+def cisa_excluded(a: SessionAgg) -> bool:
+    """A session with strong or medium CISA indicators is never learned as normal (DESIGN.md
+    26.5; counted parse_stats.cisa_excluded)."""
+    return bool(a.cisa) and cisa.summary_strength(a.cisa) in ("strong", "medium")
 
 
 def _embed_part(args) -> str:
@@ -591,10 +601,12 @@ def build_baseline(run: AggRun, cfg: Config | None = None, prog: Progress | None
     df: Counter = Counter()
     total = 0
     profiles = ProfileStore(cfg)
-    for d, n, ps in outs:
+    for d, n, ps, excl in outs:
         df.update(d)
         total += n
         profiles.merge(ps)
+        if excl:
+            run.parse_stats["cisa_excluded"] += excl
     prog.count(total)
     profiles.site_via = {k: list(v) for k, v in run.site_via.items()}
     _popularity_from_first_use(profiles, run.first_use)
@@ -633,6 +645,10 @@ def extend_baseline(state: State, run: AggRun | Iterable[SessionAgg],
     newest = None
     for a in run:
         if a.session_id in have:
+            continue
+        if cisa_excluded(a):
+            if isinstance(getattr(run, "parse_stats", None), Counter):
+                run.parse_stats["cisa_excluded"] += 1
             continue
         fp = fingerprint_agg(a, state.profiles, cfg)
         state.profiles.update(a)
@@ -770,6 +786,8 @@ def _detect_part(args) -> list:
             d.pop("text", None)
             d["edges"] = [_edge_dict(e) for e in a.edges[:EDGES_REPORTED]]
             d["peers"] = dict(a.peers)
+            if a.cisa:
+                d["cisa"] = a.cisa
             if extra:
                 d.update(extra)
             fps.append(((a.start, a.entity), d))
@@ -982,6 +1000,10 @@ def _detect(run, aggs_by_part, parts, work, state, batch, stats, window, n_reque
              "edges": fpd.get("edges", [])}
         if prun is not None:
             prun.annotate(a, j, fpd)
+        if fpd.get("cisa"):
+            a["cisa"] = cisa.anomaly_cisa(fpd["cisa"])
+            from .analyst import cisa_corroborated
+            a["cisa"]["corroborated"] = cisa_corroborated(a)
         return a
 
     trunc = 0
@@ -1015,6 +1037,8 @@ def _detect(run, aggs_by_part, parts, work, state, batch, stats, window, n_reque
                      "graph")},
     }
     enr.close()
+    # report.cisa (DESIGN.md 26.6): the parse counters now, the sessions with ipstats.build
+    report["cisa"] = cisa.report_base(cisa.for_cfg(cfg), report["parse_stats"])
     if target is not None:
         report["target"] = target.report(stats, lives)
     if prun is not None:
@@ -1033,6 +1057,7 @@ def _detect(run, aggs_by_part, parts, work, state, batch, stats, window, n_reque
         signins=(run.signins if run is not None and run.signins is not None
                  else ipstats.signins_from_episodes(episodes)),
         window=window, state=state, report=report, stats=stats, targeted=target is not None)
+    cisa.report_final(report["cisa"])
     if detail:
         results = _results(lives, types, nn, nn_row, own, tops, member, clusters, Q, fps, store)
         if prun is not None:

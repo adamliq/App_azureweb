@@ -535,3 +535,26 @@ test("lookup (raw, in Splunk): mapped IPv6 is a search error, never an SPL build
   assert.equal(lookupReport(rep, { query: "2001:db8:5::96" }, { raw: true }).raw, null);
   assert.match(lookupReport(rep, { query: "203.0.113.150" }, { raw: true }).raw.spl, /TERM\(203\.0\.113\.150\*\)/);
 });
+
+test("CISA off (design 11.4): the `_nocisa` IR searches, targeted path included", (t) => {
+  assert.equal(irSearch("web", null, { cisa: false }), "`webprint_ir_web_nocisa`");
+  assert.equal(irSearch("extras", null, { cisa: false }), "`webprint_ir_extras_nocisa`");
+  assert.equal(irSearch("web", null, { cisa: true }), irSearch("web"));
+  assert.equal(targetWebSearch(["203.0.113.150/32"], { cisa: false }),
+    "`webprint_base` `webprint_web_terms` (TERM(203.0.113.150*)) | `webprint_ir_web_body_nocisa` | `webprint_target_ips` | " +
+    'where isnotnull(mvfilter(cidrmatch("203.0.113.150/32", wp_ips))) `webprint_ir_tail_nocisa`');
+  assert.equal(irSearch("web", null, { target: ["203.0.113.150/32"], cisa: false }), targetWebSearch(["203.0.113.150/32"], { cisa: false }));
+  assert.equal(irSearch("extras", null, { target: ["203.0.113.150/32"], cisa: false }), irSearch("extras", null, { cisa: false }));
+  const defs = macrosConf();
+  if (!defs.webprint_ir_web_nocisa) return t.skip("macros.conf has no _nocisa variants yet");
+  for (const k of ["webprint_ir_web_nocisa", "webprint_ir_extras_nocisa", "webprint_ir_web_body_nocisa", "webprint_ir_tail_nocisa",
+    "webprint_cisa_web", "webprint_cisa_extras", "webprint_ir_web_pre", "webprint_ir_web_project"]) assert.ok(defs[k], k);
+  for (const cisa of [true, false]) {
+    const s = irSearch("web", defs, { target: ["203.0.113.150/32"], cisa });
+    assert.ok(!s.includes("`"), "fully expanded");
+    assert.equal(s.includes(expandMacros("`webprint_cisa_web`", defs)), cisa);
+    assert.ok(!irSearch("extras", defs, { cisa }).includes("`"));
+  }
+  assert.ok(!expandMacros("`webprint_ir_web_nocisa`", defs).includes("webprint_cisa"));
+  assert.match(expandMacros("`webprint_ir_tail_nocisa`", defs), /f29="off"/);
+});

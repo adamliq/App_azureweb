@@ -77,7 +77,7 @@ function measure() {
   }
   // overlapping text in the header, the banners and the investigate summary
   const boxes = [];
-  for (const scope of root.querySelectorAll(".wp-header, .wp-banners, [data-testid=inv-summary], [data-testid=target-card], [data-testid=ips-tiles], [data-testid=ip-metrics-kv], [data-testid=ips-notes]")) {
+  for (const scope of root.querySelectorAll(".wp-header, .wp-banners, [data-testid=inv-summary], [data-testid=target-card], [data-testid=ips-tiles], [data-testid=ip-metrics-kv], [data-testid=ips-notes], [data-testid=cisa-section], [data-testid=cisa-status], [data-testid=cisa-provenance], [data-testid=ips-cisa-totals]")) {
     const w = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
     for (let n = w.nextNode(); n; n = w.nextNode()) {
       if (!n.nodeValue.trim() || !n.parentElement || !visible(n.parentElement)) continue;
@@ -136,7 +136,7 @@ test("Threat IPs: keyboard, tiles, table sort and filters, a row opens Investiga
     await settle(page);
     const reqs = await page.evaluate(() => [...document.querySelectorAll('.wp-vt[aria-label="Top IPs"] .wp-vt-row')]
       .sort((a, b) => a.getAttribute("aria-rowindex") - b.getAttribute("aria-rowindex")).slice(0, 10)
-      .map((r) => Number(r.querySelectorAll("[role=cell]")[3].textContent.replace(/,/g, ""))));
+      .map((r) => Number(r.querySelectorAll("[role=cell]")[4].textContent.replace(/,/g, ""))));
     assert.deepEqual(reqs, [...reqs].sort((a, b) => b - a));
     assert.ok(reqs[0] >= 801, JSON.stringify(reqs));
     await page.click('.wp-vt[aria-label="Top IPs"] [role=columnheader]:has-text("Reqs")');
@@ -179,6 +179,24 @@ test("Threat IPs: keyboard, tiles, table sort and filters, a row opens Investiga
     await page.selectOption('[data-testid="ips-rg"]', "");
     await settle(page);
     await expectCount(page, 618);
+    // CISA (design 11.7): the tile filters to the matching addresses, the Seg narrows by strength / role
+    const man = JSON.parse(require("node:zlib").gunzipSync(fs.readFileSync(path.join(DEMO_DATA, "report.py.json.gz"))).toString("utf8"));
+    const cisaRows = man.ips.rows.filter((r) => r.cisa);
+    assert.match(await page.textContent('[data-testid="ips-tiles"]'), new RegExp(`CISA ARTEX IOC.*${man.ips.totals.cisa.ips_matching}`));
+    await page.click('.wp-tile[role=button]:has-text("CISA ARTEX IOC")');
+    await expectCount(page, cisaRows.length);
+    await settle(page);
+    assert.deepEqual((await firstIps(page, cisaRows.length)).sort(), cisaRows.map((r) => r.ip).sort());
+    assert.equal(await page.getAttribute('.wp-vt[aria-label="Top IPs"] [data-testid="cisa-badge"]', "data-strength"), "strong");
+    assert.match(await page.getAttribute('.wp-vt[aria-label="Top IPs"] [data-testid="cisa-badge"]', "aria-label"), /^CISA ARTEX indicator match, strong/);
+    await page.click('.wp-ips .wp-seg[aria-label="CISA IOC"] button:has-text("Claimed")');
+    await expectCount(page, cisaRows.filter((r) => r.cisa.claimed).length);
+    await page.click('.wp-ips .wp-seg[aria-label="CISA IOC"] button:has-text("Strong")');
+    await expectCount(page, cisaRows.filter((r) => r.cisa.strength === "strong").length);
+    assert.match(await page.textContent('[data-testid="ips-cisa-totals"]'), /CISA ARTEX indicators \(c261455@/);
+    await page.click('.wp-ips .wp-seg button:has-text("All")');
+    await settle(page);
+    await expectCount(page, 618);
     // keyboard on the table: focus the first row, Enter opens Investigate on the address
     await page.locator('.wp-vt[aria-label="Top IPs"] .wp-vt-row[aria-rowindex="2"]').focus();
     await page.keyboard.press("Enter");
@@ -188,6 +206,8 @@ test("Threat IPs: keyboard, tiles, table sort and filters, a row opens Investiga
     assert.match(kv, /801 requests in 1 session/);
     assert.match(await page.textContent('[data-testid="ip-metrics-assets"]'), /3 distinct hosts: portal.contoso-shop.test \(2 more not named/);
     assert.match(kv, /web-iis01/);
+    assert.match(await page.textContent('[data-testid="ip-metrics-cisa"]'), /140 requests/);
+    assert.match(await page.textContent('[data-testid="inv-cisa"]'), /1 session with a rule indicator/);
     assert.match(kv, /rg-shop-edge/);
     await page.waitForSelector('[data-testid="ip-metrics-full-chain"]');
     const plinks = await page.$$eval('[data-testid="ip-metrics-resources"] a', (as) => as.map((a) => a.href));
@@ -258,5 +278,102 @@ test("Threat IPs in a targeted demo run: the targeted note and the target's row"
     assert.match(await page.textContent('[data-testid="target-banner"]'), /Threat IPs totals \(the targeted addresses only\)/);
     await page.screenshot({ path: path.join(OUT, "ips-targeted.png"), fullPage: true });
     assert.deepEqual(errors, []);
+  } finally { await browser.close(); await srv.close(); }
+});
+
+test("CISA indicators: anomalies filter, the session's indicators as text with the rule link, the Settings card, no overlap", { skip, timeout: 900000 }, async () => {
+  const srv = await serve({ extraRoots: { "/demo-data/": DEMO_DATA } });
+  const browser = await launch();
+  const rep = JSON.parse(require("node:zlib").gunzipSync(fs.readFileSync(path.join(DEMO_DATA, "report.py.json.gz"))).toString("utf8"));
+  const hits = rep.anomalies.filter((a) => a.cisa);
+  const sizes = [["1280", 1280, 800, 1], ["1920", 1920, 1080, 1], ["1280z125", 1024, 640, 1.25]];
+  try {
+    for (const theme of ["light", "dark"]) {
+      for (const [key, width, height, dsf] of sizes) {
+        const { ctx, page, errors } = await openUi(browser, srv, { theme, width, height, dsf });
+        await page.click("#tab-anomalies");
+        await page.waitForSelector('[data-testid="anom-cisa"]', { timeout: 60000 });
+        await page.selectOption('[data-testid="anom-cisa"]', "any");
+        await page.waitForFunction((k) => Number(document.querySelector('.wp-vt[aria-label="Anomalies"]')?.getAttribute("aria-rowcount")) - 1 === k, hits.length, { timeout: 60000 });
+        // keyboard: the first row, Enter opens the session panel
+        await page.locator('.wp-vt[aria-label="Anomalies"] .wp-vt-row[aria-rowindex="2"]').focus();
+        await page.keyboard.press("Enter");
+        await page.waitForSelector('[data-testid="cisa-section"]', { timeout: 60000 });
+        // values are text nodes (no markup), the ids link to the CISA source in a new tab
+        const vals = await page.$$eval('[data-testid="cisa-indicators"] .wp-cisa-val', (xs) => xs.map((x) => [x.textContent, x.children.length]));
+        const want = new Map(rep.cisa.indicators.map((x) => [x.value, x]));
+        assert.ok(vals.length >= 1 && vals.every(([v, n]) => n === 0 && want.has(v)), JSON.stringify(vals));
+        const links = await page.$$eval('[data-testid="cisa-indicators"] a', (as) => as.map((a) => [a.href, a.rel, a.target]));
+        assert.ok(links.length === vals.length && links.every(([h, rel, t]) => h.startsWith("https://github.com/cisagov/Detection_Rules/") && /noopener/.test(rel) && t === "_blank"), JSON.stringify(links));
+        await page.waitForTimeout(300);
+        assertClean(await page.evaluate(measure), `cisa session ${theme} ${key}`);
+        await page.screenshot({ path: path.join(OUT, `cisa-session-${theme}-${key}.png`) });
+        // Settings: provenance, coverage, not observable, the config lists
+        await page.click("#tab-settings");
+        await page.waitForSelector('[data-testid="cisa-provenance"]', { timeout: 60000 });
+        assert.match(await page.textContent('[data-testid="cisa-sha256"]'), /^96969c4fa87c60628847d2c47c1352b588de9ca61674187b0eff39a9bf7a0767$/);
+        assert.match(await page.textContent('[data-testid="cisa-provenance"]'), /TLP:CLEAR/);
+        assert.match(await page.textContent('[data-testid="cisa-coverage"]'), /sslJa4/);
+        assert.ok((await page.$$('[data-testid="cisa-not-observable"] li')).length >= 5);
+        assert.match(await page.textContent('[data-testid="cisa-status"]'), /Open run: on/);
+        await page.waitForSelector('[data-testid="cisa-config"]', { timeout: 60000 });
+        await page.waitForTimeout(300);
+        assertClean(await page.evaluate(measure), `cisa settings ${theme} ${key}`);
+        assert.deepEqual(errors, []);
+        await ctx.close();
+      }
+    }
+  } finally { await browser.close(); await srv.close(); }
+});
+
+// Review findings ux-shared-badge-bars-squeezed, ux-indicator-shared-egress-never-shown and
+// sec-bidi-not-neutralised on a report opened from a file: the demo report with its CISA anomaly
+// given a shared-egress connecting address (c261455:131, as the CISA fixture's 104.28.225.223)
+// and a bidi override in an indicator value.
+test("CISA review: shared badge keeps its bars in a narrow cell, the indicator says shared egress, bidi is escaped", { skip, timeout: 900000 }, async () => {
+  const srv = await serve({ extraRoots: { "/demo-data/": DEMO_DATA } });
+  const browser = await launch();
+  const rep = JSON.parse(require("node:zlib").gunzipSync(fs.readFileSync(path.join(DEMO_DATA, "report.py.json.gz"))).toString("utf8"));
+  const a = rep.anomalies.find((x) => x.cisa);
+  a.cisa.ip = "shared";
+  a.cisa.ids = ["c261455:131@a", ...a.cisa.ids];
+  const first = rep.cisa.indicators[0];
+  rep.cisa.indicators = [{ id: "c261455:131", list: "keywords_ips", category: "ip", confidence: { host: "low", web: "low" }, value: "104.28.225.223",
+    by_source: { afd: 1 }, sessions: 1, ips: 1, first: first.first, last: first.last, shared_egress: true },
+  ...rep.cisa.indicators.map((x, i) => (i === 0 ? { ...x, value: `${x.value}\u202eevil` } : x))];
+  const buf = Buffer.from(JSON.stringify(rep));
+  try {
+    for (const theme of ["light", "dark"]) {
+      const { ctx, page, errors } = await openUi(browser, srv, { theme, width: 1280, height: 800 });
+      await page.click("#tab-data");
+      await page.setInputFiles('[data-testid="file-input"]', { name: "review_cisa.json", mimeType: "application/json", buffer: buf });
+      await page.waitForSelector(".wp-toast:has-text('Opened review_cisa.json')", { timeout: 120000 });
+      await page.click("#tab-anomalies");
+      await page.waitForSelector('[data-testid="anom-cisa"]', { timeout: 60000 });
+      await page.selectOption('[data-testid="anom-cisa"]', "shared_egress");
+      await page.waitForFunction(() => Number(document.querySelector('.wp-vt[aria-label="Anomalies"]')?.getAttribute("aria-rowcount")) - 1 === 1, null, { timeout: 60000 });
+      // the compact badge with the "shared" chip: three full bars (10 px), the cell does not spill
+      const badge = await page.$eval('.wp-vt[aria-label="Anomalies"] [data-testid="cisa-badge"]', (b) => {
+        const r = b.getBoundingClientRect(), s = b.querySelector("svg.bars").getBoundingClientRect(), c = b.closest("[role=cell]").getBoundingClientRect();
+        return { bars: s.width, right: r.right, cell: c.right, sh: !!b.querySelector(".sh"), on: b.querySelectorAll("svg.bars rect.on").length };
+      });
+      assert.ok(badge.sh && badge.on === 3, JSON.stringify(badge));
+      assert.ok(badge.bars >= 9.5, `bars squeezed to ${badge.bars}px (${theme})`);
+      assert.ok(badge.right <= badge.cell + 0.5, JSON.stringify(badge));
+      await page.locator('.wp-vt[aria-label="Anomalies"] .wp-vt-row[aria-rowindex="2"]').focus();
+      await page.keyboard.press("Enter");
+      await page.waitForSelector('[data-testid="cisa-section"]', { timeout: 60000 });
+      const li = page.locator('[data-testid="cisa-indicators"] li', { hasText: "c261455:131" });
+      const txt = await li.textContent();
+      assert.match(txt, /shared egress/);
+      assert.doesNotMatch(txt, /@ attributed/);
+      const vals = await page.$$eval('[data-testid="cisa-indicators"] .wp-cisa-val', (xs) => xs.map((x) => x.textContent));
+      assert.ok(vals.some((v) => v.includes("\\u202eevil")), JSON.stringify(vals));
+      assert.ok(vals.every((v) => !v.includes("\u202e")), JSON.stringify(vals));
+      assert.doesNotMatch(await page.getAttribute('[data-testid="cisa-section"] [data-testid="cisa-badge"]', "title"), /@a\b/);
+      await page.screenshot({ path: path.join(OUT, `cisa-review-${theme}.png`) });
+      assert.deepEqual(errors, []);
+      await ctx.close();
+    }
   } finally { await browser.close(); await srv.close(); }
 });

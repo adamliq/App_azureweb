@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync, mkdtempSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdtempSync, readdirSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -13,7 +13,7 @@ import { build } from "esbuild";
 import { ReportModel, csvCell, parseReportText, netOf, SORT_KEYS } from "../src/ui/model/report.js";
 import { Api, NotAvailable } from "../src/ui/model/api.js";
 import { fmtNum, fmtScore, fmtPct, fmtTime, fmtDay, fmtBytes, fmtDur, fmtMs, rungLabel, storageLabel, DASH } from "../src/ui/format.js";
-import { SIGNAL_LABEL, STAGE_LABEL, TABLES, patternInfo, sigLabel, humanize } from "../src/ui/labels.js";
+import { SIGNAL_LABEL, STAGE_LABEL, TABLES, patternInfo, sigLabel, humanize, sourceLabel } from "../src/ui/labels.js";
 import { rawEventsSpl } from "../src/ui/env.js";
 import { sha256Hex } from "../src/ui/demo.js";
 import { pca, lasso, inPolygon, PointGrid, mulberry32, layoutGraph } from "../src/render/compute.js";
@@ -42,6 +42,11 @@ async function jsx() {
     `export { fitView } from ${src("ui/components/ScatterMap.jsx")};`,
     `export { ipsNotes, ttbText, typesText, capText, ipColumns, DURATION_LABELS, compareUsable, ttbNote, hostsText, resourcesSub } from ${src("ui/views/ips.jsx")};`,
     `export { addressOf, noRowText } from ${src("ui/components/IpMetrics.jsx")};`,
+    `export { cisaNotes, cisaTileNote } from ${src("ui/views/ips.jsx")};`,
+    `export { cisaTitle, cisaCatsText, showValue, cisaIdsText, cisaSourcesText } from ${src("ui/components/CisaBadge.jsx")};`,
+    `export { coverageRows, cisaStatusText } from ${src("ui/components/CisaRules.jsx")};`,
+    `export { anomalyTable } from ${src("ui/views/anomalies.jsx")};`,
+    `export { cisaOfSessions } from ${src("ui/views/investigate.jsx")};`,
     `export { bucketLabel, ipSeriesOption, stackedBarsOption, outcomeBarsOption, categoryBarsOption } from ${src("ui/charts.jsx")};`,
   ].join("\n"));
   const out = join(dir, "out.mjs");
@@ -76,7 +81,7 @@ test("labels cover every signal kind and stage the Python engine emits", () => {
   execFileSync(process.execPath, [join(UI, "tools", "ui_tables.mjs"), "--check"], { cwd: UI, stdio: "pipe" });
   for (const k of TABLES.signal_kinds) assert.ok(SIGNAL_LABEL[k], `no label for signal ${k}`);
   for (const s of TABLES.kill_chain) assert.ok(STAGE_LABEL[s], `no label for stage ${s}`);
-  assert.equal(TABLES.library.length, 28);
+  assert.equal(TABLES.library.length, 29);
   for (const p of TABLES.library) assert.equal(patternInfo(p.id).name, p.name);
   assert.equal(patternInfo("no_such").family, "custom");
   assert.equal(sigLabel("made_up_kind"), humanize("made_up_kind"));
@@ -564,7 +569,9 @@ test("Threat IPs helpers: notes, cells, reasons, bucket labels, portal links", a
   assert.equal(ttbText({ ...r150, time_to_block_s: null }, { waf: false }), DASH);
   assert.equal(ttbText({ anomalies: 0, time_to_block_s: null }, s.data), DASH);
   assert.equal(capText("x".repeat(100)).length, 80);
-  assert.deepEqual(ipColumns(null, s.data).map((c) => c.label), ["Risk", "IP", "Verdict", "Reqs", "Days", "Baseline", "Assets", "Types (MITRE)", "Time to block", "Bytes out"]);
+  assert.deepEqual(ipColumns(null, s.data).map((c) => c.label), ["Risk", "IP", "Verdict", "CISA", "Reqs", "Days", "Baseline", "Assets", "Types (MITRE)", "Time to block", "Bytes out"]);
+  // no CISA data in the run (CISA off, an older report): no CISA column
+  assert.ok(!ipColumns(null, { ...s.data, cisa: false }).some((c) => c.key === "cisa"));
   assert.equal(addressOf({ cidrs: ["203.0.113.150/32"] }), "203.0.113.150");
   assert.equal(addressOf({ cidrs: ["2001:db8::1/128"] }), "2001:db8::1");
   assert.equal(addressOf({ cidrs: ["203.0.113.0/24"] }), null);
@@ -602,4 +609,151 @@ test("Threat IPs chart options: one series per part, labels escaped, 100% outcom
   assert.deepEqual(out.series.map((x) => x.data[0].value), [25, 25, 50]);
   const c = categoryBarsOption({ labels: ["a", "b"], series: [{ name: "n", values: [1, 2], color: "#000" }] });
   assert.equal(c.legend, undefined);
+});
+
+test("CISA indicators: anomalies filter, sort and facets, the session's indicators, campaigns", async () => {
+  const m = M();
+  const { cisaRow, cisaWant, cisaRank, cisaSession, splitId } = await import("../src/ui/model/cisa.js");
+  // the demo's ARTEX actor: one strong session, text hits (no address role)
+  const hit = m.anomalies({ filter: { cisa: "any" }, limit: 5000 });
+  const want = m.r.anomalies.filter((a) => a.cisa).length;
+  assert.ok(want > 0);
+  assert.equal(hit.total, want);
+  assert.ok(hit.columns.cisa.every((c) => c && c.strength));
+  assert.equal(m.anomalies({ filter: { cisa: "strong" }, limit: 5000 }).total, m.r.anomalies.filter((a) => a.cisa?.strength === "strong").length);
+  assert.equal(m.anomalies({ filter: { cisa: "attributed" }, limit: 5000 }).total, m.r.anomalies.filter((a) => a.cisa?.ip === "attributed").length);
+  assert.equal(m.anomalies({ filter: { scope: "all", cisa: "weak" }, limit: 5000 }).columns.cisa.filter((c) => c.strength !== "weak").length, 0);
+  // the cisa column: null for sessions without a hit; the cisa sort puts hits first
+  const all = m.anomalies({ limit: 5000 });
+  assert.equal(all.columns.cisa.filter(Boolean).length, want);
+  const bySort = m.anomalies({ sort: { key: "cisa", dir: "desc" }, limit: want }).columns.cisa;
+  assert.ok(bySort.every(Boolean));
+  assert.deepEqual(m.facets().cisa.reduce((a, [, n]) => a + n, 0), want);
+  // the session panel: ids resolved to the report's indicators, values as given (text), the rule link
+  const sid = hit.columns.session_id[0];
+  const d = m.session({ sessionId: sid });
+  assert.ok(d.cisaInfo);
+  assert.equal(d.cisaInfo.strength, "strong");
+  assert.deepEqual(d.cisaInfo.indicators.map((x) => x.id), d.cisa.ids.map((x) => x.split("@")[0]));
+  assert.ok(d.cisaInfo.indicators.every((x) => x.known && typeof x.value === "string" && x.category));
+  assert.match(d.cisaInfo.tables[0].url, /^https:\/\/github\.com\/cisagov\/Detection_Rules\//);
+  const none = m.anomalies({ limit: 5000 }).columns.session_id.find((x, i) => !all.columns.cisa[i]);
+  assert.equal(m.session({ sessionId: none }).cisaInfo, null);
+  // roles: "@a" attributed, "@c" claimed; an id the report does not describe is kept, marked unknown
+  assert.deepEqual(splitId("c261455:87@a"), { id: "c261455:87", role: "attributed" });
+  assert.deepEqual(splitId("c261455:90@c"), { id: "c261455:90", role: "claimed" });
+  const fake = cisaSession(m.r, { ids: ["c261455:90@c", "c261455:315", "c261455:9999@a"], strength: "medium", ip: "claimed", categories: { ip: 3 } });
+  assert.deepEqual(fake.indicators.map((x) => [x.id, x.role, x.known]), [["c261455:90", "claimed", false], ["c261455:315", "", true], ["c261455:9999", "attributed", false]]);
+  // the compact form and the filter / rank of the Threat IPs row form
+  assert.equal(cisaRow(null), null);
+  assert.deepEqual(cisaRow({ strength: "medium", ip: "", ids: ["a:1"], categories: { ua: 2 } }), { strength: "medium", ip: "", authorized: false, categories: { ua: 2 }, n: 1, clause: "", corroborated: false });
+  assert.equal(cisaRank({ strength: "strong", attributed: true }), 7);
+  assert.equal(cisaRank({ strength: "weak" }), 2);
+  assert.equal(cisaRank(null), 0);
+  assert.equal(cisaWant({ strength: "weak", shared_egress: true }, "shared_egress"), true);
+  assert.equal(cisaWant({ strength: "weak", ip: "shared" }, "shared_egress"), true);
+  assert.equal(cisaWant(null, "any"), false);
+  // campaigns carry the union of their sessions' indicators
+  const camps = m.campaigns().campaigns.filter((c) => c.cisa);
+  assert.ok(camps.length >= 1);
+  assert.ok(camps.every((c) => c.cisaInfo && c.cisaInfo.indicators.length === c.cisa.ids.length));
+  // summary: the report's block without the indicator list
+  const s = m.summary();
+  assert.equal(s.cisa.status, "on");
+  assert.equal(s.cisa.tables[0].prefix, "c261455");
+  assert.equal(s.cisa.indicators, m.r.cisa.indicators.length);
+  assert.equal(s.cisa.hits.sessions, m.r.cisa.hits.sessions);
+  // CSV export names the strength
+  assert.match(m.exportRun({ format: "csv" }).text, /,strong(\r\n|,)/);
+  // a report from before the rule tables: no cisa anywhere, nothing throws
+  const old = report();
+  delete old.cisa;
+  for (const a of old.anomalies) delete a.cisa;
+  for (const c of old.campaigns || []) delete c.cisa;
+  for (const r of old.ips.rows) delete r.cisa;
+  delete old.ips.totals.cisa;
+  const mo = new ReportModel(old, { runId: "old" });
+  assert.equal(mo.summary().cisa, null);
+  assert.equal(mo.anomalies({ filter: { cisa: "any" } }).total, 0);
+  assert.equal(mo.session({ sessionId: sid }).cisaInfo, null);
+  assert.equal(mo.ipsSummary().cisa, null);
+  assert.equal(mo.ips({ filter: "cisa" }).total, 0);
+  const { anomalyTable, cisaOfSessions } = await jsx();
+  assert.ok(anomalyTable(null).some((c) => c.key === "cisa"));
+  assert.ok(!anomalyTable(null, false).some((c) => c.key === "cisa"));
+  const map = new Map([[sid, cisaRow(d.cisa)]]);
+  assert.equal(cisaOfSessions({ session_id: [sid, "x"], scope: ["ip", "ip"] }, map).sessions, 1);
+  assert.equal(cisaOfSessions({ session_id: [sid], scope: ["net"] }, map), null);
+});
+
+test("CISA indicators on Threat IPs: filter, narrowing, sort, haystack, tile, notes, ipRow", async () => {
+  const m = M();
+  const rows = m.r.ips.rows.filter((r) => r.cisa);
+  assert.ok(rows.length >= 1);
+  assert.deepEqual(m.ips({ filter: "cisa", limit: 5000 }).rows.map((r) => r.ip).sort(), rows.map((r) => r.ip).sort());
+  assert.equal(m.ips({ filter: "cisa", cisa: "strong", limit: 5000 }).total, rows.filter((r) => r.cisa.strength === "strong").length);
+  assert.equal(m.ips({ filter: "cisa", cisa: "claimed", limit: 5000 }).total, rows.filter((r) => r.cisa.claimed).length);
+  assert.equal(m.ips({ cisa: "any", limit: 5000 }).total, rows.length, "cisa narrows any filter");
+  // sort: hits first (descending), every row kept, ties by requests then address
+  const sorted = m.ips({ sort: { key: "cisa", dir: "desc" }, limit: 5000 }).rows;
+  assert.equal(sorted.length, m.r.ips.rows.length);
+  assert.ok(sorted.slice(0, rows.length).every((r) => r.cisa));
+  // free text: indicator ids and category names
+  assert.ok(m.ips({ q: rows[0].cisa.ids[0] }).rows.some((r) => r.ip === rows[0].ip));
+  assert.ok(m.ips({ q: "user agent" }).rows.some((r) => r.ip === "203.0.113.150"));
+  // summary: totals.cisa and the status
+  const s = m.ipsSummary();
+  assert.equal(s.cisa.ips_matching, m.r.ips.totals.cisa.ips_matching);
+  assert.equal(s.cisaStatus, "on");
+  const { cisaNotes, cisaTileNote, cisaTitle, showValue, coverageRows, cisaStatusText } = await jsx();
+  assert.deepEqual(cisaNotes(s), []);
+  assert.match(cisaTileNote(s.cisa), new RegExp(`^${s.cisa.ips_qualifying} need attention \\(${s.cisa.ips_strong} strong, ${s.cisa.ips_medium} medium, \\d+ weak from a listed connecting address\\) \u00b7 \\d+ weak only \\(no attention needed\\) \u00b7 attributed ${s.cisa.ips_attributed} \u00b7 shared egress ${s.cisa.ips_shared_egress}$`));
+  // review ux-tile-need-attention-vs-weak: the fixture's 8 addresses, 2 of them weak but listed
+  // connecting addresses, read as part of the 8, not against them
+  assert.equal(cisaTileNote({ ips_matching: 8, ips_qualifying: 8, ips_strong: 5, ips_medium: 1, ips_weak: 2, ips_attributed: 4, ips_shared_egress: 1 }),
+    "8 need attention (5 strong, 1 medium, 2 weak from a listed connecting address) \u00b7 0 weak only (no attention needed) \u00b7 attributed 4 \u00b7 shared egress 1");
+  assert.equal(cisaTileNote({ ips_matching: 3, ips_qualifying: 1, ips_strong: 0, ips_medium: 1, ips_weak: 2, ips_attributed: 0, ips_shared_egress: 2 }),
+    "1 need attention (0 strong, 1 medium, 0 weak from a listed connecting address) \u00b7 2 weak only (no attention needed) \u00b7 attributed 0 \u00b7 shared egress 2");
+  assert.match(cisaNotes({ ...s, cisa: { ...s.cisa, status: "partial: slices 3 of 5 without the CISA tag" } })[0], /part of the data only: slices 3 of 5/);
+  assert.match(cisaNotes({ ...s, cisa: null, cisaStatus: "off" })[0], /not evaluated/);
+  assert.match(cisaNotes({ ...s, other: { ...s.other, cisa_ips: 4 }, caps: { cisa: 2000 } })[0], /^4 addresses with a CISA rule hit are not listed/);
+  // the row: strength, categories; the title says what the marks mean
+  const r150 = m.ipRow({ ip: "203.0.113.150" }).row;
+  assert.equal(r150.cisa.strength, "strong");
+  assert.match(cisaTitle(r150.cisa), /^CISA ARTEX indicator match, strong: .*Requests per category: .*user agent 140/);
+  assert.match(cisaTitle({ strength: "weak", ip: "claimed", authorized: true }), /claimed only: .*Authorized by the configuration/);
+  // an address without a row: the report's ip indicators naming it (extras-only address)
+  const ipInd = { id: "c261455:87", list: "ips", category: "ip", value: "198.18.0.9", by_source: { kv: 2 }, confidence: { web: "high", host: "high" } };
+  const r2 = report();
+  r2.cisa.indicators = [...r2.cisa.indicators, ipInd];
+  assert.deepEqual(new ReportModel(r2, { runId: "x" }).ipRow({ ip: "198.18.0.9" }).cisa, [ipInd]);
+  assert.deepEqual(m.ipRow({ ip: "198.18.0.9" }).cisa, []);
+  // values are shown as text: control characters made visible, capped
+  assert.equal(showValue("a\u0000b\nc"), "a\\x00b\\x0ac");
+  assert.equal(showValue("x".repeat(300)).length, 120);
+  // review sec-bidi-not-neutralised: bidi overrides / isolates, zero-width and C1 controls are escaped
+  assert.equal(showValue("ab\u202ecd\u2066e\u2069\u200bf\u0085\u2028"), "ab\\u202ecd\\u2066e\\u2069\\u200bf\\x85\\u2028");
+  assert.equal(showValue("\u81ea\u4e3b caf\u00e9"), "\u81ea\u4e3b caf\u00e9");
+  // review ux-ipmetrics-raw-source-keys: ids without raw role suffixes, sources by name (all entries)
+  const { cisaIdsText, cisaSourcesText } = await jsx();
+  assert.equal(cisaIdsText(["c261455:131@a", "c261455:87@c", "c261455:315"]),
+    "c261455:131 (connecting address), c261455:87 (claimed in a forwarded-for header), c261455:315");
+  assert.equal(cisaSourcesText([{ by_source: { kv: 1, aad_signin: 2 } }, { by_source: { kv: 3, mde_proc: 1 } }]),
+    ["kv", "aad_signin", "mde_proc"].map(sourceLabel).join(", "));
+  assert.ok(!/\bkv\b|aad_signin/.test(cisaSourcesText([{ by_source: { kv: 1, aad_signin: 2 } }])));
+  assert.doesNotMatch(cisaTitle({ strength: "weak", ip: "shared", ids: ["c261455:131@a"] }), /@a/);
+  // the settings card: the coverage matrix in source order, gaps kept, unknown sources last
+  const cov = coverageRows(m.r.cisa.tables[0].coverage);
+  assert.deepEqual(cov.sources.slice(0, 4), ["afd", "waf", "apim", "app"]);
+  assert.ok(cov.rows.some(([cat, cells]) => cat === "ja4" && cells[0] && cells.slice(1).every((c) => c === null)));
+  assert.deepEqual(coverageRows(null), { sources: [], rows: [] });
+  assert.match(cisaStatusText("partial: x; y"), /part of the data only: x; y\./);
+  assert.match(cisaStatusText(null), /not evaluated/);
+});
+
+test("the views never write markup from data (no innerHTML)", () => {
+  const walk = (d) => readdirSync(d).flatMap((f) => { const p = join(d, f); return statSync(p).isDirectory() ? walk(p) : [p]; });
+  for (const f of walk(join(UI, "src", "ui")).filter((p) => /\.(jsx?|mjs)$/.test(p))) {
+    assert.doesNotMatch(readFileSync(f, "utf8"), /innerHTML|dangerouslySetInnerHTML|insertAdjacentHTML/, f);
+  }
 });

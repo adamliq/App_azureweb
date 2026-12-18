@@ -17,6 +17,7 @@ import { cmpStr, pyCmp, sortedBy, isDigit, intOfDigits, lower } from "./pystr.js
 import { pyRound, fromHex, pySum } from "./pyfmt.js";
 import TABLES from "./generated/tables.json" with { type: "json" };
 import { ridKey } from "./azres.js";
+import * as cisa from "./cisa.js";
 
 /** distinct resource ids per ip: session (resource_ids); the requests of further ids go under
  * OTHER_RID (aggregate.RID_SESSION_CAP) */
@@ -101,6 +102,8 @@ const AGG_DEFAULTS = [
   // ip: sessions only: {"<cat>|<resourceId>": [requests, blocked]} (DESIGN.md 25.5), at most
   // RID_SESSION_CAP ids, the requests of further ids under "(other)"
   ["resource_ids", map],
+  // CISA rule indicators (DESIGN.md 26.5): null, or cisa.SummaryAcc.toDict() of the hit requests
+  ["cisa", () => null],
 ];
 export const AGG_FIELDS = AGG_DEFAULTS.map(([n]) => n);
 
@@ -208,6 +211,7 @@ function params(cfg) {
       ecap: Math.max(1, Math.trunc(cfg.edge_cap)), small: Math.trunc(cfg.stuffing_small_body),
       pcap: Math.trunc(cfg.profile_set_cap), agents: [...(cfg.agent_uas || [])],
       v4: Math.trunc(cfg.net_prefix_v4), v6: Math.trunc(cfg.net_prefix_v6), beacon_min: Math.trunc(cfg.beacon_min),
+      cisa: cisa.forCfg(cfg), auth: cisa.authorizer(cfg),
     };
     PARAMS.set(cfg, p);
   }
@@ -461,6 +465,7 @@ export class SessionAcc {
     this.fb = 0.0; this.oab = 0; this.fwd = 0; this.nblk = 0;
     this.addr = view.kind === "ip" ? view.entity.slice(3).split("|", 1)[0] : "";
     this.rids = this.addr ? new Map() : null;
+    this.cx = null;                // cisa.SummaryAcc of the requests with indicator hits
   }
 
   cnt(f, v, w = 1) {
@@ -528,6 +533,11 @@ export class SessionAcc {
     const sc = statusClass(r);
     const fam = r.ua_family;
     const ip = r.socket_ip || (!(f & B_XFF) ? r.xff : "") || r.client_ip;
+    if (r.ioc && p.cisa !== null && !(this.kind === "ip" && r.corr === "exact" && r.category === "apim")) {
+      let cx = this.cx;
+      if (cx === null) cx = this.cx = new cisa.SummaryAcc(p.cisa);
+      cx.add(r.ioc, r.category, ts, p.auth.size > 0 && p.auth.test(ip, r.user, r.ua, ts));
+    }
     const net = ip ? netOf(ip, r.asn, p.v4, p.v6) : "";
     const api = r.api ? `${r.api}/${r.operation}` : "";
     const k = [r.category, host, r.resource, method, sc, fam, r.ja4, ip, net, r.asn ? net : "",
@@ -732,6 +742,7 @@ export class SessionAcc {
       routes_window: this.rwin, static_requests: this.static_n, agent_ua: [...this.agent].sort(cmpStr),
       first_block: this.fb, ok_after_block: this.oab, forwarded: this.fwd,
       resource_ids: this.rids === null ? new Map() : new Map([...this.rids].sort((a, b) => cmpStr(a[0], b[0]))),
+      cisa: this.cx !== null ? this.cx.toDict() : null,
       ...d, ...okl,
     });
     let best = null;

@@ -6,16 +6,18 @@ import { Card, Seg, TypeChips, Verdict, Risk, EntityCell, useAsync } from "../co
 import { VirtualTable } from "../components/VirtualTable.jsx";
 import { SessionCard } from "../components/SessionPanel.jsx";
 import { fmtScore, fmtTime, fmtNum } from "../format.js";
-import { TYPES, VERDICTS, VERDICT_LABEL, KIND_LABEL, sigLabel, patternLabel } from "../labels.js";
+import { TYPES, VERDICTS, VERDICT_LABEL, KIND_LABEL, CISA_FILTERS, sigLabel, patternLabel } from "../labels.js";
+import { CisaBadge, cisaTitle } from "../components/CisaBadge.jsx";
 import { download } from "../download.js";
 import { investigateQuery } from "../model/lookup.js";
 
 // Identity first (risk, entity, verdict, what), then the context columns; Risk and Entity stay in
 // view when the table scrolls sideways, and What takes the width the card has left.
-export const anomalyTable = (onInvestigate) => [
+export const anomalyTable = (onInvestigate, withCisa = true) => [
   { key: "risk", label: "Risk", width: 80, num: true, render: (r) => <Risk score={r.risk} /> },
   { key: "entity", label: "Entity", width: 200, render: (r) => <EntityCell entity={r.entity} onInvestigate={onInvestigate} /> },
   { key: "verdict", label: "Verdict", width: 132, render: (r) => <Verdict verdict={r.verdict} />, title: (r) => VERDICT_LABEL[r.verdict] || r.verdict },
+  { key: "cisa", label: "CISA", width: 104, render: (r) => (r.cisa ? <CisaBadge c={r.cisa} compact /> : ""), title: (r) => (r.cisa ? cisaTitle(r.cisa) : "no CISA rule indicator") },
   { key: "display", label: "What", width: 220, grow: true, sortable: false, render: (r) => <span>{r.display}</span> },
   { key: "types", label: "Types", width: 96, render: (r) => <TypeChips types={r.types} />, title: (r) => (r.types || []).join(", ") || "normal" },
   { key: "pattern", label: "Top pattern", width: 170, render: (r) => (r.pattern ? patternLabel(r.pattern) : <span class="wp-muted">{"\u2013"}</span>) },
@@ -24,12 +26,13 @@ export const anomalyTable = (onInvestigate) => [
   { key: "requests", label: "Requests", width: 80, num: true, render: (r) => fmtNum(r.requests) },
   { key: "nn_score", label: "NN sim.", width: 70, num: true, render: (r) => fmtScore(r.nn_score) },
   { key: "cluster", label: "Cluster", width: 64, sortable: false, render: (r) => r.cluster || "" },
-];
+].filter((c) => withCisa || c.key !== "cisa");
 
 export function AnomaliesView() {
   const { api, env, run, focus, setFocus, toast, setTab, openCampaign, showGraph, investigate } = useContext(Ctx);
   const onInvestigate = useCallback((e) => investigate(investigateQuery(e)), [investigate]);
-  const columns = useMemo(() => anomalyTable(onInvestigate), [onInvestigate]);
+  const withCisa = !!run?.cisa?.hits?.sessions;
+  const columns = useMemo(() => anomalyTable(onInvestigate, withCisa), [onInvestigate, withCisa]);
   const init = focus.filter || {};
   const [scope, setScope] = useState("anomalies");
   const [type, setType] = useState(init.type || "");
@@ -37,6 +40,7 @@ export function AnomaliesView() {
   const [kind, setKind] = useState("");
   const [pattern, setPattern] = useState(focus.pattern || "");
   const [campaign, setCampaign] = useState(init.campaign || "");
+  const [cisa, setCisa] = useState(init.cisa || "");
   const [text, setText] = useState(init.text || "");
   const [sort, setSort] = useState({ key: "risk", dir: "desc" });
   const [detail, setDetail] = useState(null);
@@ -57,7 +61,7 @@ export function AnomaliesView() {
   }, [selected, run?.runId]);
 
   const filter = useMemo(() => ({ scope, type: type || null, verdict: verdict || null, kind: kind || null, pattern: pattern || null,
-    campaign: campaign || null, text: text.trim() || null }), [scope, type, verdict, kind, pattern, campaign, text]);
+    campaign: campaign || null, cisa: cisa || null, text: text.trim() || null }), [scope, type, verdict, kind, pattern, campaign, cisa, text]);
   const queryKey = `${run?.runId}|${JSON.stringify(filter)}|${sort.key}:${sort.dir}`;
   const fetchPage = useCallback((offset, limit) => api.q("anomalies", { sort, filter, offset, limit }), [queryKey]);
   const [total, setTotal] = useState(null);
@@ -99,6 +103,12 @@ export function AnomaliesView() {
           <select class="wp-input" aria-label="Campaign" value={campaign} onChange={(e) => setCampaign(e.target.value)}>
             <option value="">Any campaign</option>{opt(f.campaigns, (v) => v)}
           </select>
+          {(f.cisa?.length > 0 || cisa) && <select class="wp-input" aria-label="CISA IOC" data-testid="anom-cisa" value={cisa} onChange={(e) => setCisa(e.target.value)}>
+            <option value="">Any CISA status</option>{CISA_FILTERS.map(([v, l]) => {
+              const n = v === "any" ? (f.cisa || []).reduce((a, [, c]) => a + c, 0) : (f.cisa || []).find(([k]) => k === v)?.[1];
+              return <option key={v} value={v}>{v === "any" ? "CISA IOC: any" : `CISA IOC: ${l.toLowerCase()}`}{n !== undefined ? ` (${fmtNum(n)})` : ""}</option>;
+            })}
+          </select>}
           <input class="wp-input" type="search" placeholder="Filter entity, session, signal" value={text} onInput={(e) => setText(e.target.value)} style={{ flex: "1 1 160px" }} aria-label="Filter text" />
         </div>
         <VirtualTable columns={columns} fetchPage={fetchPage} queryKey={queryKey} sort={sort} onSort={setSort} height={620} freeze={2}

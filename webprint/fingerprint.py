@@ -49,7 +49,7 @@ SIGNAL_KINDS: tuple[str, ...] = (
     "xff_mismatch", "sni_mismatch", "origin_bypass", "unusual_method", "tls_downgrade",
     "cache_bust", "payload_pattern", "distributed_scan", "distributed_stuffing",
     "waf_then_success", "threat_intel_ip", "agentic_tempo", "adaptive_mutation",
-    "stage_progression", "aspnet_probe", "agent_ua",
+    "stage_progression", "aspnet_probe", "agent_ua", "cisa_ioc",
 )
 SIGNAL_BIT = {k: 1 << i for i, k in enumerate(SIGNAL_KINDS)}   # store's uint64 signal column
 _ORDER = {k: i for i, k in enumerate(SIGNAL_KINDS)}
@@ -644,6 +644,34 @@ def _counter_signals(c: _Ctx) -> None:
     if a.agent_ua:
         c.add("structure", "agent_ua", 3, f"Agentic attack tool user agent: {_more(a.agent_ua)}",
               tags=[_tag(x) for x in a.agent_ua])
+    if a.cisa:
+        _cisa_signal(c, a.cisa)
+
+
+def _cisa_signal(c: _Ctx, d: dict) -> None:
+    """cisa_ioc (DESIGN.md 26.5): severity 3 strong, 2 medium, 1 weak or authorized. The text
+    names categories and roles, never indicator values (they reach prompts)."""
+    from . import cisa
+    st = cisa.summary_strength(d)
+    role = cisa.summary_role(d)
+    sev = 1 if d["authorized"] else {"strong": 3, "medium": 2}.get(st, 1)
+    cats = sorted(d["cats"])
+    rule = d["ids"][0].split(":", 1)[0][1:] if d["ids"] else ""
+    text = f"CISA ARTEX indicators (rule {rule}): " + ", ".join(cats)
+    roles = [n for n, k in zip(("ip attributed", "ip shared egress", "ip claimed"), d["roles"]) if k]
+    if roles:
+        text += "; " + ", ".join(roles)
+    if d["authorized"]:
+        text += "; authorized testing"
+    tags = [f"cisa:{x}" for x in cats] + [f"cisa:{st}"]
+    if d["authorized"]:
+        # no role tags: an authorized test never satisfies the pattern on its address alone
+        tags.append("cisa:authorized")
+    else:
+        tags += [t for t, k in zip(("cisa:ip_attributed", "cisa:ip_shared", "cisa:ip_claimed"),
+                                   d["roles"]) if k]
+    c.add("structure", "cisa_ioc", sev, text, details=list(d["ids"]), tags=tags,
+          refs=cisa.catalogue_refs(d))
 
 
 def _s404(a: "SessionAgg") -> int:

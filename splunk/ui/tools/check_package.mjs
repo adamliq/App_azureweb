@@ -12,10 +12,13 @@ import { join, dirname, basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { readSpl, parseConf, checkVersions, APP } from "../package.mjs";
-import { forbiddenIn, badWorkers, urlHosts, HARMLESS_HOSTS, strayIps, joinContinuations } from "./rules.mjs";
+import { forbiddenIn, badWorkers, HARMLESS_HOSTS, joinContinuations, cisaTables, strayIpsCisa, urlHostsCisa } from "./rules.mjs";
 
 const here = dirname(dirname(fileURLToPath(import.meta.url)));
 const distDir = join(here, "..", "dist");
+// the compiled CISA rule tables: their indicator addresses and reference hosts are detection
+// data, allowed only in files that carry the table's digest (rules.mjs cisaTables)
+const CISA = cisaTables(join(here, "src", "engine", "generated"));
 
 export function checkPackage(file, { bundlePackages = null } = {}) {
   const results = [];
@@ -146,6 +149,11 @@ export function checkPackage(file, { bundlePackages = null } = {}) {
     const missing = bundlePackages.filter((p) => !notices.includes(`\n${p} `));
     ok(!missing.length, "every bundled package has an entry in THIRD-PARTY-NOTICES.txt", missing.join(", "));
   }
+  if (notices) {
+    // the CISA-derived indicator tables carry their attribution (design_final.md 7.4)
+    const noCredit = CISA.filter((t) => !notices.includes(`Third-party data: cisa-${t.prefix.replace(/^c/, "")}`) || !notices.includes("CISA"));
+    ok(!noCredit.length, "THIRD-PARTY-NOTICES.txt credits CISA for every compiled CISA rule table", noCredit.map((t) => t.prefix).join(", ") || CISA.map((t) => t.prefix).join(", "));
+  }
 
   // ---- scripts
   const js = files.filter((e) => /\.(m?js)$/.test(e.path));
@@ -160,8 +168,8 @@ export function checkPackage(file, { bundlePackages = null } = {}) {
     const s = f.data.toString("utf8");
     for (const h of forbiddenIn(s)) forb.push(`${rel(f)}: ${h}`);
     for (const w of badWorkers(s)) workers.push(`${rel(f)}: ${w}`);
-    for (const h of urlHosts(s)) if (!HARMLESS_HOSTS.has(h)) hosts.add(h);
-    for (const ip of strayIps(s)) ips.add(`${ip} (${rel(f)})`);
+    for (const h of urlHostsCisa(s, CISA)) if (!HARMLESS_HOSTS.has(h)) hosts.add(h);
+    for (const ip of strayIpsCisa(s, CISA)) ips.add(`${ip} (${rel(f)})`);
     const longest = s.split("\n").reduce((m, l) => Math.max(m, l.length), 0);
     if (longest > 500) longLines.push(`${rel(f)} ${longest}`);
     if (/[^\x09\x0a\x0d\x20-\x7e]/.test(s)) nonAscii.push(rel(f));
@@ -181,7 +189,7 @@ export function checkPackage(file, { bundlePackages = null } = {}) {
   ok(!longLines.length, "script lines are 500 characters or fewer", `${longLines.join(", ")} (esbuild cannot split long library expressions and string literals)`, warn);
   const textFiles = files.filter((e) => /\.(md|txt|conf|meta|xml)$|LICENSE$/.test(e.path));
   const docIps = new Set();
-  for (const f of textFiles) for (const ip of strayIps(f.data.toString("utf8"))) docIps.add(`${ip} (${rel(f)})`);
+  for (const f of textFiles) for (const ip of strayIpsCisa(f.data.toString("utf8"), CISA)) docIps.add(`${ip} (${rel(f)})`);
   ok(!docIps.size, "no IP literals outside the allowed ranges in conf and docs", [...docIps].join(", "));
 
   // ---- size

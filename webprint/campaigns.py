@@ -28,6 +28,7 @@ import math
 from dataclasses import asdict, dataclass, field
 from typing import Iterable, Sequence
 
+from . import cisa as _cisa
 from .config import EXTRA_CATEGORIES, KILL_CHAIN, Config, subnet_of
 from .sketch import HyperLogLog, hash32
 
@@ -89,6 +90,9 @@ class Campaign:
     origins: list = field(default_factory=list)    # origin hosts / computers (device joins)
     identities: list = field(default_factory=list)  # identities added by joined episodes
     created_run: str = ""
+    # CISA indicators of its member sessions and joined episodes (cisa.union_cisa; ids <= 32,
+    # categories, strength; DESIGN.md 26.5). Indicator ids never link campaigns on their own.
+    cisa: dict | None = None
     _samples: list = field(default_factory=list)   # [(start, entity)] behind sample_entities
 
 
@@ -248,6 +252,8 @@ def _merge(ps, into: Campaign, other: Campaign, idx: dict[str, set[str]] | None 
     for x in other.identities:
         if x not in into.identities and len(into.identities) < 32:
             into.identities.append(x)
+    if other.cisa:
+        into.cisa = _cisa.union_cisa([into.cisa, other.cisa])
     other.status, other.merged_into = "merged", into.id
 
 
@@ -350,6 +356,8 @@ def _absorb(ps, camp: Campaign, members: Sequence[dict], gkeys: Sequence[str], c
             if o not in camp.origins and len(camp.origins) < 16:
                 camp.origins.append(o)
         camp.max_risk = max(camp.max_risk, int(m.get("risk", 0)))
+        if m.get("cisa"):
+            camp.cisa = _cisa.union_cisa([camp.cisa, m["cisa"]])
         if (m["sig"]["P"] == "agentic_attack" or m.get("agentic")
                 or (m.get("attack") and m["attack"][0] == "agentic_attack")):
             camp.agentic = True
@@ -512,6 +520,8 @@ def join_episodes(camps: Sequence[Campaign], t0: dict[str, float], eps: Sequence
                 "ts": d["first"], "stage": d["stage"], "source": d["source"], "join": how,
                 "joins": sorted(kinds[i], key=_JOIN_ORDER.index), "confidence": conf, "what": _what(d), "n": d["n"], "verbs": d.get("verbs", []),
                 "last": d["last"], "device": d.get("device", "") or ""})
+            if d.get("cisa"):
+                c.cisa = _cisa.union_cisa([c.cisa, d["cisa"]])
             if d["source"] == "aad_audit":           # transitive identity joins
                 new = sorted(_ep_idents(d) - idents[i])
                 idents[i].update(new)

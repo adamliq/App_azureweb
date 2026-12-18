@@ -1,0 +1,2 @@
+# Vendored third-party detection rules are kept byte for byte (their sha256 is checked).
+rules/sigma/** -text

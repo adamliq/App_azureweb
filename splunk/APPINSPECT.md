@@ -20,7 +20,8 @@ otherwise.
 
 ## Latest result
 
-splunk-appinspect 4.4.1, package `webprint-0.1.0.spl` (2026-12-17, the package installed and tested in `docker/RESULTS.md`):
+splunk-appinspect 4.4.1, package `webprint-0.1.0.spl` (2026-12-18, with the CISA ARTEX indicator
+table; the package installed and tested in `docker/RESULTS.md`):
 
 | Tag set          | error | failure | future_failure | warning | success | not_applicable | skipped |
 |------------------|------:|--------:|---------------:|--------:|--------:|---------------:|--------:|
@@ -32,7 +33,8 @@ The skipped check is `check_for_valid_package_id`. It applies only to packages t
 
 ## Justified warnings
 
-- `check_hostnames_and_ips` (cloud and private_victoria): "PRIVATE IP 169.254.169.254 is found in
+- `check_hostnames_and_ips` (cloud and private_victoria): the CISA indicator addresses (below), and
+  "PRIVATE IP 169.254.169.254 is found in
   appserver/static/pages/engine.host.mjs". This is the cloud instance-metadata address, and it is
   a *detection signature*, not a host the app talks to. The Python engine's route classifier
   (`webprint/route.py`, ported to `src/engine/route.js`) marks a request whose URL contains it as
@@ -55,6 +57,24 @@ Reviewed public ranges in the engine bundle that AppInspect does not flag but
 backend range, `DEFAULT_AFD_BACKEND`). They are Python config defaults that classify traffic;
 nothing connects to them. Likewise `schemas.microsoft.com` and `schemas.xmlsoap.org` appear only
 inside the JWT claim-type URIs that the Entra parser reads as keys.
+
+**CISA ARTEX indicator table (shipped IOC list).** The engine bundle (`engine.host.mjs`) carries the
+compiled indicator table of CISA's Sigma rule 261455 r1v1 (ARTEX, TLP:CLEAR; rule file sha256
+`96969c4fa87c60628847d2c47c1352b588de9ca61674187b0eff39a9bf7a0767`, table `c261455@fceb8a6c854a`),
+and `default/macros.conf` carries the same values as `match()` patterns in the `webprint_cisa_*`
+macros. The table holds 209 public IPv4/IPv6 addresses, 7 shared-egress CIDR ranges (Cloudflare
+/ WARP), 12 domains, hashes, user agents and tool names. They are detection data: they are matched
+against log fields (in the browser, and in the search), never contacted, and every fetch of the app
+is relative (enforced by `tools/check_package.mjs`). AppInspect 4.4.1 reports them under the
+same justified `check_hostnames_and_ips` warning, as "PUBLIC IP <address> is found in
+appserver/static/pages/engine.host.mjs" (300 messages in each pass, 276 of them suppressed in the
+report; `default/macros.conf` is not scanned by this check). The warning stays a warning: the
+pass still has 0 error, 0 failure and 0 future_failure. The stricter local gate also catches them: `tools/check_package.mjs` allows a dotted address
+or a URL host only when it occurs in a compiled CISA table under `src/engine/generated/`
+(`rules.mjs` `cisaTables`) and only in a file that carries that table's digest, instead of 209
+entries in `REVIEWED_CONFIG_RANGES`; any other new address still fails. The attribution is in
+`THIRD-PARTY-NOTICES.txt` ("Third-party data: cisa-261455", checked by `check_package.mjs`) and
+the repository's `NOTICE`.
 
 If another warning appears, list its check name here in backticks with the reason it is safe.
 The gate script reads this file.

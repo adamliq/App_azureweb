@@ -31,7 +31,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent.parent))
 sys.path.insert(0, str(HERE))
 
-from webprint import __version__, ir, parser  # noqa: E402
+from webprint import __version__, cisa, ir, parser  # noqa: E402
 from load import big_waf_record  # noqa: E402
 
 BASELINE = ("2026-12-04T00:00:00Z", "2026-12-14T00:00:00Z")
@@ -66,7 +66,7 @@ def norm(row: list[str]) -> tuple:
 
 
 def fetched_rows(files: list[str]) -> tuple[list[list[str]], dict]:
-    rows, info = [], {"slices": 0, "complete": 0, "rows_read": 0, "outside": 0}
+    rows, info = [], {"slices": 0, "complete": 0, "rows_read": 0, "outside": 0, "end_tags": []}
     for f in files:
         seen: list = []
         for row in ir.iter_rows([f], seen):
@@ -78,6 +78,7 @@ def fetched_rows(files: list[str]) -> tuple[list[list[str]], dict]:
             rows.append(row)
         info["slices"] += 1
         info["complete"] += int(bool(seen and seen[0].complete))
+        info["end_tags"].append(seen[0].cisa if seen else "")
     return rows, info
 
 
@@ -105,6 +106,43 @@ def compare(got: list[list[str]], want: list[list[str]]) -> dict:
         out["first_extra"] = [list(r) for r in list(extra)[:2]]
         out["first_diff_slots"] = _slot_diffs(list(missing), list(extra))
     return out
+
+
+def cisa_slot_check(got: list[list[str]], want: list[list[str]], tags: list[str]) -> dict:
+    """The indicator slot f29 (design_final.md 11.2) row for row: every fetched row's f29 against
+    `ir.project_record`'s for the same row (matched on every other cell), the hit rows by code
+    and id, and the ~end tag of every slice."""
+    k = ir.IOC_SLOT + 1
+    tag = cisa.default().tag
+    rest = lambda r: norm(r[:k] + r[k + 1:])  # noqa: E731
+    pool: dict = {}
+    for r in want:
+        pool.setdefault(rest(r), []).append(r[k] if len(r) > k else "")
+    same = differ = unmatched = 0
+    hits = Counter()
+    ids = Counter()
+    for r in got:
+        cell = r[k] if len(r) > k else ""
+        lst = pool.get(rest(r))
+        if not lst:
+            unmatched += 1
+        elif cell in lst:
+            lst.remove(cell)
+            same += 1
+        else:
+            differ += 1
+        if cell:
+            hits[r[0]] += 1
+            for i in cell.partition("|")[2].split(";"):
+                ids[i.split("@")[0]] += 1
+    want_hits = sum(1 for r in want if len(r) > k and r[k])
+    bad_tag = [t for t in tags if t != tag]
+    return {"tag": tag, "rows": len(got), "f29_equal": same, "f29_differ": differ,
+            "unmatched": unmatched, "hit_rows": sum(hits.values()), "hit_rows_expected": want_hits,
+            "hits_by_cat": dict(sorted(hits.items())), "ids": dict(sorted(ids.items())),
+            "end_tags_ok": not bad_tag and bool(tags), "end_tags": sorted(set(tags)),
+            "ok": differ == 0 and unmatched == 0 and not bad_tag and bool(tags)
+            and sum(hits.values()) == want_hits}
 
 
 def _slot_diffs(missing, extra) -> list:
@@ -157,11 +195,12 @@ def main() -> int:
         rows, rinfo = fetched_rows(files)
         want = expected_rows([synth / x for x in srcs], win, big)
         cmp = compare(rows, want)
+        cmp["cisa"] = cisa_slot_check(rows, want, rinfo.pop("end_tags"))
         nbytes = sum(Path(x).stat().st_size for x in files)
         res[name] = {"window": [s, e], "fetch_s": round(dt, 1), "slices": rinfo,
                      "bytes": nbytes, "bytes_per_row": round(nbytes / max(1, rinfo["rows_read"])),
                      "compare": cmp}
-        ok &= cmp["equal"] and rinfo["complete"] == rinfo["slices"]
+        ok &= cmp["equal"] and rinfo["complete"] == rinfo["slices"] and cmp["cisa"]["ok"]
         p = work / "proj" / f"{name}.wpir.csv.gz"
         p.parent.mkdir(parents=True, exist_ok=True)
         ir.write_ir(want, p, {"kind": "mixed", "window": list(win)})
@@ -245,7 +284,9 @@ def time_searches(url: str, macros, window) -> dict:
     for name, q in (("select_web_events", sel + " | stats count"),
                     ("records", sel + " | " + m["webprint_records"] + " | stats count"),
                     ("ir_web", ir.expand_macros("`webprint_ir_web`", m)),
-                    ("ir_extras", ir.expand_macros("`webprint_ir_extras`", m))):
+                    ("ir_web_nocisa", ir.expand_macros("`webprint_ir_web_nocisa`", m)),
+                    ("ir_extras", ir.expand_macros("`webprint_ir_extras`", m)),
+                    ("ir_extras_nocisa", ir.expand_macros("`webprint_ir_extras_nocisa`", m))):
         dt, n, size = _export_time(url, q, *window)
         out[name] = {"seconds": round(dt, 2), "lines": n, "bytes": size}
     return out
@@ -276,6 +317,18 @@ def results_md(r: dict, ok: bool) -> str:
             L += [f"First differences ({name}):", "", "```",
                   json.dumps(c.get("first_diff_slots") or c.get("first_missing"), indent=1)[:3000],
                   "```", ""]
+    L += ["## CISA ARTEX indicator slot f29 (SPL `webprint_cisa_web` / `_extras` against "
+          "`ir.project_record`)", "",
+          "| window | rows | f29 equal | f29 differ | unmatched | hit rows (expected) | hits by code | ids | `~end` tags |",
+          "|---|---|---|---|---|---|---|---|---|"]
+    for name in ("baseline", "live"):
+        c = r[name]["compare"]["cisa"]
+        L.append(f"| {name} | {c['rows']} | {c['f29_equal']} | {c['f29_differ']} | {c['unmatched']} | "
+                 f"{c['hit_rows']} ({c['hit_rows_expected']}) | "
+                 + (", ".join(f"{k} {v}" for k, v in c["hits_by_cat"].items()) or "-") + " | "
+                 + (", ".join(f"{k} {v}" for k, v in c["ids"].items()) or "-") + " | "
+                 + ", ".join(f"`{t}`" for t in c["end_tags"]) + f" ({'ok' if c['end_tags_ok'] else 'WRONG'}) |")
+    L += [""]
     L += ["## Search timings (live day, one search each)", "",
           "| search | seconds | lines | bytes |", "|---|---|---|---|"]
     for k, v in r["timing"].items():
