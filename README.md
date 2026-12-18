@@ -1,5 +1,7 @@
 # App_azureweb: webprint
 
+**[Live demo](https://adamliq.github.io/App_azureweb/)**: the full app running in your browser on a synthetic Azure estate (16 planted attacks, including an ARTEX-style AI agent). Nothing to install and no server: the engine runs in the page and shows it matches the Python engine.
+
 Webprint flags web sessions that may come from attackers: scanners, credential stuffing, leaked
 API keys, web shells, floods and autonomous AI attack agents (ARTEX-style). It works from the
 **Azure web logs** that diagnostic settings stream to **Azure Event Hubs**: Front Door access
@@ -56,6 +58,7 @@ Results are deterministic and do not depend on `--workers`.
 
 ## Contents
 
+* [Live demo](https://adamliq.github.io/App_azureweb/)
 * [Screenshots](#screenshots)
 * [Overview](#overview)
 * [How to use](#how-to-use): [in Splunk Cloud](#a-in-splunk-cloud-the-browser-app),
@@ -69,7 +72,7 @@ Results are deterministic and do not depend on `--workers`.
 The Splunk Cloud app running in Splunk Web (HTTPS, Chromium with WebGPU). It analyses one live
 day of the synthetic estate (`webprint synth`, seed 7) against a 10-day baseline that it built
 from Splunk itself. Every view below comes from that one run; its report matches the Python
-engine's byte for byte. Click an image for full size.
+engine's byte for byte. Click an image for full size. To try it yourself, open the [live demo](https://adamliq.github.io/App_azureweb/).
 
 | | |
 |---|---|
