@@ -50,6 +50,7 @@ class WafHit(NamedTuple):
     socket_ip: str
     match_vars: tuple[str, ...]    # matchVariableName, <= 8
     match_values: tuple[str, ...]  # redacted (section 5.2), aligned with match_vars
+    resource_id: str = ""      # the whole resourceId, lower-cased (parser._resource_id)
 
 
 class WafVerdict(NamedTuple):

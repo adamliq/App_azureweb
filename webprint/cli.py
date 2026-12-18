@@ -630,6 +630,63 @@ def _print_report(report: dict, min_risk: int = 0, out=None) -> None:
         print(f"\nDrift (JSD {report['drift'].get('jsd')}): " + ", ".join(
             f"{d['id']} z={d['z']:+.1f} ({d['observed']} vs {d['expected']})" for d in top[:5]),
             file=out)
+    _print_threat_ips(report.get("ips"), out)
+
+
+def _fmt_secs(v) -> str:
+    if v is None:
+        return "never"
+    v = float(v)
+    return f"{v:.1f}s" if v < 120 else _fmt_offset(v)
+
+
+def _printable(v, cap: int = 80) -> str:
+    """Untrusted text (an Azure resource name) for the terminal: control characters -> "?"."""
+    return "".join(c if c.isprintable() else "?" for c in str(v)[:cap])
+
+
+def _print_threat_ips(ips, out, n: int = 10) -> None:
+    """The Threat IPs summary (DESIGN.md section 25): the totals line and the top rows."""
+    if not isinstance(ips, dict) or not isinstance(ips.get("totals"), dict):
+        return
+    t = ips["totals"]
+    rows = ips.get("rows") or []
+    lm = t.get("likely_malicious")
+    print(f"\nTop threat IPs ({ips.get('rows_kept', 0)} of {ips.get('rows_total', 0)} "
+          f"addresses listed): {t.get('ips', 0)} client IPs ({t.get('thin_ips', 0)} with fewer "
+          f"than 3 requests), {t.get('anomalous', 0)} anomalous"
+          + (f", {lm} likely malicious" if lm is not None else "")
+          + f"; {t.get('blocked_share', 0.0) * 100:.1f}% of {t.get('requests', 0)} requests "
+          f"blocked by the WAF, {t.get('success_after_block', 0)} succeeded after a block"
+          + (f"; malicious blocked {t.get('malicious_blocked')}/{lm}, median time to block "
+             f"{_fmt_secs(t.get('median_time_to_block_s'))}, to detect "
+             f"{_fmt_secs(t.get('median_time_to_detect_s'))}" if lm else ""), file=out)
+    res = (t.get("resources") or {}).get("rows") or []
+    if res:
+        print("  Azure resources targeted: " + "; ".join(
+            f"{_printable(e.get('name') or e.get('id', ''))} ({e.get('type', '')}"
+            + (f", {_printable(e['resource_group'])}" if e.get("resource_group") else "")
+            + f") {e.get('requests', 0)} req from {e.get('ips', 0)} IPs"
+            + (f", {e['malicious_ips']} malicious" if e.get("malicious_ips") else "")
+            + f", {e.get('blocked', 0)} blocked" for e in res[:5]), file=out)
+    for r in [r for r in rows if r.get("anomalies")][:n]:
+        att = r.get("attacks") or []
+        what = ", ".join(a["id"] + (f" ({a['mitre'][0]})" if a.get("mitre") else "")
+                         for a in att[:2]) or "+".join(r.get("types", ()))
+        risk = r.get("max_risk")
+        ttb = r.get("time_to_block_s")
+        flags = [r.get("baseline", ""), r.get("aggressiveness", "")]
+        if r.get("direct_to_origin"):
+            flags.append("direct to origin")
+        if r.get("full_chain"):
+            flags.append("FULL CHAIN")
+        print(f"  {r['ip']:<16} risk {'-' if risk is None else risk:>2} "
+              f"{str(r.get('verdict') or '').upper():<16} {r.get('requests', 0):>6} req "
+              f"{r.get('days_seen', 0)}d  {what}; {', '.join(f for f in flags if f)}; "
+              f"detect +{_fmt_secs(r.get('time_to_detect_s'))}, "
+              f"block {'never' if ttb is None else '+' + _fmt_secs(ttb)}"
+              + (f"; campaigns {', '.join(r['campaigns'][:3])}" if r.get("campaigns") else ""),
+              file=out)
 
 
 def _print_kill_chain(cl: dict, kc: dict, out) -> None:

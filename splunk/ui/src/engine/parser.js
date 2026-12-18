@@ -15,6 +15,7 @@ import { PyFloat, pyStr, pyLoads } from "./pyjson.js";
 import { sha1Hex, utf8 } from "./hash.js";
 import { parseTime } from "./ir.js";
 import { reprFloat } from "./pyfmt.js";
+import { resourceId as ridOf } from "./azres.js";
 
 export { parseTime };
 export const MAX_UA = 512, MAX_MATCH_NAME = 100, MAX_XFF = 512;
@@ -34,11 +35,11 @@ export const WEB_FIELDS = ["id", "category", "ts", "resource", "host", "method",
   "tracking_ref", "ref", "corr", "origin_forwarded", "origin_status", "cache", "http_version",
   "tls", "ja4", "sni", "result", "pop", "referer_host", "api", "operation", "subscription",
   "product", "user", "backend_host", "backend_path", "computer", "waf", "flags", "sensitive",
-  "asn", "country", "threat"];
+  "asn", "country", "threat", "resource_id", "origin_rid"];
 // Field defaults of the NamedTuple (WebRequest(...) with fewer positional values).
 const WEB_DEFAULTS = ["", "", 0, "", "", "", "", "", [], [], 0, "", "", "", null, 0, 0, 0.0, "",
   "none", "", "", "", "", "", "", false, null, "", "", "", "", "", "", "", "", "", "", "", "",
-  "", "", "", "", null, 0, "", 0, "", ""];
+  "", "", "", "", null, 0, "", 0, "", "", "", ""];
 
 /** A WebRequest from positional values (Python field order); missing ones take the defaults.
  * Written as one object literal (keys in WEB_FIELDS order, test/engine.test.mjs checks it): a
@@ -68,7 +69,8 @@ export function webRequest(...v) {
     backend_host: n > 41 ? v[41] : D[41], backend_path: n > 42 ? v[42] : D[42],
     computer: n > 43 ? v[43] : D[43], waf: n > 44 ? v[44] : D[44], flags: n > 45 ? v[45] : D[45],
     sensitive: n > 46 ? v[46] : D[46], asn: n > 47 ? v[47] : D[47], country: n > 48 ? v[48] : D[48],
-    threat: n > 49 ? v[49] : D[49],
+    threat: n > 49 ? v[49] : D[49], resource_id: n > 50 ? v[50] : D[50],
+    origin_rid: n > 51 ? v[51] : D[51],
   };
 }
 
@@ -142,6 +144,10 @@ const resource = memo((rid) => {
   const s = rid.replace(/\/+$/, "");
   return lower(s.slice(s.lastIndexOf("/") + 1));
 }, 4096);
+// the whole resourceId, lower-cased and capped (parser._resource_id, azres.js); the record keeps
+// it next to the last segment above, which every existing use reads as before
+const resourceId = memo(ridOf, 4096);
+const withRid = (r, rid) => { r.resource_id = resourceId(rid); return r; };
 const up = (s) => upper(pyStrip(s));
 const low = (s) => lower(pyStrip(s));
 const istr = (s) => pyStrip(s);
@@ -442,14 +448,14 @@ function afd(rec, props, ctx, stats, keep) {
   const rid_ = tracking ? "afd|" + tracking
     : "afd|" + sha(timeS, cip, sip, host, method, spath, qdigest(qd, rawq), statusRaw, ua,
       toStr(reqb), toStr(respb), toStr(taken));
-  return webRequest(
+  return withRid(webRequest(
     rid_, "afd", ts, resource(toStr(rid)), host, method, spath, route, qk, ids, status, sub,
     err, "", null, toInt(reqb), toInt(respb), toFloat(taken) * 1000.0, cpSlice(w3cUa(ua), 0, MAX_UA), fam,
     cip, sip, "", tracking, "", "", forwarded, null,
     truthy(cache) ? up(toStr(cache)) : "", truthy(httpver) ? httpVersion(toStr(httpver)) : "",
     truthy(secproto) ? tlsVersion(toStr(secproto)) : "", truthy(ja4) ? istr(toStr(ja4)) : "", sniS,
     result, truthy(pop) ? istr(toStr(pop)) : "", ref ? splitUrl(ref)[0] : "", "", "", "", "", "",
-    bh, bp, "", null, flags | bits, family);
+    bh, bp, "", null, flags | bits, family), toStr(rid));
 }
 
 function waf(rec, props, ctx, stats) {
@@ -499,7 +505,7 @@ function waf(rec, props, ctx, stats) {
     : "waf|" + sha(timeS, cip, host, redactedPath(path), rule, act);
   return wafHit(hid, ts, tracking, resource(toStr(rid)), istr(toStr(policy)),
     normaliseMode(toStr(mode)), rule, ruleset, version, group, ruleId, act, host,
-    redactedPath(path), queryKeys(rawq), cip, sip, names, values);
+    redactedPath(path), queryKeys(rawq), cip, sip, names, values, resourceId(toStr(rid)));
 }
 
 function apim(rec, props, ctx, stats, keep) {
@@ -559,7 +565,7 @@ function apim(rec, props, ctx, stats, keep) {
   const lat = duration !== null ? duration : total;
   const ref = Object.hasOwn(hdr, "referer") ? hdr.referer : "";
   const azref = hdr["x-azure-ref"];
-  return webRequest(
+  return withRid(webRequest(
     rid_, "apim", ts, resource(toStr(rid)), host, method, spath, route, qk, ids,
     toInt(statusRaw), "", reason ? istr(reason) : "", source ? istr(source) : "",
     bstatus === null || toStr(bstatus) === "" ? null : toInt(bstatus), toInt(reqsize),
@@ -570,7 +576,7 @@ function apim(rec, props, ctx, stats, keep) {
     truthy(proto) ? httpVersion(toStr(proto)) : "", truthy(tlsv) ? tlsVersion(toStr(tlsv)) : "",
     "", "", "", "", ref ? splitUrl(ref)[0] : "", api, op, subS,
     truthy(product) ? istr(toStr(product)) : "", toStr(user), bh, bp, "", null, flags | bits,
-    family);
+    family), toStr(rid));
 }
 
 const SUCCESS_RESULTS = new Set(["", "success", "succeeded", "ok"]);
@@ -613,13 +619,13 @@ function app(rec, props, ctx, stats, keep) {
   const rid_ = "app|" + sha(timeS, cip, spath, qdigest(qd, rawq), method, toStr(statusRaw), comp,
     toStr(taken), ua, toStr(csbytes), toStr(scbytes), toStr(sport));
   const ref = toStr(referer);
-  return webRequest(
+  return withRid(webRequest(
     rid_, "app", ts, resource(toStr(rid)), host, method, spath, route, qk, ids,
     toInt(statusRaw), sub && sub !== "0" ? istr(sub) : "",
     !SUCCESS_RESULTS.has(lower(res)) ? istr(res) : "", "", null, toInt(csbytes),
     toInt(scbytes), toFloat(taken), cpSlice(ua, 0, MAX_UA), fam, cip, "", "", "", "", "", false, null,
     "", "", "", "", "", "", "", ref ? splitUrl(ref)[0] : "", "", "", "", "", user,
-    "", "", comp, null, flags | bits, family);
+    "", "", comp, null, flags | bits, family), toStr(rid));
 }
 
 const NORMALISERS = { afd, waf, apim, app };

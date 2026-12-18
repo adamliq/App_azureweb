@@ -13,7 +13,7 @@
     "app": 38101,
     "waf": 8397
    },
-   "sha256": "81aa428d4a5a13cd6395cf28d492799db015f44c83e6ce9df476562fb32905df"
+   "sha256": "356ac3226d542667de080751ce4f7f0588563c37bbe4bf0aa576cd42a8511701"
   },
   "baseline_extras.wpir.csv.gz": {
    "rows": {
@@ -23,7 +23,7 @@
     "mde_proc": 30,
     "~drop": 10
    },
-   "sha256": "c0d3d138f79d584d133b84fea5fa49ed4fadad6215a99a1d6cd7cdaf90da111b"
+   "sha256": "f1077b3f8b35eea8b1cf64fca98b04034f519752297263a2b13ce4b8e991f733"
   },
   "live.wpir.csv.gz": {
    "rows": {
@@ -32,7 +32,7 @@
     "app": 16026,
     "waf": 11886
    },
-   "sha256": "1ba1e874cdb599bbea5c52c2d84ed4631ffb160714c3aff3c13ad8cdc6798f4e"
+   "sha256": "c352c264b1a75768cf4b9941daa56ed58e6516e7afca95efe72c743549fff5fd"
   },
   "live_extras.wpir.csv.gz": {
    "rows": {
@@ -43,7 +43,7 @@
     "mde_proc": 28,
     "~drop": 1
    },
-   "sha256": "21329a312991deb4f8f93232e5c14fb0cf3e4ccaa1d39e75fd72623c02b687df"
+   "sha256": "b4f2521e74131871daaecc5be23a103383f4e07532e0c532f8e9f3075cbc781d"
   }
  },
  "flow": {
@@ -51,21 +51,21 @@
   "learn": false,
   "tune_apply": true
  },
- "ir": 1,
+ "ir": 2,
  "live": [
   "live.wpir.csv.gz",
   "live_extras.wpir.csv.gz"
  ],
  "report": {
   "anomalies": 462,
-  "canonical_sha256": "ce86b5be3d760634391e2466cd9f5d21f3db8eab7eac6cad2136a013fc342d86",
+  "canonical_sha256": "9cbc11382628abc733ac04ea84b9fbf572fb4c5bfebb90a56b2cf9e359811847",
   "file": "report.py.json.gz",
   "sessions": 1266
  },
  "seed": 7,
  "target_report": {
   "anomalies": 1,
-  "canonical_sha256": "b3ca3b7b8eaff2b11df2c46a4eee5bc6ab7049081790b41377e4d0460101373b",
+  "canonical_sha256": "a997331629f81f3f74c0150326008bcbba5b276567ffa8feeeaa14fc09ad9d81",
   "file": "report.target.py.json.gz",
   "query": [
    "203.0.113.150"

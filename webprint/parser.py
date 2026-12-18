@@ -127,6 +127,10 @@ class WebRequest(NamedTuple):
     asn: int = 0
     country: str = ""
     threat: str = ""
+    resource_id: str = ""       # the whole resourceId, lower-cased (<= RID_MAX, else the last
+                                #   segment); `resource` is its last segment (DESIGN.md 25.5)
+    origin_rid: str = ""        # "<apim|app>|<resourceId>" of the backend request a join tied
+                                #   to this front request (correlate joins 2, 3 and 5; 25.5)
 
     @property
     def status_class(self) -> str:
@@ -324,6 +328,50 @@ def _str(v) -> str:
 def _resource(rid: str) -> str:
     """Lower-case last segment of a resourceId (profile, APIM service or site)."""
     return _intern(rid.rstrip("/").rsplit("/", 1)[-1].lower()) if rid else ""
+
+
+RID_MAX = 512        # a longer resourceId keeps only its last segment (untrusted text)
+
+
+@lru_cache(maxsize=SMALL_CACHE)
+def _resource_id(rid: str) -> str:
+    """The whole resourceId lower-cased (DESIGN.md 25.5); its last segment when longer than
+    RID_MAX, so `_resource(_resource_id(x)) == _resource(x)` always holds. The IR carries this
+    lower-cased id; an IR file of version 1 carries only the last segment, which reads back as
+    an id with no parts."""
+    if not rid:
+        return ""
+    low = rid.lower()
+    return _intern(low) if len(low) <= RID_MAX else _resource(rid)
+
+
+_RID_PARTS = ("subscription", "resource_group", "provider", "name")
+
+
+@lru_cache(maxsize=SMALL_CACHE)
+def _parse_rid(rid: str) -> tuple:
+    s = rid.strip() if type(rid) is str else ""
+    sub = rg = prov = name = None
+    if s.startswith("/") and len(s) <= RID_MAX:
+        p = s[1:].rstrip("/").split("/")
+        if len(p) >= 2 and p[0].lower() == "subscriptions" and p[1]:
+            sub = p[1].lower()
+            if len(p) >= 4 and p[2].lower() == "resourcegroups" and p[3]:
+                rg = p[3].lower()
+                if (len(p) >= 8 and p[4].lower() == "providers" and p[5] and p[6]
+                        and p[7]):
+                    prov, name = f"{p[5]}/{p[6]}".lower(), p[7].lower()
+    return sub, rg, prov, name
+
+
+def parse_resource_id(rid: str) -> dict:
+    """{subscription, resource_group, provider, name} of an Azure resourceId, lower-cased
+    (DESIGN.md 25.5): "/subscriptions/<s>/resourceGroups/<g>/providers/<ns>/<type>/<name>[/..]"
+    gives provider "<ns>/<type>" and the top-level resource's name (segments after it, such as
+    an App Service slot, are ignored). Each part is None when the id does not reach it
+    well-formed (missing, a bare last segment, an empty segment, longer than RID_MAX); never
+    raises."""
+    return dict(zip(_RID_PARTS, _parse_rid(rid if type(rid) is str else "")))
 
 
 @lru_cache(maxsize=SMALL_CACHE)
@@ -736,7 +784,7 @@ def _afd(rec, props, ctx: _Ctx, stats, keep: bool):
         tls_version(_str(secproto)) if secproto else "", _istr(_str(ja4)) if ja4 else "", sni_s,
         result,
         _istr(_str(pop)) if pop else "", split_url(ref)[0] if ref else "", "", "", "", "", "",
-        bh, bp, "", None, flags | bits, family)
+        bh, bp, "", None, flags | bits, family, resource_id=_resource_id(_str(rid)))
 
 
 def _waf(rec, props, ctx: _Ctx, stats, keep: bool):
@@ -781,7 +829,7 @@ def _waf(rec, props, ctx: _Ctx, stats, keep: bool):
     return WafHit(hid, ts, tracking, _resource(_str(rid)), _istr(_str(policy)),
                   normalise_mode(_str(mode)), _intern(rule), ruleset, version, group, rule_id,
                   act, host, redacted_path(path), query_keys(rawq), cip, sip, tuple(names),
-                  tuple(values))
+                  tuple(values), _resource_id(_str(rid)))
 
 
 def _apim(rec, props, ctx: _Ctx, stats, keep: bool):
@@ -849,7 +897,7 @@ def _apim(rec, props, ctx: _Ctx, stats, keep: bool):
         http_version(_str(proto)) if proto else "", tls_version(_str(tlsv)) if tlsv else "",
         "", "", "", "", split_url(ref)[0] if ref else "", api, op, sub_s,
         _istr(_str(product)) if product else "", _str(user), bh, bp, "", None, flags | bits,
-        family)
+        family, resource_id=_resource_id(_str(rid)))
 
 
 _SUCCESS_RESULTS = frozenset({"", "success", "succeeded", "ok"})
@@ -896,7 +944,7 @@ def _app(rec, props, ctx: _Ctx, stats, keep: bool):
         _istr(res) if res.lower() not in _SUCCESS_RESULTS else "", "", None, _int(csbytes),
         _int(scbytes), _float(taken), ua[:MAX_UA], fam, cip, "", "", "", "", "", False, None,
         "", "", "", "", "", "", "", split_url(ref)[0] if ref else "", "", "", "", "", user,
-        "", "", comp, None, flags | bits, family)
+        "", "", comp, None, flags | bits, family, resource_id=_resource_id(_str(rid)))
 
 
 _NORMALISERS = {"afd": _afd, "waf": _waf, "apim": _apim, "app": _app}

@@ -337,6 +337,22 @@ async function captureAll(page, theme, vp) {
       await page.evaluate(() => window.scrollTo(0, 0));
     }
   }
+  if (want("ips")) {
+    // Threat IPs (splunk/DESIGN.md 23.10): the tab, a filtered table, the Azure resources card
+    await page.click("#tab-ips"); await quiet(page, 1500);
+    await page.waitForSelector('[data-testid="ips-tiles"]', { timeout: 60000 }).catch(() => {});
+    await s("ips", "default");
+    await page.click('.wp-ips .wp-seg button:has-text("Likely malicious")').catch(() => {});
+    await quiet(page, 700);
+    await s("ips", "malicious");
+    await page.click('.wp-ips .wp-seg button:has-text("All")').catch(() => {});
+    const res = page.locator("#ips-resources");
+    if (await res.count()) {
+      await res.scrollIntoViewIfNeeded(); await page.evaluate(() => window.scrollBy(0, -80)); await quiet(page, 700);
+      await s("ips", "resources");
+    } else log("no Azure resources card");
+    await page.evaluate(() => window.scrollTo(0, 0));
+  }
   if (want("graph")) {
     await page.click("#tab-graph"); await quiet(page, 1000);
     await page.waitForFunction(() => document.querySelector("main canvas, main table"), null, { timeout: 120000 }).catch(() => {});
@@ -354,6 +370,12 @@ async function captureAll(page, theme, vp) {
     await page.waitForSelector('[data-testid="inv-summary"], [data-testid="inv-notfound"]', { timeout: 60000 }).catch(() => {});
     await quiet(page, 900);
     await s("investigate", "ip");
+    const met = page.locator('[data-testid="ip-metrics"]');
+    if (await met.count()) {
+      await met.scrollIntoViewIfNeeded(); await page.evaluate(() => window.scrollBy(0, -80)); await quiet(page, 500);
+      await s("investigate", "metrics");
+      await page.evaluate(() => window.scrollTo(0, 0));
+    } else log("no Metrics card");
     const row = page.locator('.wp-vt[aria-label="Sessions of the search"] .wp-vt-row').first();
     if (await row.count()) { await row.click(); await quiet(page, 900); await s("investigate", "session"); }
     await page.fill('[data-testid="ip-search"]', "999.1.1.1");
@@ -408,6 +430,10 @@ let BEST_CAMPAIGN = null;
         await page.evaluate(() => document.querySelectorAll(".wp-vt").forEach((el) => { el.scrollLeft = 0; }));
         await page.waitForTimeout(300);
         await shoot(page, { view: "anomalies", state: "toprow", theme: "light", vp: "1440x900", fullPage: true });
+      }
+      if (want("ips")) {
+        await page.click("#tab-ips"); await quiet(page, 1500);
+        await shoot(page, { view: "ips", state: "default", theme: "light", vp: "1440x900", fullPage: true });
       }
       if (want("campaigns") && BEST_CAMPAIGN) {
         await page.click("#tab-campaigns"); await quiet(page, 1000);

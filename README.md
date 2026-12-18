@@ -63,7 +63,7 @@ Results are deterministic and do not depend on `--workers`.
 * [Overview](#overview)
 * [How to use](#how-to-use): [in Splunk Cloud](#a-in-splunk-cloud-the-browser-app),
   [from the command line](#b-from-the-command-line), [live from Event Hub](#c-live-from-event-hub),
-  [investigate one IP](#d-investigate-one-ip)
+  [investigate one IP](#d-investigate-one-ip), [Threat IPs](#e-threat-ips)
 * [Command-line quick start](#quick-start), [Connecting to Event Hub](#connecting-to-event-hub),
   [Splunk Cloud app](#splunk-cloud-app), [Command line](#command-line), [Tests](#tests),
   [Known gaps](#known-gaps)
@@ -87,10 +87,12 @@ engine's byte for byte. Click an image for full size. To try it yourself, open t
 | [![Campaigns](screenshots/06-campaigns.png)](screenshots/06-campaigns.png) | [![Graph](screenshots/08-graph.png)](screenshots/08-graph.png) |
 | **Data**: build the baseline from Splunk, tune, analyse a live window, import or export state | **Settings**: what the browser offers, the compute path in use and its benchmark (every path gives identical results), storage, configuration |
 | [![Data](screenshots/09-data.png)](screenshots/09-data.png) | [![Settings](screenshots/10-settings-capabilities.png)](screenshots/10-settings-capabilities.png) |
-| **Investigate one IP**: a targeted run of `203.0.113.150` over the live day (3 253 of 56 185 rows fetched, 1.1 s against 14.0 s for the whole day): the banner, the address's summary, its session and its campaign's FULL CHAIN | **Analyse one IP**: the Data card for a targeted run: an address or range, a window, learn always off |
+| **Investigate one IP**: a targeted run of `203.0.113.150` over the live day (3 253 of 56 185 rows fetched, 1.1 s against 14.0 s for the whole day): the banner, the address's summary with its campaign's FULL CHAIN, and its Threat IPs metrics | **Analyse one IP**: the Data card for a targeted run: an address or range, a window, learn always off |
 | [![Investigate one IP](screenshots/11-investigate-ip.png)](screenshots/11-investigate-ip.png) | [![Analyse one IP](screenshots/12-data-analyse-one-ip.png)](screenshots/12-data-analyse-one-ip.png) |
-| **Search**: `198.51.100.160` typed in the header search box on the full run: every session of the address and of its /24, with verdicts and a link to the raw events in Search | |
-| [![Search](screenshots/13-search.png)](screenshots/13-search.png) | |
+| **Search**: `198.51.100.160` typed in the header search box on the full run: every session of the address and of its /24, with verdicts and a link to the raw events in Search | **Threat IPs**: one row per client address of the run: tiles with changes against the first half of the day, per-hour series, the top-IP table (a row opens Investigate with the address's metrics), attack types with MITRE ATT&CK ids, outcome per attack type, targeted assets and Azure resources |
+| [![Search](screenshots/13-search.png)](screenshots/13-search.png) | [![Threat IPs](screenshots/14-threat-ips.png)](screenshots/14-threat-ips.png) |
+| **IP metrics**: the Threat IPs row of `203.0.113.150` opens Investigate with its Metrics card: first and last seen, new against the baseline, status and WAF mix, attacks with ATT&CK ids, kill-chain stages, FULL CHAIN, assets, the Azure resources with *Open in Azure portal* links, time to detect and to block | |
+| [![IP metrics](screenshots/15-ip-metrics.png)](screenshots/15-ip-metrics.png) | |
 
 ## Overview
 
@@ -111,6 +113,7 @@ engine's byte for byte. Click an image for full size. To try it yourself, open t
 | **Detect** | Fingerprints are embedded and compared with the baseline: **OUTLIER** = unlike anything seen before; **CLUSTER** = near-identical sessions from many networks. |
 | **Identify patterns** | A library of 28 known patterns, archetypes (emerging, vanished, drift), request motifs, **campaigns** across days and networks, and **kill chains** that follow an agentic attack from the web tier to the shell, Key Vault, Entra and Graph. |
 | **Triage** | A heuristic analyst scores risk 0–10 and gives a verdict (*likely malicious*, *suspicious*, *benign*) with reasons, ATT&CK techniques and recommended actions. Optionally Claude does the triage. |
+| **Threat IPs** | Every client address of the window gets its metrics: first and last seen, days, new against the baseline, requests and bytes, status and WAF mix, successes after a block, sign-ins, attack types with ATT&CK ids, assets and Azure resources touched (subscription, resource group, Front Door, APIM, App Service), spray or focused, time to detect and time to block. The window totals include day-by-day (or hour-by-hour) series. All of it comes from the run's own data only: no history across runs and no threat feed. |
 
 Two ways to run the same engine, with the same results:
 
@@ -140,6 +143,10 @@ Two ways to run the same engine, with the same results:
 7. **Read the results.** Start in **Overview**, then open **Anomalies** (click a row for the
    session panel; **Open raw events in Search** jumps to the Splunk events). Use **Patterns**,
    **Campaigns** (open a campaign for its kill chain) and **Graph** to see how sessions connect.
+   **Threat IPs** ranks the client addresses of the window (risk, requests, days, new or
+   returning, assets, attack types with MITRE ATT&CK ids, time to block), with totals,
+   per-day trends and the Azure resources targeted (filter by subscription and resource group);
+   a row opens **Investigate** with that address's metrics.
 8. **Configure** (optional): in **Settings**, or by dropping the config JSON on **Data**: your
    Front Door backends, APIM VIPs, trusted proxies, known scanners, sensitive routes and
    threat-intel ranges.
@@ -159,6 +166,10 @@ webprint detect wp_demo/live.jsonl wp_demo/live_extras.jsonl --state wp_demo/sta
     --report wp_demo/live.report.json            # exit status 2 = anomalies found
 webprint patterns show --state wp_demo/state --campaigns   # campaigns and kill chains
 ```
+
+The report's `ips` block holds the Threat IPs metrics (rows for every anomalous address and the
+500 busiest others, the rest summed in `other`), and `detect` prints a short "Top threat IPs"
+section after the anomalies.
 
 Input can be Event Hub message bodies, NDJSON, JSON arrays, Log Analytics exports or the hourly
 `PT1H.json` files Azure archives to storage, gzipped or not. What the demo finds is in the
@@ -235,6 +246,51 @@ What a targeted run gives:
 
 The report has a `target` block that names the CIDRs, the window, the request counts and what
 was not evaluated or is partial. In the app, a banner on every tab says the same.
+
+### E. Threat IPs
+
+The **Threat IPs** tab (between Campaigns and Graph) and the report's `ips` block describe every
+client address of the analysed window. The address is the one the engine trusts (the Front Door
+socket address, the trusted X-Forwarded-For hop or the App Service client), as in Investigate.
+
+[![The Threat IPs tab on the docker estate](screenshots/14-threat-ips.png)](screenshots/14-threat-ips.png)
+
+What the tiles mean:
+
+| Tile | Meaning |
+|---|---|
+| Unique IPs | client addresses with at least one request in the window (addresses with fewer than 3 requests are counted but get no row) |
+| Likely malicious | addresses whose worst anomaly the analyst judged *likely malicious* (the *suspicious* count is under it) |
+| New vs baseline | addresses the baseline never saw, neither the address nor its /24 (/64); *returning* = seen in the baseline, *new in known net* = only its /24 (/64) was |
+| Requests | all requests of those addresses |
+| WAF blocked | share of requests the WAF blocked ("no WAF logs" or "WAF in detection mode" when that applies) |
+| Malicious blocked | likely-malicious addresses the WAF blocked at least once, out of all likely-malicious ones |
+| Median time to block | over the blocked likely-malicious addresses: first malicious request to the first WAF block |
+| Median time to detect | first seen to the first request that carries a detection signal (a probe, exploit or post-exploitation step, or a block): how long the address looked normal |
+| Success after block | requests answered 2xx/3xx after the address's first WAF block, and from how many addresses |
+
+Each tile shows its change against the previous day, or for a window inside one UTC day the
+change between the window's first and second half (no change is shown in a targeted run). The series under the tiles are per hour
+for windows of up to two days, else per day. The top-IP table (risk, verdict, requests, days,
+baseline class, assets, attack types with MITRE ATT&CK ids, time to block, bytes) lists every
+anomalous address and the 500 busiest others; the rest are summed and the tab says how many.
+A row opens **Investigate** with a **Metrics** card for that address, including the Azure
+resources it reached and an *Open in Azure portal* link for each well-formed resource id.
+*Spray* means at least 50 distinct paths and either 10 or more paths a minute or 3 or more hosts;
+anything else is *focused*. The charts show attack types, the outcome per attack type (blocked,
+failed, succeeded), the targeted assets, the Azure resources targeted (filter by subscription
+and resource group; the filter applies to the table as well) and engagement (duration,
+baseline mix, spray against focused, attribution: requests from a trusted client address
+against those known only from a forwarded-for header).
+
+[![The Metrics card of 203.0.113.150 in Investigate](screenshots/15-ip-metrics.png)](screenshots/15-ip-metrics.png)
+
+Everything is computed only from the data submitted to the run, plus the baseline for "seen
+before". Not included: history across runs (each run stands alone), threat intelligence or
+reputation feeds, response and ticket metrics (time to acknowledge or close, Enterprise
+Security or SOAR), and outbound traffic. Geo and ASN appear only when a MaxMind database is
+configured. In a targeted run, the rows and totals cover the targeted addresses only and the
+population numbers are marked partial.
 
 ## Quick start
 

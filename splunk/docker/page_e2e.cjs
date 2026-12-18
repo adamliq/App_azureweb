@@ -291,6 +291,52 @@ async function searchFlow(page, q) {
   return { focused, rows, rowText, summary, hash, shot };
 }
 
+/**
+ * Threat IPs (splunk/DESIGN.md 23.10) on the full run: the tab's top-IP table lists ARTEX
+ * 203.0.113.150 (801 requests), the Azure resources card shows the estate's resource ids, and
+ * the row opens Investigate with the Metrics card (FULL CHAIN, its resources with portal links).
+ */
+async function threatIpsFlow(page, report) {
+  const ip = "203.0.113.150";
+  await page.click("#tab-ips");
+  await page.waitForSelector('[data-testid="ips-tiles"]', { timeout: 60000 });
+  // the headline tiles as shown, against report.ips.totals
+  const tiles = await page.$$eval('[data-testid="ips-tiles"] .wp-tile', (ts) => Object.fromEntries(ts.map((t) => [t.querySelector(".label")?.textContent.trim(), t.querySelector(".value")?.textContent.trim()])));
+  const t = report.ips?.totals || {};
+  const n = (x) => (x === null || x === undefined ? "\u2014" : Number(x).toLocaleString("en-US"));
+  const tileWant = { "Unique IPs": n(t.ips), "Likely malicious": n(t.likely_malicious), "New vs baseline": n(t.baseline?.new), "Requests": n(t.requests),
+    "Malicious blocked": `${n(t.malicious_blocked)}/${n(t.likely_malicious)}`, "Success after block": n(t.success_after_block) };
+  const tileBad = Object.entries(tileWant).filter(([k, v]) => tiles[k] !== v).map(([k, v]) => `${k}: shown ${tiles[k]}, report ${v}`);
+  await page.fill('[data-testid="ips-filter"]', ip);
+  await page.waitForFunction((a) => [...document.querySelectorAll('.wp-vt[aria-label="Top IPs"] .wp-vt-row')].some((r) => r.textContent.includes(a)), ip, { timeout: 60000 });
+  const rowText = (await page.locator('.wp-vt[aria-label="Top IPs"] .wp-vt-row').first().textContent()).replace(/\s+/g, " ");
+  const resText = (await page.locator('[data-testid="ips-res-table"], [data-testid="ips-res-empty"]').first().textContent()).replace(/\s+/g, " ");
+  const want = (report.ips?.totals?.resources?.rows || []).map((x) => x.name).filter(Boolean);
+  const shot = path.join(SHOTS, "screenshot-threat-ips.png");
+  await page.fill('[data-testid="ips-filter"]', "");
+  await page.fill('[data-testid="ip-search"]', "").catch(() => {});
+  await page.waitForTimeout(600);
+  await page.evaluate(() => { document.activeElement?.blur?.(); document.querySelectorAll(".wp-toast").forEach((el) => el.click()); window.scrollTo(0, 0); });
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: shot });
+  await page.fill('[data-testid="ips-filter"]', ip);
+  await page.waitForTimeout(600);
+  await page.locator('.wp-vt[aria-label="Top IPs"] .wp-vt-row').first().click();
+  await page.waitForSelector('[data-testid="ip-metrics-kv"]', { timeout: 60000 });
+  const metrics = (await page.textContent('[data-testid="ip-metrics"]')).replace(/\s+/g, " ");
+  const metricsShot = path.join(SHOTS, "screenshot-ip-metrics.png");
+  await page.evaluate(() => { document.activeElement?.blur?.(); document.querySelectorAll(".wp-toast").forEach((el) => el.click()); });
+  await page.locator("#ip-metrics").scrollIntoViewIfNeeded();
+  await page.waitForTimeout(300);
+  await page.locator("#ip-metrics").screenshot({ path: metricsShot });
+  const links = await page.$$eval('[data-testid="ip-metrics-resources"] a', (as) => as.map((a) => a.href));
+  const row = (report.ips?.rows || []).find((x) => x.ip === ip) || null;
+  const mitre = [...new Set((row?.attacks || []).flatMap((a) => a.mitre || []))].sort();
+  const firstMitre = (row?.attacks || []).find((a) => a.mitre?.length)?.mitre[0] || null;
+  return { rowText, resText, want, metrics, links, row, shot, metricsShot, tiles, tileWant, tileBad, mitre, firstMitre,
+    fullChain: await page.locator('[data-testid="ip-metrics-full-chain"]').count() > 0 };
+}
+
 /** The page's "Copy LLM prompt" text for every anomaly against `python -m webprint.promptexport`. */
 async function promptParity(page) {
   const { execFileSync } = require("node:child_process");
@@ -365,6 +411,17 @@ async function promptParity(page) {
           ok &= check(`search ${SEARCH}: "/" focuses the header search box`, sf.focused);
           ok &= check(`search ${SEARCH}: Investigate lists its sessions on the full run`, sf.hash === "#investigate" && sf.rows > 0 && sf.rowText.includes(SEARCH), `${sf.rows} rows; ${sf.summary.slice(0, 160)}`);
         }
+        const ti = await threatIpsFlow(page, JSON.parse(f.text));
+        result.threatIps = { row: ti.rowText.slice(0, 200), resources: ti.want, links: ti.links.length };
+        result.screenshots.push(ti.shot, ti.metricsShot);
+        result.threatIps.tiles = ti.tiles;
+        ok &= check("Threat IPs: the headline tiles equal report.ips.totals", ti.tileBad.length === 0, ti.tileBad.join("; ") || Object.entries(ti.tileWant).map(([k, v]) => `${k} ${v}`).join(", "));
+        ok &= check("Threat IPs: 203.0.113.150's row shows its MITRE ATT&CK types (the Metrics card lists every technique)",
+          ti.mitre.length > 0 && ti.rowText.includes(ti.firstMitre) && ti.mitre.every((m) => ti.metrics.includes(m)), ti.mitre.join(", "));
+        ok &= check("Threat IPs: 203.0.113.150 is listed with 801 requests", ti.row?.requests === 801 && /203\.0\.113\.150/.test(ti.rowText) && /801/.test(ti.rowText), ti.rowText.slice(0, 160));
+        ok &= check("Threat IPs: the Azure resources card lists the estate's resource ids", ti.want.length > 0 && ti.want.every((n) => ti.resText.includes(n)), `${ti.want.join(", ")} in "${ti.resText.slice(0, 160)}"`);
+        ok &= check("Threat IPs: the row opens Investigate with the Metrics card (801 requests, FULL CHAIN, portal links)",
+          /801 requests/.test(ti.metrics) && ti.fullChain && ti.links.length > 0 && ti.links.every((h) => h.startsWith("https://portal.azure.com/#resource/subscriptions/")), `${ti.links.length} links`);
       }
       if (TARGET) {
         const tf = f.mid;
@@ -409,7 +466,7 @@ async function promptParity(page) {
       await page.waitForFunction(() => window.__webprintReady || window.__webprintError, null, { timeout: 180000 });
       const s = await page.evaluate(() => ({ err: window.__webprintError || null, tabs: document.querySelectorAll(".wp-tab").length }));
       result.classic = s;
-      ok &= check("the classic view boots", !s.err && s.tabs === 8, s.err || `${s.tabs} tabs`);
+      ok &= check("the classic view boots", !s.err && s.tabs === 9, s.err || `${s.tabs} tabs`);
       await page.screenshot({ path: path.join(OUT, "classic.png") });
     } catch (e) { ok &= check("the classic view boots", false, e.message); }
     ok &= check("classic: no page errors", errors.length === 0, errors.slice(0, 3).join(" | "));
@@ -444,6 +501,7 @@ function markdown(r) {
       + ` against ${t.full_fetch?.rows ?? "-"} for the full window${t.python_rows !== undefined ? ` (ir fetch --target-ip: ${t.python_rows})` : ""}; analyse ${s(t.ms)} s against ${s(t.full_ms)} s;`
       + ` report = Python: ${t.equal === undefined ? "not compared" : t.equal ? "**yes**" : "**no**"}.`);
   }
+  if (r.threatIps) lines.push("", `Threat IPs on the full run: ${r.threatIps.row}; Azure resources ${r.threatIps.resources.join(", ")}; ${r.threatIps.links} portal links in the Metrics card.`);
   if (r.search) lines.push("", `Header search on the full run: ${r.search.ip} -> Investigate, ${r.search.rows} session rows.`);
   lines.push(`Classic view: ${r.classic && !r.classic.err ? "boots" : "FAILED"}. Screenshots: ${r.screenshots.map((x) => `\`${path.relative(path.join(ROOT, "splunk"), x)}\``).join(", ")}.`);
   const failed = r.checks.filter((c) => !c.ok);

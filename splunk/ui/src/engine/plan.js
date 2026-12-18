@@ -16,6 +16,7 @@ import { BatchAcc, BatchStats } from "./fingerprint.js";
 import { FirstUse } from "./baseline.js";
 import { episodeKey, reduceEvents } from "./extras.js";
 import { cmpStr } from "./pystr.js";
+import { thinAdd, thinSorted, signinsCapped } from "./ipstats.js";
 
 const num = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -178,26 +179,39 @@ function bJoin(sp, cfg, shard, stats, target = null) {
 
 function reduceExtras(sp, cfg, stats) {
   let eps = [];
+  // the sign-in tally of every aad_signin episode (splunk/DESIGN.md 23.3), summed over the
+  // partitions
+  const signins = new Map();
   for (let p = 0; p < cfg.partitions; p++) {
     const recs = sp.take("x", p, cmpX);
     if (!recs) continue;
     const st = {};
-    eps.push(...reduceEvents(recs.map((x) => x[4]), cfg, st, { presorted: true }));
+    const si = new Map();
+    eps.push(...reduceEvents(recs.map((x) => x[4]), cfg, st, { presorted: true, signins: si }));
     for (const [k, v] of Object.entries(st)) inc(stats, k, v);
+    for (const [ip, [f, o]] of si) {
+      const c = signins.get(ip);
+      if (c === undefined) signins.set(ip, [f, o]);
+      else { c[0] += f; c[1] += o; }
+    }
   }
   eps.sort((a, b) => num(a.first, b.first) || cmpStr(a.key, b.key));
   if (eps.length > cfg.extras_max_events) {
     inc(stats, "extras_truncated", eps.length - cfg.extras_max_events);
     eps = eps.slice(0, cfg.extras_max_events);
   }
-  return eps;
+  const [kept, cut] = signinsCapped(signins);
+  if (cut) inc(stats, "ips_signin_truncated", cut);
+  return [eps, kept];
 }
 
 function reducePart(sp, cfg, part, purpose) {
   const stats = {};
   const out = { part, aggs: [], sessions: 0, requests: 0, first: null, last: null, stats,
     thins: [], blocks: [], batch: null, first_use: null, site_via: new Map(), sources: new Map() };
-  const sz = new Sessionizer(cfg, accFactory(cfg));
+  // ip: sessions dropped under min_events_ip, tallied per address (splunk/DESIGN.md 23.3)
+  const thin = purpose === "detect" ? new Map() : null;
+  const sz = new Sessionizer(cfg, accFactory(cfg), thin !== null ? (acc) => thinAdd(thin, acc) : null);
   let aggs = [];
   const flt = new NetGroupFilter(cfg);
   const batch = new BatchAcc(cfg.popularity_cap);
@@ -264,6 +278,7 @@ function reducePart(sp, cfg, part, purpose) {
   out.requests = requests;
   out.batch = batch.stats();
   out.first_use = fu;
+  out.thin = thin !== null ? thinSorted(thin) : null;
   return out;
 }
 
@@ -314,10 +329,14 @@ export function mergeOutputs(outs, cfg, purpose) {
   for (const [sid, d] of distributedMarks(thins, cfg)) marks.set(sid, { distributed: d });
   let sessions = 0, requests = 0;
   for (const o of outs) { sessions += o.sessions; requests += o.requests; }
+  // the thin tallies of every partition, address order within each (one Map: an address's
+  // sessions all sit in one partition)
+  const thin = new Map();
+  for (const o of outs) if (o.thin) for (const [ip, t] of o.thin) if (!thin.has(ip)) thin.set(ip, t);
   return { parts: outs.filter((o) => o.sessions).map((o) => o.aggs), sessions, requests,
     window: first !== null ? [first, last] : null, parse_stats: stats, marks, blocks, batch,
     first_use: fu, site_via: new Map([...siteVia].sort((a, b) => cmpStr(a[0], b[0]))), sources,
-    episodes: [] };
+    episodes: [], thin, signins: new Map() };
 }
 
 /**
@@ -371,10 +390,10 @@ export class PlanBuilder {
     step("join");
     for (let s = 0; s < cfg.join_shards; s++) { tJoin(sp, cfg, s, stats, target); yield; }
     for (let s = 0; s < cfg.join_shards; s++) { bJoin(sp, cfg, s, stats, target); yield; }
-    let episodes = [];
+    let episodes = [], signins = new Map();
     if (sp.dest.x.size) {
       step("extras");
-      episodes = reduceExtras(sp, cfg, stats);
+      [episodes, signins] = reduceExtras(sp, cfg, stats);
       yield;
     }
     step("reduce");
@@ -384,6 +403,7 @@ export class PlanBuilder {
     const res = mergeOutputs(outs, cfg, purpose);
     for (const [k, v] of Object.entries(stats)) inc(res.parse_stats, k, v);
     res.episodes = episodes;
+    res.signins = signins;
     res.target = target;
     return new AggRun(cfg, res);
   }

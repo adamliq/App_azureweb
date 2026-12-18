@@ -108,7 +108,7 @@ test("target: B_XFF is route.FLAG_BIT.xff_spoof; constants", () => {
   assert.equal(t.claims({ client_ip: "", xff: "203.0.113.150", flags: FLAG_BIT.xff_spoof }), true);
   assert.equal(t.claims({ client_ip: "", xff: "203.0.113.150", flags: 0 }), false);
   assert.deepEqual([...NOT_EVALUATED], ["cluster", "emerging", "vanished", "drift", "archetype_status", "learn"]);
-  assert.deepEqual([...PARTIAL], ["campaign", "motifs", "batch_popularity", "related", "waf_then_success", "distributed", "origin_join"]);
+  assert.deepEqual([...PARTIAL], ["campaign", "motifs", "batch_popularity", "related", "waf_then_success", "distributed", "origin_join", "ips_population"]);
 });
 
 test("target: keep, keepEntity, coversNet, contains, payload, report", () => {

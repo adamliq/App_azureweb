@@ -29,7 +29,7 @@ MIN_PREFIX = {4: 16, 6: 48}
 SEARCH_MIN_PREFIX = {4: 8, 6: 32}
 NOT_EVALUATED = ("cluster", "emerging", "vanished", "drift", "archetype_status", "learn")
 PARTIAL = ("campaign", "motifs", "batch_popularity", "related", "waf_then_success",
-           "distributed", "origin_join")
+           "distributed", "origin_join", "ips_population")
 MESSAGES = {
     "empty": "no address given",
     "too_long": "longer than 49 characters",

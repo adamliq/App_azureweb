@@ -35,7 +35,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable, Iterator, Sequence
 
-from . import __version__, jsonio, parallel
+from . import __version__, ipstats, jsonio, parallel
 from .aggregate import (BlockIndex, SessionAgg, acc_factory, drop_benign_nets, iter_aggs,
                         mark_distributed, mark_waf_then_success, projections)
 from .baseline import FirstUse, ProfileStore
@@ -85,6 +85,8 @@ class AggRun:
     owned: bool = False
     episodes: list = field(default_factory=list)   # extra-source episodes (section 13.9)
     target: object = None                          # target.Target of a targeted run (section 24)
+    thin_ips: list = field(default_factory=list)   # Threat IPs thin tallies (section 25)
+    signins: dict | None = None                    # Threat IPs sign-in tally {ip: [fail, ok]}
 
     def __iter__(self) -> Iterator[SessionAgg]:
         """k-way merge of the parts by (start, entity), marks applied."""
@@ -108,9 +110,11 @@ class AggRun:
 
 
 def _is_agg_file(path: Path) -> bool:
+    # the header line holds the whole config before the "webprint_aggs" key (sorted keys), so
+    # a fixed 4 KB sniff missed files exported with a larger config: read the first line
     try:
         with jsonio.open_any(path, "rb") as fp:
-            head = fp.read(4096)
+            head = fp.readline(1 << 20)
     except OSError:
         return False
     return b'"webprint_aggs"' in head
@@ -165,7 +169,7 @@ def _ingest_aggs(files: Sequence[Path], cfg: Config, root: Path, purpose: str, t
 def aggs_from_paths(paths: Sequence[str | Path], cfg: Config, *, purpose: str = "detect",
                     prog: Progress | None = None, pool=None, target=None) -> AggRun:
     """Log files, or aggregate files written by `export` (sniffed by the "webprint_aggs" key in
-    the first 4 KB); mixed input is allowed. purpose "baseline" also collects first-use.
+    the first line); mixed input is allowed. purpose "baseline" also collects first-use.
     `target` (target.Target, section 24): only the target's sessions; never with "baseline"."""
     if target is not None and purpose == "baseline":
         raise ValueError("a baseline run takes no target")
@@ -200,6 +204,8 @@ def aggs_from_paths(paths: Sequence[str | Path], cfg: Config, *, purpose: str = 
         res = parallel.merge_outputs(outs, cfg, purpose)
         res.parse_stats.update(stats)
         res.episodes = episodes
+        if log_files:
+            res.thin_ips, res.signins = list(run.thin_ips), run.signins
         return _run_from(cfg, res, root, owned, target)
     except BaseException:
         if owned:
@@ -245,7 +251,8 @@ def _run_from(cfg: Config, res: parallel.PlanResult, root: Path, owned: bool,
               target=None) -> AggRun:
     return AggRun(cfg, res.parts, res.sessions, res.requests, res.window, res.parse_stats,
                   res.marks, res.blocks, res.batch, res.first_use, res.site_via, res.sources,
-                  root, owned, list(getattr(res, "episodes", ()) or ()), target)
+                  root, owned, list(getattr(res, "episodes", ()) or ()), target,
+                  list(getattr(res, "thin_ips", ()) or ()), getattr(res, "signins", None))
 
 
 def aggs_from_records(records: Iterable[dict], cfg: Config, *, purpose: str = "detect",
@@ -735,6 +742,8 @@ def _detect_part(args) -> list:
     c = _CTX
     run, profiles, cfg, batch, emb = c["run"], c["profiles"], c["cfg"], c["batch"], c["emb"]
     pc: _PatternCtx | None = c.get("pat")
+    ipw = c.get("ips")          # (window, geo) of the Threat IPs fold (section 25)
+    ipp = ipstats.IpPart(ipw[0], ipw[1]) if ipw is not None else None
     it = run.iter_part(Path(path)) if run is not None else iter(c["aggs"][part])
     out = []
     fps = []
@@ -746,6 +755,10 @@ def _detect_part(args) -> list:
         for (a, fp, row), (pat, extra) in zip(blk, pats if pc is not None else
                                               [(None, None)] * len(blk)):
             elig = any(s.severity >= 2 and s.kind != "new_client" for s in fp.signals)
+            if ipp is not None and a.kind == "ip":
+                att = pat[1] if pat else None
+                ipp.add(a, att[0] if att else None, profiles.get(a.entity) is not None,
+                        fp.max_severity)
             live = (a.session_id, a.entity, a.kind, a.display, a.start, a.end, a.requests,
                     fp.max_severity, elig, a.known_scanner, tuple(sorted(a.peers)),
                     tuple(s.kind for s in fp.signals), part, pat)
@@ -770,6 +783,8 @@ def _detect_part(args) -> list:
             flush()
     flush()
     parallel.write_run(Path(fp_out), fps, cfg.spill_compress)
+    if ipp is not None:
+        ipp.close(Path(fp_out).parent / f"ips{part:05d}.run", cfg.spill_compress)
     if motifs is not None:
         for sh, recs in enumerate(motifs):
             if recs:
@@ -852,8 +867,10 @@ def _detect(run, aggs_by_part, parts, work, state, batch, stats, window, n_reque
     waf_trunc = run.blocks.truncated if run is not None else 0
     pctx = (_PatternCtx.for_detect(state, detail, pattern_readonly) if cfg.patterns
             else None)
+    enr = Enricher(cfg)
     _CTX.update(run=run, aggs=aggs_by_part, profiles=state.profiles, cfg=cfg, batch=batch,
-                emb=state.embedder, pat=pctx)
+                emb=state.embedder, pat=pctx,
+                ips=(window, enr.status in ("asn", "geo", "asn+geo")))
     prog.step("fingerprint", "fingerprinting live sessions", n_sessions)
     args = [(str(p) if p is not None else "", str(work / f"fp{i:05d}.run"), i)
             for i, p in enumerate(parts)]
@@ -982,7 +999,6 @@ def _detect(run, aggs_by_part, parts, work, state, batch, stats, window, n_reque
         anomalies = [build(j) for j in flagged]
     anomalies.sort(key=lambda a: (a["start"], a["entity"]))
     scores = [s for s in nn if s > -1.0] if not empty else []
-    enr = Enricher(cfg)
     report = {
         "webprint": __version__,
         "sessions": len(lives), "requests": n_requests,
@@ -1009,6 +1025,14 @@ def _detect(run, aggs_by_part, parts, work, state, batch, stats, window, n_reque
         report["clusters_truncated"] = cl_trunc
     if waf_trunc:
         report["waf_index_truncated"] = waf_trunc
+    # Threat IPs (section 25): per-IP rows and window totals from the partitions' partials
+    report["ips"] = ipstats.build(
+        lives=lives, types=types, prun=prun,
+        spills=[work / f"ips{i:05d}.run" for i in range(len(parts))],
+        thins=list(getattr(run, "thin_ips", None) or ()) if run is not None else (),
+        signins=(run.signins if run is not None and run.signins is not None
+                 else ipstats.signins_from_episodes(episodes)),
+        window=window, state=state, report=report, stats=stats, targeted=target is not None)
     if detail:
         results = _results(lives, types, nn, nn_row, own, tops, member, clusters, Q, fps, store)
         if prun is not None:

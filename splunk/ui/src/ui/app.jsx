@@ -9,6 +9,7 @@ import { OverviewView } from "./views/overview.jsx";
 import { AnomaliesView } from "./views/anomalies.jsx";
 import { PatternsView } from "./views/patterns.jsx";
 import { CampaignsView } from "./views/campaigns.jsx";
+import { IpsView } from "./views/ips.jsx";
 import { GraphView } from "./views/graph.jsx";
 import { DataView } from "./views/data.jsx";
 import { SettingsView } from "./views/settings.jsx";
@@ -21,7 +22,7 @@ export const Ctx = createContext(null);
 
 export const TABS = [
   ["overview", "Overview"], ["anomalies", "Anomalies"], ["patterns", "Patterns"], ["campaigns", "Campaigns"],
-  ["graph", "Graph"], ["investigate", "Investigate"], ["data", "Data"], ["settings", "Settings"],
+  ["ips", "Threat IPs"], ["graph", "Graph"], ["investigate", "Investigate"], ["data", "Data"], ["settings", "Settings"],
 ];
 const SOURCE_LABEL = { splunk: "Splunk", demo: "demo", files: "files" };
 const LOOKUP_KEY = "webprint:lookup";
@@ -84,6 +85,13 @@ export function App({ api, env, boot = null }) {
   const setTab = useCallback((t) => { setTabState(t); try { history.replaceState(null, "", `#${t}`); } catch { /* sandboxed */ } }, []);
   useEffect(() => { try { localStorage.setItem("webprint:theme", theme); } catch { /* storage blocked */ } }, [theme]);
   useEffect(() => { if (!tab) setTab(run ? "overview" : "data"); }, []);
+  // a new tab opens at its top (a long view's scroll position would otherwise carry over and
+  // leave the next view's first cards under the sticky header)
+  const lastTab = useRef(tab);
+  useEffect(() => {
+    if (lastTab.current !== tab && lastTab.current !== null && window.scrollY > 0) window.scrollTo(0, 0);
+    lastTab.current = tab;
+  }, [tab]);
 
   useEffect(() => {
     if (!engine) return undefined;
@@ -186,6 +194,7 @@ export function App({ api, env, boot = null }) {
         {tab === "anomalies" && <AnomaliesView />}
         {tab === "patterns" && <PatternsView />}
         {tab === "campaigns" && <CampaignsView />}
+        {tab === "ips" && <IpsView />}
         {tab === "graph" && <GraphView />}
         {tab === "investigate" && <InvestigateView />}
         {tab === "data" && <DataView />}

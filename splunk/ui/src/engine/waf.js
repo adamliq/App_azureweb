@@ -11,7 +11,7 @@ export const MAX_MATCH_VARS = 8, MAX_MATCH_VALUE = 64;
 
 export const WAF_HIT_FIELDS = ["id", "ts", "tracking_ref", "resource", "policy", "mode", "rule",
   "ruleset", "version", "group", "rule_id", "action", "host", "path", "query_keys", "client_ip",
-  "socket_ip", "match_vars", "match_values"];
+  "socket_ip", "match_vars", "match_values", "resource_id"];
 export const VERDICT_FIELDS = ["rules", "groups", "actions", "final_action", "mode", "blocked",
   "matched", "bot", "challenge", "custom", "match_vars"];
 
@@ -21,7 +21,7 @@ export function wafHit(...v) {
   return { kind: "waf", id: v[0], ts: v[1], tracking_ref: v[2], resource: v[3], policy: v[4], mode: v[5],
     rule: v[6], ruleset: v[7], version: v[8], group: v[9], rule_id: v[10], action: v[11], host: v[12],
     path: v[13], query_keys: v[14], client_ip: v[15], socket_ip: v[16], match_vars: v[17],
-    match_values: v[18] };
+    match_values: v[18], resource_id: v.length > 19 ? v[19] : "" };
 }
 
 export const ACTION_PRECEDENCE = ["block", "jschallengeblock", "redirect", "jschallengeissued",

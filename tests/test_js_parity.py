@@ -202,6 +202,114 @@ def test_demo_digest_matches_manifest(demo):
     assert (demo["js"] / "tune.json").read_text(encoding="utf-8") == man["tune"]
 
 
+# ------------------------------------------------------------------- Threat IPs (23)
+
+def _has_ips() -> bool:
+    try:
+        import webprint.ipstats  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+needs_ips = pytest.mark.skipif(not _has_ips(), reason="webprint has no ipstats yet (splunk/DESIGN.md 23)")
+
+
+def assert_ips_same(py_text: str, js_text: str, what: str) -> dict:
+    """report.ips of both engines byte-identical (canonical form); returns Python's block. The
+    whole report is compared elsewhere; this names the first differing ips path on its own."""
+    from webprint import ir
+    py, js = json.loads(py_text), json.loads(js_text)
+    assert "ips" in py and "ips" in js, f"{what}: report.ips missing ({'ips' in py}, {'ips' in js})"
+    if ir.canonical(py["ips"]) != ir.canonical(js["ips"]):
+        d = first_diff(py["ips"], js["ips"], "/ips")
+        assert d is None, f"{what}: first difference at {d}"
+    return py["ips"]
+
+
+@needs_node
+@needs_ips
+def test_demo_ips_identical(demo):
+    ips = assert_ips_same(demo["py"]["report"], (demo["js"] / "report.json").read_text(encoding="utf-8"),
+                          "demo report.ips")
+    assert ips["version"] == 1 and ips["unit"] == "hour" and ips["buckets"] == 24
+    rows = {r["ip"]: r for r in ips["rows"]}
+    a = rows["203.0.113.150"]
+    assert (a["requests"], a["full_chain"], a["devices"], a["aggressiveness"]) == (801, True, ["web-iis01"], "spray")
+    assert [r["ip"] for r in ips["rows"][:4]] == ["203.0.113.150", "203.0.113.88", "198.51.100.160",
+                                                  "198.51.100.23"]
+    assert ips["rows_kept"] <= ips["rows_total"] and ips["totals"]["thin_ips"] > 0
+    # Azure resources (DESIGN.md 25.5): the attacker's rows list the estate's resources, the
+    # totals hold the table and its rollups
+    assert a["resources"] and all(e["requests"] > 0 for e in a["resources"])
+    assert {e["type"] for e in a["resources"]} <= {"frontdoor", "waf", "apim", "appservice"}
+    res = ips["totals"]["resources"]
+    assert res["total"] >= len(res["rows"]) > 0 and res["subscriptions"] and res["resource_groups"]
+    assert all(e["malicious_ips"] is not None for e in res["rows"])
+    if _ir_version(DEMO / "live.wpir.csv.gz") >= 2:       # whole ids: the parts parse
+        assert all(e["subscription"] for e in res["rows"])
+
+
+@needs_node
+@needs_ips
+@pytest.mark.parametrize("variant", ["no-patterns", "ip+ua"])
+def test_demo_ips_variant_identical(tmp_path, variant):
+    """report.ips with the pattern layers off (no attacks, campaigns or devices) and in ip+ua
+    mode (rows merge the address's UA-family sessions)."""
+    over = {"no-patterns": {"patterns": ""}, "ip+ua": {"entity_mode": "ip+ua"}}[variant]
+    compare(DEMO, tmp_path, over)
+    py = json.loads((tmp_path / "js" / "report.json").read_text(encoding="utf-8"))
+    assert "ips" in py and py["ips"]["rows"]
+
+
+def _ir_version(path: Path) -> int:
+    import gzip
+    with gzip.open(path, "rt", encoding="utf-8") as fp:
+        return int(json.loads(fp.readline()[4:]).get("ir", 1))
+
+
+def _strip_resources(report: dict) -> dict:
+    """The report without what only the whole resource ids give (DESIGN.md 25.5)."""
+    ips = report.get("ips") or {}
+    (ips.get("totals") or {}).pop("resources", None)
+    for r in ips.get("rows") or ():
+        r.pop("resources", None)
+        r.pop("resources_more", None)
+    return report
+
+
+@needs_node
+@needs_ips
+def test_ir_v1_reads_the_same(estate3, tmp_path):
+    """Old IR (version 1: the web resourceid slot holds the last segment only) gives the same
+    report as IR 2 in both engines, but for report.ips resources; and the two engines agree on
+    the old file."""
+    from webprint import ir
+    if _ir_version(estate3 / "live.wpir.csv.gz") < 2:
+        pytest.skip("the projection writes IR 1")
+    old = tmp_path / "v1"
+    old.mkdir()
+    for name in FILES:
+        rows = []
+        for row in ir.iter_rows([estate3 / name]):
+            if row[0] in ir.WEB_CATS and row[2]:
+                row = list(row)
+                row[2] = row[2].rstrip("/").rsplit("/", 1)[-1]
+            rows.append(row)
+        ir.write_ir(rows, old / name, {"ir": 1, "kind": "mixed"})
+    shutil.copy(estate3 / "config.json", old / "config.json")
+    assert _ir_version(old / "live.wpir.csv.gz") == 1
+    compare(old, tmp_path / "cmp", {})                     # Python and JS on IR 1
+    cfg = json.loads((estate3 / "config.json").read_text(encoding="utf-8"))
+    v1 = json.loads((tmp_path / "cmp" / "js" / "report.json").read_text(encoding="utf-8"))
+    v2 = json.loads(run_python(estate3, cfg)["report"])
+    ids = [e["id"] for e in v1["ips"]["totals"]["resources"]["rows"]]
+    assert ids and not any("/" in x for x in ids)
+    assert all(e["subscription"] is None for e in v1["ips"]["totals"]["resources"]["rows"])
+    assert any(e["subscription"] for e in v2["ips"]["totals"]["resources"]["rows"])
+    assert ir.canonical(_strip_resources(v1)) == ir.canonical(_strip_resources(v2))
+
+
 def _lines(p: Path) -> list[str]:
     return p.read_text(encoding="utf-8").splitlines()
 
@@ -366,6 +474,18 @@ def test_targeted_identical(tmp_path, case):
     if case == "cidr":
         assert t["nets"] == ["net:203.0.113.0/24"]
         assert t["window"] == {"start": "2026-12-14T00:00:00Z", "end": "2026-12-15T00:00:00Z"}
+    if "ips" in rep:                                  # Threat IPs (23.7): the target's rows only
+        from webprint.target import Target
+        tg = Target.parse([x for t in target for x in t.split(",")])
+        assert rep["ips"]["rows"] and all(tg.contains(r["ip"]) for r in rep["ips"]["rows"])
+        assert "ips_population" in t["partial"]
+        if rep["ips"]["totals"]["signins"] is not None:
+            assert rep["ips"]["totals"]["signins"]["ips_without_web"] is None
+        if case == "ip":
+            r = rep["ips"]["rows"][0]
+            assert (r["ip"], r["requests"], r["full_chain"]) == ("203.0.113.150", 801, True)
+            assert r["resources"]
+            assert rep["ips"]["totals"]["resources"]["total"] == len(r["resources"]) + r["resources_more"]
 
 
 @pytest.fixture(scope="module")

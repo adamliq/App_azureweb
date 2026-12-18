@@ -900,4 +900,7 @@ def analyse_all(report: dict, backend: str = "heuristic", model: str | None = No
             a["analysis_error"] = repr(r[1])
         a["analysis"] = heuristic(a)
     anomalies.sort(key=lambda a: (-a["analysis"]["risk_score"], a.get("start", 0.0), a.get("entity", "")))
+    if "ips" in report:
+        from .ipstats import finish as ips_finish
+        ips_finish(report)        # Threat IPs verdict fields (DESIGN.md section 25)
     return report

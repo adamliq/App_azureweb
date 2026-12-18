@@ -152,9 +152,57 @@ Then read the results:
 | **Anomalies** | a virtual table of every flagged session (filters by type, verdict, entity kind, pattern, campaign, text) and the session panel: verdict and risk factors, ATT&CK and catalogue ids, recommended actions, signals, fingerprint, edges, neighbours, matched patterns, timing, motifs, stages, **Open raw events in Search**, and **Copy LLM prompt** (the exact system and user prompt the Python Claude analyst would send, to paste into an LLM you are allowed to use) |
 | **Patterns** | the 28-pattern library with counts and explanations; the **archetype map** (PCA of every session vector, drawn with WebGL2 in a worker); emerging, vanished and drift; shared and novel request motifs |
 | **Campaigns** | the campaign timeline across days, networks and extra-source events; for a selected campaign, the **kill chain** stage by stage with the evidence and how each event was joined |
+| **Threat IPs** | one row per client address of the run (below): tiles with changes against the previous half day or day, per-hour or per-day series, the top-IP table, attack types with MITRE ATT&CK ids, the outcome per attack type, targeted assets and Azure resources, engagement |
 | **Graph** | clients, sessions, routes, hosts, campaigns and clusters as a WebGL network (ForceAtlas2 layout in a worker); an adjacency table without WebGL2 |
 | **Investigate** | everything the open run knows about one IP, a range, an entity id or a text (below) |
 | **Settings** | the capability table and compute ladder with benchmark times, rung override, storage, memory ledger, the Edge JIT probe, and the engine configuration |
+
+### Threat IPs
+
+**Threat IPs** answers "which client addresses attacked us in this window, how hard, with what,
+against which assets, and did the WAF stop them?" from the run's own records only (the baseline
+answers just "was this address or its network seen before"; there is no history across runs and
+no threat intelligence). The client address is the one the trust rules resolved (a spoofed
+X-Forwarded-For value never gets a row).
+
+* **Tiles**: unique IPs, likely malicious, new against the baseline, requests (each with the
+  change between the window's two halves when it lies inside one UTC day, or against the
+  previous day, as an arrow and a number; none in a targeted run), the WAF-blocked share,
+  malicious IPs blocked (x/y), the median time to block (over the blocked likely-malicious
+  addresses; the tile says how many were never blocked) and to detect, and the
+  requests that succeeded after the address was first blocked. Likely malicious, New and Success
+  after block filter the table.
+* **Over the window**: unique IPs, likely-malicious IPs and requests per hour (a window of up to
+  two UTC days) or per day, with the compared ranges shaded.
+* **Top IPs**: every anomalous address (up to 2 000) and the top 500 others by requests; the rest
+  is summed and the page says how many. Filter by All, Anomalous, Likely malicious, New, Blocked
+  then succeeded, Direct to origin, or a text (address, pattern, MITRE id, host, campaign);
+  click a column to sort. A row (click or Enter) opens **Investigate** on the address, which then
+  shows a **Metrics** card with the address's row.
+* **Attack types (MITRE ATT&CK)** (a bar filters the table), **Outcome by attack type** (blocked,
+  failed, succeeded), **Targeted assets** (hosts, APIs, sites, origins, Defender devices) and
+  **Azure resources targeted**: per Front Door profile, API Management service and App Service
+  site (a request through Front Door counts for the profile and for the API or site behind it;
+  WAF records count under their Front Door profile; the IPs column counts every address with a
+  session, listed or not), with subscription and resource-group
+  filters that also narrow the table, and an **Open in Azure portal** link for ids of the strict
+  `/subscriptions/<guid>/resourceGroups/<name>/providers/<ns>/<type>/<name>` form.
+* **Engagement**: how long the addresses stayed, returning against new, spray against focused
+  (spray: at least 50 distinct paths and either 10 paths a minute or 3 hosts), and how many
+  requests were attributed through a trusted forwarded-for header.
+
+Every chart has a **Show as table** view. Notes under the tiles say when the WAF, sign-in or
+Defender logs are missing, when the WAF ran in detection mode, how many low-volume addresses were
+counted but not listed, and, in a targeted run, that the totals cover the targeted addresses only.
+A report from before this version opens with "This report predates Threat IPs".
+
+Not included, by design: history across runs (each run stands alone), threat intelligence or
+reputation, response and ticket metrics (Enterprise Security, SOAR), and outbound traffic. Geo and
+ASN appear only when a MaxMind database is configured.
+
+![Threat IPs on the full run of the docker estate](app/screenshot-threat-ips.png)
+
+![The Metrics card of 203.0.113.150 in Investigate](app/screenshot-ip-metrics.png)
 
 ### Search and investigate one IP
 

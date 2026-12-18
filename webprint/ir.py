@@ -18,7 +18,7 @@ Cell rules: a cell holds the field's value as text, as Splunk's ``json_extract``
 (strings verbatim, numbers as Splunk formats them, booleans ``True``/``False``, objects and arrays
 as compact JSON). An empty cell means absent (``null`` and ``""`` are empty too). Typed slots are
 decoded by ``row_to_record``: ``bool``, ``json`` and reduced forms that keep only what the
-parser reads (``lastseg``: the last segment of a web ``resourceId``; ``headers``: the four kept request headers as ``[name, value]`` pairs; ``matches``:
+parser reads (``rid``: a web ``resourceId``, lower-cased; ``headers``: the four kept request headers as ``[name, value]`` pairs; ``matches``:
 the WAF ``details.matches`` array; ``lasterror``: ``{"reason", "source"}``; ``targets``: the
 first four Entra audit targets), so cookies, bodies, other headers and
 error messages never leave Splunk.
@@ -61,7 +61,8 @@ from . import __version__, jsonio, parser
 from .config import (APP_CRED_OPS, CATEGORY_ALIASES, EXTRA_CATEGORY_ALIASES, KV_READ_OPS,
                      PRIV_OPS, extra_category, web_category)
 
-IR_VERSION = 1
+IR_VERSION = 2               # 2: the web resourceid slot carries the whole id (lower-cased);
+                             #   version 1 carried its last segment and still reads the same
 NSLOTS = 29                                    # f00..f28: the widest category (afd) has 29
 SLOT_NAMES = tuple(f"f{i:02d}" for i in range(NSLOTS))
 HEADER = ("cat",) + SLOT_NAMES
@@ -93,10 +94,10 @@ WEB_FIELDS: dict[str, tuple[str, ...]] = {
             "csusername", "result", "computername", "sport", "webprintquerydigest"),
 }
 WEB_TYPES: dict[str, dict[str, str]] = {
-    "afd": {"resourceid": "lastseg", "isreceivedfromclient": "bool"},
-    "waf": {"resourceid": "lastseg", "details": "matches"},
-    "apim": {"resourceid": "lastseg", "requestheaders": "headers", "lasterror": "lasterror"},
-    "app": {"resourceid": "lastseg"},
+    "afd": {"resourceid": "rid", "isreceivedfromclient": "bool"},
+    "waf": {"resourceid": "rid", "details": "matches"},
+    "apim": {"resourceid": "rid", "requestheaders": "headers", "lasterror": "lasterror"},
+    "app": {"resourceid": "rid"},
 }
 # The record category written back by row_to_record (any spelling CATEGORY_ALIASES maps works).
 CATEGORY_NAME = {"afd": "FrontDoorAccessLog", "waf": "FrontDoorWebApplicationFirewallLog",
@@ -306,13 +307,15 @@ def _reduce_targets(v) -> str:
     return _compact(t[:4])
 
 
-def _reduce_lastseg(v) -> str:
-    """The last segment of a web resourceId (the parser keeps only that, lower-cased)."""
-    c = cell(v)
-    return c.rstrip("/").rsplit("/", 1)[-1] if c else ""
+def _reduce_rid(v) -> str:
+    """A web resourceId, lower-cased (the parser lower-cases it too, takes its last segment
+    for `resource` and caps the whole id at parser.RID_MAX). An IR version 1 file carries only
+    the last segment: the parser reads it as a `resource` equal to today's and an id with no
+    parts (DESIGN.md 25.5)."""
+    return cell(v).lower()
 
 
-_REDUCERS = {"lastseg": _reduce_lastseg, "headers": _reduce_headers, "matches": _reduce_matches,
+_REDUCERS = {"rid": _reduce_rid, "headers": _reduce_headers, "matches": _reduce_matches,
              "lasterror": _reduce_lasterror, "targets": _reduce_targets}
 
 
@@ -422,7 +425,7 @@ _BOOLS = {"true": True, "false": False}
 
 
 def _decode(t: str, s: str):
-    if t == "lastseg":
+    if t == "rid" or t == "lastseg":
         return s
     if t == "bool":
         return _BOOLS.get(s.lower(), s)
@@ -819,8 +822,8 @@ def spl() -> dict[str, str]:
 
     def web_slot(cat: str, f: str) -> str:
         t = WEB_TYPES[cat].get(f)
-        if t == "lastseg":
-            return f'mvindex(split(rtrim({_spl_web_value(f)}, "/"), "/"), -1)'
+        if t == "rid":
+            return f'lower({_spl_web_value(f)})'
         if t == "matches":
             return 'coalesce(json_extract(wp_t1, "matches"), json_extract(wp_t1, "Matches"))'
         if t == "headers":
@@ -1089,7 +1092,8 @@ def schema() -> dict:
         "keep_headers": list(KEEP_HEADERS),
         "bools": {"true": True, "false": False},
         "types": {
-            "lastseg": "the last segment of the resourceId (the parser keeps no more); text",
+            "rid": "the resourceId, lower-cased (IR 2; IR 1 carried its last segment only, "
+                   "read the same way); text",
             "bool": "'true'/'false' in any case become booleans; other text stays text",
             "json": "JSON text, parsed",
             "matches": "the WAF details.matches array; decoded as {\"matches\": value}",
@@ -1121,7 +1125,46 @@ def vectors() -> dict:
             "row_times": [row_time(r) for r in rows],
             "window": {"window": list(win),
                        "kept": [i for i, r in enumerate(rows) if in_windows(row_time(r), [win])]},
-            "target": target_vectors()}
+            "target": target_vectors(),
+            "ipstats": ipstats_vectors(),
+            "resource_ids": resource_id_vectors()}
+
+
+# Azure resource ids (DESIGN.md 25.5): [raw resourceId, parser._resource_id (what the parser
+# keeps, and what the IR slot carries for ids up to RID_MAX), parser._resource (the last
+# segment, as before), parse_resource_id of the kept id].
+RID_CASES = (
+    "/SUBSCRIPTIONS/11111111-2222-3333-4444-555555555555/RESOURCEGROUPS/RG-SHOP-EDGE/PROVIDERS/"
+    "MICROSOFT.CDN/PROFILES/contoso-fd",
+    "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-api/providers/"
+    "Microsoft.ApiManagement/service/contoso-apim",
+    "/subscriptions/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/resourceGroups/rg-web/providers/"
+    "Microsoft.Web/sites/legacy-reports/slots/staging",
+    "/subscriptions/s/resourceGroups/rg/providers/Microsoft.Web/sites/x/",
+    "/subscriptions/s/resourceGroups/rg/providers/Microsoft.Web/sites",
+    "/subscriptions/s/resourceGroups/rg",
+    "/subscriptions/s/resourceGroups//providers/a/b/c",
+    "/subscriptions//resourceGroups/rg/providers/a/b/c",
+    "subscriptions/s/resourceGroups/rg/providers/a/b/c",
+    "/tenants/t/providers/Microsoft.aadiam",
+    "contoso-fd",
+    "CONTOSO-FD",
+    " /subscriptions/S/resourceGroups/RG/providers/A/B/C ",
+    "",
+    "/",
+    "/subscriptions/s/resourceGroups/rg/providers/a/b/" + "n" * 600,
+    "/subscriptions/s/resourceGroups/rg/providers/a/b/\u00e9t\u00c9<script>",
+)
+
+
+def resource_id_vectors() -> list:
+    from .parser import _resource, _resource_id, parse_resource_id
+    out = []
+    for raw in RID_CASES:
+        kept = _resource_id(raw)
+        out.append([raw, kept, _resource(raw), _resource(kept), parse_resource_id(kept),
+                    _reduce_rid(raw)])
+    return out
 
 
 # The target grammar, the targeted SPL and target_row_keep on edge cases (splunk/DESIGN.md
@@ -1220,6 +1263,262 @@ def target_vectors() -> dict:
                 for c in TARGET_SPL_VECTORS],
         "keep_row": _keep_row_vectors(),
     }
+
+
+# Threat IPs (splunk/DESIGN.md 23.12): hand-built aggregates through IpPart, build and finish;
+# engine/ipstats.js must give the same partials and blocks.
+_T0 = 1_797_206_400.0          # 2026-12-14T00:00:00Z
+
+
+def _ipagg(entity: str, start: float, end: float, requests: int, edges=(), **kw) -> dict:
+    from .aggregate import Edge, SessionAgg
+    from .sessionize import session_id
+    es = []
+    for e in edges:
+        e = dict(e)
+        e.setdefault("method", "GET")
+        e.setdefault("route", "/")
+        e.setdefault("first", start)
+        e.setdefault("last", end)
+        es.append(Edge(**e))
+    kind = entity.split(":", 1)[0]
+    a = SessionAgg(session_id=session_id(entity, start), entity=entity, display=entity[3:],
+                   kind=kind, start=start, end=end, requests=requests, truncated=0, edges=es,
+                   **kw)
+    return a.to_dict()
+
+
+def _hour(t: float) -> int:
+    return math.floor(t / 3600)
+
+
+def _thin(ses, req, first, last, b_in, b_out, blk, fwd, act) -> list:
+    """A thin tally of `ses` sessions that all lie in [first, last] (ipstats.thin_add): the
+    requests on the start hour and day."""
+    hs = [[h, req if h == _hour(first) else 0] for h in range(_hour(first), _hour(last) + 1)]
+    d0, d1 = math.floor(first / 86400), math.floor(last / 86400)
+    ds = [[d, req if d == d0 else 0] for d in range(d0, d1 + 1)]
+    return [ses, req, first, last, b_in, b_out, blk, fwd, act, hs, ds]
+
+
+def _thin_week(addr: str, t0: float) -> list:
+    """One 2-request thin session an hour for 7 days through ipstats.thin_add: more hours than
+    THIN_HOURS_CAP, so days and the per-day requests come from the day tally."""
+    from types import SimpleNamespace as NS
+
+    from .ipstats import thin_add, thin_records
+    tally: dict = {}
+    for h in range(7 * 24):
+        s = t0 + h * 3600 + 60
+        thin_add(tally, NS(addr=addr, entity="ip:" + addr, start=s, last=s + 5, n=2,
+                           bytes_in=1, bytes_out=2, nblk=0, fwd=0))
+    return thin_records(tally)[0][1]
+
+
+def _ok_edge(host: str, n: int, cat: str = "afd", **kw) -> dict:
+    d = {"host": host, "category": cat, "requests": n, "ok": n, "s2xx": n}
+    d.update(kw)
+    return d
+
+
+def ipstats_cases() -> list[dict]:
+    T0 = _T0
+    A, B, C, D = "203.0.113.150", "198.51.100.7", "198.51.100.9", "2001:db8:5::96"
+    portal, apim = "portal.contoso-shop.test", "contoso-apim.azure-api.net"
+    s1, s2 = "11111111-2222-3333-4444-555555555555", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+    fd = f"/subscriptions/{s1}/resourcegroups/rg-edge/providers/microsoft.cdn/profiles/contoso-fd"
+    am = (f"/subscriptions/{s1}/resourcegroups/rg-api/providers/microsoft.apimanagement/service/"
+          "contoso-apim")
+    site = (f"/subscriptions/{s2}/resourcegroups/rg-legacy/providers/microsoft.web/sites/"
+            "legacy-reports/slots/staging")
+    pol = (f"/subscriptions/{s1}/resourcegroups/rg-edge/providers/"
+           "microsoft.network/frontdoorwebapplicationfirewallpolicies/wafpolicy1")
+    day = {
+        "name": "day",
+        "window": [T0 + 100, T0 + 80000],
+        "aggs": [
+            _ipagg("ip:" + A, T0 + 3600, T0 + 3900, 100, [
+                {"host": portal, "category": "afd", "route": "/login", "requests": 60, "ok": 20,
+                 "s2xx": 20, "s4xx": 38, "s5xx": 2, "waf_blocked": 10},
+                {"host": apim, "category": "apim", "api": "orders", "route": "/orders",
+                 "requests": 40, "ok": 30, "s2xx": 30, "s4xx": 10}],
+                waf_actions={"block": 10, "log": 50}, first_block=T0 + 3700, ok_after_block=15,
+                forwarded=40, stages={"recon": [T0 + 3600, 5], "probe": [T0 + 3650, 3]},
+                ok_hosts=[apim, portal], hosts={apim: 40, portal: 60},
+                origins=["portal-origin.contoso-shop.test"], distinct_routes=60,
+                xff={"spoofed": 4, "client_ips": 1, "bogon": 0, "examples": ["10.0.0.1"]},
+                bytes_in=1000, bytes_out=5000,
+                resource_ids={"afd|" + fd: [58, 10], "afd|" + pol: [2, 0],
+                              "apim|" + am: [40, 0]}),
+            _ipagg("ip:" + B, T0 + 7200, T0 + 7260, 5, [_ok_edge("www.contoso-shop.test", 5)],
+                   ok_hosts=["www.contoso-shop.test"], hosts={"www.contoso-shop.test": 5},
+                   distinct_routes=2, bytes_in=50, bytes_out=500),
+            _ipagg("ip:" + A, T0 + 43200, T0 + 43300, 10, [_ok_edge(portal, 10)],
+                   ok_hosts=[portal], hosts={portal: 10}, distinct_routes=3, bytes_in=10,
+                   bytes_out=100, resource_ids={"afd|" + fd: [10, 0], "(other)": [1, 0]}),
+            _ipagg("ip:" + C, T0 + 50000, T0 + 50100, 20, [
+                {"host": "www.contoso-shop.test", "category": "afd", "route": "/login",
+                 "requests": 20, "s4xx": 20}],
+                waf_actions={"block": 20}, hosts={"www.contoso-shop.test": 20},
+                distinct_routes=1, resource_ids={"afd|contoso-fd": [20, 20]}),
+            _ipagg("ip:" + D, T0 + 60000, T0 + 60010, 3, [
+                _ok_edge("legacy-reports.azurewebsites.net", 3, "app")],
+                direct={"legacy-reports": 3}, hosts={"legacy-reports.azurewebsites.net": 3},
+                ok_hosts=["legacy-reports.azurewebsites.net"], distinct_routes=1,
+                origins=["legacy-reports.azurewebsites.net"], bytes_out=3000000,
+                resource_ids={"app|" + site: [3, 0]}),
+        ],
+        "pats": ["agentic_attack", None, None, "credential_stuffing", "origin_bypass"],
+        "maxsev": [3, 0, 0, 2, 3],
+        "types": [["PATTERN", "OUTLIER"], [], [], ["OUTLIER"], ["PATTERN"]],
+        "profiles": ["ip:" + B, "ip:2001:db8:5::1", "key:contoso-apim/partner"],
+        "thin": {A: _thin(1, 2, T0 + 70000, T0 + 70010, 100, 200, 1, 0, 10.0),
+                 "192.0.2.77": _thin(2, 3, T0 + 20000, T0 + 20030, 0, 0, 0, 3, 5.0)},
+        "signins": {A: [40, 0], "10.9.9.9": [3, 1]},
+        "report": {
+            "sources": {"aad_signin": 44, "mde_proc": 0},
+            "anomalies": [
+                {"kind": "ip", "entity": "ip:" + A, "stages": {"recon": [T0 + 3600, 5],
+                                                             "probe": [T0 + 3650, 3]},
+                 "analysis": {"verdict": "likely_malicious", "risk_score": 10}},
+                {"kind": "ip", "entity": "ip:" + C, "stages": {},
+                 "analysis": {"verdict": "suspicious", "risk_score": 5}},
+                {"kind": "ip", "entity": "ip:" + D, "stages": {},
+                 "analysis": {"verdict": "likely_malicious", "risk_score": 8}},
+                {"kind": "net", "entity": "net:198.51.100.0/24", "stages": {},
+                 "analysis": {"verdict": "likely_malicious", "risk_score": 9}}]},
+        "stats": {"waf": 30},
+    }
+    midnight = {
+        "name": "midnight",
+        "window": [T0 - 600, T0 + 4000],
+        "aggs": [_ipagg("ip:" + A, T0 - 300, T0 + 300, 6, [_ok_edge(portal, 6)],
+                        ok_hosts=[portal], hosts={portal: 6}, distinct_routes=2),
+                 _ipagg("ip:" + B, T0 + 3700, T0 + 3800, 4, [_ok_edge(portal, 4)],
+                        hosts={portal: 4}, distinct_routes=1)],
+        "thin": {"192.0.2.5": _thin(1, 1, T0 - 500, T0 - 500, 0, 0, 0, 0, 0.0)},
+    }
+    three = {
+        "name": "three_days",
+        "window": [T0, T0 + 2 * 86400 + 100],
+        "aggs": [_ipagg("ip:" + A, T0, T0 + 50, 5, [_ok_edge(portal, 5)], hosts={portal: 5}),
+                 _ipagg("ip:" + B, T0 + 86400, T0 + 86450, 7, [_ok_edge(portal, 7)],
+                        hosts={portal: 7}),
+                 _ipagg("ip:" + A, T0 + 2 * 86400, T0 + 2 * 86400 + 100, 9,
+                        [_ok_edge(portal, 9)], hosts={portal: 9})],
+        "types": [[], [], ["OUTLIER"]],
+        "report": {"anomalies": [{"kind": "ip", "entity": "ip:" + A, "stages": {},
+                                  "analysis": {"verdict": "likely_malicious",
+                                               "risk_score": 7}}]},
+    }
+    cap_aggs, cap_types, cap_sev = [], [], []
+    for i, (ip, n, sev, an) in enumerate((
+            ("192.0.2.1", 10, 3, True), ("192.0.2.2", 30, 2, True), ("192.0.2.3", 20, 2, True),
+            ("198.51.100.1", 50, 0, False), ("198.51.100.2", 40, 0, False),
+            ("198.51.100.3", 40, 0, False))):
+        cap_aggs.append(_ipagg("ip:" + ip, T0 + i, T0 + i + 10, n,
+                               [{"host": portal, "category": "afd", "requests": n, "s4xx": n,
+                                 "waf_blocked": 1}], hosts={portal: n}, first_block=T0 + i + 1))
+        cap_types.append(["OUTLIER"] if an else [])
+        cap_sev.append(sev)
+    caps = {"name": "caps", "caps": [1, 1], "window": [T0, T0 + 20], "aggs": cap_aggs,
+            "types": cap_types, "maxsev": cap_sev,
+            "report": {"anomalies_truncated": 0,
+                       "anomalies": [{"kind": "ip", "entity": "ip:192.0.2.1", "stages": {},
+                                      "analysis": {"verdict": "likely_malicious",
+                                                   "risk_score": 9}}]},
+            "stats": {"waf": 6}}
+    ipua = {
+        "name": "ip_ua",
+        "cfg": {"entity_mode": "ip+ua"},
+        "window": [T0 + 100, T0 + 500],
+        "aggs": [_ipagg("ip:203.0.113.5|Chrome", T0 + 100, T0 + 200, 8, [
+                    {"host": portal, "category": "afd", "requests": 8, "ok": 5, "s2xx": 5,
+                     "s4xx": 3, "waf_blocked": 3}], first_block=T0 + 150, ok_after_block=2,
+                    hosts={portal: 8}),
+                 _ipagg("ip:203.0.113.5|curl", T0 + 120, T0 + 300, 7, [_ok_edge(portal, 7)],
+                        hosts={portal: 7}),
+                 _ipagg("ip:203.0.113.5|Chrome", T0 + 400, T0 + 500, 4, [_ok_edge(portal, 4)],
+                        hosts={portal: 4})],
+        "types": [["OUTLIER"], [], []],
+        "maxsev": [2, 0, 0],
+        "profiles": ["ip:203.0.113.5|Firefox"],
+    }
+    spray = {
+        "name": "spray",
+        "window": [T0, T0 + 3600],
+        "aggs": [_ipagg("ip:198.51.100.30", T0, T0 + 300, 200, [_ok_edge(portal, 200)],
+                        distinct_routes=120, hosts={portal: 200},
+                        resource_ids={f"app|/subscriptions/{(s1, s2)[i % 2]}/resourcegroups/"
+                                      f"rg-{i % 3}/providers/microsoft.web/sites/site{i:02d}":
+                                      [10 + i % 4, i % 2] for i in range(18)}),
+                 _ipagg("ip:198.51.100.31", T0, T0 + 3000, 100, [_ok_edge(portal, 100)],
+                        distinct_routes=60, hosts={portal: 50, apim: 25, "x.test": 25}),
+                 _ipagg("ip:198.51.100.32", T0, T0 + 60, 100, [_ok_edge(portal, 100)],
+                        distinct_routes=49, hosts={portal: 100})],
+    }
+    detection = {
+        "name": "detection_mode_targeted",
+        "targeted": True,
+        "window": [T0, T0 + 100],
+        "aggs": [_ipagg("ip:" + A, T0, T0 + 100, 12, [
+                    {"host": portal, "category": "afd", "requests": 12, "s4xx": 12}],
+                    waf_actions={"block": 12}, hosts={portal: 12},
+                    stages={"exploit": [T0 + 40, 1]})],
+        "types": [["OUTLIER"]],
+        "signins": {A: [5, 0], "10.9.9.9": [1, 0]},
+        "report": {"sources": {"aad_signin": 6}},
+        "stats": {"waf": 12},
+    }
+    pre_change = {
+        "name": "pre_change_aggregates",
+        "window": [T0, T0 + 100],
+        "aggs": [_ipagg("ip:" + A, T0, T0 + 100, 12, [
+                    {"host": portal, "category": "afd", "requests": 12, "s4xx": 7, "ok": 5,
+                     "s2xx": 5, "waf_blocked": 7}],
+                    waf_actions={"block": 7, "allow": 5}, hosts={portal: 12})],
+        "types": [["OUTLIER"]],
+        "pats": ["vuln_scanner"],
+    }
+    empty = {"name": "thin_only", "window": None,
+             "thin": {"192.0.2.1": _thin(1, 2, T0, T0 + 5, 10, 20, 0, 0, 5.0)}}
+    week = {
+        "name": "thin_week",
+        "window": [T0, T0 + 7 * 86400 - 1],
+        # a regular session too, so the low-and-slow address has a row (days_seen, buckets)
+        "aggs": [_ipagg("ip:198.18.0.9", T0 + 30, T0 + 40, 3, [_ok_edge(portal, 3)],
+                        hosts={portal: 3})],
+        "thin": {"198.18.0.9": _thin_week("198.18.0.9", T0),
+                 "198.18.0.10": _thin_week("198.18.0.10", T0)},
+    }
+    half = {
+        "name": "half_day_morning",
+        "window": [T0 + 9 * 3600 + 5, T0 + 10 * 3600 + 600],
+        "aggs": [_ipagg("ip:" + A, T0 + 9 * 3600 + 5, T0 + 9 * 3600 + 500, 6,
+                        [_ok_edge(portal, 6)], hosts={portal: 6}),
+                 _ipagg("ip:" + B, T0 + 10 * 3600 + 5, T0 + 10 * 3600 + 600, 4,
+                        [_ok_edge(portal, 4)], hosts={portal: 4})],
+    }
+    geo = {
+        "name": "geo",
+        "window": [T0, T0 + 100],
+        "aggs": [_ipagg("ip:" + A, T0, T0 + 50, 5, [_ok_edge(portal, 5)],
+                        asns={"AS64500": 5}, countries={"NL": 3, "DE": 3}),
+                 _ipagg("ip:" + B, T0 + 10, T0 + 60, 4, [_ok_edge(portal, 4)],
+                        asns={"AS64500": 4}, countries={"US": 4})],
+        "types": [["OUTLIER"], []],
+        "report": {"enrichment": "asn+geo",
+                   "anomalies": [{"kind": "ip", "entity": "ip:" + A, "stages": {},
+                                  "analysis": {"verdict": "likely_malicious",
+                                               "risk_score": 6}}]},
+    }
+    return [day, midnight, three, caps, ipua, spray, detection, pre_change, empty, geo, week,
+            half]
+
+
+def ipstats_vectors() -> list:
+    from .ipstats import run_case
+    return [[c, run_case(c)] for c in ipstats_cases()]
 
 
 def schema_json() -> str:

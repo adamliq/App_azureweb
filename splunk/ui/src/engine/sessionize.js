@@ -180,7 +180,10 @@ export class Session {
 
 /** Batch driver over input sorted by (entity, ts, id) */
 export class Sessionizer {
-  constructor(cfg, factory) {
+  /** `onDrop(session)`: called for each ip: session dropped under min_events_ip (the thin
+   * tallies of splunk/DESIGN.md 23.3) */
+  constructor(cfg, factory, onDrop = null) {
+    this.onDrop = onDrop;
     this.cfg = cfg;
     this.factory = factory;
     this.idle = Number(cfg.idle_gap);
@@ -190,7 +193,11 @@ export class Sessionizer {
     this.minOther = cfg.min_events;
     this.cur = null; this.entity = null; this.start = 0; this.last = 0;
   }
-  keep(s) { return s.n >= (s.kind === "ip" ? this.minIp : this.minOther); }
+  keep(s) {
+    if (s.n >= (s.kind === "ip" ? this.minIp : this.minOther)) return true;
+    if (this.onDrop !== null && s.kind === "ip") this.onDrop(s);
+    return false;
+  }
 
   /** The session this request closed, if it was kept, else null */
   feedOne(view, r) {

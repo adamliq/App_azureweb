@@ -696,17 +696,31 @@ def _close(acc: EpisodeAcc, cfg: Config) -> dict:
     return d
 
 
+_SIGNIN_KEY = "x:aad_signin|"
+
+
 def reduce_events(events: Iterable[ExtraEvent], cfg: Config, stats: Counter, *,
-                  presorted: bool = False) -> list[dict]:
+                  presorted: bool = False, signins: dict | None = None) -> list[dict]:
     """The reduce step of one partition: sort, build episodes, keep the qualifying ones and the
     novelty candidates (the parent checks those against the extras profile), earliest first,
     at most extras_max_events. `presorted`: `events` already come in (key, ts, id) order (the
-    X-REDUCE merge), so they are streamed instead of collected and sorted."""
+    X-REDUCE merge), so they are streamed instead of collected and sorted. `signins` (Threat
+    IPs, DESIGN.md section 25): the fail and ok counts of every closed aad_signin episode,
+    qualifying or not, are added to signins[ip] = [fail, ok] (an empty IP is skipped)."""
     if not presorted:
         events = sorted(events, key=lambda e: (episode_key(e), e.ts, e.id))
     out = []
     for d in episodes(events, cfg, stats):
         stats[f"episodes_{d['source']}"] += 1
+        if signins is not None and d["source"] == "aad_signin":
+            ip = d["key"][len(_SIGNIN_KEY):]
+            if ip:
+                c = signins.get(ip)
+                if c is None:
+                    signins[ip] = [d["fail"], d["ok"]]
+                else:
+                    c[0] += d["fail"]
+                    c[1] += d["ok"]
         if d["qualified"] or d["novelty"]:
             out.append(d)
     out.sort(key=lambda d: (d["first"], d["key"]))

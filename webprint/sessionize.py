@@ -306,7 +306,8 @@ class Sessionizer:
     (others). Yields closed sessions in input order; the REDUCE stage re-sorts its output by
     (start, entity)."""
 
-    def __init__(self, cfg: "Config", factory: Factory) -> None:
+    def __init__(self, cfg: "Config", factory: Factory,
+                 on_drop: Callable[[SessionLike], None] | None = None) -> None:
         self.cfg = cfg
         self.factory = _factory(factory)
         self.idle = float(cfg.idle_gap)
@@ -314,13 +315,22 @@ class Sessionizer:
         self.window = float(cfg.window or 0.0)
         self.min_ip = int(cfg.min_events_ip)
         self.min_other = int(cfg.min_events)
+        # called with each ip: session dropped under min_events_ip (Threat IPs thin tallies,
+        # DESIGN.md section 25)
+        self.on_drop = on_drop
         self.cur = None
         self.entity = None
         self.start = 0.0
         self.last = 0.0
 
     def _keep(self, s) -> bool:
-        return s.n >= (self.min_ip if s.kind == "ip" else self.min_other)
+        if s.kind == "ip":
+            if s.n >= self.min_ip:
+                return True
+            if self.on_drop is not None:
+                self.on_drop(s)
+            return False
+        return s.n >= self.min_other
 
     def feed(self, view: View, r: WebRequest) -> Iterator[SessionLike]:
         closed = self.feed_one(view, r)
@@ -383,7 +393,8 @@ class StreamingSessionizer:
     before the last watermark starts a new session (stats['late']). Bounded by
     max_open_sessions: above it the longest-idle tenth closes early (stats['forced_close'])."""
 
-    def __init__(self, cfg: "Config", factory: Factory) -> None:
+    def __init__(self, cfg: "Config", factory: Factory,
+                 on_drop: Callable[[SessionLike], None] | None = None) -> None:
         self.cfg = cfg
         self.factory = _factory(factory)
         self.idle = float(cfg.idle_gap)
@@ -391,6 +402,9 @@ class StreamingSessionizer:
         self.window = float(cfg.window or 0.0)
         self.min_ip = int(cfg.min_events_ip)
         self.min_other = int(cfg.min_events)
+        # called with each ip: session dropped under min_events_ip (Threat IPs thin tallies,
+        # DESIGN.md section 25)
+        self.on_drop = on_drop
         self.cap = max(1, int(cfg.max_open_sessions))
         self.open: dict[str, _Open] = {}
         self.heap: list = []              # (deadline, gen, entity)
@@ -405,7 +419,13 @@ class StreamingSessionizer:
         return d
 
     def _keep(self, s) -> bool:
-        return s.n >= (self.min_ip if s.kind == "ip" else self.min_other)
+        if s.kind == "ip":
+            if s.n >= self.min_ip:
+                return True
+            if self.on_drop is not None:
+                self.on_drop(s)
+            return False
+        return s.n >= self.min_other
 
     def push(self, view: View, r: WebRequest) -> list[SessionLike]:
         ts = r.ts

@@ -89,6 +89,81 @@ the check refuses). Net keys (`covers_net`) skip this check. Vectors and
 Not covered by a parity test: `webprint detect` on aggregate files (`keep_entity`); the JS engine
 reads IR only.
 
+## Threat IPs: `report.ips` and Azure resource ids (2026-12-18)
+
+`report.ips` (`splunk/DESIGN.md` 23, `DESIGN.md` 25) is the per-IP block of the Threat IPs tab;
+the Azure resource ids (`DESIGN.md` 25.5) add `resources` to its rows and totals. The JS half
+follows `webprint/ipstats.py`, `parser.py` and `aggregate.py`.
+
+* `src/engine/ipstats.js` (new): `windowUnit`, `compareRanges`, `median`, `thinAdd` /
+  `thinSorted` (the `ThinIp` tallies), `signinsCapped`, `IpAcc` / `IpFold` (the per-IP
+  partials), `knownNets` (built per detect run, never cached: a live pipeline learns and
+  evicts profiles between polls), `build` (rows, population totals, series,
+  compare, histograms, `other`, resources) and `finish` (verdicts, verdict totals, medians,
+  `series.malicious`, `compare.*.malicious`, `attack_types`, `assets`, resource `malicious_ips`,
+  `geo`, the final sort; idempotent).
+* `src/engine/azres.js` (new): `resourceId` (`parser._resource_id`: the whole id lower-cased,
+  its last segment past `RID_MAX` = 512 code points), `lastSegment` (`parser._resource`),
+  `parseResourceId` (`parser.parse_resource_id`), `ridKey` (`"<cat>|<id>"`, WAF-only requests
+  under `afd`), `resourceEntry` (`ipstats.resource_entry`: type by provider, else by category)
+  and `portalUrl` (JS only, for the UI: `https://portal.azure.com/#resource<id>` only for an id
+  that is exactly `/subscriptions/<guid>/resourcegroups/<name>/providers/<ns>/<type>/<name>`).
+* `parser.js` / `waf.js` / `correlate.js`: `WebRequest.resource_id` and `WafHit.resource_id`
+  (appended fields), WAF-only requests take the hit's id. `ir.js` / `records.js`: the IR type
+  `rid` (IR 2) reads as text like `lastseg` (IR 1); `IR_MIN` = 1. `ingest/files.js`: IR files of
+  versions `IR_MIN`..`IR_VERSION` are read (IR 1 files no longer refused).
+* `aggregate.js`: `SessionAgg.first_block`, `ok_after_block`, `forwarded`, `resource_ids`
+  (`{"<cat>|<id>": [requests, blocked]}`, `ip:` sessions only, `RID_SESSION_CAP` = 32 keys, the
+  rest under `(other)`) after `origins`; `SessionAcc` slots `fb`, `oab`, `fwd`, `nblk`, `addr`,
+  `rids`. `sessionize.js`: `Sessionizer(cfg, factory, onDrop)`. `plan.js`: thin tallies per
+  REDUCE partition (`purpose: "detect"` only) into `AggRun.thin`, the sign-in tally into
+  `AggRun.signins` (capped, `parse_stats.ips_signin_truncated`). `extras.js`:
+  `reduceEvents(..., {signins})`. `campaigns.js`: `device` in joined events (not reported).
+  `patternrun.js`: `PatternRun.devicesOf`. `pipeline.js`: the fold in the part loop (after the
+  block's patterns), `report.ips = build(...)` after the anomaly cut. `analyst.js`:
+  `analyseAll` ends with `finish`. `target.js`: `PARTIAL` gains `ips_population`.
+* The browser keeps the partials in one `Map` instead of per-partition spills (23.6): the folds
+  run in the same `(start, entity)` order and an address's sessions sit in one partition, so the
+  sums, the capped sets (the 16 smallest names, `addSmall` = Python's `_add_small`, applied as
+  names arrive so a partial stays bounded) and every tie order are the same. Maps an address
+  rarely fills start as one shared empty object; `build` keeps no per-address object beyond its
+  `[ip, requests]` pair (splunk/PERFORMANCE.md, high-cardinality input).
+* `WebRequest.origin_rid` (appended after `resource_id`) and `Patch.origin_rid`: the joined
+  backend's `"apim|<id>"` (join 2) or `"app|<id>"` (joins 3 and 5), credited to the front
+  request's `ip:` session; an APIM row with `corr == "exact"` is not credited itself
+  (`aggregate.js` / `aggregate.py`, DESIGN.md 25.5).
+* Thin tallies: `hours` and `days` are `[key, requests]` pairs (`THIN_HOURS_CAP` 64,
+  `THIN_DAYS_CAP` 400). Python evicts the largest key at once, JS trims lazily at 4 x the cap
+  (flat arrays); a trimmed key is never among the final smallest, so `thinSorted` equals
+  `thin_records` counts included (`ipstats.test.mjs`, order-independence test, and the
+  `thin_week` vector).
+* `assets.app_sites` holds site names: `app` edge hosts go through `siteName` / `site_name`.
+* `compareRanges` / `_compare_sides` for a window inside one UTC day: the window's own halves
+  (`[0, h)` and `[buckets-h, buckets)`, `h = buckets // 2`), `null` for one bucket (vectors
+  `half_day_morning`, `day`).
+
+| Check | Where | Result |
+|---|---|---|
+| Counters on synthetic requests (block, detection mode, no socket IP, APIM trusted XFF), thin tallies via `onDrop`, the sign-in cap, window units and compare ranges, every 23.4 formula on hand-built aggregates, caps and `other`, thin-only and sign-in-only IPs, a session over midnight, an empty run, targeted `ips_without_web`, `finish` idempotent | `splunk/ui/test/ipstats.test.mjs` | pass |
+| Demo IR: the six synthetic attackers and the 23.9 totals | `ipstats.test.mjs` | pass |
+| `vectors.json` `ipstats` (detect block and finished block, resources included) | `ipstats.test.mjs` | pass |
+| Resource ids: upper/lower case, Log Analytics `_ResourceId`, missing, malformed, extra segments, over `RID_MAX`; entries and types; `resource_ids` counting and its cap; rows, totals, rollups, `finish`; the strict portal link; `vectors.json` `resource_ids` | `splunk/ui/test/azres.test.mjs` | pass |
+| IR 1 fixture (`odd.v1.wpir.csv`) parses to the same records as IR 2 but for `resource_id` (its last segment) | `splunk/ui/test/ir.test.mjs` | pass |
+| `report.ips` byte-identical on the demo IR (resources included), with the patterns off and in `ip+ua` mode; targeted runs (rows only for the target, `ips_population`, `ips_without_web` null, resources of the target only) | `tests/test_js_parity.py::test_demo_ips_identical`, `test_demo_ips_variant_identical[...]`, `test_targeted_identical[...]` | see the test summary of the run |
+| IR 1 (the estate-3 IR with the resourceid slot cut to its last segment) gives the IR 2 report minus resources, in both engines, and the engines agree on it | `tests/test_js_parity.py::test_ir_v1_reads_the_same` | see the test summary of the run |
+
+Notes:
+
+* `ThinIp` carries `active` (the sum of `last - start` of the thin sessions),
+  for "Σ_T thin durations" in `active_s`. Thin tallies carry no resource ids: thin requests are
+  not in `resources`.
+* Edge hosts equal to `(other)` (the capped edge) are not names: they are skipped for
+  `assets.afd`, `app_sites`, `apim_apis` and `n_hosts`, as `direct` keys `""`/`(other)` are.
+* A `null` subscription or resource group sorts as `""` (Python `x or ""`) in the rollups; the
+  JS maps key `null` as `""`, which no parsed part can be (empty segments give `null`).
+* Ties in `totals.resources.rows` (the same id under two categories with a known provider) keep
+  first-seen order in both engines (stable sorts over address order).
+
 ## Tolerances
 
 None in use. `splunk/ui/test/parity_tolerances.json` keeps one reviewed, inactive T1 entry for

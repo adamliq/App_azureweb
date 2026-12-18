@@ -9,6 +9,7 @@
 import { TABLES, patternInfo } from "../labels.js";
 import { buildPrompt, primaryType, SYSTEM_PROMPT } from "../../engine/prompt.js";
 import { lookupReport, lookupRows } from "../../engine/lookup.js";
+import { ipsPage, ipsSummary, ipRow, ipRows } from "./ips.js";
 
 const cmpStr = (a, b) => (a < b ? -1 : a > b ? 1 : 0);   // code-point order, as Python sorts
 const num = (x) => (typeof x === "number" && Number.isFinite(x) ? x : null);
@@ -306,6 +307,16 @@ export class ReportModel {
     }
     return { campaigns: camps, timeline: { lanes: camps.map((c) => c.id), dots, days, events, bands }, unlinked: this.r.extras_unlinked || [] };
   }
+
+  // ---------------------------------------------------------------- Threat IPs (splunk/DESIGN.md 23.10)
+  /** The top-IP rows, filtered, sorted and paged: {total, offset, rows, rowsTotal, rowsKept, other}. */
+  ips(args = {}) { return ipsPage(this.r, args); }
+  /** The report's ips block without rows, plus the splits the tab draws. */
+  ipsSummary() { return ipsSummary(this.r); }
+  /** One address's row and, when it has none, why: {row, reason}. */
+  ipRow(args = {}) { return ipRow(this.r, args); }
+  /** The kept rows of several addresses. */
+  ipRows(args = {}) { return ipRows(this.r, args); }
 
   // ---------------------------------------------------------------- graph model (13.5)
   /** scope: "anomalies" | "entity" | "campaign" | "cluster"; nodes and edges as columns. */

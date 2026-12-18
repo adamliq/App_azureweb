@@ -51,7 +51,10 @@ export function badWorkers(text) {
 /** Host names in http(s)/ws(s) URLs; the harmless ones are XML namespaces and a shader comment. */
 export const HARMLESS_HOSTS = new Set(["www.w3.org", "iquilezles.org",
   // JWT claim-type URIs that the Entra extras parser reads as keys (identifiers, never fetched).
-  "schemas.microsoft.com", "schemas.xmlsoap.org"]);
+  "schemas.microsoft.com", "schemas.xmlsoap.org",
+  // the Threat IPs "Open in Azure portal" link (engine/azres.js portalUrl): an anchor the analyst
+  // clicks (rel=noopener, new tab), never fetched by the app
+  "portal.azure.com"]);
 export function urlHosts(text) {
   const hosts = new Set();
   for (const m of text.matchAll(/(?:https?|wss?):\/\/([A-Za-z0-9.-]+\.[A-Za-z]{2,})/g)) hosts.add(m[1]);

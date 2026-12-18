@@ -1232,6 +1232,10 @@ Four panels:
 * **Table** of campaigns (status, new, agentic, patterns, days, sessions, entities, networks,
   success, max risk).
 
+**Threat IPs** (between Campaigns and Graph) has per-IP metrics from `report.ips`: headline
+tiles with deltas, the per-bucket series, the top-IP table, attack types (MITRE), targeted
+assets, outcomes and engagement. See section 23.
+
 ### 13.5 Graph
 
 sigma (WebGL) graph of client → session → route / host / backend, session → WAF rule group,
@@ -2324,3 +2328,642 @@ PY and JS start together. The shared contract is everything in 22.2 to 22.7 and 
 format. JS can start from the section text and switch to the generated vectors when PY lands them.
 The UI builder needs the JS `detect`/`planIr` arguments and `target.js`; until they land, it can
 build search against the demo report alone.
+
+---
+
+## 23. Threat IPs: per-IP metrics and the Threat IPs tab
+
+A **Threat IPs** tab answers "which client addresses attacked us in this window, how hard, with
+what, against which assets, and did the WAF stop them?". Every number comes from the data
+submitted to the run: the live window's web and extra-source records, and the baseline state
+only for "was this address or its network seen before". There is no history across runs, no
+threat intelligence, no ES or SOAR. The engine computes one new report block, `report.ips`,
+byte-identical in Python and JS (section 5). The tab and an Investigate card read it. This
+section is the shared contract; `DESIGN.md` section 25 is the Python half (module, plumbing,
+signatures, cost).
+
+### 23.1 Decisions
+
+| # | Decision | Why |
+|---|---|---|
+| I1 | **The row key is the resolved client address**: the address of the `ip:` entity (`entity[3:]`, cut at `|` in `ip+ua` mode). It is the address `sessionize.views` chose with the trust rules (`DESIGN.md` 6.1, 7.1). A spoofed X-Forwarded-For value never gets a row. | One definition of "the client", shared with targeting (22.1 T2). |
+| I2 | **Only `ip:` sessions feed a row.** `net:`, `key:`, `user:` and `origin:` sessions are other views of the same requests and would count them twice. | A request has at most one `ip:` view (an APIM call joined exactly to its Front Door request is already in that IP's Front Door session). |
+| I3 | **Computed in the existing passes, no per-request retention.** Three counters are added to `SessionAgg` (23.3). Per-IP partials are folded in the FPRINT pass of each partition (an IP's sessions all sit in one partition, because `ip:` views group by network). The parent keeps only the rows it reports. The verdict-dependent fields are filled at the end of the analyst (`analyse_all`). | Bounded memory at 1M+ records. Reuses the aggregates. |
+| I4 | **Bounded rows, never a silent cap.** Rows: every anomalous IP (up to `IPS_ANOMALOUS_MAX` = 2 000) plus the top `IPS_TOP` = 500 other IPs by requests. Everything else is summed in `other`, and `rows_total`/`rows_kept` say so. | A botnet day can have a million addresses; the tab needs the hostile ones and the heavy hitters. |
+| I5 | **Population numbers cover every IP**, not only the kept rows: unique IPs, baseline classes, series, histograms, attribution and aggressiveness counts. They are summed per partition. Verdict-based numbers (likely malicious, malicious blocked, the medians) come from the rows. All anomalous IPs are rows unless I4's cap bites, and then `totals.verdicts_complete` is false. | Honest totals at any size. |
+| I6 | **Only strings already in the report, or Azure-generated names.** Hosts are listed only when they answered 2xx/3xx unblocked (`ok_hosts`, which are estate hosts). APIM API names, App Service resource names, origin names, Defender device names, pattern ids and MITRE ids are listed. Other Host values are only counted. There are no paths, user agents, queries or claimed addresses. | The redaction stance of section 20.1: no new attacker-controlled text. |
+| I7 | **Low-volume IPs are counted, not rowed.** `ip:` sessions under `min_events_ip` (3) are dropped by the sessionizer today. REDUCE now tallies them per address ("thin", 23.3). IPs seen only in thin sessions count in the totals and series but have no row. Their hostility shows on the `net:` anomalies and campaigns. | On the e2e day, 306 of 1 100 addresses (the distributed 77.8x/185.220 members) have only 1-2 requests each. Leaving them out would understate unique IPs by 28%. |
+| I8 | **The tab sits between Campaigns and Graph.** The row click opens Investigate, which gains a Metrics card. | It reads as "who" after "what" (Patterns, Campaigns) and before the drill-down views. |
+
+### 23.2 `report.ips` (shape, version 1)
+
+```json
+"ips": {
+  "version": 1,
+  "unit": "hour", "t0": 1797206400.0, "buckets": 24,
+  "data": {"waf": true, "signin": true, "defender": true},
+  "caps": {"anomalous": 2000, "top": 500},
+  "rows_total": 794, "rows_kept": 618,
+  "totals": {
+    "ips": 1100, "thin_ips": 306, "thin_requests": 432,
+    "sessions": 851, "requests": 25101, "bytes_in": 0, "bytes_out": 0,
+    "anomalous": 118, "likely_malicious": 73, "suspicious": 3, "benign_anomalous": 42,
+    "verdicts_complete": true,
+    "baseline": {"returning": 164, "new_in_known_net": 92, "new": 538},
+    "new_malicious": 0,
+    "blocked_requests": 4778, "blocked_share": 0.1904, "waf_detect": 0,
+    "success_after_block": 3256, "ips_success_after_block": 55,
+    "malicious_blocked": 28,
+    "median_time_to_block_s": 0.0, "median_time_to_detect_s": 2.0,
+    "aggressiveness": {"spray": 4, "focused": 790},
+    "attribution": {"direct": 24981, "forwarded": 120, "spoofed_claims": 30, "ips_forwarded": 2},
+    "direct_to_origin": 1,
+    "signins": {"failed": 0, "ok": 0, "ips": 0, "ips_without_web": 0}
+  },
+  "series": {"ips": [4, 6, "..."], "new": [3, 1, "..."], "requests": [12, 40, "..."],
+             "malicious": [0, 1, "..."]},
+  "compare": {"basis": "half",
+              "previous": {"from": 0, "to": 12, "ips": 168, "new": 0, "requests": 5028, "malicious": 44},
+              "current":  {"from": 12, "to": 24, "ips": 652, "new": 0, "requests": 19641, "malicious": 29}},
+  "hist": {"duration_edges_s": [60, 600, 3600, 14400, 86400], "duration": [0, 0, 0, 0, 0, 0],
+           "requests_edges": [10, 100, 1000, 10000], "requests": [167, 592, 34, 1, 0]},
+  "other": {"ips": 482, "sessions": 0, "requests": 0, "bytes_in": 0, "bytes_out": 0,
+            "blocked_requests": 0, "anomalous": 0},
+  "attack_types": [{"id": "agentic_attack", "ips": 2, "likely_malicious": 2, "sessions": 2,
+                    "requests": 1398, "blocked": 126, "failed": 965, "succeeded": 307,
+                    "mitre": ["T1059", "T1110", "T1190", "T1505.003", "T1595.002", "T1595.003"]}],
+  "assets": [{"kind": "host", "name": "api.contoso-shop.test", "ips": 9, "likely_malicious": 6}],
+  "mitre": {"T1190": "Exploit Public-Facing Application", "T1595.002": "Active Scanning: Vulnerability Scanning"},
+  "geo": {"asn": [["AS64500", 12, 3]], "country": [["NL", 40, 2]]},
+  "rows": [{
+    "ip": "203.0.113.150", "net": "203.0.113.0/24",
+    "first_seen": 1797238800.0, "last_seen": 1797242986.0,
+    "duration_s": 4186.0, "active_s": 4186.0, "days_seen": 1, "buckets": [9, 10],
+    "baseline": "new",
+    "requests": 801, "sessions": 1, "bytes_in": 948800, "bytes_out": 2013053,
+    "status": {"2xx": 249, "3xx": 0, "4xx": 543, "5xx": 9, "none": 0},
+    "waf": {"block": 61, "detect": 0, "challenge": 0, "log": 680, "allow": 0},
+    "success_after_block": 191,
+    "signins": {"failed": 40, "ok": 0},
+    "anomalies": 1, "types": ["OUTLIER", "PATTERN", "CAMPAIGN"], "max_severity": 3,
+    "verdict": "likely_malicious", "max_risk": 10,
+    "attacks": [{"id": "agentic_attack", "sessions": 1, "requests": 801, "blocked": 61,
+                 "failed": 491, "succeeded": 249,
+                 "mitre": ["T1059", "T1110", "T1190", "T1505.003", "T1595.002", "T1595.003"]}],
+    "stages": ["recon", "probe", "credential_attack", "exploit", "foothold", "privilege",
+               "credential_access", "cloud_recon"],
+    "mitre": ["T1059", "T1087.004", "T1098.001", "T1098.003", "T1110", "T1190", "T1505.003",
+              "T1526", "T1555.006", "T1595.002", "T1595.003"],
+    "assets": {"hosts": ["api.contoso-shop.test", "contoso-apim.azure-api.net", "portal.contoso-shop.test"],
+               "n_hosts": 3, "afd": ["api.contoso-shop.test", "portal.contoso-shop.test"],
+               "apim_apis": ["orders"], "app_sites": [], "origins": ["portal-origin.contoso-shop.test"]},
+    "direct_to_origin": false,
+    "devices": ["web-iis01"], "campaigns": ["K0020"], "full_chain": true,
+    "paths": 486, "paths_per_min": 6.97, "aggressiveness": "spray",
+    "first_malicious": 1797238814.104742, "time_to_detect_s": 14.105, "time_to_block_s": 345.895,
+    "attribution": {"direct": 741, "forwarded": 60, "spoofed_claims": 0, "direct_share": 0.9251}
+  }]
+}
+```
+
+The numbers are from the prototype on the e2e live day (23.9). Values shown as 0 or `"..."`
+are placeholders. The `assets` lists of the row (APIM API, origin) are illustrative.
+
+**Presence.** `report.ips` is always present in a detect report, in targeted runs too. With no
+`ip:` session and no thin IP, it has `rows: []`, zero totals, `series` arrays of length
+`buckets`, `compare: null` and medians `null`. `geo` is present only when `report.enrichment`
+is `asn`, `geo` or `asn+geo`; a row's `asn`/`country` keys likewise (23.4). The browser has no
+mmdb, so `geo` never appears in a browser run. It appears in a Python report run with an mmdb.
+
+**Types and formatting** (canonical form, section 5.3):
+
+* Counts are ints.
+* Times are epoch seconds as floats, unrounded, like anomaly `start`.
+* Durations in seconds are `round(x, 3)`.
+* Shares are `round(x, 4)`, and `0.0` when the denominator is 0.
+* `paths_per_min` is `round(x, 2)`.
+* Lists of names are sorted by code point (`cmpStr`) and hold at most 16 entries (`LIST_CAP`).
+* `stages` follow `KILL_CHAIN` order.
+* `types` follow `OUTLIER, CLUSTER, PATTERN, CAMPAIGN`.
+* `null` is used only where this section says so.
+
+**Fields filled by `finish`.** `detect` leaves these as `null`, and `analyse_all` fills them
+(23.6):
+
+* per row: `verdict`, `max_risk`;
+* in `totals`: `likely_malicious`, `suspicious`, `benign_anomalous`, `new_malicious`,
+  `malicious_blocked`, `median_time_to_block_s`, `median_time_to_detect_s`;
+* `series.malicious`, `compare.*.malicious`, `attack_types`, `assets`.
+
+### 23.3 Engine inputs: new counters and side outputs
+
+**`SessionAgg`** gains three fields, appended after `origins` in this order:
+
+* `first_block: float = 0.0`: the smallest `ts` of a request with `waf.blocked`; 0.0 when
+  there is none.
+* `ok_after_block: int = 0`: requests with `200 <= status < 400`, not blocked, and
+  `ts >= first_block`, counted when the request is added after a block was already seen
+  (processing order).
+* `forwarded: int = 0`: in `ip:` sessions only, requests whose address is not the recorded
+  peer. The peer is `socket_ip` for `afd`/`waf` and `client_ip` for `apim`/`app`. So it counts
+  Front Door requests resolved through a trusted proxy or with no socket IP, and APIM requests
+  resolved from the trusted right-most X-Forwarded-For hop. Origin `app` requests joined to a
+  Front Door request return early and are not counted.
+
+The three fields ride in `to_dict`, `to_wire` and `from_dict`. `SCHEMA_VERSION` stays 1:
+`from_dict` already defaults missing keys, so aggregate files written before this change read
+with zeros. The effect on time to block is described in 23.4. `SessionAcc` gains the slots
+`fb`, `oab`, `fwd`, `addr` (the address of an `ip:` view, `""` otherwise) and `nblk` (the
+number of blocked requests, used only for thin tallies).
+
+**Thin tallies (REDUCE).** `Sessionizer(..., on_drop=fn)` calls `fn(acc)` for each `ip:`
+session it drops under `min_events_ip`, only for `purpose="detect"`. The REDUCE task of
+partition *p* folds the dropped sessions per address:
+
+```
+ThinIp(addr) = [sessions, requests, first, last, bytes_in, bytes_out, blocked, forwarded, active,
+                hours, days]
+```
+
+`hours` maps each absolute hour `floor(ts/3600)` from `floor(start/3600)` to `floor(last/3600)`
+of a thin session to the requests of the thin sessions that **started** in it (0 for an hour a
+session only spans); `days` does the same for UTC days `floor(ts/86400)`. Both are written as
+sorted `[key, requests]` pairs and keep the `THIN_HOURS_CAP` = 64 smallest hours and the
+`THIN_DAYS_CAP` = 400 smallest days. A key evicted by the cap is larger than every key kept
+after it, so it never comes back: the kept counts are exact and the result does not depend on
+order. An hourly window (at most two UTC days, 48 hours) never reaches the hour cap; a daily
+window reads the days, so a low-and-slow address under `min_events_ip` counts on every day it
+was active (review: an hours-only tally of 64 hours showed a 7-day address on its first 3 days
+and put all of its requests in its first bucket). The task writes the tallies sorted by address next to its aggregate spill
+(`AggRun.thin[p]`, aligned with `AggRun.parts`). Aggregate-file input, `aggs_from_records` and
+`LivePipeline` have no thin tallies.
+
+**Sign-in tally (X-REDUCE).** `extras.reduce_events(..., signins=None)` adds `fail` and `ok`
+of **every** closed `aad_signin` episode, qualifying or not, to `signins[ip]`. The IP is the
+episode key after `x:aad_signin|`, and an empty IP is skipped. The parent sums the partitions
+into `AggRun.signins`. It keeps the top `SIGNIN_IPS_MAX` = 200 000 IPs by
+`(-(fail+ok), ip)`; when it drops any, it sets `parse_stats["ips_signin_truncated"]` to the
+number dropped (absent when 0).
+
+**Devices.** `campaigns.join_episodes` puts `"device"` in each joined event dict. It is
+internal: `kill_chain` projects events to their existing keys, so the report does not change.
+`PatternRun.campaigns` records
+`devices_of[cid] = sorted({e.device for e in joined[cid] if e.source == "mde_proc" and e.device})`.
+
+### 23.4 Per-IP formulas
+
+These terms are used below:
+
+* *S(ip)*: the IP's `ip:` sessions in `(start, entity)` order.
+* *T(ip)*: its thin tally, or none.
+* *F(ip)*: the flagged sessions among *S* (`types` non-empty).
+* `bucket(t)`: `floor(t/u) - floor(t0/u)`, clamped to `[0, buckets-1]`. `u` is 3600 or 86400
+  (23.5).
+* `day(t)`: `floor(t/86400)`.
+
+| Field | Formula and edge cases |
+|---|---|
+| `ip`, `net` | the address; `subnet_of(ip, net_prefix_v4, net_prefix_v6)` (/24, /64). IPv6 addresses are the text the parsers produce. No other canonicalisation is applied, and an IPv4-mapped form stays distinct. |
+| `first_seen`, `last_seen` | min `start`, max `end` over *S* and *T*'s first/last |
+| `duration_s` | `round(last_seen - first_seen, 3)` (span, gaps included) |
+| `active_s` | `round(Σ_S (end - start) + Σ_T thin durations, 3)`, summed in *S* order |
+| `days_seen` | the number of distinct `day()` values in the union of `[day(start), day(end)]` over *S*, plus `floor(h/24)` for each of *T*'s hours *h*. A session that spans midnight counts on both days: its requests are never more than `idle_gap` (30 min) apart and it lasts at most `max_session` (4 h), so every day and hour between its start and end has a request. |
+| `buckets` | the sorted union of `bucket(start)..bucket(end)` over *S*, plus `bucket(h*3600)` for *T*'s hours |
+| `baseline` | `"returning"` if `state.profiles.get(a.entity)` exists for any *a* in *S* (a profile is the baseline's evidence of the entity). Else `"new_in_known_net"` if `net` is in `known_nets`, the /24 (/64) of every `ip:` profile address, built afresh in each detect run (a live pipeline learns and evicts profiles between polls; a cache keyed on the store's size went stale when both happened). Else `"new"`. In `ip+ua` mode an address seen before only with another UA family reads as not returning (documented). Thin-only IPs are never `returning` (the baseline also drops thin sessions). |
+| `requests`, `sessions`, `bytes_in`, `bytes_out` | sums over *S* and *T* (`sessions` counts thin sessions too) |
+| `status` | `2xx`, `3xx`, `4xx`, `5xx`, `none` = sums of `s2xx`, `s3xx`, `s4xx`, `s5xx`, `s0` over every edge of every session in *S* (the `OTHER` edge included, so the sums are exact). 1xx is not shown. Thin requests are not in `status`. |
+| `waf` | `block` = Σ `edge.waf_blocked` (actual blocks, prevention mode) + *T*.blocked. `detect` = Σ max(0, `waf_actions["block"]` − blocked per session): block rules in **detection** mode. `challenge` = `jschallengeblock + jschallengeissued + jschallenge + redirect`. `log` = `log + anomalyscoring`. `allow` = `allow + jschallengepass + jschallengevalid`. |
+| `success_after_block` | Streamed over *S* in order, with `fb` = 0 at first. For a session *a*: if `fb == 0` and `a.first_block > 0`, then `fb = a.first_block` and add `a.ok_after_block`. Else if `fb > 0`, add `ok(a)` (Σ `edge.ok`) when `a.start > fb`, `a.ok_after_block` when `a.first_block > 0`, else 0; then `fb = min(fb, a.first_block)` when that is > 0. Exact in `ip` mode, where an entity's sessions do not overlap. In `ip+ua` mode overlapping sessions can be undercounted. |
+| `signins` | `{"failed", "ok"}` from `AggRun.signins[ip]` (zeros when absent); `null` when `report.sources.aad_signin == 0` |
+| `anomalies` | `len(F)` (suppressed known scanners included) |
+| `types`, `max_severity` | union of `types` over *F*; max `maxsev` over *S* |
+| `verdict`, `max_risk` | `finish`: the worst `analysis.verdict` (`likely_malicious` > `suspicious` > `benign`) and the max `analysis.risk_score` over the report's anomalies whose `kind == "ip"` and address is `ip`. `null` when none is in the report: not anomalous, or every anomaly cut by `report_max_anomalies`. |
+| `attacks` | For each session in *S* with an attack/abuse match `att = pat[1]` (the first attack/abuse-family match, `patternrun.live_block`), add to `att.id`: `sessions` +1, `requests`, `blocked` (Σ `waf_blocked`), `succeeded` (Σ `edge.ok`), `failed` = requests − blocked − succeeded (≥ 0). Kept: ids that occur on at least one session of *F*. `mitre` is the technique ids of the library definition's `mitre`: the first whitespace-delimited token of each string, sorted, unique. Sorted by `(-requests, id)`. `[]` when the library layer is off. |
+| `stages` | `KILL_CHAIN`-ordered union of the keys of each *F* anomaly's `stages` that are in `KILL_CHAIN` (`finish`; web `post` is dropped as in `kill_chain`), and of `kill_chain.stages` of every campaign in `campaigns` |
+| `mitre` | sorted union of `attacks[].mitre` and the technique ids of `kill_chain.mitre` of its campaigns |
+| `assets.hosts` | the sorted union of `ok_hosts` over *S*, the first 16 |
+| `assets.n_hosts` | the distinct Host values over *S* (`hosts` keys), counted up to 256 (`HOSTS_COUNT_CAP`) |
+| `assets.afd` | hosts of `afd`/`waf` edges with `ok > 0` |
+| `assets.apim_apis` | non-empty `api` of `apim` edges |
+| `assets.app_sites` | site names: keys of `direct`, plus the hosts of `app` edges with `ok > 0` as site names (`x.azurewebsites.net` and `x.scm.azurewebsites.net` -> `x`; a custom domain stays as it is), so one site is one name |
+| `assets.origins` | union of `origins` |
+| `direct_to_origin` | any session with a non-empty `direct` |
+| `devices`, `campaigns`, `full_chain` | `campaigns` = sorted `prun.member_of[j]` over *S*. `devices` = union of `prun.devices_of[cid]`. `full_chain` = any campaign's `kill_chain.full_chain`. `[]`/`false` with the campaigns layer off. |
+| `paths` | Σ `distinct_routes` over *S* (per-session distinct non-static route templates; a route repeated across sessions counts again) |
+| `paths_per_min` | `round(paths / max(active_s/60, 1), 2)`, with `active_s` unrounded |
+| `aggressiveness` | `"spray"` when `paths >= 50` and (`paths_per_min >= 10` or `n_hosts >= 3`); else `"focused"`. Many distinct paths fast, or many paths across several hosts, is a scanner or agentic sweep. A few routes hammered (BOLA, stuffing, an origin pull) is focused. |
+| `first_malicious` | Only when `anomalies > 0`, else `null`. It is the min of: the first timestamps of the `probe`, `exploit` and `post` motif stages (`a.stages[s][0]`) over *S*; and the IP's first block (`min a.first_block > 0`). A block is itself a probe-stage request (`B`), so with the motifs layer on the first block is never earlier than the first probe. When both are empty (motifs off and no block, or only `recon`-stage evidence such as BOLA or an origin pull), it is the `start` of the earliest session in *F*. |
+| `time_to_detect_s` | `round(first_malicious - first_seen, 3)`: how long the IP looked normal |
+| `time_to_block_s` | `round(fb_ip - first_malicious, 3)`, with `fb_ip` = min `first_block > 0` over *S*. It is ≥ 0 by construction. `null` when the IP was never blocked, when `first_malicious` is null, or when the IP has blocked requests but every `first_block` is 0.0 (aggregate files from before this change). |
+| `attribution` | `direct` = requests − Σ `forwarded`. `forwarded` = Σ `forwarded` (*S* and *T*). `spoofed_claims` = Σ `xff.get("spoofed", 0)` (requests whose header claimed an address the trust rules ignored). `direct_share` = direct / requests. |
+| `asn`, `country` | only when enrichment is on: the key with the largest summed count in `asns` / `countries` over *S* (ties: `cmpStr`); `""` when unknown |
+
+### 23.5 Totals, series, compare, histograms, `other`
+
+**Window and unit.** The window is `report.window`: the first and last request of the run,
+targeted runs included.
+
+* `n_days = day(end) - day(start) + 1`.
+* `unit = "hour"` when `n_days <= 2`, else `"day"`. `u` is 3600 or 86400.
+* `t0 = floor(start/u) * u`.
+* `buckets = floor(end/u) - floor(start/u) + 1`.
+* With no window: `unit: "day"`, `t0: 0.0`, `buckets: 0`.
+
+**Population totals** are summed per partition over every IP, kept or not, including thin-only
+IPs:
+
+| Field | Value |
+|---|---|
+| `ips` | IPs with a regular session, plus thin-only IPs |
+| `thin_ips`, `thin_requests` | thin-only IPs and their requests |
+| `sessions`, `requests`, `bytes_in`, `bytes_out` | sums |
+| `anomalous` | IPs with `anomalies > 0` |
+| `baseline` | the three counts |
+| `blocked_requests`, `waf_detect` | Σ `waf.block`, Σ `waf.detect` |
+| `blocked_share` | `round(blocked_requests / requests, 4)` |
+| `success_after_block` | the sum |
+| `ips_success_after_block` | the number of IPs with a sum > 0 |
+| `aggressiveness` | counts over IPs with a regular session |
+| `attribution` | sums, plus `ips_forwarded` (IPs with `forwarded > 0`) |
+| `direct_to_origin` | IP count |
+| `signins` | `failed` and `ok`: sums over every IP in `AggRun.signins`. `ips`: its size. `ips_without_web`: sign-in IPs with no web request. `null` when `aad_signin == 0`, and `ips_without_web` is `null` in targeted runs, where extras are fetched unfiltered (22.1 T4). |
+
+These do not count as web IPs and never get a row.
+
+**Verdict totals** (`finish`, from the rows):
+
+| Field | Value |
+|---|---|
+| `likely_malicious`, `suspicious`, `benign_anomalous` | rows by verdict |
+| `new_malicious` | likely-malicious rows with `baseline == "new"` |
+| `malicious_blocked` | likely-malicious rows with `time_to_block_s` not null |
+| `median_time_to_block_s` | the median over those rows |
+| `median_time_to_detect_s` | the median over likely-malicious rows |
+| `verdicts_complete` | `other.anomalous == 0` and no `anomalies_truncated` |
+
+The **median** is taken over the sorted values: the middle value for an odd count, `(a+b)/2`
+for an even count, then `round(x, 3)`. It is `null` for no values.
+
+**Series.** Each is a list of length `buckets`:
+
+* `ips[b]`: IPs whose `buckets` contain `b`;
+* `new[b]`: `baseline == "new"` IPs whose first bucket is `b`;
+* `requests[b]`: requests of sessions that start in `b`, plus the thin requests of the thin
+  sessions that start in `b` (the tally's `hours` for an hourly window, `days` for a daily one;
+  requests of keys past the cap, which an hourly window never has, go to the last kept key's
+  bucket, so the series always sums to the requests). A session that crosses a bucket edge
+  counts in its start bucket;
+* `malicious[b]`: likely-malicious rows whose `buckets` contain `b` (`finish`).
+
+**Compare** is `null` when `buckets == 0`. It has two sides, each a half-open bucket range
+`[from, to)` with `ips`, `new`, `requests` and `malicious` over that range. The IP counts are
+unique per side: an IP counts once if any of its buckets is in the range.
+
+| Window | `basis` | `previous` | `current` |
+|---|---|---|---|
+| `n_days == 1` | `"half"` | the window's first `h = buckets // 2` hours, `[0, h)` | its last `h` hours, `[buckets-h, buckets)`; the middle hour of an odd count is in neither. With `buckets == 1` compare is `null`. Both sides always hold data: a window inside one half of the clock day (every targeted run, or a run whose data ends before noon) no longer gets an empty side and a "-100%" delta (review ux-targeted-compare-empty-half). |
+| `n_days == 2` (hourly) | `"day"` | the first day's hour buckets | the second day's |
+| `n_days >= 3` | `"day"` | bucket `buckets-2` | bucket `buckets-1` |
+
+The UI shows the deltas (current − previous) and the percentage change, except in a targeted
+run (`report.target.partial` lists `ips_population`: the counts are the targeted addresses',
+so a change says nothing) or when a side is empty (`from == to`, reports written before this
+rule). A partial last day is
+compared as it is; the tile note says "the window ends at HH:MM".
+
+**Histograms** cover IPs with a regular session. Each bucket index is
+`bisect_right(edges, value)`:
+
+* `duration` over `duration_s`, with edges 60, 600, 3600, 14400 and 86400 seconds (6 buckets);
+* `requests` over requests, with edges 10, 100, 1000 and 10000 (5 buckets).
+
+**`other`** is what is not in `rows`:
+
+* `ips` = `totals.ips - rows_kept` (thin-only IPs included);
+* `sessions`, `requests`, `bytes_in`, `bytes_out` and `blocked_requests` are the totals minus
+  the rows' sums;
+* `anomalous` is the number of anomalous IPs cut by `IPS_ANOMALOUS_MAX`.
+
+**`attack_types`** (`finish`) combines the rows' `attacks` per id: `ips`, `likely_malicious`
+(rows with that verdict), and sums of `sessions`, `requests`, `blocked`, `failed` and
+`succeeded`, with the union of `mitre`. It is sorted by `(-ips, -requests, id)`.
+
+**`assets`** (`finish`) is over rows with `anomalies > 0`. There is one entry per
+`(kind, name)`:
+
+* `host` from `assets.hosts`;
+* `api` from `apim_apis`;
+* `app` from `app_sites`;
+* `origin` from `origins`;
+* `device` from `devices`.
+
+Each entry has `ips` and `likely_malicious`. The list is sorted by
+`(-likely_malicious, -ips, kind, name)`; the first 25 are kept.
+
+**`mitre`** maps every technique id in the rows (and `attack_types`) to a name. The name is the
+text after the id in the library or kill-chain string; when several differ, the shortest wins,
+then `cmpStr`. The UI labels its chart axes from this map.
+
+**`geo`** (enrichment on only) gives `asn` and `country` as `[key, ips, likely_malicious]`. The
+ten largest by `ips` are kept, ties by key. `likely_malicious` is filled by `finish`.
+
+**Row selection and order.**
+
+1. The parent ranks anomalous IPs by `(-max_severity, -anomalies, -requests, ip)` and keeps
+   the first `IPS_ANOMALOUS_MAX`. The ranking needs only the live columns: requests summed from
+   the lives.
+2. It streams every partition's partial spill once. It keeps the partials of those IPs and a
+   heap of the top `IPS_TOP` non-anomalous IPs by `(-requests, ip)`.
+3. `detect` writes the rows in `(-anomalies, -requests, ip)` order.
+4. `finish` re-sorts them by `(-(max_risk if not null else -1), -anomalies, -requests, ip)`.
+
+Every comparison of addresses and names is by code point (Python `str` order, JS `cmpStr`).
+
+### 23.6 Where each part runs, and cost
+
+| Stage | What | Memory |
+|---|---|---|
+| MAP/JOIN | nothing new | |
+| REDUCE | 3 `SessionAcc` counters; thin tallies on drop | O(1) per session; O(thin addresses) per partition task |
+| X-REDUCE | sign-in tally per episode | O(sign-in IPs) per partition |
+| FPRINT (per partition, `_detect_part` / the JS part loop) | `IpPart.add(agg, att, known)` for each `ip:` session, after the block's patterns; `IpPart.close(thin, signins, known_nets, window)` writes every per-IP partial to a spill (`ips{p}.run`, marshal tuples, address order) and returns the partition's population sums (totals, series, compare sides, histograms, geo counters) | O(IPs in the partition): about 0.5-1.5 KB an IP in Python, at most 64 sessions' worth of sets |
+| parent, after `prun.finish` | rank anomalous IPs from `lives`; stream the spills (step 2 above); build rows from partial + lives + `prun` (`member_of`, `devices_of`, campaign kill chains); `report["ips"]` | O(`IPS_ANOMALOUS_MAX + IPS_TOP`) partials + the bucket arrays |
+| `analyse_all` tail | `ipstats.finish(report)` (idempotent) | O(rows) |
+
+**Cost at 1M+ records.** Folding a session costs about as much as one `waf_actions` pass and an
+edge sum: small next to fingerprinting. The spill is about 300 bytes an IP. 1M IPs read once
+take about 1 s. The parent holds no per-IP state beyond the kept rows. `known_nets` is one pass
+over the profile keys (about 1 s per million profiles), cached on the `State`. Its memory is
+the distinct networks, not the addresses. Expected overhead: under 5% of detect, which the PY
+builder measures with `bench` and records in 25.8 of `DESIGN.md`.
+
+**JS.** The JS engine runs the same folds in its part loop and may keep the partials in a `Map`
+instead of a spill, since it already holds every fingerprint. The results must be the same:
+same selection, same sums in the same order.
+
+### 23.7 Targeted runs
+
+The rows are the target's addresses: the kept `ip:` sessions, so every address of a /24 target
+that had sessions. Thin tallies are filtered like the views. `report.target.partial` gains
+`"ips_population"` (appended; the constant changes in `target.py` and `target.js`). The banner
+then says "Threat IPs totals cover the targeted addresses only". `totals.signins.ips_without_web`
+is `null` (extras are fetched whole). Per-row fields equal the full run's for the same address,
+except:
+
+* `baseline`, which is unchanged anyway;
+* `campaigns`, `devices` and `full_chain`, which follow the partial campaign linking of 22.4;
+* `attacks`, when `batch_popularity` moves a pattern score.
+
+The tests compare them on the six attackers.
+
+### 23.8 Edge cases
+
+| Case | Behaviour |
+|---|---|
+| IP only in extra sources (sign-ins, KV caller, Graph) | No row. Counted in `totals.signins.ips_without_web`; joined to a campaign only through the kill chain, as now. |
+| IPv6 | /64 for `net` and `known_nets`; code-point sort. `2001:db8::1` and `2001:DB8::1` are different texts if a source writes upper case (known gap, as targeting). |
+| Spoofed X-Forwarded-For | The row is the resolved address. The claim adds to `attribution.spoofed_claims`, and the claimed address never gets a row or a series count. |
+| Session over midnight | It counts in both days' `days_seen`/`buckets`, and its requests count in the start bucket. |
+| WAF in detection mode | `waf.block == 0`, `waf.detect > 0`, `time_to_block_s` null. The UI says "WAF in detection mode: nothing was blocked" instead of "0 blocked". |
+| No WAF records | `data.waf` false; WAF fields 0; `time_to_block_s` null. Tiles say "no WAF logs". |
+| No extras | `data.signin`/`data.defender` false; `signins: null`; `devices: []`. |
+| Known scanner | It is anomalous with verdict `benign` (suppressed), so it counts in `benign_anomalous`, not malicious. |
+| `report_max_anomalies` cut | Rows keep `anomalies` from the lives, but `verdict` and `max_risk` are `null` for IPs whose every anomaly was cut; `verdicts_complete` false. |
+| Analyst = Claude | `finish` uses whatever verdicts the analyst returned. The canonical report compares heuristic runs only (section 5). |
+| `LivePipeline` (`watch`) | Per poll. No thin tallies; sign-ins only from the qualifying episodes of the poll. |
+| Aggregate files from before the change | `first_block`, `ok_after_block` and `forwarded` are 0. `time_to_block_s` is null, `success_after_block` is 0, and all requests count as direct. |
+
+### 23.9 Evidence (prototype on the docker e2e IR, 2026-12-18)
+
+The prototype is in `/tmp/claude-0/s/345889105001/scratchpad/tips/`:
+
+* `proto.py`: per-IP folds over the engine's live `ip:` aggregates plus the heuristic report;
+* `proto2.py`: a per-request reference for `first_block`, `ok_after_block`, attribution and the
+  first probe/exploit/post request;
+* `proto3.py`: hourly series and halves.
+
+The baseline was built from the e2e baseline IR, the threshold was tuned, and the live day was
+2026-12-14 (25 101 web requests from client IPs, 432 of them in thin sessions).
+
+* **Population.** 794 IPs had a regular session. The per-request view sees 1 100, so 306 are
+  thin. 118 IPs are anomalous: 73 likely malicious and 3 suspicious. Baseline: 164 returning,
+  92 new in a known /24, 538 new. Requests per IP: 167 under 10, 592 at 10-99, 34 at 100-999,
+  1 at 1 000 or more. Aggressiveness: 4 spray (203.0.113.150, 198.51.100.160, 198.51.100.23 and
+  the known scanner 192.0.2.10) and 790 focused. The WAF blocked 4 778 requests (19%); 3 256
+  requests from 55 IPs succeeded after the IP's first block. Attribution: 24 981 direct, 120
+  forwarded (two IPs), 30 spoofed claims.
+* **Blocking.** 28 of the 73 likely-malicious IPs were blocked. The median time to block is
+  0.0 s: most were blocked on their first malicious request. The two ARTEX IPs were the slow
+  ones (257 s and 346 s). The median time to detect is 2.0 s.
+* **Halves.** First half (00-12 UTC): 168 IPs, 5 028 requests, 44 malicious. Second half:
+  652 IPs, 19 641 requests, 29 malicious. The hourly IP count peaks at 234-235 in hours 12-13
+  (the distributed flood and scan).
+* **Attackers:**
+
+| IP | Reqs | Baseline | Status 2xx/4xx/5xx | WAF block/log | After block | Sign-ins fail/ok | Pattern | Aggr. | Detect / block |
+|---|---|---|---|---|---|---|---|---|---|
+| 203.0.113.150 | 801 | new | 249 / 543 / 9 | 61 / 680 | 191 | 40 / 0 | agentic_attack, FULL CHAIN, device web-iis01 | spray (486 paths, 6.97/min, 3 hosts) | +14.1 s / +345.9 s after |
+| 198.51.100.160 | 597 | new in known /24 | 58 / 490 / 49 | 65 / 472 | 3 | – | agentic_attack (partial chain) | spray (34.96/min) | +32.4 s / +257.1 s |
+| 198.51.100.23 | 400 | new in known /24 | 1 / 399 / 0 | 26 / 374 | 1 | – | vuln_scanner | spray (40.68/min) | 0 / 0 (blocked at once) |
+| 203.0.113.88 | 600 | new | 410 / 190 / 0 | 0 / 0 | 0 | – | bola_enumeration (61.5 MB out) | focused (1 path) | 0 (recon only, fallback) / never |
+| 192.0.2.150 | 25 | new | 25 / 0 / 0 | no WAF row | 0 | – | origin_bypass, direct to legacy-reports.azurewebsites.net, 13.3 MB out | focused | 0 (fallback) / never |
+| 91.200.15.27 | 46 | new | 1 / 44 / 0 (+1 3xx) | 0 / 46 | 0 | – | credential_stuffing | focused | +2.0 s / never (WAF only logged) |
+
+  The sort puts 203.0.113.150, 203.0.113.88, 198.51.100.160 and 198.51.100.23 first (risk
+  10, then requests).
+
+### 23.10 The Threat IPs tab (`views/ips.jsx`)
+
+`TABS` gains `["ips", "Threat IPs"]` after `campaigns`, with hash `#ips`. The view uses the
+existing shell, `Card`, `Tile`, `Seg`, `VirtualTable`, `Sparkline` and `Chart`, and the colour
+roles of `charts.jsx`:
+
+* verdicts: `verdictColor`;
+* blocked: `--good`;
+* failed: `--baseline-pt`;
+* succeeded: `--critical`;
+* malicious against everything: `--critical` against `--series-1`;
+* baseline classes: `--series-1` (returning), `--series-4` (new in known net), `--series-2`
+  (new).
+
+There are no new colours. Under 1 280 px wide every grid collapses to one column.
+
+1. **Headline tiles** (`.wp-tiles`, auto-fit 150 px).
+
+   | Tile | Value | Note |
+   |---|---|---|
+   | Unique IPs | the total | `+Δ vs previous day` or `vs first half`, and the thin count |
+   | Likely malicious | the count | the delta, and suspicious |
+   | New vs baseline | new | returning · new in known net |
+   | Requests | the total | the delta |
+   | WAF blocked | the share | blocked requests, or "no WAF logs" / "detection mode" |
+   | Malicious blocked | x/y | |
+   | Median time to block | `fmtDur`, or "never" | |
+   | Median time to detect | `fmtDur` | |
+   | Success after block | requests | IPs |
+
+   Each delta is a `<span class="wp-delta up|down">` with an arrow and a text label, so it does
+   not rely on colour alone. A tile filters the table where that makes sense (likely
+   malicious, new, success after block). The tiles use `Seg` filter values; in targeted runs
+   they read "targeted addresses".
+2. **Over the window** (Card, `.wp-grid cols-3`): three small bar charts
+   (`ipSeriesOption`). They show unique IPs, likely-malicious IPs and requests per bucket
+   (hour or day), with the compare ranges as a faint `markArea` and the tooltip delta against
+   the previous bucket. They stay ECharts bars, not `Sparkline`, so they get axes and
+   keyboard-reachable tooltips (`aria-label` summarises the series).
+3. **Top IPs** (Card): a `Seg` filter (All · Anomalous · Likely malicious · New · Blocked then
+   succeeded · Direct to origin), a text filter (address prefix, pattern id or name, MITRE id,
+   host, campaign id), the count "N of M IPs shown · K others summarised" (from `rows_total`,
+   `rows_kept`, `other`), and a `VirtualTable` (`rowKey = ip`, `fetchPage` from the model,
+   sortable) with these columns:
+
+   | Column | Content |
+   |---|---|
+   | Risk | `Risk` |
+   | IP | `EntityCell` with `InvestigateButton` |
+   | Verdict | `Verdict` |
+   | Reqs | the count |
+   | Days | `days_seen` |
+   | Baseline | a tag |
+   | Assets | `n_hosts`, plus a "direct" tag when `direct_to_origin` |
+   | Types (MITRE) | the pattern names with the first MITRE id; the title lists all ids |
+   | Time to block | `fmtDur`, "never" or – |
+   | Bytes | `fmtBytes(bytes_out)`; the title gives in/out |
+
+   Enter or a click on a row opens Investigate for the address. The Investigate button keeps
+   its own tab stop.
+4. **Attack types (MITRE)** (`rankedBarsOption`): IPs per attack type, labelled
+   "pattern name · T-id", with a click filtering the table.
+5. **Targeted assets** (`stackedBarsOption`, new): the top 15 `assets`, likely-malicious IPs
+   against other anomalous IPs, with the kind as a prefix label (host, API, site, origin,
+   device).
+6. **Outcome by attack type** (`outcomeBarsOption`, new): 100% stacked horizontal bars of
+   blocked, failed and succeeded requests per attack type, with the counts in the tooltip and a
+   legend with text.
+7. **Engagement** (Card, `.wp-grid cols-2`):
+   * a duration histogram (`categoryBarsOption`, new: the six labelled buckets `<1 m … ≥1 d`
+     for all IPs, with likely-malicious rows overlaid from the rows);
+   * the baseline mix (three-segment bar and counts);
+   * spray against focused (all IPs and the malicious split);
+   * attribution confidence (direct share bar, forwarded IPs, spoofed claims);
+   * geo/ASN top 10 (only when `ips.geo` exists).
+8. **Notes**: shown under the tiles as `.wp-banner` info, one line each, when they apply:
+   * cap notes;
+   * "no WAF logs" or "WAF in detection mode";
+   * "no Entra sign-in logs";
+   * "no Defender logs";
+   * thin IPs ("306 IPs with fewer than 3 requests are counted but not listed");
+   * `verdicts_complete` false.
+
+**Accessibility and fit.** Every chart has `role="img"` and an `aria-label` summary, plus a
+"Show as table" toggle (`<details>` with a plain table) for the attack, asset and outcome
+charts. Focus order: tiles, filters, table, charts. The layout must have no horizontal overflow
+at 1 280 × 800 and 1 920 × 1 080, at zoom 100% and 125%, in light and dark. The table keeps
+`freeze = 2` (Risk, IP).
+
+**Investigate Metrics card** (`components/IpMetrics.jsx`, new; also used by nothing else). When
+the query kind is `ip` it appears above Sessions and shows that address's row as a `.wp-kv`
+grid:
+
+* first and last seen, duration and active time, days;
+* baseline;
+* requests, sessions, bytes in and out;
+* a status mix bar;
+* the WAF counts with success after block;
+* sign-ins;
+* verdict and risk;
+* attacks with MITRE;
+* stages;
+* assets;
+* direct to origin;
+* devices;
+* campaigns and FULL CHAIN;
+* aggressiveness;
+* time to detect and time to block;
+* attribution;
+* geo.
+
+When the query kind is `cidr`, the card shows a compact table of the kept rows in the range.
+When the address has no row, it says why: "No requests from this address in the run" or
+"Counted but not listed: only anomalous IPs and the top 500 by requests are kept (N others)".
+
+**Model and RPC.** In `ui/model/report.js`, `ReportModel` gains three methods:
+
+* `ips({filter, q, sort, dir, offset, limit})` returns
+  `{total, rows, rowsTotal, rowsKept, other}`. It sorts on the row fields with `ip` as the
+  final key.
+* `ipsSummary()` returns `{version, unit, t0, buckets, data, totals, series, compare, hist,
+  attack_types, assets, mitre, geo, target, enrichment}`.
+* `ipRow(ip)` returns `{row | null, reason}`.
+
+All three work on imported Python reports and the demo. A report without `ips` (older
+reports) shows an Empty state: "This report predates Threat IPs; re-run the analysis". The
+methods are added to `VIEW_QUERIES` (`ui/model/api.js`) and `VIEW_METHODS`
+(`engine/index.js`, one line).
+
+### 23.11 Tests
+
+| Where | Owner | What |
+|---|---|---|
+| `tests/test_ipstats.py` (new) | PY | Hand-built aggregates: every 23.4 formula, `success_after_block` across sessions, `first_malicious` fallback, `time_to_block` null cases, buckets over midnight and for a 3-day window (day unit, compare last two days), halves for one day, caps (`IPS_TOP=3`, `IPS_ANOMALOUS_MAX=2` monkeypatched), `other`, thin-only IPs, sign-in-only IPs, `ip+ua` merging. `SessionAcc` counters on synthetic requests (blocked, detection mode, forwarded via Front Door trusted proxy and APIM XFF, spoofed). On the synthetic estate: the 23.9 table for the six attackers; `finish` idempotent; targeted run rows equal the full run's (except 23.7); report without extras/WAF. |
+| `tests/test_js_parity.py` | JS | The canonical comparison already covers `report.ips`; add a vector set `ipstats` (partials folded from fixed aggregates) and the `SessionAgg` new fields in the aggregate vectors |
+| `splunk/ui/test/ipstats.test.mjs` (new) | JS | The same hand-built cases as Python from `vectors.json.ipstats` |
+| `splunk/ui/test/ui.test.mjs` | UI | `ReportModel.ips/ipsSummary/ipRow` on the demo report: filters, sorts, the reason strings, an old report without `ips` |
+| `splunk/ui/test/browser/ips.spec.cjs` (new) | UI | Demo: the tab is reachable by keyboard; the tiles show non-zero numbers; the table sorts and filters; 203.0.113.150 is first with FULL CHAIN; a row opens Investigate with the Metrics card; no overflow at 1 280/1 920 × 100/125% light/dark (bounding-box checks as `ui.spec.cjs`); targeted demo run shows the targeted note |
+| `splunk/docker/page_e2e.cjs` | UI | after Analyse: open Threat IPs, assert 203.0.113.150 row (801 requests, FULL CHAIN) and the canonical report equality (now including `ips`) with the regenerated `report_spl_py.json` and the targeted report |
+| `splunk/ui/test/browser/ui_audit.cjs` | UI | capture `14-threat-ips.png` (light and dark) and the Metrics card; README table row |
+
+### 23.12 File ownership
+
+| Builder | Files |
+|---|---|
+| **PY** | `webprint/ipstats.py` (new: `IpAcc`, `IpPart`, `build`, `finish`, constants); `webprint/aggregate.py` (3 fields, acc slots); `webprint/sessionize.py` (`on_drop`); `webprint/parallel.py` (thin side output, sign-in tally merge, `ReduceOut`/`PlanResult` fields); `webprint/extras.py` (`reduce_events(signins=)`); `webprint/campaigns.py` (`device` in joined events); `webprint/patternrun.py` (`devices_of`); `webprint/engine.py` (`AggRun.thin`/`signins`, `_detect_part` fold, `report["ips"]`); `webprint/analyst.py` (`finish` at the end of `analyse_all`); `webprint/target.py` (`PARTIAL`); `webprint/ir.py` (`vectors()["ipstats"]`); `tests/**` except the JS parity additions; `tests/fixtures/ir/vectors.json`; `docs/demo/data/*` (regenerated); `DESIGN.md` section 25; `README.md` (report fields); the regenerated Python e2e reports (`report_spl_py.json`, `report_target_py.json`) |
+| **JS** | `splunk/ui/src/engine/ipstats.js` (new); `engine/aggregate.js`, `sessionize.js`, `plan.js`, `extras.js`, `campaigns.js`, `patternrun.js`, `pipeline.js`, `analyst.js`, `target.js`, `index.js` (exports); `splunk/ui/tools/parity_dump.mjs`; `splunk/ui/test/ipstats.test.mjs` (new), `engine.test.mjs`; the parity additions in `tests/test_js_parity.py`; `splunk/PARITY.md` |
+| **UI** (after JS) | `splunk/ui/src/ui/**` (`app.jsx`, `views/ips.jsx` new, `views/investigate.jsx`, `components/IpMetrics.jsx` new, `charts.jsx` (`ipSeriesOption`, `stackedBarsOption`, `outcomeBarsOption`, `categoryBarsOption`), `model/report.js`, `model/api.js`, `labels.js` (`BASELINE_LABEL`, `AGGR_LABEL`, `WAF_LABEL`, `TARGET_LABELS.partial.ips_population`), `format.js` (`fmtDelta`), `style.css` (`.wp-delta`, the 100% bars)); the one line in `engine/index.js` `VIEW_METHODS`; `splunk/ui/test/ui.test.mjs`; `splunk/ui/test/browser/ips.spec.cjs`, `ui_audit.cjs`; `splunk/docker/page_e2e.cjs`; `docs/demo` (rebuilt with `node build.mjs --demo`); `screenshots/14-threat-ips.png` and the README table; `splunk/README.md`; `splunk/DESIGN.md` as-built notes |
+
+PY and JS start together from 23.2 to 23.6 and the `vectors.json` `ipstats` format:
+`[[input, expected], ...]`, where `input` is `{aggs: [SessionAgg.to_dict()], pats: [att id |
+null], known: [bool], thin: {...}, signins: {...}, window: [a, b], flagged: [...]}` and
+`expected` is the partial and the built `ips` block. The UI builder can start on the demo
+report once PY regenerates it, and on a hand-written `ips` block before that.
+
+### 23.13 As built: the tab and the Metrics card (UI)
+
+* **Files.** `ui/views/ips.jsx` (the tab), `ui/components/IpMetrics.jsx` (Investigate's Metrics
+  card, shown above Sessions for an `ip` or `cidr` query), `ui/model/ips.js` (the pure view model:
+  `ipsPage`, `ipsSummary`, `ipRow`, `ipRows`), the four `ReportModel` methods `ips`, `ipsSummary`,
+  `ipRow`, `ipRows` (also in `VIEW_QUERIES` and `VIEW_METHODS`, so engine runs answer them in the
+  worker), chart builders `ipSeriesOption`, `stackedBarsOption`, `outcomeBarsOption`,
+  `categoryBarsOption` and `bucketLabel` in `charts.jsx`, `MixBar` and `Delta` in
+  `components/basic.jsx`, `fmtDelta` in `format.js`, and the labels in `labels.js`.
+* **Deviations from 23.10.**
+  * `ipRows({ips})` was added for the cidr form of the Metrics card (the addresses come from the
+    lookup's `ip:` entities in the range); `ipRow` also returns `data` (the WAF, sign-in and
+    Defender flags), so the card can say "no WAF logs" instead of 0.
+  * `ips()` also takes `attack` (a bar of the attack-types or outcome chart), `subscription` and
+    `resource_group` (the Azure resources filter). Sort keys: `risk`, `ip`, `verdict`,
+    `requests`, `days`, `baseline`, `assets`, `types`, `ttb` (never blocked after any time, no
+    anomaly last), `bytes` (out), `first_seen`; ties are more requests first, then the address.
+  * `ipsSummary()` adds `malicious` (the likely-malicious rows split by duration bucket,
+    aggressiveness and baseline, for the overlays), `resources` (`totals.resources`),
+    `subscriptions` and `resourceGroups` (the filter menus), and `available: false` for a report
+    without `ips` (the tab then says "This report predates Threat IPs").
+  * Tiles: nine, `minmax(124px, 1fr)` so they sit in one row from about 1 280 px. A delta reads
+    "▲ +183 (+39%) vs first half" (or "vs day 1", "vs previous day"); the arrow and the sign carry
+    the direction.
+  * The Azure resources card sits beside Targeted assets; its subscription and resource-group
+    selects narrow its chart and table and the top-IP table (a chip above the table says so and
+    clears it). Resource names and ids are untrusted text: shown capped (80 characters, the full
+    id up to the engine's 512 in a title), escaped by Preact and in tooltips by `esc`; the portal
+    link comes only from `azres.portalUrl` (strict pattern, encoded segments), opens in a new tab
+    with `rel="noopener noreferrer"`. `portal.azure.com` is in `tools/rules.mjs` `HARMLESS_HOSTS`
+    (an anchor, never fetched).
+  * The Metrics card's answer is keyed by its query, so a new search never renders the last
+    query's row.
+* **Checks.** `test/ui.test.mjs` (model filters, sorts, paging, reasons, an older report, the
+  targeted report, notes, cells, chart options), `test/browser/ips.spec.cjs` (keyboard, tiles,
+  sorts, filters, resources and portal links, Enter on a row opens Investigate with FULL CHAIN,
+  the cidr form, layout at 1 280 / 1 920 / 1 280 at 125% in light and dark, the targeted demo run),
+  `ui_audit.cjs` (views `ips` default, malicious, resources; `investigate` metrics) and
+  `splunk/docker/page_e2e.cjs` (203.0.113.150 with 801 requests, the estate's resource ids, the
+  Metrics card with FULL CHAIN and portal links).

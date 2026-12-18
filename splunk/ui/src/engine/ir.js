@@ -9,6 +9,8 @@ import SCHEMA from "./ir_schema.json" with { type: "json" };
 
 export { SCHEMA };
 export const IR_VERSION = SCHEMA.ir;
+/** The oldest IR this engine reads (IR 1 holds the last segment of a web resourceId only) */
+export const IR_MIN = 1;
 export const NSLOTS = SCHEMA.slots;
 export const HEADER = Object.freeze([...SCHEMA.header]);
 export const SENTINEL = SCHEMA.sentinel;
@@ -189,7 +191,9 @@ function parseJson(s) {
 
 /** A typed cell decoded as ir._decode does (non-empty s). */
 export function decodeCell(type, s) {
-  if (type === "lastseg" || !type) return s;
+  // "lastseg" (IR 1: the last segment of a web resourceId) and its successor "rid" (the full
+  // id, lower-cased): both plain text, the parser derives the last segment from either
+  if (type === "lastseg" || type === "rid" || !type) return s;
   if (type === "bool") {
     const b = BOOLS[s.toLowerCase()];
     return b === undefined ? s : b;

@@ -752,7 +752,7 @@
   "f27",
   "f28"
  ],
- "ir": 1,
+ "ir": 2,
  "keep_headers": [
   "user-agent",
   "x-forwarded-for",
@@ -772,8 +772,8 @@
   "headers": "[[name, value], ...] of the kept headers; decoded as an object, first spelling of a name wins",
   "json": "JSON text, parsed",
   "lasterror": "{\"reason\", \"source\"} of APIM lastError",
-  "lastseg": "the last segment of the resourceId (the parser keeps no more); text",
   "matches": "the WAF details.matches array; decoded as {\"matches\": value}",
+  "rid": "the resourceId, lower-cased (IR 2; IR 1 carried its last segment only, read the same way); text",
   "targets": "the first four Entra audit targets (JSON array), as they are"
  },
  "web": {
@@ -812,7 +812,7 @@
    ],
    "types": {
     "isreceivedfromclient": "bool",
-    "resourceid": "lastseg"
+    "resourceid": "rid"
    }
   },
   "apim": {
@@ -848,7 +848,7 @@
    "types": {
     "lasterror": "lasterror",
     "requestheaders": "headers",
-    "resourceid": "lastseg"
+    "resourceid": "rid"
    }
   },
   "app": {
@@ -875,7 +875,7 @@
     "webprintquerydigest"
    ],
    "types": {
-    "resourceid": "lastseg"
+    "resourceid": "rid"
    }
   },
   "waf": {
@@ -896,7 +896,7 @@
    ],
    "types": {
     "details": "matches",
-    "resourceid": "lastseg"
+    "resourceid": "rid"
    }
   }
  },

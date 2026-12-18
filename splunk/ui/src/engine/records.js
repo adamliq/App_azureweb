@@ -36,7 +36,7 @@ function setdefault(o, k, v) {
 
 /** ir._decode with Python types */
 export function decodeTyped(type, s) {
-  if (type === "lastseg") return s;
+  if (type === "lastseg" || type === "rid") return s;     // text (ir.js decodeCell)
   if (type === "bool") {
     const k = lower(s);
     return Object.hasOwn(SCHEMA.bools, k) ? SCHEMA.bools[k] : s;

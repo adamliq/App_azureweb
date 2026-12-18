@@ -22,6 +22,7 @@ import { HashingEmbedder, dot, percentile } from "./embed.js";
 import { EDGE_FIELDS } from "./aggregate.js";
 import { signalIds } from "./catalogue.js";
 import { heuristicRisk } from "./analyst.js";
+import * as IPS from "./ipstats.js";
 import { PyRandom } from "./pyrandom.js";
 import { SparseStore, takeCsr, normCsr } from "../vdb/store.js";
 import { scoreRow } from "../vdb/links.js";
@@ -312,6 +313,8 @@ export async function detect(run, state, { learn = false, detail = false, patter
   step("fingerprint");
   const emb = state.embedder;
   const items = [];
+  // the per-IP partials of report.ips (splunk/DESIGN.md 23.6), folded in the part loop
+  const ipFold = new IPS.IpFold(IPS.windowUnit(window));
   run.parts.forEach((part, pno) => {
     const blk = [];
     for (const a of run.iterPart(part)) {
@@ -319,7 +322,10 @@ export async function detect(run, state, { learn = false, detail = false, patter
       blk.push({ a, fp, row: emb.embedOne(fp.tokens), part: pno });
     }
     const pats = pctx ? pctx.liveBlock(blk) : blk.map(() => [null, null]);
-    blk.forEach((b, i) => { b.pat = pats[i][0]; b.extra = pats[i][1]; items.push(b); });
+    blk.forEach((b, i) => {
+      b.pat = pats[i][0]; b.extra = pats[i][1]; items.push(b);
+      if (b.a.kind === "ip") ipFold.add(b.a, b.pat ? b.pat[1] : null, state.profiles.get(b.a.entity) !== undefined);
+    });
   });
   items.sort((x, y) => byStartEntity(x.a, y.a));
   const lives = [];
@@ -430,6 +436,7 @@ export async function detect(run, state, { learn = false, detail = false, patter
   if (trunc) report.anomalies_truncated = trunc;
   if (clTrunc) report.clusters_truncated = clTrunc;
   if (wafTrunc) report.waf_index_truncated = wafTrunc;
+  report.ips = IPS.build({ fold: ipFold, lives, types, prun, run, state, report, window, targeted: target !== null });
   if (detail) {
     const results = lives.map((x, j) => {
       const fpd = fps.get(x.sid) || null;

@@ -14,7 +14,7 @@ export const MIN_PREFIX = Object.freeze({ 4: 16, 6: 48 });
 export const SEARCH_MIN_PREFIX = Object.freeze({ 4: 8, 6: 32 });
 export const NOT_EVALUATED = Object.freeze(["cluster", "emerging", "vanished", "drift", "archetype_status", "learn"]);
 export const PARTIAL = Object.freeze(["campaign", "motifs", "batch_popularity", "related", "waf_then_success",
-  "distributed", "origin_join"]);
+  "distributed", "origin_join", "ips_population"]);
 /** The longest item: a full IPv6 address (39) and "/128" fits, with room to spare */
 export const MAX_ITEM = 49;
 

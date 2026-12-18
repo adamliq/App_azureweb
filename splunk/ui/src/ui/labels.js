@@ -83,6 +83,7 @@ export const TARGET_LABELS = {
     campaign: "campaigns (baseline and target only)", motifs: "shared motifs", batch_popularity: "popularity (rare UA and route)",
     related: "related sessions", waf_then_success: "WAF-then-success", distributed: "distributed marks",
     origin_join: "App Service joins behind Front Door",
+    ips_population: "Threat IPs totals (the targeted addresses only)",
   },
   errors: {
     empty: "Enter an IP address, a CIDR range or an entity id (ip:, net:, key:, user:, origin:).",
@@ -102,3 +103,19 @@ export function targetError(code, min = null) {
   if (code === "too_broad" && min) return `Range too broad: at least /${min[4]} for IPv4 and /${min[6]} for IPv6.`;
   return TARGET_LABELS.errors[code] || `Invalid input (${code}).`;
 }
+
+// Threat IPs (splunk/DESIGN.md 23.10)
+export const BASELINE_LABEL = { returning: "Returning", new_in_known_net: "New in a known network", new: "New" };
+export const BASELINE_SHORT = { returning: "returning", new_in_known_net: "new (known net)", new: "new" };
+export const BASELINE_NOTE = {
+  returning: "The baseline holds sessions of this address",
+  new_in_known_net: "The address is new, but its /24 (or /64) is in the baseline",
+  new: "Neither the address nor its /24 (or /64) is in the baseline",
+};
+export const AGGR_LABEL = { spray: "Spray", focused: "Focused" };
+export const AGGR_NOTE = "Spray: at least 50 distinct paths and either at least 10 paths per minute of active time or at least 3 distinct hosts. Focused: everything else.";
+export const WAF_LABEL = { block: "Blocked", detect: "Block rule in detection mode", challenge: "Challenged", log: "Logged", allow: "Allowed" };
+export const ASSET_KIND_LABEL = { host: "host", api: "API", app: "site", origin: "origin", device: "device" };
+export const RES_TYPE_LABEL = { frontdoor: "Front Door", waf: "WAF policy", apim: "API Management", appservice: "App Service" };
+export const IP_FILTERS = [["all", "All"], ["anomalous", "Anomalous"], ["malicious", "Likely malicious"], ["new", "New"],
+  ["sab", "Blocked then succeeded"], ["direct", "Direct to origin"]];

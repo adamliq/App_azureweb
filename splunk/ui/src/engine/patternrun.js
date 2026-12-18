@@ -339,6 +339,7 @@ export class PatternRun {
     this.motifInfo = new Map();
     this.motifBlock = null;
     this.memberOf = new Map();
+    this.devicesOf = new Map();    // campaign id -> Defender devices joined to it (23.3)
     this.created = new Set();
     this.touched = new Set();
     this.campTrunc = 0;
@@ -594,6 +595,11 @@ export class PatternRun {
     let joined = new Map();
     if (eps.length) [joined, this.unlinked] = CP.joinEpisodes(camps, t0, eps, cfg);
     else this.unlinked = [];
+    for (const [cid, evs] of joined) {
+      const devs = new Set();
+      for (const e of evs) if (e.source === "mde_proc" && e.device) devs.add(e.device);
+      this.devicesOf.set(cid, [...devs].sort(cmpStr));
+    }
     const counts = {};
     for (const s of EX.SOURCES) counts[s] = this.stats["extras_" + s] || 0;
     const missing = CP.missingSourcesOf(counts);

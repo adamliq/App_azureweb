@@ -31,6 +31,8 @@ export { analyseAll, heuristicAnalysis, heuristicRisk } from "./analyst.js";
 export { canonical } from "./pyjson.js";
 export { Target, TargetError, parseTargets, splitItems } from "./target.js";
 export { lookupReport, parseQuery } from "./lookup.js";
+export * as ipstats from "./ipstats.js";
+export { portalUrl, parseResourceId, resourceEntry } from "./azres.js";
 export { LIBRARY, LIBRARY_VERSION, Matcher, buildView } from "./patterns.js";
 
 // ------------------------------------------------------------------------------ files
@@ -340,7 +342,7 @@ export class EngineSession {
   }
 }
 
-const VIEW_METHODS = ["overview", "anomalies", "facets", "session", "explain", "patterns", "campaigns", "graph", "vectors", "prompt", "lookup"];
+const VIEW_METHODS = ["overview", "anomalies", "facets", "session", "explain", "patterns", "campaigns", "graph", "vectors", "prompt", "lookup", "ips", "ipsSummary", "ipRow", "ipRows"];
 
 /** The engine-worker methods (worker/host.js registerMethods): fn(args, host, {signal}) */
 export function engineMethods() {

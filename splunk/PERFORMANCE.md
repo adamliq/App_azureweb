@@ -430,6 +430,66 @@ and detection. Three passes on two rungs (2026-12-18):
   Python engine on the same IR (DESIGN.md 24.5) shows the detection part alone: 0.29 s on the
   targeted rows against 5.82 s on the whole day (20x).
 
+## Threat IPs (`report.ips`) and Azure resource ids: overhead in the browser
+
+Before = HEAD `fe12d79` (built from a detached worktree, IR 1 input), after = this change (IR 2
+input: whole lower-cased resource ids), same machine, `bench/pipeline_bench.cjs --rung js`, run
+alternately (before, after, before, after), 2026-12-18. Stage times are wall clock from the
+engine's progress events; detect includes building `report.ips`.
+
+| Data | Build | Pass | buildBaseline | detect | export canonical | whole run | peak worker heap | report bytes |
+|---|---|---|---|---|---|---|---|---|
+| demo (docs/demo, 1 266 sessions, 462 anomalies) | before | 1 | 5.31 s | 2.10 s | 0.47 s | 8.13 s | 341 MB | 13 734 972 |
+| | before | 2 | 5.41 s | 2.40 s | 0.39 s | 8.46 s | 335 MB | |
+| | after | 1 | 5.09 s | 2.22 s | 0.46 s | 7.98 s | 292 MB | 14 577 095 |
+| | after | 2 | 5.87 s | 2.92 s | 0.41 s | 9.40 s | 283 MB | |
+| 1M records (`webprint synth --scale`, 16 801 live sessions, 10 382 anomalies) | before | 1 | 18.9 s | 25.7 s | 4.86 s | 50.2 s | 1 612 MB | 167 467 466 |
+| | before | 2 | 17.8 s | 25.1 s | 4.91 s | 48.5 s | 2 367 MB | |
+| | after | 1 | 18.6 s | 24.5 s | 4.78 s | 48.5 s | 1 630 MB | 168 830 955 |
+| | after | 2 | 18.6 s | 24.0 s | 5.33 s | 48.6 s | 1 711 MB | |
+
+* **Time:** within run-to-run noise at both sizes (detect at 1M: 25.1-25.7 s before, 24.0-24.5 s
+  after; the demo's detect spread, 2.1-2.9 s, is larger than any difference). The Python engine's
+  own measurement of the same work (DESIGN.md 25.4) is 1.35 s of 75 s detect at 1M (1.8%), which
+  this browser run cannot resolve.
+* **Report:** `ips` adds 0.84 MB to the demo report (926 KB block: 618 rows of 1 099 IPs) and
+  1.36 MB (+0.8%) at 1M. The after reports' canonical digests equal the Python engine's (demo:
+  `9d1603a6...`).
+* **Memory:** peak worker heap is unchanged within the sampler's spread (one before pass peaked
+  at 2 367 MB during a GC-late sample). These inputs have at most a few thousand distinct
+  addresses; see the next section for inputs with many.
+* **Docker e2e** (`page_e2e.cjs`, the live day, 56 185 rows, Splunk over HTTPS): full Analyse
+  15.8 s / 16.6 s (gpu, two runs) and 15.6 s / 15.3 s (js) against 14.0 s and 13.7 s in the
+  earlier run of step 6 (RESULTS.md). The Build step, which does no Threat IPs work beyond the
+  per-request counters, slowed by the same order in these runs (17.3 -> 18.3-20.4 s), so the
+  difference is mostly the container and machine state of the day; the 1M bench above, run back
+  to back, shows no measurable overhead.
+
+### High-cardinality input (many distinct client addresses)
+
+The browser fold keeps one partial per distinct client address until `build()`, so its memory
+grows with the number of addresses, not with the row cap (500 + anomalous). The runs above have
+at most a few thousand addresses; botnets, DDoS traffic or CGNAT ranges can have far more.
+`bench/ips_memory.mjs` (node 22, `--expose-gc`, one minimal session per address, 2026-12-18)
+measures the retained heap per address:
+
+| | before (review) | after |
+|---|---|---|
+| regular address (`IpAcc`) | about 2 725 B | 1 865-1 869 B |
+| thin-only address (`thinAdd` tally) | about 349 B | 329-333 B |
+| 1 000 000 regular + 1 000 000 thin-only addresses | | 2 391 MB before `build()`, 2 953 MB after it (15.6 s) |
+| 200 000 + 200 000 | | 482 MB before `build()`, 598 MB after it (2.8 s) |
+
+What changed: the name sets of a partial (ok hosts, Front Door hosts, APIs, App Service sites,
+origins) keep the 16 smallest names, as Python's `_add_small` always did (they were unbounded);
+the maps most addresses never fill (attacks, resources, ASNs, countries) and the name sets start
+as one shared empty object; a thin tally keeps its hours and days in exact-size arrays; and
+`build()` no longer keeps a derived object and a bucket array for every address (the compare
+sides are summed in the population pass and the kept rows derive their numbers again). The
+fold is still O(addresses): at about 2.2 KB per address (regular plus thin), a worker with a
+4 GB heap holds roughly 1.5 million distinct addresses. Larger inputs need the Python engine,
+which spills the per-address partials to disk (DESIGN.md 25.4).
+
 ## Other checks
 
 * **JIT probe** (16 passes over 64K):

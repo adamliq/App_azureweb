@@ -223,6 +223,7 @@ class ReduceOut:
     first_use: FirstUse | None = None
     site_via: dict = field(default_factory=dict)
     sources: Counter = field(default_factory=Counter)
+    thin_ips: str = ""          # Threat IPs thin tallies of this partition (a run file) or ""
 
 
 @dataclass
@@ -239,6 +240,8 @@ class PlanResult:
     site_via: dict[str, list[int]]
     sources: Counter
     episodes: list = field(default_factory=list)    # qualifying extra-source episodes (13.9)
+    thin_ips: list = field(default_factory=list)    # Threat IPs thin tallies (run files)
+    signins: dict | None = None                     # Threat IPs sign-in tally {ip: [fail, ok]}
 
 
 class WorkerDied(RuntimeError):
@@ -420,35 +423,56 @@ def _episode_key(ev) -> str:
 
 # --- X-REDUCE (extra sources, section 13.9) ----------------------------------------------
 
-def extras_task(args) -> tuple[list, Counter]:
+def extras_task(args) -> tuple[list, Counter, dict]:
     """One partition of extra-source events: merged by (episode key, ts, id, seq) and reduced
-    to episodes; only qualifying episodes and novelty candidates go to the parent."""
+    to episodes; only qualifying episodes and novelty candidates go to the parent, with the
+    partition's sign-in tally (Threat IPs, section 25)."""
     cfg_d, root, part = args
     cfg = Config.from_dict(cfg_d) if isinstance(cfg_d, dict) else cfg_d
     from .extras import reduce_events
     stats: Counter = Counter()
+    signins: dict = {}
     d = Path(root) / "x" / f"{part:05d}"
     # the merge order (episode key, ts, id, seq) is reduce_events' own sort order: stream it
     eps = reduce_events((unwire(rec[4]) for rec in merge_runs(d, cfg.merge_fanin)), cfg, stats,
-                        presorted=True)
+                        presorted=True, signins=signins)
     shutil.rmtree(d, ignore_errors=True)
-    return eps, stats
+    return eps, stats, signins
 
 
-def reduce_extras(root: Path, cfg: Config, workers: int) -> tuple[list, Counter]:
+def reduce_extras(root: Path, cfg: Config, workers: int, signins: dict | None = None
+                  ) -> tuple[list, Counter]:
     """All X-REDUCE partitions; episodes combined in partition order, then sorted by
-    (first, key) and capped at extras_max_events (the excess is counted)."""
+    (first, key) and capped at extras_max_events (the excess is counted). `signins`, when
+    given, receives the merged sign-in tally {ip: [fail, ok]}, at most SIGNIN_IPS_MAX IPs
+    (the top by (-(fail + ok), ip); parse_stats["ips_signin_truncated"] counts the rest)."""
+    from .ipstats import SIGNIN_IPS_MAX
     stats: Counter = Counter()
     eps: list = []
+    tally: dict = {}
     args = [(cfg, str(root), p) for p in range(cfg.partitions)
             if (Path(root) / "x" / f"{p:05d}").is_dir()]
-    for e, st in run_tasks(extras_task, args, workers):
+    for e, st, si in run_tasks(extras_task, args, workers):
         eps.extend(e)
         stats.update(st)
+        for ip, (f, o) in si.items():
+            c = tally.get(ip)
+            if c is None:
+                tally[ip] = [f, o]
+            else:
+                c[0] += f
+                c[1] += o
     eps.sort(key=lambda d: (d["first"], d["key"]))
     if len(eps) > cfg.extras_max_events:
         stats["extras_truncated"] += len(eps) - cfg.extras_max_events
         eps = eps[:cfg.extras_max_events]
+    if signins is not None:
+        if len(tally) > SIGNIN_IPS_MAX:
+            keep = heapq.nsmallest(SIGNIN_IPS_MAX, tally.items(),
+                                   key=lambda kv: (-(kv[1][0] + kv[1][1]), kv[0]))
+            stats["ips_signin_truncated"] += len(tally) - SIGNIN_IPS_MAX
+            tally = dict(keep)
+        signins.update(sorted(tally.items()))
     return eps, stats
 
 
@@ -553,7 +577,12 @@ def reduce_task(args) -> ReduceOut:
     root = Path(root)
     stats: Counter = Counter()
     out = ReduceOut(part, str(root / "aggs" / f"p{part:05d}.run"))
-    sz = Sessionizer(cfg, acc_factory(cfg))
+    thin: dict | None = {} if purpose == "detect" else None
+    if thin is not None:
+        from .ipstats import thin_add
+        sz = Sessionizer(cfg, acc_factory(cfg), on_drop=lambda acc: thin_add(thin, acc))
+    else:
+        sz = Sessionizer(cfg, acc_factory(cfg))
     aggs: list[SessionAgg] = []
     flt = NetGroupFilter(cfg)
     group = None
@@ -636,6 +665,10 @@ def reduce_task(args) -> ReduceOut:
     out.first_use = fu
     out.site_via = site_via
     out.sources = sources
+    if thin:
+        from .ipstats import thin_records
+        out.thin_ips = str(root / "aggs" / f"t{part:05d}.run")
+        write_run(Path(out.thin_ips), thin_records(thin), cfg.spill_compress)
     return out
 
 
@@ -669,9 +702,10 @@ def run_plan(paths: Sequence[str | Path], cfg: Config, root: Path, *, purpose: s
                                      if (root / "b" / f"{s:05d}").is_dir()], workers):
         stats.update(c)
     episodes: list = []
+    signins: dict = {}
     if (root / "x").is_dir():
         prog.step("extras", "extra-source episodes", cfg.partitions)
-        episodes, xst = reduce_extras(root, cfg, workers)
+        episodes, xst = reduce_extras(root, cfg, workers, signins)
         stats.update(xst)
     prog.step("reduce", "sessionizing and aggregating", cfg.partitions)
     (root / "aggs").mkdir(parents=True, exist_ok=True)
@@ -682,6 +716,7 @@ def run_plan(paths: Sequence[str | Path], cfg: Config, root: Path, *, purpose: s
     res = merge_outputs(outs, cfg, purpose)
     res.parse_stats.update(stats)
     res.episodes = episodes
+    res.signins = signins
     return res
 
 
@@ -717,7 +752,8 @@ def merge_outputs(outs: Sequence[ReduceOut], cfg: Config, purpose: str) -> PlanR
     return PlanResult([Path(o.path) for o in outs if o.sessions], sum(o.sessions for o in outs),
                       sum(o.requests for o in outs),
                       (first, last) if first is not None else None, stats, marks, blocks,
-                      batch, fu, dict(sorted(site_via.items())), sources)
+                      batch, fu, dict(sorted(site_via.items())), sources,
+                      thin_ips=[Path(o.thin_ips) for o in outs if o.thin_ips])
 
 
 def _cfg_payload(cfg: Config):

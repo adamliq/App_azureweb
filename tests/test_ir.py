@@ -220,7 +220,7 @@ def test_ir_file_round_trip_with_odd_characters(tmp_path):
         files: list = []
         assert list(ir.iter_rows([p], files)) == rows
         assert files[0].complete and files[0].rows == len(rows)
-        assert files[0].meta == {"ir": 1, "kind": "mixed"}
+        assert files[0].meta == {"ir": ir.IR_VERSION, "kind": "mixed"}
     # gzip output is reproducible
     a = (tmp_path / "x.wpir.csv.gz").read_bytes()
     ir.write_ir(rows, tmp_path / "y.wpir.csv.gz", {"kind": "mixed"})
@@ -432,8 +432,9 @@ def test_js_vectors_are_current():
 
 # ------------------------------------------------------------------- targeted runs (22.3)
 
-# sha256 of the expansion of `webprint_ir_web` before the macro was split in two
-WEB_EXPANSION_SHA256 = "ce9a1931a7d3f318ebb1604df89518b3e88f2cb9f23e915e7528a1e884cf8613"
+# sha256 of the expansion of `webprint_ir_web` (the text before the macro was split in two,
+# with the IR 2 resourceid slot: lower(...) of the whole id instead of its last segment)
+WEB_EXPANSION_SHA256 = "57c4499a6f864245b7efa7acfd5454bcc60d967689febab5b86fea72d069b5df"
 
 
 def test_split_web_macro_expands_to_the_same_text():

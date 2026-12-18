@@ -243,3 +243,101 @@ export function binsOption({ hist, xName, line = null }) {
       markLine: line !== null ? { symbol: "none", silent: true, lineStyle: { color: t.critical }, data: [{ xAxis: line, name: "suggested" }], label: { formatter: "{b}", color: t.text2 } } : undefined }],
   };
 }
+
+// ---------------------------------------------------------------- Threat IPs (splunk/DESIGN.md 23.10)
+const pad2 = (n) => String(n).padStart(2, "0");
+const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** The label of bucket i of a series: "13:00" (hour; "Dec 14 13:00" at midnight) or "Dec 14" (day). */
+export function bucketLabel(unit, t0, i, long = false) {
+  const u = unit === "hour" ? 3600 : 86400;
+  const d = new Date((Number(t0) + i * u) * 1000);
+  if (!Number.isFinite(d.getTime())) return String(i);
+  const day = `${MON[d.getUTCMonth()]} ${d.getUTCDate()}`;
+  if (unit !== "hour") return day;
+  const hh = `${pad2(d.getUTCHours())}:00`;
+  return long || d.getUTCHours() === 0 ? `${day} ${hh}` : hh;
+}
+
+/** Per-bucket bars (hour or day) of one series, with the compare ranges as faint areas and the
+ * tooltip's change against the previous bucket. */
+export function ipSeriesOption({ values, unit, t0, compare = null, name, color }) {
+  const t = themeVars();
+  const v = (values || []).map((x) => Number(x) || 0);
+  const labels = v.map((_, i) => bucketLabel(unit, t0, i));
+  const areas = [];
+  if (compare) {
+    for (const [k, side] of [["previous", compare.previous], ["current", compare.current]]) {
+      if (!side || side.to <= side.from) continue;
+      areas.push([{ name: k, xAxis: labels[side.from], itemStyle: k === "previous" ? { color: t.grid, opacity: 0.45 } : { color: t.band } },
+        { xAxis: labels[Math.min(v.length - 1, side.to - 1)] }]);
+    }
+  }
+  return {
+    animation: false, grid: { left: 8, right: 12, top: 12, bottom: 4, containLabel: true },
+    tooltip: { ...tooltipBase(t), trigger: "axis", axisPointer: { type: "shadow", shadowStyle: { color: t.grid, opacity: 0.4 } }, formatter: (ps) => {
+      const p = ps[0];
+      const i = p.dataIndex;
+      const d = i > 0 ? v[i] - v[i - 1] : null;
+      const delta = d === null ? "" : `<br/><span style="color:${t.text2}">${d > 0 ? "\u25b2 +" : d < 0 ? "\u25bc \u2212" : "\u00b1"}${Math.abs(d).toLocaleString("en-US")} vs previous ${unit === "hour" ? "hour" : "day"}</span>`;
+      return `<b>${esc(v[i].toLocaleString("en-US"))}</b> ${esc(name)}<br/>${esc(bucketLabel(unit, t0, i, true))} UTC${delta}`;
+    } },
+    xAxis: { type: "category", data: labels, ...axisCommon(t), axisTick: { show: false }, axisLabel: { ...axisCommon(t).axisLabel, hideOverlap: true } },
+    yAxis: { type: "value", minInterval: 1, splitNumber: 3, ...axisCommon(t) },
+    series: [{ type: "bar", name, data: v, barMaxWidth: 18, itemStyle: { color: color || t.s1, borderRadius: [3, 3, 0, 0] },
+      markArea: areas.length ? { silent: true, data: areas, label: { show: false } } : undefined }],
+  };
+}
+
+/** Horizontal stacked bars: items [{label, id, values: [a, b, ...]}], one legend entry per part. */
+export function stackedBarsOption({ items, names, colors, valueName = "IPs" }) {
+  const t = themeVars();
+  const rows = [...items].reverse();
+  return {
+    animation: false, legend: { top: 0, left: 0, textStyle: { color: t.text2 }, itemWidth: 10, itemHeight: 10, data: names },
+    grid: { left: 8, right: 24, top: 28, bottom: 8, containLabel: true },
+    tooltip: { ...tooltipBase(t), trigger: "axis", axisPointer: { type: "shadow", shadowStyle: { color: t.grid, opacity: 0.4 } }, formatter: (ps) => {
+      const r = rows[ps[0].dataIndex];
+      return `${esc(r.title || r.label)}<br/>${names.map((n, k) => `<span style="color:${t.text2}">${esc(n)}</span> <b>${esc(r.values[k].toLocaleString("en-US"))}</b>`).join("<br/>")}`;
+    } },
+    xAxis: { type: "value", minInterval: 1, ...axisCommon(t) },
+    yAxis: { type: "category", data: rows.map((r) => r.label), ...axisCommon(t), axisTick: { show: false }, axisLabel: { color: t.text2, fontSize: 11, width: 230, overflow: "truncate" } },
+    series: names.map((n, k) => ({ type: "bar", name: n, stack: "s", barMaxWidth: 16, data: rows.map((r) => ({ value: r.values[k], id: r.id })),
+      itemStyle: { color: colors[k], borderColor: t.surface, borderWidth: 1, borderRadius: k === names.length - 1 ? [0, 4, 4, 0] : 0 } })),
+  };
+}
+
+/** 100% stacked bars of blocked, failed and succeeded requests per attack type; counts in the tooltip. */
+export const OUTCOME_NAMES = ["Blocked by the WAF", "Failed (4xx/5xx)", "Succeeded (2xx/3xx)"];
+export function outcomeBarsOption({ items }) {
+  const t = themeVars();
+  const rows = [...items].reverse();
+  const keys = ["blocked", "failed", "succeeded"];
+  const colors = [t.good, t.base, t.critical];
+  const share = (r, k) => { const tot = keys.reduce((s, x) => s + (r[x] || 0), 0); return tot ? (100 * (r[k] || 0)) / tot : 0; };
+  return {
+    animation: false, legend: { top: 0, left: 0, textStyle: { color: t.text2 }, itemWidth: 10, itemHeight: 10, data: OUTCOME_NAMES },
+    grid: { left: 8, right: 24, top: 28, bottom: 8, containLabel: true },
+    tooltip: { ...tooltipBase(t), trigger: "axis", axisPointer: { type: "shadow", shadowStyle: { color: t.grid, opacity: 0.4 } }, formatter: (ps) => {
+      const r = rows[ps[0].dataIndex];
+      return `${esc(r.label)}<br/>${keys.map((k, i) => `<span style="color:${t.text2}">${OUTCOME_NAMES[i]}</span> <b>${esc((r[k] || 0).toLocaleString("en-US"))}</b> (${share(r, k).toFixed(0)}%)`).join("<br/>")}`;
+    } },
+    xAxis: { type: "value", max: 100, ...axisCommon(t), axisLabel: { ...axisCommon(t).axisLabel, formatter: "{value}%" } },
+    yAxis: { type: "category", data: rows.map((r) => r.label), ...axisCommon(t), axisTick: { show: false }, axisLabel: { color: t.text2, fontSize: 11, width: 200, overflow: "truncate" } },
+    series: keys.map((k, i) => ({ type: "bar", name: OUTCOME_NAMES[i], stack: "o", barMaxWidth: 16, data: rows.map((r) => ({ value: share(r, k), id: r.id })),
+      itemStyle: { color: colors[i], borderColor: t.surface, borderWidth: 1 } })),
+  };
+}
+
+/** Vertical grouped bars over labelled categories (a histogram with named buckets). */
+export function categoryBarsOption({ labels, series, valueName = "IPs" }) {
+  const t = themeVars();
+  return {
+    animation: false, legend: series.length > 1 ? { top: 0, left: 0, textStyle: { color: t.text2 }, itemWidth: 10, itemHeight: 10 } : undefined,
+    grid: { left: 8, right: 12, top: series.length > 1 ? 30 : 12, bottom: 4, containLabel: true },
+    tooltip: { ...tooltipBase(t), trigger: "axis", axisPointer: { type: "shadow", shadowStyle: { color: t.grid, opacity: 0.4 } },
+      formatter: (ps) => `${esc(labels[ps[0].dataIndex])}<br/>${ps.map((p) => `<span style="color:${t.text2}">${esc(p.seriesName)}</span> <b>${esc(Number(p.value).toLocaleString("en-US"))}</b>`).join("<br/>")}` },
+    xAxis: { type: "category", data: labels, ...axisCommon(t), axisTick: { show: false } },
+    yAxis: { type: "value", minInterval: 1, ...axisCommon(t) },
+    series: series.map((s) => ({ type: "bar", name: s.name, data: s.values, barMaxWidth: 22, barGap: "10%", itemStyle: { color: s.color, borderRadius: [3, 3, 0, 0] } })),
+  };
+}

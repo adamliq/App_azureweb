@@ -561,11 +561,20 @@ export function* episodes(events, cfg, stats = {}) {
 }
 
 /** The reduce step of one partition: episodes, qualifying ones and novelty candidates. */
-export function reduceEvents(events, cfg, stats, { presorted = false } = {}) {
+export function reduceEvents(events, cfg, stats, { presorted = false, signins = null } = {}) {
   if (!presorted) events = sortedBy(events, (e) => [episodeKey(e), e.ts, e.id]);
   let out = [];
   for (const d of episodes(events, cfg, stats)) {
     inc(stats, `episodes_${d.source}`);
+    // the Threat IPs sign-in tally (splunk/DESIGN.md 23.3): every episode, qualifying or not
+    if (signins !== null && d.source === "aad_signin") {
+      const ip = d.key.slice("x:aad_signin|".length);
+      if (ip) {
+        const c = signins.get(ip);
+        if (c === undefined) signins.set(ip, [d.fail, d.ok]);
+        else { c[0] += d.fail; c[1] += d.ok; }
+      }
+    }
     if (d.qualified || d.novelty) out.push(d);
   }
   out = sortedBy(out, (d) => [d.first, d.key]);

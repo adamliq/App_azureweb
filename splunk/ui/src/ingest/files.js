@@ -4,7 +4,7 @@
 // parser port, a Python state tar → vdb, a Python report → the report view), which are not part
 // of the ingest layer.
 import { maybeGunzip } from "./gunzip.js";
-import { IR_VERSION, EXTRA_SOURCES, SENTINEL } from "../engine/ir.js";
+import { IR_VERSION, IR_MIN, EXTRA_SOURCES, SENTINEL } from "../engine/ir.js";
 import { splitCsv } from "./spl.js";
 import { fnv1a } from "./plan.js";
 
@@ -105,8 +105,10 @@ export class FileSource {
     const win = [Number(req.earliest ?? -Infinity), Number(req.latest ?? Infinity)];
     for (const it of items) {
       if (it.kind !== "ir") { other.push({ name: it.name, kind: it.kind, size: it.size }); continue; }
-      if (it.meta && it.meta.ir !== undefined && it.meta.ir !== IR_VERSION) {
-        other.push({ name: it.name, kind: "ir", size: it.size, error: `IR version ${it.meta.ir}, this app reads ${IR_VERSION}` });
+      // IR 1 files (web resourceId slot: the last segment only) still read: the slots are the
+      // same and the parser derives the last segment from either form (engine/azres.js)
+      if (it.meta && it.meta.ir !== undefined && !(Number.isInteger(it.meta.ir) && it.meta.ir >= IR_MIN && it.meta.ir <= IR_VERSION)) {
+        other.push({ name: it.name, kind: "ir", size: it.size, error: `IR version ${it.meta.ir}, this app reads ${IR_MIN}-${IR_VERSION}` });
         continue;
       }
       const kind = it.meta?.kind === "extras" || (it.cat && EXTRA.has(it.cat)) ? "extras" : "web";

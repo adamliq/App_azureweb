@@ -16,6 +16,12 @@ import { MotifAcc, stepSymbol, bisectRight } from "./motifs.js";
 import { cmpStr, pyCmp, sortedBy, isDigit, intOfDigits, lower } from "./pystr.js";
 import { pyRound, fromHex, pySum } from "./pyfmt.js";
 import TABLES from "./generated/tables.json" with { type: "json" };
+import { ridKey } from "./azres.js";
+
+/** distinct resource ids per ip: session (resource_ids); the requests of further ids go under
+ * OTHER_RID (aggregate.RID_SESSION_CAP) */
+export const RID_SESSION_CAP = 32;
+export const OTHER_RID = "(other)";
 
 export const SCHEMA_VERSION = 1;
 export const FIELD_CAP = 64, IDS_CAP = 4096, QSET_CAP = 1024, QKEYS_CAP = 16, EDGE_ERRORS_CAP = 16;
@@ -89,6 +95,12 @@ const AGG_DEFAULTS = [
   ["stages", map], ["stage_order_ok", () => false], ["uploads", () => []], ["shell_calls", () => 0],
   ["aspnet", map], ["aspnet_routes", () => 0], ["viewstate_500", () => 0],
   ["viewstate_ok_after_500", () => 0], ["agent_ua", () => []], ["origins", () => []],
+  // Threat IPs (splunk/DESIGN.md 23.3): the first blocked request, 2xx/3xx after it, and in ip:
+  // sessions the requests whose address is not the recorded peer
+  ["first_block", () => 0.0], ["ok_after_block", () => 0], ["forwarded", () => 0],
+  // ip: sessions only: {"<cat>|<resourceId>": [requests, blocked]} (DESIGN.md 25.5), at most
+  // RID_SESSION_CAP ids, the requests of further ids under "(other)"
+  ["resource_ids", map],
 ];
 export const AGG_FIELDS = AGG_DEFAULTS.map(([n]) => n);
 
@@ -445,6 +457,10 @@ export class SessionAcc {
     this.sig = new Map();          // signature key -> [tuple, count]
     this.oksig = new Map();
     this.mot = new MotifAcc(cfg);
+    // 23.3: first block, ok after it, forwarded (ip: views), blocked requests (thin tallies)
+    this.fb = 0.0; this.oab = 0; this.fwd = 0; this.nblk = 0;
+    this.addr = view.kind === "ip" ? view.entity.slice(3).split("|", 1)[0] : "";
+    this.rids = this.addr ? new Map() : null;
   }
 
   cnt(f, v, w = 1) {
@@ -551,6 +567,34 @@ export class SessionAcc {
           if (s < 300) this.waf_through_ok++;
         }
       }
+    }
+    const blocked = !!(w && w.blocked);
+    if (blocked) {
+      this.nblk++;
+      if (this.fb === 0.0 || ts < this.fb) this.fb = ts;
+    } else if (this.fb && s >= 200 && s < 400 && ts >= this.fb) this.oab++;
+    if (this.addr && this.addr !== (r.category === "afd" || r.category === "waf" ? r.socket_ip : r.client_ip)) this.fwd++;
+    if (this.rids !== null && r.resource_id && !(r.category === "apim" && r.corr === "exact")) {
+      // (an APIM row with an exact Front Door join is credited through its front request's origin_rid)
+      // "<cat>|<resourceId>" -> [requests, blocked] (DESIGN.md 25.5), WAF-only requests under afd
+      let k = ridKey(r.category, r.resource_id);
+      let c = this.rids.get(k);
+      if (c === undefined) {
+        if (this.rids.size >= RID_SESSION_CAP) { k = OTHER_RID; c = this.rids.get(k); }
+        if (c === undefined) this.rids.set(k, c = [0, 0]);
+      }
+      c[0]++;
+      if (blocked) c[1]++;
+    }
+    if (this.rids !== null && r.origin_rid) {
+      // the APIM service or App Service site a join tied this front request to (DESIGN.md 25.5)
+      let k = r.origin_rid;
+      let c = this.rids.get(k);
+      if (c === undefined) {
+        if (this.rids.size >= RID_SESSION_CAP) { k = OTHER_RID; c = this.rids.get(k); }
+        if (c === undefined) this.rids.set(k, c = [0, 0]);
+      }
+      c[0]++;
     }
     if (f & PAYLOAD_MASK_) {
       this.attack_seen = true;
@@ -686,6 +730,8 @@ export class SessionAcc {
       sni_mismatch: this.sni, direct_hosts: [...this.dhosts].sort(cmpStr), old_tls: this.old_tls,
       http10_browser: this.http10, threat: [...this.threat].sort(cmpStr), known_scanner: this.scanner,
       routes_window: this.rwin, static_requests: this.static_n, agent_ua: [...this.agent].sort(cmpStr),
+      first_block: this.fb, ok_after_block: this.oab, forwarded: this.fwd,
+      resource_ids: this.rids === null ? new Map() : new Map([...this.rids].sort((a, b) => cmpStr(a[0], b[0]))),
       ...d, ...okl,
     });
     let best = null;

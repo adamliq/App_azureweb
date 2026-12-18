@@ -122,3 +122,29 @@ export function InvestigateButton({ entity, onInvestigate, inRow = false }) {
 export const EntityCell = ({ entity, onInvestigate }) => (
   <span class="wp-ent"><span class="wp-mono id">{entity}</span><InvestigateButton entity={entity} onInvestigate={onInvestigate} inRow /></span>
 );
+
+/**
+ * A one-row proportion bar with its legend in text: parts [{key, label, value, color, title}].
+ * Identity is in the legend's words and counts, not colour alone; 2px surface gaps between parts.
+ */
+export function MixBar({ parts, label, unit = "" }) {
+  const tot = parts.reduce((s, p) => s + (Number(p.value) || 0), 0);
+  const pct = (v) => (tot ? `${((100 * v) / tot).toFixed(v && (100 * v) / tot < 1 ? 1 : 0)}%` : "0%");
+  const summary = `${label}: ${parts.map((p) => `${p.label} ${Number(p.value || 0).toLocaleString("en-US")}${unit} (${pct(p.value || 0)})`).join(", ")}`;
+  return (
+    <div class="wp-mixwrap">
+      <div class="wp-mix" role="img" aria-label={summary} title={summary}>
+        {tot ? parts.filter((p) => p.value > 0).map((p) => <i key={p.key} style={{ flexGrow: p.value, background: p.color }} />) : <i class="none" style={{ flexGrow: 1 }} />}
+      </div>
+      <div class="wp-legend wp-mixlegend">{parts.map((p) => (
+        <span class="k" key={p.key} title={p.title}><span class="sw sq" style={{ background: p.color }} />{p.label} <b>{Number(p.value || 0).toLocaleString("en-US")}{unit}</b> <span class="wp-muted">({pct(p.value || 0)})</span></span>))}
+      </div>
+    </div>
+  );
+}
+
+/** A change against a previous value: arrow, signed number and percentage (never colour alone). */
+export function Delta({ d, vs }) {
+  if (!d || !d.dir) return null;
+  return <span class={`wp-delta ${d.dir}`}><span aria-hidden="true">{d.arrow} </span>{d.text}{vs ? <span class="vs"> {vs}</span> : null}</span>;
+}

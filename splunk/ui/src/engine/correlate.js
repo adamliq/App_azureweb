@@ -27,8 +27,8 @@ export function bFactOf(key, ts, id, latency_ms, ua_family, side, group = "", en
 export const factRef = (f) => (f.side === "afd" && f.id.startsWith("afd|") ? f.id.slice(4) : f.id);
 
 /** Patch: a heuristic-join result for a front request that lives elsewhere */
-export function patchOf(group, entity, ts, id, origin_status, sub_status) {
-  return { kind: "patch", group, entity, ts, id, origin_status, sub_status };
+export function patchOf(group, entity, ts, id, origin_status, sub_status, origin_rid = "") {
+  return { kind: "patch", group, entity, ts, id, origin_status, sub_status, origin_rid };
 }
 
 /** One classifier per CIDR list (null when empty) */
@@ -177,6 +177,7 @@ function wafOnly(hits, cfg) {
   const r = webRequest(rid, "waf", h0.ts, h0.resource, h0.host, "-", h0.path, route, h0.query_keys,
     ids, v.blocked ? 403 : 0);
   Object.assign(r, { client_ip: h0.client_ip, socket_ip: h0.socket_ip, tracking_ref: h0.tracking_ref,
+    resource_id: h0.resource_id || "",
     waf: v, flags: bits | B_WAF_ONLY, sensitive: family });
   return finalize(premark(r, cfg));
 }
@@ -208,7 +209,7 @@ export function joinTGroup(items, cfg, stats) {
       }
     }
     if (apim.length) {
-      afd[0] = replace(afd[0], { origin_status: apim[0].status });
+      afd[0] = replace(afd[0], { origin_status: apim[0].status, origin_rid: apim[0].resource_id ? "apim|" + apim[0].resource_id : "" });
       access = afd[0];
       let fip = access.socket_ip;
       if (fip && access.client_ip && inNet(c.trusted, fip)) fip = access.client_ip;
@@ -306,7 +307,7 @@ function match(a, F) {
   used.add(best.id);
   const corr = side === "afd" && a.ua_family === best.ua_family ? "strong" : "weak";
   a = replace(a, { ref: factRef(best), corr });
-  return [a, patchOf(best.group, best.entity, best.ts, best.id, a.status, a.sub_status)];
+  return [a, patchOf(best.group, best.entity, best.ts, best.id, a.status, a.sub_status, a.resource_id ? "app|" + a.resource_id : "")];
 }
 
 /** Joins 3 and 5 for one b: key; items (App Service requests and BFacts) in (ts, id) order. */
@@ -334,10 +335,12 @@ export function* joinBGroup(items, cfg, stats) {
   }
 }
 
-/** origin_status always; sub_status only when the front request has none */
+/** origin_status (and the joined row's resource id) always; sub_status only when the front
+ * request has none */
 export function applyPatch(r, p) {
-  if (r.sub_status || !p.sub_status) return replace(r, { origin_status: p.origin_status });
-  return replace(r, { origin_status: p.origin_status, sub_status: p.sub_status });
+  const origin_rid = p.origin_rid || "";
+  if (r.sub_status || !p.sub_status) return replace(r, { origin_status: p.origin_status, origin_rid });
+  return replace(r, { origin_status: p.origin_status, sub_status: p.sub_status, origin_rid });
 }
 
 /** Small-input reference: all joins in memory, requests sorted by (ts, id). */

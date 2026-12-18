@@ -2,7 +2,7 @@
  {
   "category": "FrontDoorAccessLog",
   "time": "2026-12-15T10:00:01.1234567Z",
-  "resourceid": "shop-fd",
+  "resourceid": "/subscriptions/00000000-0000-0000-0000-000000000000/resourcegroups/rg/providers/microsoft.cdn/profiles/shop-fd",
   "trackingreference": "ref-001",
   "httpmethod": "GET",
   "httpversion": "2.0",
@@ -28,7 +28,7 @@
  {
   "category": "FrontDoorAccessLog",
   "time": "2026-12-15T10:00:02.1234567Z",
-  "resourceid": "shop-fd",
+  "resourceid": "/subscriptions/00000000-0000-0000-0000-000000000000/resourcegroups/rg/providers/microsoft.cdn/profiles/shop-fd",
   "trackingreference": "ref-002",
   "httpmethod": "GET",
   "httpversion": "2.0",
@@ -54,7 +54,7 @@
  {
   "category": "FrontDoorAccessLog",
   "time": "2026-12-15T10:00:02.1234567Z",
-  "resourceid": "shop-fd",
+  "resourceid": "/subscriptions/00000000-0000-0000-0000-000000000000/resourcegroups/rg/providers/microsoft.cdn/profiles/shop-fd",
   "trackingreference": "ref-003",
   "httpmethod": "GET",
   "httpversion": "2.0",
@@ -80,7 +80,7 @@
  {
   "category": "FrontDoorAccessLog",
   "time": "2026-12-15T10:00:03.1234567Z",
-  "resourceid": "shop-fd",
+  "resourceid": "/subscriptions/00000000-0000-0000-0000-000000000000/resourcegroups/rg/providers/microsoft.cdn/profiles/shop-fd",
   "httpmethod": "POST",
   "requesturi": "https://admin.contoso-shop.test/login",
   "requestbytes": "1200",
@@ -94,7 +94,7 @@
  {
   "category": "FrontDoorAccessLog",
   "time": "2026-12-15T10:00:04.1234567Z",
-  "resourceid": "shop-fd",
+  "resourceid": "/subscriptions/00000000-0000-0000-0000-000000000000/resourcegroups/rg/providers/microsoft.cdn/profiles/shop-fd",
   "httpmethod": "GET",
   "httpversion": "2.0",
   "requesturi": "https://www.contoso-shop.test/p?id=7",
@@ -119,7 +119,7 @@
  {
   "category": "FrontDoorWebApplicationFirewallLog",
   "time": "2026-12-15T10:00:05.1234567Z",
-  "resourceid": "shop-fd",
+  "resourceid": "/subscriptions/00000000-0000-0000-0000-000000000000/resourcegroups/rg/providers/microsoft.cdn/profiles/shop-fd",
   "trackingreference": "ref-001",
   "clientip": "203.0.113.45",
   "socketip": "203.0.113.45",
@@ -141,7 +141,7 @@
  {
   "category": "FrontDoorWebApplicationFirewallLog",
   "time": "2026-12-15T10:00:06.1234567Z",
-  "resourceid": "shop-fd",
+  "resourceid": "/subscriptions/00000000-0000-0000-0000-000000000000/resourcegroups/rg/providers/microsoft.cdn/profiles/shop-fd",
   "trackingreference": "ref-001",
   "clientip": "203.0.113.45",
   "socketip": "203.0.113.45",
@@ -163,7 +163,7 @@
  {
   "category": "GatewayLogs",
   "time": "2026-12-15T10:00:07.1234567Z",
-  "resourceid": "contoso-apim",
+  "resourceid": "/subscriptions/00000000-0000-0000-0000-000000000000/resourcegroups/rg/providers/microsoft.apimanagement/service/contoso-apim",
   "method": "GET",
   "url": "https://contoso-apim.azure-api.net/orders?since=1",
   "responsecode": "401",
@@ -194,7 +194,7 @@
  {
   "category": "GatewayLogs",
   "time": "2026-12-15T10:00:08.1234567Z",
-  "resourceid": "contoso-apim",
+  "resourceid": "/subscriptions/00000000-0000-0000-0000-000000000000/resourcegroups/rg/providers/microsoft.apimanagement/service/contoso-apim",
   "method": "POST",
   "url": "https://contoso-apim.azure-api.net/orders",
   "responsecode": "200",
@@ -215,7 +215,7 @@
  {
   "category": "GatewayLogs",
   "time": "2026-12-15T10:00:09.1234567Z",
-  "resourceid": "contoso-apim",
+  "resourceid": "/subscriptions/00000000-0000-0000-0000-000000000000/resourcegroups/rg/providers/microsoft.apimanagement/service/contoso-apim",
   "method": "GET",
   "url": "https://contoso-apim.azure-api.net/orders/12",
   "responsecode": "200",
@@ -230,7 +230,7 @@
  {
   "category": "AppServiceHTTPLogs",
   "time": "2026-12-15T10:00:10.1234567Z",
-  "resourceid": "shop-web",
+  "resourceid": "/subscriptions/00000000-0000-0000-0000-000000000000/resourcegroups/rg/providers/microsoft.web/sites/shop-web",
   "cip": "147.243.49.237",
   "cshost": "shop-web.azurewebsites.net",
   "csmethod": "GET",

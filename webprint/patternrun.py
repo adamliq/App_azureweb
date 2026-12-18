@@ -400,6 +400,7 @@ class PatternRun:
         self.motif_info: dict[tuple, tuple] = {}     # (motif, kind) -> (cluster keys, baseline)
         self.motif_block: dict | None = None
         self.member_of: dict[int, str] = {}
+        self.devices_of: dict[str, list[str]] = {}   # campaign -> Defender devices (Threat IPs)
         self.new: set = set()
         self.touched: set = set()
         self.camp_trunc = 0
@@ -658,6 +659,10 @@ class PatternRun:
             hostile = [m["start"] for m in ms if m.get("attack") or m["maxsev"] >= 2]
             t0[cid] = min(hostile or [m["start"] for m in ms])
         joined, self.unlinked = CP.join_episodes(camps, t0, eps, cfg) if eps else ({}, [])
+        for cid, evs in joined.items():
+            devs = sorted({e["device"] for e in evs if e["source"] == "mde_proc" and e.get("device")})
+            if devs:
+                self.devices_of[cid] = devs
         counts = {s: self.stats.get("extras_" + s, 0) for s in EX.SOURCES}
         missing = CP.missing_sources(counts)
         for cid, ms in members.items():

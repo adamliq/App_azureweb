@@ -7,8 +7,10 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import {
   IrReader, parseIr, formatRow, rowToRecord, rowTime, parseTime, inWindows, readIr, decodeCell,
-  makeRowFilter, HEADER, NSLOTS, SENTINEL, SCHEMA, WEB_CATS, EXTRA_SOURCES,
+  makeRowFilter, HEADER, NSLOTS, SENTINEL, SCHEMA, WEB_CATS, EXTRA_SOURCES, IR_VERSION, IR_MIN,
 } from "../src/engine/ir.js";
+import { parseRecord } from "../src/engine/parser.js";
+import { Config } from "../src/engine/config.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const FIX = join(here, "..", "..", "..", "tests", "fixtures", "ir");
@@ -28,7 +30,7 @@ test("schema: 29 slots, header, every web category and extra source", () => {
 test("rows decode to the records ir.py writes, key order included", () => {
   const { rows, meta, complete } = parseIr(text);
   assert.equal(complete, true);
-  assert.deepEqual(meta, { ir: 1, kind: "mixed" });
+  assert.deepEqual(meta, { ir: IR_VERSION, kind: "mixed" });
   assert.equal(rows.length, want.length);
   let lone = 0;
   rows.forEach((row, i) => {
@@ -124,4 +126,29 @@ test("row times and windows equal ir.row_time / read_ir", () => {
   assert.equal(sliced.length, kept.length);
   const f = makeRowFilter({ windows: [[0, 1]] });
   assert.equal(f(["afd", "not a time"]), true);
+});
+
+test("IR 1 files (web resourceId slot: the last segment only) read the same but for resource_id", () => {
+  assert.equal(IR_VERSION, 2);
+  assert.equal(IR_MIN, 1);
+  assert.equal(SCHEMA.web.afd.types.resourceid, "rid");
+  const v1 = readFileSync(join(FIX, "odd.v1.wpir.csv"), "utf8");
+  const a = parseIr(v1), b = parseIr(text);
+  assert.deepEqual(a.meta, { ir: 1, kind: "mixed" });
+  assert.equal(a.rows.length, b.rows.length);
+  const cfg = new Config();
+  let web = 0, ids = 0;
+  a.rows.forEach((row, i) => {
+    const r1 = rowToRecord(row), r2 = rowToRecord(b.rows[i]);
+    if (!WEB_CATS.includes(row[0])) { assert.deepEqual(r1, r2, `extra row ${i}`); return; }
+    const p1 = parseRecord(r1, cfg, {}), p2 = parseRecord(r2, cfg, {});
+    if (p1 === null || p2 === null) { assert.equal(p1, p2, `row ${i}`); return; }
+    web++;
+    // everything the engine read before is the same; only the new whole id differs
+    const strip = (x) => { const o = { ...x }; delete o.resource_id; return o; };
+    assert.deepEqual(strip(p1), strip(p2), `row ${i}`);
+    assert.equal(p1.resource_id, p1.resource, `row ${i}: an IR 1 id is its last segment`);
+    if (p2.resource_id.startsWith("/subscriptions/")) ids++;
+  });
+  assert.ok(web > 5 && ids > 5, `${web} web rows, ${ids} whole ids`);
 });

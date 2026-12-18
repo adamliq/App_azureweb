@@ -1,0 +1,137 @@
+// The Threat IPs view model (splunk/DESIGN.md 23.10) over `report.ips`: the paged, sorted and
+// filtered top-IP rows, the summary the tab draws, and one address's row for Investigate. Pure
+// and deterministic (sorts end with the address in code-point order), so the engine worker and
+// the page's ReportModel answer the same. A report from before Threat IPs has no `ips`: every
+// function answers `available: false` / empty instead of throwing.
+
+import { patternInfo } from "../labels.js";
+
+const cmpStr = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+const num = (x) => (typeof x === "number" && Number.isFinite(x) ? x : null);
+const VERDICT_RANK = { likely_malicious: 3, suspicious: 2, benign: 1 };
+const BASELINE_RANK = { new: 3, new_in_known_net: 2, returning: 1 };
+export const IPS_SORT_KEYS = ["risk", "ip", "verdict", "requests", "days", "baseline", "assets", "types", "ttb", "bytes", "first_seen"];
+export const IPS_FILTERS = ["all", "anomalous", "malicious", "new", "sab", "direct"];
+const MAX_PAGE = 5000;
+
+/** The `ips` block of a report, or null when it has none (an older report). */
+export const ipsBlock = (r) => (r && r.ips && typeof r.ips === "object" && Array.isArray(r.ips.rows) ? r.ips : null);
+
+const firstMitre = (row) => {
+  for (const a of row.attacks || []) if (a.mitre?.length) return a.mitre[0];
+  return null;
+};
+
+/** The text a row matches in the free-text filter: address, net, pattern ids and names, MITRE ids,
+ * hosts, campaign ids, devices, resource names. */
+function haystack(row) {
+  const parts = [row.ip, row.net];
+  for (const a of row.attacks || []) { parts.push(a.id, patternInfo(a.id).name); }
+  parts.push(...(row.mitre || []), ...(row.campaigns || []), ...(row.devices || []));
+  const as = row.assets || {};
+  parts.push(...(as.hosts || []), ...(as.apim_apis || []), ...(as.app_sites || []), ...(as.origins || []));
+  for (const x of row.resources || []) parts.push(x.name || "", x.resource_group || "");
+  return parts.filter(Boolean).join("\n").toLowerCase();
+}
+
+const SORT_VAL = {
+  risk: (x) => (num(x.max_risk) ?? -1), ip: (x) => x.ip, verdict: (x) => VERDICT_RANK[x.verdict] || 0,
+  requests: (x) => x.requests || 0, days: (x) => x.days_seen || 0, baseline: (x) => BASELINE_RANK[x.baseline] || 0,
+  assets: (x) => x.assets?.n_hosts || 0, types: (x) => x.attacks?.[0]?.id || "",
+  // never blocked sorts after any time; no anomaly (no time at all) after that
+  ttb: (x) => (num(x.time_to_block_s) ?? (x.anomalies ? 1e15 : 2e15)), bytes: (x) => x.bytes_out || 0,
+  first_seen: (x) => x.first_seen || 0,
+};
+
+/** Does a row touch the subscription / resource group filter? */
+const inScope = (row, sub, rg) => !sub && !rg ? true
+  : (row.resources || []).some((r) => (!sub || r.subscription === sub) && (!rg || r.resource_group === rg));
+
+/**
+ * The top-IP rows: {filter, q, attack, subscription, resource_group, sort: {key, dir}, offset, limit}
+ * -> {available, total, offset, rows, rowsTotal, rowsKept, other}
+ */
+export function ipsPage(r, { filter = "all", q = "", attack = null, subscription = null, resource_group = null,
+  sort = { key: "risk", dir: "desc" }, offset = 0, limit = 200 } = {}) {
+  const ips = ipsBlock(r);
+  if (!ips) return { available: false, total: 0, offset: 0, rows: [], rowsTotal: 0, rowsKept: 0, other: null };
+  const text = String(q || "").trim().toLowerCase();
+  const want = {
+    all: () => true, anomalous: (x) => x.anomalies > 0, malicious: (x) => x.verdict === "likely_malicious",
+    new: (x) => x.baseline === "new", sab: (x) => (x.success_after_block || 0) > 0, direct: (x) => !!x.direct_to_origin,
+  }[filter] || (() => true);
+  let rows = ips.rows.filter((x) => x && typeof x.ip === "string" && want(x)
+    && (!attack || (x.attacks || []).some((a) => a.id === attack))
+    && inScope(x, subscription, resource_group)
+    && (!text || haystack(x).includes(text)));
+  const key = Object.hasOwn(SORT_VAL, sort?.key) ? sort.key : "risk";
+  const val = SORT_VAL[key];
+  const sign = sort?.dir === "asc" ? 1 : -1;
+  rows = rows.map((x) => [val(x), x]).sort((a, b) => {
+    const c = typeof a[0] === "string" ? cmpStr(a[0], b[0]) : a[0] - b[0];
+    if (c) return sign * c;
+    // ties: more requests first, then the address
+    return (b[1].requests || 0) - (a[1].requests || 0) || cmpStr(a[1].ip, b[1].ip);
+  }).map((p) => p[1]);
+  const o = Math.max(0, offset | 0);
+  return { available: true, total: rows.length, offset: o, rows: rows.slice(o, o + Math.max(0, Math.min(limit, MAX_PAGE))),
+    rowsTotal: ips.rows_total ?? null, rowsKept: ips.rows_kept ?? ips.rows.length, other: ips.other || null };
+}
+
+/** Bucket index (bisect_right) of a value among edges. */
+const bisect = (edges, v) => { let i = 0; while (i < edges.length && v >= edges[i]) i++; return i; };
+
+/** Everything the tab draws but the table: the report block without rows, plus splits from the rows. */
+export function ipsSummary(r) {
+  const ips = ipsBlock(r);
+  const target = r?.target && typeof r.target === "object" ? r.target : null;
+  if (!ips) return { available: false, target };
+  const rows = ips.rows;
+  const mal = rows.filter((x) => x.verdict === "likely_malicious");
+  const edges = ips.hist?.duration_edges_s || [60, 600, 3600, 14400, 86400];
+  const durMal = new Array(edges.length + 1).fill(0);
+  for (const x of mal) durMal[bisect(edges, num(x.duration_s) ?? 0)]++;
+  const split = (key, vals) => Object.fromEntries(vals.map((v) => [v, mal.filter((x) => x[key] === v).length]));
+  const subs = new Map(), rgs = new Map();
+  for (const x of ips.totals?.resources?.subscriptions || []) if (x.subscription) subs.set(x.subscription, x.requests || 0);
+  for (const x of ips.totals?.resources?.resource_groups || []) if (x.resource_group) rgs.set(`${x.subscription || ""}|${x.resource_group}`, x);
+  const topMitre = {};
+  for (const a of ips.attack_types || []) topMitre[a.id] = a.mitre?.[0] || null;
+  return {
+    available: true, version: ips.version, unit: ips.unit, t0: ips.t0, buckets: ips.buckets, data: ips.data || {}, caps: ips.caps || {},
+    rowsTotal: ips.rows_total ?? null, rowsKept: ips.rows_kept ?? rows.length, totals: ips.totals || {}, series: ips.series || {},
+    compare: ips.compare || null, hist: ips.hist || null, other: ips.other || null, attack_types: ips.attack_types || [],
+    assets: ips.assets || [], mitre: ips.mitre || {}, geo: ips.geo || null, resources: ips.totals?.resources || null,
+    target, enrichment: r.enrichment ?? null, window: r.window || null,
+    malicious: { rows: mal.length, duration: durMal, aggressiveness: split("aggressiveness", ["spray", "focused"]),
+      baseline: split("baseline", ["returning", "new_in_known_net", "new"]) },
+    subscriptions: [...subs.keys()],
+    resourceGroups: [...rgs.values()].map((x) => ({ subscription: x.subscription || null, resource_group: x.resource_group })),
+    topMitre,
+  };
+}
+
+/** One address's row: {available, row | null, reason: "listed" | "not_listed" | "absent" | "no_ips", other, thin} */
+export function ipRow(r, { ip = "" } = {}) {
+  const ips = ipsBlock(r);
+  if (!ips) return { available: false, row: null, reason: "no_ips" };
+  const a = String(ip || "").trim().toLowerCase();
+  const row = ips.rows.find((x) => x.ip.toLowerCase() === a) || null;
+  if (row) return { available: true, row, reason: "listed", data: ips.data || {} };
+  // seen in the run? (a session of the address in the detail rows or the anomalies)
+  const ent = `ip:${a}`;
+  const seen = [...(Array.isArray(r.results) ? r.results : []), ...(r.anomalies || [])]
+    .some((x) => typeof x?.entity === "string" && (x.entity.toLowerCase() === ent || x.entity.toLowerCase().startsWith(`${ent}|`)));
+  return { available: true, row: null, reason: seen ? "not_listed" : "absent", other: ips.other || null, data: ips.data || {},
+    thin: ips.totals?.thin_ips ?? 0, caps: ips.caps || {} };
+}
+
+/** The kept rows of several addresses (the cidr form of the Metrics card), in table order. */
+export function ipRows(r, { ips: list = [] } = {}) {
+  const ips = ipsBlock(r);
+  if (!ips) return { available: false, rows: [] };
+  const want = new Set((list || []).map((x) => String(x).toLowerCase()));
+  return { available: true, rows: ips.rows.filter((x) => want.has(x.ip.toLowerCase())) };
+}
+
+export { firstMitre };

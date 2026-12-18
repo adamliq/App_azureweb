@@ -117,6 +117,7 @@ _SIG_FIELDS = (F_CAT, F_HOST, F_RES, F_METHOD, F_STATUS, F_UA, F_JA4, F_IP, F_NE
                F_COUNTRY, F_API, F_SUB, F_TLS, F_HTTP, F_CACHE, F_ERR, F_UNUSUAL)
 _SIG_ALWAYS = frozenset({F_CAT, F_HOST, F_METHOD, F_STATUS, F_UA})
 SIG_CAP = 4096                  # distinct request signatures per session before per-field counting
+RID_SESSION_CAP = 32            # distinct resource ids per ip: session (Threat IPs, DESIGN.md 25.5)
 
 # ok_* lists (what successful requests used: only these become history)
 _OK = ("ok_routes", "ok_hosts", "ok_methods", "ok_ua_families", "ok_ja4s", "ok_nets",
@@ -290,6 +291,13 @@ class SessionAgg:
     agent_ua: list[str] = field(default_factory=list)
     origins: list[str] = field(default_factory=list)   # origin hosts / App Service computers
                                                        #   reached, lower-case, <= 8 (MotifAcc)
+    # Threat IPs (DESIGN.md section 25, splunk/DESIGN.md 23.3)
+    first_block: float = 0.0        # smallest ts of a request the WAF blocked; 0.0 = none
+    ok_after_block: int = 0         # 2xx/3xx unblocked requests added after a block was seen
+    forwarded: int = 0              # ip: views only: requests whose address is not the peer
+    # ip: views only: "<cat>|<resourceId>" -> [requests, blocked], cat afd (WAF-only requests
+    # too), apim or app; <= RID_SESSION_CAP ids, the rest under "(other)" (DESIGN.md 25.5)
+    resource_ids: dict[str, list] = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         """Equal to dataclasses.asdict (plus "v"), about 10x faster: the values are plain
@@ -673,7 +681,7 @@ class SessionAcc:
                  "xff_n", "xff_ips", "xff_bogon", "dhosts", "threat", "waf_vars", "attack_seen",
                  "s5xx_aa", "waf_through", "waf_through_ok", "bytes_in", "bytes_out", "sni",
                  "old_tls", "http10", "static_n", "last_ok", "scanner", "agent", "mot", "probed",
-                 "sig", "oksig", "joined")
+                 "sig", "oksig", "joined", "fb", "oab", "fwd", "addr", "nblk", "rids")
 
     def __init__(self, view: View, start: float, cfg: Config | None = None) -> None:
         cfg = cfg if cfg is not None else _default_cfg()
@@ -681,6 +689,11 @@ class SessionAcc:
         self.p = _params(cfg)
         self.entity, self.kind, self.display = view.entity, view.kind, view.display
         self.start = self.last = start
+        # Threat IPs counters (section 25): first block, successes after it, forwarded requests
+        self.fb = 0.0
+        self.oab = self.fwd = self.nblk = 0
+        self.addr = view.entity[3:].split("|", 1)[0] if view.kind == "ip" else ""
+        self.rids: dict = {}
         self.n = self.truncated = self.late = 0
         self.c: dict = {}
         self.cn = [0] * len(_FIELDS)
@@ -769,6 +782,20 @@ class SessionAcc:
     def truncate(self, r: WebRequest, view: View) -> None:
         """A request after cfg.window: counted, not analysed."""
         self.truncated += 1
+
+    def _rid(self, k: str, blocked: bool) -> None:
+        """One request towards resource key "<cat>|<resourceId>" (RID_SESSION_CAP keys, the
+        rest under OTHER)."""
+        rc = self.rids.get(k)
+        if rc is None:
+            if len(self.rids) >= RID_SESSION_CAP:
+                k = OTHER
+                rc = self.rids.get(k)
+            if rc is None:
+                rc = self.rids[k] = [0, 0]
+        rc[0] += 1
+        if blocked:
+            rc[1] += 1
 
     # -- the hot path
     def add(self, r: WebRequest, view: View) -> None:
@@ -905,6 +932,26 @@ class SessionAcc:
         e.add(r, late, p.small, through)
         # what successful requests used
         ok = 200 <= s < 400 and not (w is not None and w.blocked)
+        if w is not None and w.blocked:
+            self.nblk += 1
+            if self.fb == 0.0 or ts < self.fb:
+                self.fb = ts
+        elif ok and self.fb and ts >= self.fb:
+            self.oab += 1
+        if self.addr:
+            cat = r.category
+            if self.addr != (r.socket_ip if cat == "afd" or cat == "waf" else r.client_ip):
+                self.fwd += 1
+            rid = r.resource_id
+            # an APIM row with an exact Front Door join is credited through its front
+            # request's origin_rid (the two can share this session: count it once)
+            if rid and not (cat == "apim" and r.corr == "exact"):
+                self._rid(("afd|" if cat == "waf" else cat + "|") + rid,
+                          w is not None and w.blocked)
+            if r.origin_rid:
+                # the APIM service or App Service site a join tied this front request to: the
+                # backend the request reached also counts as targeted (DESIGN.md 25.5)
+                self._rid(r.origin_rid, False)
         if ok:
             if ts > self.last_ok:
                 self.last_ok = ts
@@ -1007,6 +1054,8 @@ class SessionAcc:
             sni_mismatch=self.sni, direct_hosts=sorted(self.dhosts), old_tls=self.old_tls,
             http10_browser=self.http10, threat=sorted(self.threat), known_scanner=self.scanner,
             routes_window=self.rwin, static_requests=self.static_n, agent_ua=sorted(self.agent),
+            first_block=self.fb, ok_after_block=self.oab, forwarded=self.fwd,
+            resource_ids={k: list(v) for k, v in sorted(self.rids.items())},
             **d, **okl)
         # the session's timing from its best periodic edge (motifs.py refines this)
         best = None

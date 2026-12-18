@@ -38,3 +38,16 @@ export function rungLabel(rung, P) {
   return (rung === "wasm" || rung === "js") && P ? `${name} \u00d7${P}` : name;
 }
 export const storageLabel = (k) => ({ "opfs-sync": "OPFS (sync)", opfs: "OPFS", idb: "IndexedDB", memory: "memory only" }[k] || k || DASH);
+
+/**
+ * The change from prev to cur: {dir: "up" | "down" | "flat", text: "+12 (+5%)"}; dir null and a
+ * dash when either side is unusable. The arrow and the sign carry the direction (never colour alone).
+ */
+export function fmtDelta(cur, prev) {
+  if (bad(cur) || bad(prev)) return { dir: null, text: DASH, arrow: "" };
+  const d = Number(cur) - Number(prev);
+  const dir = d > 0 ? "up" : d < 0 ? "down" : "flat";
+  const pct = Number(prev) ? ` (${d > 0 ? "+" : d < 0 ? "\u2212" : "\u00b1"}${Math.abs((100 * d) / Number(prev)).toFixed(0)}%)` : "";
+  const n = Math.abs(d).toLocaleString("en-US", { maximumFractionDigits: 1 });
+  return { dir, text: `${d > 0 ? "+" : d < 0 ? "\u2212" : "\u00b1"}${n}${pct}`, arrow: dir === "up" ? "\u25b2" : dir === "down" ? "\u25bc" : "\u25c6" };
+}

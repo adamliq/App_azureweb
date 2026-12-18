@@ -283,3 +283,30 @@
 /* one campaign per item, its full-chain tag beside it (review F4) */
 .wp-inv-camp { display: inline-flex; align-items: baseline; gap: 4px; }
 .wp-inv-camp .wp-tag.full { margin-left: 0; }
+
+/* ---- Threat IPs (splunk/DESIGN.md 23.10) */
+.wp-delta { display: inline-block; font-size: 11.5px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.wp-tiles.ips { grid-template-columns: repeat(auto-fit, minmax(124px, 1fr)); }
+.wp-tiles.ips .value { font-size: 24px; }
+.wp-delta.up > span:first-child { color: var(--serious); }
+.wp-delta.down > span:first-child { color: var(--good-text); }
+.wp-delta .vs { color: var(--text-tertiary); }
+.wp-tile .note .wp-delta { display: block; }
+.wp-mixwrap { min-width: 0; }
+.wp-mix { display: flex; gap: 2px; height: 10px; border-radius: 4px; overflow: hidden; min-width: 120px; margin: 4px 0; }
+.wp-mix i { display: block; height: 100%; min-width: 2px; flex-basis: 0; }
+.wp-mix i:first-child { border-radius: 4px 0 0 4px; }
+.wp-mix i:last-child { border-radius: 0 4px 4px 0; }
+.wp-mix i.none { background: var(--surface-3); border-radius: 4px; }
+.wp-mixlegend { gap: 4px 12px; margin-bottom: 4px; }
+.wp-mixlegend .k { white-space: nowrap; }
+.wp-mixlegend b { color: var(--text-primary); font-weight: 600; }
+.wp-engage h3:first-child, .wp-minichart h3, .wp-ips .wp-grid > div > h3:first-child { margin-top: 0; }
+.wp-engage .wp-small { margin-bottom: 4px; }
+.wp-tag.new { background: color-mix(in srgb, var(--series-2) 16%, transparent); color: var(--text-primary); }
+.wp-vt .c .wp-tag { vertical-align: middle; }
+.wp-chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 2px 1px 8px; font-size: 12px; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.wp-chip .wp-iconbtn { padding: 0 5px; border: 0; }
+.wp-reslist { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; }
+.wp-reslist li { overflow-wrap: anywhere; }
+.wp-ips .wp-table-wrap .wp-table td .wp-link { display: inline-block; margin-top: 2px; }

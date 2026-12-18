@@ -17,7 +17,7 @@ import { runSlice, runPlan, splitSlice, bytesStream } from "../src/ingest/source
 import { SplunkSource } from "../src/ingest/splunk.js";
 import { FileSource, classify, memoryFile } from "../src/ingest/files.js";
 import { DemoSource } from "../src/ingest/demo.js";
-import { IrReader, parseIr, readIr, HEADER, SENTINEL } from "../src/engine/ir.js";
+import { IrReader, parseIr, readIr, HEADER, SENTINEL, IR_VERSION } from "../src/engine/ir.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(here, "..", "..", "..");
@@ -451,7 +451,7 @@ test("SplunkSource: plan from census and skew; export → job fallback; finalize
   assert.deepEqual(discarded, [0, 1]);
   const last = chunks.filter((c) => c.tag === "web-00000").at(-1);
   const t = dec.decode(last.bytes);
-  assert.ok(t.startsWith('#wp {"ir":1,"kind":"web","slice":"web-00000","window":[100,3900]}'));
+  assert.ok(t.startsWith(`#wp {"ir":${IR_VERSION},"kind":"web","slice":"web-00000","window":[100,3900]}`));
 
   // export blocked (405): jobs from the first attempt
   const f3 = new FakeSplunk({ results: 5, exportStatus: 405 });

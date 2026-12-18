@@ -40,6 +40,9 @@ async function jsx() {
     `export { bannerNotes } from ${src("ui/components/CapabilityBanner.jsx")};`,
     `export { rowsFromColumns, pagesFor } from ${src("ui/components/VirtualTable.jsx")};`,
     `export { fitView } from ${src("ui/components/ScatterMap.jsx")};`,
+    `export { ipsNotes, ttbText, typesText, capText, ipColumns, DURATION_LABELS, compareUsable, ttbNote, hostsText, resourcesSub } from ${src("ui/views/ips.jsx")};`,
+    `export { addressOf, noRowText } from ${src("ui/components/IpMetrics.jsx")};`,
+    `export { bucketLabel, ipSeriesOption, stackedBarsOption, outcomeBarsOption, categoryBarsOption } from ${src("ui/charts.jsx")};`,
   ].join("\n"));
   const out = join(dir, "out.mjs");
   await build({
@@ -411,4 +414,192 @@ test("review fixes: mapped addresses, the analyse label, the no-target reason, t
     "About 3,253 web rows to read for the target in 1 slice, plus all 1,497 extra-source events of the window (Entra, Defender, Key Vault, Graph), which are never filtered by IP.");
   assert.match(targetEstimateText({ estRows: 5, slices: [] }), /plus every extra-source event of the window/);
   assert.equal(targetEstimateText(null), "");
+});
+
+// ---------------------------------------------------------------- Threat IPs (splunk/DESIGN.md 23.10)
+test("fmtDelta gives the direction, the signed change and the percentage", async () => {
+  const { fmtDelta } = await import("../src/ui/format.js");
+  assert.deepEqual(fmtDelta(12, 10), { dir: "up", text: "+2 (+20%)", arrow: "\u25b2" });
+  assert.deepEqual(fmtDelta(5, 10), { dir: "down", text: "\u22125 (\u221250%)", arrow: "\u25bc" });
+  assert.equal(fmtDelta(3, 3).dir, "flat");
+  assert.equal(fmtDelta(4, 0).text, "+4");
+  assert.equal(fmtDelta(null, 3).dir, null);
+  assert.equal(fmtDelta(undefined, 3).text, DASH);
+});
+
+test("ReportModel.ips filters, sorts and pages the demo's Threat IPs rows", () => {
+  const m = M();
+  const all = m.ips({ limit: 5000 });
+  assert.equal(all.available, true);
+  assert.equal(all.total, m.r.ips.rows.length);
+  assert.equal(all.rowsKept, m.r.ips.rows_kept);
+  assert.equal(all.rowsTotal, m.r.ips.rows_total);
+  assert.deepEqual(all.rows.slice(0, 4).map((r) => r.ip), ["203.0.113.150", "203.0.113.88", "198.51.100.160", "198.51.100.23"]);
+  // deterministic: the same query twice gives the same order; paging slices it
+  assert.deepEqual(m.ips({ limit: 5000 }).rows.map((r) => r.ip), all.rows.map((r) => r.ip));
+  assert.deepEqual(m.ips({ offset: 2, limit: 3 }).rows.map((r) => r.ip), all.rows.slice(2, 5).map((r) => r.ip));
+  // filters
+  const mal = m.ips({ filter: "malicious", limit: 5000 });
+  assert.equal(mal.total, m.r.ips.totals.likely_malicious);
+  assert.ok(mal.rows.every((r) => r.verdict === "likely_malicious"));
+  assert.ok(m.ips({ filter: "anomalous", limit: 5000 }).rows.every((r) => r.anomalies > 0));
+  assert.ok(m.ips({ filter: "new", limit: 5000 }).rows.every((r) => r.baseline === "new"));
+  const sab = m.ips({ filter: "sab", limit: 5000 });
+  assert.equal(sab.total, m.r.ips.rows.filter((r) => r.success_after_block > 0).length);
+  assert.deepEqual(m.ips({ filter: "direct" }).rows.map((r) => r.ip), ["192.0.2.150"]);
+  // text: address prefix, pattern id or name, MITRE id, campaign, host
+  assert.deepEqual(m.ips({ q: "203.0.113.15" }).rows.map((r) => r.ip), ["203.0.113.150"]);
+  assert.ok(m.ips({ q: "K0020" }).rows.some((r) => r.ip === "203.0.113.150"));
+  assert.ok(m.ips({ q: "t1119" }).rows.some((r) => r.ip === "203.0.113.88"));
+  assert.ok(m.ips({ q: "object-id enumeration" }).rows.some((r) => r.ip === "203.0.113.88"));
+  assert.ok(m.ips({ q: "legacy-reports" }).rows.some((r) => r.ip === "192.0.2.150"));
+  assert.ok(m.ips({ attack: "vuln_scanner" }).rows.some((r) => r.ip === "198.51.100.23"));
+  // resource filters
+  const rg = m.ips({ resource_group: "rg-shop-web", limit: 5000 });
+  // shop-web (reached through Front Door) and legacy-reports (direct) both sit in rg-shop-web
+  assert.ok(rg.rows.some((r) => r.ip === "192.0.2.150"));
+  assert.ok(rg.rows.every((r) => r.resources.some((x) => x.resource_group === "rg-shop-web")));
+  assert.equal(rg.total, m.r.ips.rows.filter((r) => r.resources.some((x) => x.resource_group === "rg-shop-web")).length);
+  const sub = m.r.ips.totals.resources.subscriptions[0].subscription;
+  assert.equal(m.ips({ subscription: sub, limit: 5000 }).total, m.r.ips.rows.filter((r) => r.resources.length).length);
+  assert.equal(m.ips({ subscription: "00000000-0000-0000-0000-000000000000" }).total, 0);
+  // sorts: every key, both directions, ties end with the address
+  for (const key of ["risk", "ip", "verdict", "requests", "days", "baseline", "assets", "types", "ttb", "bytes", "first_seen"]) {
+    for (const dir of ["asc", "desc"]) {
+      const a = m.ips({ sort: { key, dir }, limit: 5000 }).rows.map((r) => r.ip);
+      assert.equal(a.length, all.total, key);
+      assert.equal(new Set(a).size, a.length, key);
+    }
+  }
+  const ip = m.ips({ sort: { key: "ip", dir: "asc" }, limit: 5000 }).rows.map((r) => r.ip);
+  assert.deepEqual(ip, [...ip].sort());
+  const bytes = m.ips({ sort: { key: "bytes", dir: "desc" }, limit: 5000 }).rows;
+  assert.ok(bytes.every((r, i) => !i || bytes[i - 1].bytes_out >= r.bytes_out));
+  // never blocked sorts after any time
+  const ttb = m.ips({ filter: "malicious", sort: { key: "ttb", dir: "asc" }, limit: 5000 }).rows;
+  assert.ok(ttb.findIndex((r) => r.time_to_block_s === null) > ttb.findLastIndex((r) => r.time_to_block_s !== null));
+});
+
+test("ReportModel.ipsSummary and ipRow on the demo, an older report and a targeted report", async () => {
+  const m = M();
+  const s = m.ipsSummary();
+  assert.equal(s.available, true);
+  assert.equal(s.unit, "hour");
+  assert.equal(s.series.ips.length, s.buckets);
+  assert.equal(s.malicious.rows, s.totals.likely_malicious);
+  assert.equal(s.malicious.duration.reduce((a, b) => a + b, 0), s.totals.likely_malicious);
+  assert.equal(s.malicious.aggressiveness.spray + s.malicious.aggressiveness.focused, s.totals.likely_malicious);
+  assert.ok(!("rows" in s));
+  assert.ok(s.subscriptions.length >= 1 && s.resourceGroups.some((x) => x.resource_group === "rg-shop-edge"));
+  assert.equal(s.resources.total, 4);          // contoso-fd, shop-web (behind it), contoso-apim, legacy-reports
+  const row = m.ipRow({ ip: "203.0.113.150" });
+  assert.equal(row.reason, "listed");
+  assert.equal(row.row.requests, 801);
+  assert.equal(row.row.full_chain, true);
+  assert.deepEqual(row.row.devices, ["web-iis01"]);
+  assert.ok(row.row.resources.some((x) => x.type === "frontdoor" && x.resource_group === "rg-shop-edge"));
+  assert.equal(m.ipRow({ ip: "198.18.0.1" }).reason, "absent");
+  // a session in the run but no row (not anomalous, not in the top 500): "not_listed"
+  const listed = new Set(m.r.ips.rows.map((r) => r.ip));
+  const unlisted = (m.r.results || []).map((x) => x.entity).find((e) => e.startsWith("ip:") && !listed.has(e.slice(3)));
+  if (unlisted) assert.equal(m.ipRow({ ip: unlisted.slice(3) }).reason, "not_listed");
+  assert.deepEqual(m.ipRows({ ips: ["203.0.113.150", "203.0.113.88", "10.0.0.1"] }).rows.map((r) => r.ip), ["203.0.113.150", "203.0.113.88"]);
+  // a report from before Threat IPs answers "not available", never throws
+  const old = report();
+  delete old.ips;
+  const mo = new ReportModel(old, { runId: "old" });
+  assert.equal(mo.ipsSummary().available, false);
+  assert.deepEqual(mo.ips(), { available: false, total: 0, offset: 0, rows: [], rowsTotal: 0, rowsKept: 0, other: null });
+  assert.equal(mo.ipRow({ ip: "203.0.113.150" }).reason, "no_ips");
+  // targeted: the one target row, ips_population labelled, the notes say so
+  const t = new ReportModel(JSON.parse(gunzipSync(readFileSync(join(DEMO, "report.target.py.json.gz"))).toString("utf8")), { runId: "t" });
+  const ts = t.ipsSummary();
+  assert.ok(ts.target.partial.includes("ips_population"));
+  assert.ok(t.ips().rows.some((r) => r.ip === "203.0.113.150"));
+  assert.equal(ts.totals.signins.ips_without_web, null);
+  const { ipsNotes, compareUsable, ttbNote, hostsText, resourcesSub } = await jsx();
+  assert.match(ipsNotes(ts)[0], /^Targeted run/);
+  // review ux-targeted-compare-empty-half: both compare sides hold buckets; a targeted run shows no delta
+  for (const side of ["previous", "current"]) assert.ok(ts.compare[side].to > ts.compare[side].from, side);
+  assert.ok(ts.compare.current.to <= ts.buckets);
+  assert.equal(compareUsable(ts), false);
+  const full = M().ipsSummary();
+  assert.equal(compareUsable(full), true);
+  assert.equal(compareUsable({ ...full, compare: { ...full.compare, current: { ...full.compare.current, from: 2, to: 2 } } }), false);
+  // review ux-median-ttb-excludes-never: the tile says which addresses the median covers
+  const tt = full.totals;
+  assert.equal(ttbNote(tt), `over the ${tt.malicious_blocked} blocked of ${tt.likely_malicious} likely-malicious IPs; ${tt.likely_malicious - tt.malicious_blocked} never blocked are not in it`);
+  assert.equal(ttbNote({ likely_malicious: 0, malicious_blocked: 0 }), "no likely-malicious IP");
+  // review ux-assets-hosts-count-vs-list: the count and the named hosts do not read as one list
+  assert.equal(hostsText({ n_hosts: 3, hosts: ["portal.contoso-shop.test"] }),
+    "3 distinct hosts: portal.contoso-shop.test (2 more not named: Host values that never got a successful answer are attacker-controlled text)");
+  assert.equal(hostsText({ n_hosts: 1, hosts: ["a.test"] }), "1 distinct host: a.test");
+  // review ux-resources-listed-ips-label: the IPs column counts every address with a session
+  assert.match(resourcesSub(full), new RegExp(`counted over all ${full.rowsTotal} addresses with a session, of which ${full.rowsKept} are listed`));
+  const fd = full.resources.rows.find((x) => x.type === "frontdoor");
+  assert.ok(fd.ips > full.rowsKept || fd.ips <= full.rowsTotal);
+  // the methods are view queries the engine worker answers too
+  const { VIEW_QUERIES } = await import("../src/ui/model/api.js");
+  for (const q of ["ips", "ipsSummary", "ipRow", "ipRows"]) assert.ok(VIEW_QUERIES.includes(q), q);
+  assert.match(readFileSync(join(UI, "src", "engine", "index.js"), "utf8"), /VIEW_METHODS = \[[^\]]*"ips", "ipsSummary", "ipRow", "ipRows"/);
+});
+
+test("Threat IPs helpers: notes, cells, reasons, bucket labels, portal links", async () => {
+  const { ipsNotes, ttbText, typesText, capText, ipColumns, addressOf, noRowText, bucketLabel } = await jsx();
+  const s = M().ipsSummary();
+  const notes = ipsNotes(s);
+  assert.ok(notes.some((n) => /^618 of 794 addresses are listed/.test(n)), notes.join("\n"));
+  assert.ok(notes.some((n) => /305 IPs with fewer than 3 requests/.test(n)));
+  // no WAF data, detection mode, no extras
+  const nowaf = { ...s, data: { waf: false, signin: false, defender: false }, totals: { ...s.totals, thin_ips: 0 } };
+  const n2 = ipsNotes(nowaf);
+  assert.ok(n2.some((n) => /^No WAF logs/.test(n)) && n2.some((n) => /^No Entra sign-in logs/.test(n)) && n2.some((n) => /^No Defender logs/.test(n)));
+  const det = { ...s, totals: { ...s.totals, blocked_requests: 0, waf_detect: 7 } };
+  assert.ok(ipsNotes(det).some((n) => /^WAF in detection mode: nothing was blocked \(7 requests/.test(n)));
+  assert.deepEqual(ipsNotes({ available: false }), []);
+  const r150 = M().ipRow({ ip: "203.0.113.150" }).row;
+  assert.equal(typesText(r150), "AI-agentic attack (ARTEX-style) \u00b7 T1059");
+  assert.equal(ttbText(r150, s.data), "6m");
+  assert.equal(ttbText({ ...r150, time_to_block_s: null }, s.data), "never");
+  assert.equal(ttbText({ ...r150, time_to_block_s: null }, { waf: false }), DASH);
+  assert.equal(ttbText({ anomalies: 0, time_to_block_s: null }, s.data), DASH);
+  assert.equal(capText("x".repeat(100)).length, 80);
+  assert.deepEqual(ipColumns(null, s.data).map((c) => c.label), ["Risk", "IP", "Verdict", "Reqs", "Days", "Baseline", "Assets", "Types (MITRE)", "Time to block", "Bytes out"]);
+  assert.equal(addressOf({ cidrs: ["203.0.113.150/32"] }), "203.0.113.150");
+  assert.equal(addressOf({ cidrs: ["2001:db8::1/128"] }), "2001:db8::1");
+  assert.equal(addressOf({ cidrs: ["203.0.113.0/24"] }), null);
+  assert.match(noRowText({ reason: "not_listed", other: { ips: 481 }, caps: { top: 500 } }), /^Counted but not listed: only anomalous IPs and the top 500 by requests are kept \(481 others/);
+  assert.equal(noRowText({ reason: "absent", thin: 0 }), "No requests from this address in the run.");
+  assert.match(noRowText({ reason: "no_ips" }), /predates Threat IPs/);
+  assert.equal(bucketLabel("hour", 1797206400, 0), "Dec 14 00:00");
+  assert.equal(bucketLabel("hour", 1797206400, 13), "13:00");
+  assert.equal(bucketLabel("day", 1797206400, 1), "Dec 15");
+  // portal links: strict ids only, encoded, never for a bare name or an odd id
+  const { portalUrl } = await import("../src/engine/azres.js");
+  const id = s.resources.rows[0].id;
+  assert.equal(portalUrl(id), `https://portal.azure.com/#resource${id}`);
+  assert.equal(portalUrl("contoso-fd"), null);
+  assert.equal(portalUrl(`${id}/extra`), null);
+  assert.equal(portalUrl("/subscriptions/x/resourcegroups/rg/providers/microsoft.cdn/profiles/a\"><script>"), null);
+  assert.equal(portalUrl("javascript:alert(1)"), null);
+});
+
+test("Threat IPs chart options: one series per part, labels escaped, 100% outcome", async () => {
+  const { ipSeriesOption, stackedBarsOption, outcomeBarsOption, categoryBarsOption } = await jsx();
+  // themeVars reads the DOM: give it a stand-in
+  globalThis.document ??= { querySelector: () => null, body: { getAttribute: () => "light" } };
+  globalThis.getComputedStyle ??= () => ({ getPropertyValue: () => "#123456" });
+  const s = M().ipsSummary();
+  const o = ipSeriesOption({ values: s.series.ips, unit: s.unit, t0: s.t0, compare: s.compare, name: "Unique IPs" });
+  assert.equal(o.xAxis.data.length, s.buckets);
+  assert.equal(o.series[0].markArea.data.length, 2);
+  const tip = o.tooltip.formatter([{ dataIndex: 12 }]);
+  assert.match(tip, /234<\/b> Unique IPs/);
+  const st = stackedBarsOption({ items: [{ id: "a", label: "<b>", values: [1, 2] }], names: ["x", "y"], colors: ["#000", "#111"] });
+  assert.equal(st.series.length, 2);
+  assert.ok(!/<b>/.test(st.tooltip.formatter([{ dataIndex: 0 }]).replace(/<\/?b>|<br\/>|<span[^>]*>|<\/span>/g, "")));
+  const out = outcomeBarsOption({ items: [{ id: "x", label: "X", blocked: 1, failed: 1, succeeded: 2 }] });
+  assert.deepEqual(out.series.map((x) => x.data[0].value), [25, 25, 50]);
+  const c = categoryBarsOption({ labels: ["a", "b"], series: [{ name: "n", values: [1, 2], color: "#000" }] });
+  assert.equal(c.legend, undefined);
 });

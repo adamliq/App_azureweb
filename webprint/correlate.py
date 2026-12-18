@@ -97,6 +97,7 @@ class Patch(NamedTuple):
     id: str
     origin_status: int
     sub_status: str
+    origin_rid: str = ""     # "app|<resourceId>" of the joined App Service row (DESIGN.md 25.5)
 
 
 Item = Union[WebRequest, WafHit]
@@ -312,7 +313,8 @@ def _waf_only(hits: Sequence[WafHit], cfg: "Config") -> WebRequest:
     rid = "wafonly|" + (h0.tracking_ref or h0.id)
     r = WebRequest(rid, "waf", h0.ts, h0.resource, h0.host, "-", h0.path, route, h0.query_keys,
                    ids, 403 if v.blocked else 0, client_ip=h0.client_ip, socket_ip=h0.socket_ip,
-                   tracking_ref=h0.tracking_ref, waf=v, flags=bits | B_WAF_ONLY, sensitive=family)
+                   tracking_ref=h0.tracking_ref, waf=v, flags=bits | B_WAF_ONLY, sensitive=family,
+                   resource_id=h0.resource_id)
     return finalize(premark(r, cfg))
 
 
@@ -351,7 +353,8 @@ def join_t_group(items: Sequence[Item], cfg: "Config", stats: Counter) -> list[W
                 afd = [a._replace(waf=v) for a in afd]
         if apim:
             # several access rows for one reference should not happen; the first one joins
-            afd[0] = afd[0]._replace(origin_status=apim[0].status)
+            afd[0] = afd[0]._replace(origin_status=apim[0].status, origin_rid=(
+                "apim|" + apim[0].resource_id if apim[0].resource_id else ""))
             access = afd[0]
             # the Front Door socket IP is what the client cannot forge: it wins over any
             # header the APIM row logged
@@ -464,7 +467,8 @@ def _match(a: WebRequest, F: Facts) -> tuple[WebRequest, Patch | None]:
     used.add(best.id)
     corr = "strong" if side == "afd" and a.ua_family == best.ua_family else "weak"
     a = a._replace(ref=best.ref, corr=corr)
-    return a, Patch(best.group, best.entity, best.ts, best.id, a.status, a.sub_status)
+    return a, Patch(best.group, best.entity, best.ts, best.id, a.status, a.sub_status,
+                    "app|" + a.resource_id if a.resource_id else "")
 
 
 def join_b_group(items: Iterable[Union[WebRequest, BFact]], cfg: "Config", stats: Counter
@@ -567,10 +571,12 @@ def correlate(items: Iterable[Item], cfg: "Config", stats: Counter | None = None
 
 
 def apply_patch(r: WebRequest, p: Patch) -> WebRequest:
-    """origin_status always; sub_status only when the front request has none."""
+    """origin_status (and the joined row's resource id) always; sub_status only when the front
+    request has none."""
     if r.sub_status or not p.sub_status:
-        return r._replace(origin_status=p.origin_status)
-    return r._replace(origin_status=p.origin_status, sub_status=p.sub_status)
+        return r._replace(origin_status=p.origin_status, origin_rid=p.origin_rid)
+    return r._replace(origin_status=p.origin_status, sub_status=p.sub_status,
+                      origin_rid=p.origin_rid)
 
 
 # --------------------------------------------------------------------------- streaming

@@ -1368,6 +1368,7 @@ class WebRequest(NamedTuple):
     asn: int = 0                    # enrich.py (0 = unknown)
     country: str = ""               # enrich.py ISO-2
     threat: str = ""                # enrich.py: the threat-intel entry that matched
+    resource_id: str = ""           # the whole resourceId, lower-cased, <= 512 (else its last segment); 25.5
 
     # derived, not stored
     @property
@@ -3947,6 +3948,12 @@ list is what ships.
 * `learned` only with `learn=True`. `analyst_error` at top level and `analysis_error` per anomaly
   appear only when the Claude analyst failed and the heuristic was used.
 * Anomalies are sorted by `(-risk_score, start, entity)` after analysis.
+* `ips` (section 25; the full contract is in `splunk/DESIGN.md` section 23) has per-IP metrics
+  for the resolved client addresses: the rows (every anomalous IP plus the top 500 by requests),
+  the window totals, the per-bucket series, the compare block and `other`. `detect` writes it,
+  and `analyse_all` fills the verdict-dependent fields (`ipstats.finish`). Rows list the Azure
+  resources each address reached and `totals.resources` the per-resource, subscription and
+  resource-group tables (section 25.5).
 
 ---
 
@@ -5124,3 +5131,230 @@ e2e IR, the six attackers were exactly equal.
 
 Most of the gain comes from fetching fewer rows. On the full IR, parsing and the joins still
 read every row.
+
+---
+
+## 25. Threat IPs: per-IP metrics (`ipstats.py`)
+
+`report.ips` holds per-IP metrics, window totals, per-bucket series, a compare block, and the
+`other` remainder for the rows it does not list. It is computed only from the run's own records,
+plus the baseline state for "seen before". It is the Python half of `splunk/DESIGN.md`
+section 23. That section has the decisions (I1-I8), the JSON shape (23.2), every formula
+(23.4, 23.5), targeted mode (23.7), edge cases (23.8), the prototype evidence (23.9), the UI
+(23.10) and the tests (23.11). Both engines must give byte-identical `ips` blocks (section 5 of
+`splunk/DESIGN.md`).
+
+### 25.1 Module
+
+```python
+# webprint/ipstats.py (new)
+IPS_VERSION = 1
+IPS_TOP = 500                 # non-anomalous IPs kept, by requests
+IPS_ANOMALOUS_MAX = 2000      # anomalous IPs kept, by (max severity, anomalies, requests)
+LIST_CAP = 16                 # names per list in a row
+HOSTS_COUNT_CAP = 256         # assets.n_hosts counts distinct Host values up to this
+THIN_HOURS_CAP = 64           # hours per thin tally ([hour, requests] pairs, the smallest)
+THIN_DAYS_CAP = 400           # UTC days per thin tally ([day, requests] pairs, the smallest)
+SIGNIN_IPS_MAX = 200_000
+DUR_EDGES = (60, 600, 3600, 14400, 86400)
+REQ_EDGES = (10, 100, 1000, 10000)
+SPRAY_MIN_PATHS, SPRAY_MIN_PPM, SPRAY_MIN_HOSTS = 50, 10.0, 3
+
+def address_of(entity: str) -> str            # "ip:a|ua" -> "a"
+def window_unit(window: tuple[float, float] | None) -> tuple[str, float, int]  # (unit, t0, buckets)
+def known_nets(profiles: ProfileStore, cfg: Config) -> frozenset[str]   # built per detect run
+def site_name(host: str) -> str               # "x.azurewebsites.net" -> "x" (assets.app_sites)
+
+class IpAcc:
+    """One address's partial (__slots__): the sums, sets and stream state of 23.4 that come from
+    aggregates. No per-request data."""
+    def add(self, a: SessionAgg, att: tuple | None, known: bool) -> None   # in (start, entity) order
+    def add_thin(self, t: list) -> None
+    def to_tuple(self) -> tuple                     # marshal-able; from_tuple(t) -> IpAcc
+
+class IpPart:
+    """The fold of one detect partition."""
+    def __init__(self, cfg: Config, window, unit_info) -> None
+    def add(self, a: SessionAgg, att, known: bool) -> None
+    def close(self, thin: dict[str, list] | None, signins: dict[str, tuple[int, int]] | None,
+              nets: frozenset[str], spill: Path) -> dict
+        """Write every IpAcc (address order) to `spill`; return the partition's population sums:
+        counts, baseline classes, series ips/new/requests, compare sides, histograms,
+        aggressiveness, attribution, direct_to_origin, sign-in matches, geo counters."""
+
+def build(lives, types, prun, parts: list[dict], spills: list[Path], window, state, run,
+          report: dict, targeted: bool) -> dict
+    """Parent: rank anomalous addresses from lives, stream the spills once (anomalous partials +
+    the IPS_TOP heap), build the rows (partials + lives + prun), sum the population totals,
+    `other`, series, compare and histograms. Verdict-dependent fields are None."""
+
+def finish(report: dict) -> None
+    """End of analyse_all: verdict, max_risk and the stages union per row; the verdict totals,
+    series.malicious, compare.*.malicious, attack_types, assets, the mitre names and
+    geo.likely_malicious; the final row sort. Idempotent: running it twice gives the same
+    block."""
+```
+
+### 25.2 Plumbing (what changes where)
+
+* **`aggregate.py`.** `SessionAgg` gains `first_block: float = 0.0`, `ok_after_block: int = 0`
+  and `forwarded: int = 0`, after `origins`. `SessionAcc` gains the slots `fb`, `oab`, `fwd`,
+  `addr` and `nblk`. In `add()`, after the WAF block:
+  * `if blocked and (fb == 0.0 or ts < fb): fb = ts; nblk += 1` (nblk counts every blocked
+    request);
+  * `if ok and fb and ts >= fb: oab += 1`;
+  * for `ip:` views, `if addr != (r.socket_ip if r.category in ("afd", "waf") else r.client_ip):
+    fwd += 1`. `addr` is set from `view.entity` when the accumulator is created.
+
+  `SCHEMA_VERSION` stays 1 (23.3).
+* **`sessionize.py`.** `Sessionizer(..., on_drop=None)` and `StreamingSessionizer` call
+  `on_drop(acc)` for each `ip:` session dropped under `min_events_ip`.
+* **`parallel.py`.**
+  * The REDUCE task with `purpose="detect"` folds the dropped accumulators into `ThinIp` lists
+    and writes `thin{p:05d}.run` (sorted by address).
+  * `ReduceOut.thin`, `PlanResult.thin` and `AggRun.thin` are aligned with `parts`.
+  * `reduce_extras` passes a `signins` dict to `extras.reduce_events`, merges the partitions,
+    applies `SIGNIN_IPS_MAX` and sets `AggRun.signins`.
+  * A target filters the thin tallies with `Target.keep_entity("ip:" + addr)`.
+* **`extras.py`.** `reduce_events(events, cfg, stats, *, presorted=False, signins=None)` adds
+  each closed `aad_signin` episode's `fail` and `ok` to `signins[ip]`.
+* **`campaigns.py`.** The event dicts of `join_episodes` gain `"device"`; the report is
+  unchanged.
+* **`patternrun.py`.** `PatternRun.devices_of: dict[str, list[str]]` is filled in
+  `campaigns()`.
+* **`engine.py`.**
+  * `_CTX` gains `ips`: the `IpPart` factory, `window`, `thin` per partition, `signins` and
+    `nets`.
+  * `_detect_part` calls `part.add(a, pat[1], profiles.get(a.entity) is not None)` for each
+    `ip:` session in `flush()`, once the patterns of the block are known. At the end it calls
+    `part.close(...)` to the spill `work/ips{part:05d}.run`. It returns `(out, sums)`
+    instead of `out`; `_detect` unpacks the pair before `heapq.merge`.
+  * `_detect` collects the sums. After `prun.finish(report, anomalies)` (so `report.sources`
+    is final), it sets `report["ips"] = ipstats.build(...)`.
+  * The iterable form of `detect` (no `AggRun`) has no thin tallies or sign-ins.
+* **`analyst.py`.** `analyse_all` ends with `ipstats.finish(report)` when `"ips" in report`.
+* **`target.py`.** `PARTIAL` gains `"ips_population"` (appended).
+* **`ir.py`.** `vectors()["ipstats"]` uses the format of `splunk/DESIGN.md` 23.12.
+  `ir.run`, `ir demo` and the e2e reports pick up `ips` with no further change, because they
+  call `detect` and `analyse_all`.
+* **`cli.py`.** No new flags. `webprint show --report` may print a short "Threat IPs"
+  summary: the top 10 rows and the totals line.
+
+### 25.3 Cost
+
+The extra memory is bounded:
+
+* O(IPs in a partition) inside each FPRINT worker;
+* O(`IPS_ANOMALOUS_MAX` + `IPS_TOP`) partials, plus the bucket arrays, in the parent;
+* the sign-in tally (at most `SIGNIN_IPS_MAX` IPs);
+* the `known_nets` set of the run (one entry per distinct /24 or /64 of the baseline's `ip:`
+  profiles), built in each detect run: `LivePipeline` learns and evicts profiles between polls,
+  so a set cached on the store went stale when a learn and an evict kept its size.
+
+Requests are never kept. The extra time is one fold per `ip:` session, one sequential read of
+the per-IP spills (about 300 bytes an IP) and `finish` over the rows. The target is under 5% of
+detect. The builder measures it with `webprint bench` at 1M records and records the result in
+25.4 as built.
+
+### 25.4 As built
+
+Deviations from 25.1-25.3 (the contract of `splunk/DESIGN.md` 23 is unchanged unless said):
+
+* **No population sums from the workers.** `IpPart(window, geo)`, `IpPart.add(a, att, known,
+  maxsev)` and `IpPart.close(spill, compress) -> int` only write one partial per address (in
+  address order) to `work/ips{part:05d}.run`; `_detect_part` returns `out` as before. `build`
+  streams every spill and every thin file once, merged by address (`heapq.merge`), and sums the
+  population totals, series, compare sides, histograms, baseline classes, aggressiveness,
+  attribution, geo and resource tables itself, keeping only the anomalous partials and the
+  `IPS_TOP` heap. One pass, no second read; the parent holds O(kept rows + buckets + resources).
+* **Signatures.** `build(*, lives, types, prun, spills, thins, signins, window, state, report,
+  stats, targeted, defs)`; `IpAcc.add(a, att, known, maxsev, u, b0, nb, geo)`; `finish(report)`
+  as specified. `signins_from_episodes(episodes)` gives the tally for the iterable form of
+  `detect` (no `AggRun`: `watch`), which has no thin tallies.
+* **Thin tallies** are written by each REDUCE partition to `aggs/t{p:05d}.run`
+  (`ReduceOut.thin_ips`); `PlanResult.thin_ips` and `AggRun.thin_ips` are the list of those
+  files (not aligned with `parts`), `AggRun.signins` the merged sign-in tally. A targeted run
+  needs no filter: the MAP stage already emits only the target's views.
+* **`_is_agg_file`** reads the whole first line (up to 1 MB) instead of 4 KB: an aggregate file
+  whose header holds a large config was misread as a log file.
+* **`max_severity`** per row (the fingerprint's maximum over the address's sessions) ranks the
+  anomalous addresses for the 2000 cap, as 23.1 I4 says; it is also reported.
+* **Vectors.** `ir.ipstats_cases()` are hand-built `SessionAgg`s run through `IpPart`, `build`
+  and `finish` by `ipstats.run_case` (no engine); `vectors.json` `"ipstats"` holds
+  `[case, {partials, ips, finished}]`, `"resource_ids"` the resource-id cases of 25.5.
+* **Text report.** `detect` and `watch` print "Top threat IPs": the totals line and the 10
+  riskiest anomalous rows (risk, verdict, requests, days, attack with its ATT&CK id, baseline,
+  spray/focused, direct to origin, full chain, time to detect and to block, campaigns), after
+  one "Azure resources targeted" line (the top 5 of `totals.resources`, names with control
+  characters replaced).
+
+Cost (`webprint bench --input` on the same 1M-record scale estate, 2 days, before = HEAD
+`fe12d79`, after = this change, both run back to back on the 4-core build machine):
+
+| measure (1M records: 502 651 baseline, 547 974 live; 21 608 client IPs, 2 301 with a session of 3+ requests, 1 143 rows kept) | before | after | change |
+|---|---|---|---|
+| `bench` detect s, workers 1 / 4 | 75.98 / 24.16 | 81.72 / 27.80 | +7.6% / +15% (run-to-run noise on this machine is about +-5 s: a separate detect-only run below gave +2.9%) |
+| `bench` baseline s, workers 1 / 4 | 61.67 / 20.58 | 63.82 / 22.93 | noise (the baseline does no Threat IPs work beyond the per-request counters) |
+| `bench` peak RSS parent MB, workers 1 / 4 (largest child) | 603 / 528 (316) | 655 / 538 (316) | +52 / +10 |
+| detect only (fresh process, saved state, workers 1): s, peak RSS MB | 67.8 s, 421 | 69.8 s, 440 | +2.9%, +19 MB (4.5%) |
+| Threat IPs code itself, workers 1 (timed): thin_add 53 480 calls, IpPart.add 6 822 sessions, close and thin files, build, finish | - | 0.12 + 0.41 + 0.07 + 0.74 + 0.006 = 1.35 s | 1.8% of detect |
+| `SessionAcc.add` micro-benchmark (requests/s) | 1 479 606 | 1 367 848 | -7.5% (about 55 ns a request: the three counters and the resource ids) |
+| report: `ips` block | - | 1.8 MB of 70.8 MB (JSON) | +2.6% |
+
+So the design target (under 5% of detect) holds for the work itself; wall-clock differences of
+single bench runs are within this machine's noise. Memory stays bounded as designed: the
+parent holds the kept partials only.
+
+### 25.5 Azure resources
+
+Web records name their Azure resource (`resourceId`; Log Analytics `_ResourceId`). Until IR 1
+the parser and the IR kept only its last segment (`resource`: the Front Door profile, the APIM
+service, the App Service site). Now the whole id is carried as well:
+
+* **Parser.** `WebRequest.resource_id` and `WafHit.resource_id` (last fields, default "") hold
+  the resourceId lower-cased; one longer than `RID_MAX` (512) keeps only its last segment.
+  `resource` is unchanged: `_resource(_resource_id(x)) == _resource(x)` for every `x`, so every
+  existing use of the profile, service or site name behaves as before. A WAF-only request takes
+  its WAF record's id.
+* **`parse_resource_id(rid)`** -> `{subscription, resource_group, provider, name}`, lower-case.
+  `/subscriptions/<s>/resourceGroups/<g>/providers/<ns>/<type>/<name>[/...]` gives provider
+  `<ns>/<type>` and the top-level resource's name (an App Service slot's segments are ignored);
+  each part is null once the id stops being well formed (missing, a bare name, an empty
+  segment, no leading slash, longer than `RID_MAX`, not a string). It never raises. The values
+  are untrusted text: the report carries them as data, the UI escapes them.
+* **IR 2.** The web `resourceid` slot type is `rid`: the whole id lower-cased (SPL
+  `lower(...)`; `ir._reduce_rid`), no longer its last segment. `IR_VERSION` is 2. An IR 1 file
+  still reads: its slot holds the last segment, which the parser reads as the same `resource`
+  and a `resource_id` with no parts, so every report field but the resource tables is
+  identical (`tests/test_resources.py` runs the live day as IR 1 and IR 2).
+* **Sessions.** `SessionAgg.resource_ids` (`ip:` sessions only, other views stay empty):
+  `"<cat>|<resourceId>" -> [requests, blocked]`, cat `afd`, `apim` or `app`; WAF-only requests
+  count under `afd`, so a WAF record belongs to its Front Door profile and its blocks are the
+  profile's `blocked`. A front request also credits the backend a join tied it to:
+  `WebRequest.origin_rid` is `"apim|<id>"` of the APIM row of an exact Front Door join (join
+  2) or `"app|<id>"` of the App Service row of a heuristic join (joins 3 and 5, through
+  `Patch.origin_rid`), counted as one request, never blocked (it reached the backend). Joined
+  rows themselves sit in `origin:` or `key:` views, or (an APIM row with no key) in the same
+  `ip:` session, so an APIM row with `corr == "exact"` is not credited again. Without this, an
+  attacker reaching an API or a site through Front Door listed only the Front Door profile
+  (review resources-only-front-record). At most `RID_SESSION_CAP` (32) ids per session, the rest under
+  `"(other)"`, which the report ignores. Aggregate files from before have none (empty tables).
+* **Type.** By the provider when it is a known one (`microsoft.cdn/profiles` and
+  `microsoft.network/frontdoors` -> `frontdoor`, `microsoft.network/
+  frontdoorwebapplicationfirewallpolicies` -> `waf`, `microsoft.apimanagement/service` ->
+  `apim`, `microsoft.web/sites` -> `appservice`), else by the category (`afd` -> `frontdoor`,
+  `apim` -> `apim`, `app` -> `appservice`). Front Door Standard/Premium WAF logs carry the
+  profile's id, so `waf` appears only when a record names a WAF policy resource.
+* **`report.ips` rows** gain `resources`: up to `RES_ROW_CAP` (16) entries `{id, type,
+  subscription, resource_group, provider, name, requests, blocked}` sorted by (-requests, id,
+  type), and `resources_more`, the number not listed.
+* **`report.ips.totals.resources`** = `{total, rows, subscriptions, resource_groups}`, over the
+  addresses with a row (thin addresses carry no ids): `rows` (top `RES_TOTAL_CAP` = 100 by
+  (-requests, id, type)) `{id, type, subscription, resource_group, provider, name, requests,
+  ips, malicious_ips, blocked}`; `subscriptions` (top 50) `{subscription, requests, ips,
+  malicious_ips, blocked, resources}`; `resource_groups` (top 100) `{subscription,
+  resource_group, requests, ips, malicious_ips, blocked, resources}`, both sorted by
+  (-requests, keys with null as ""). `ips` counts each address once per subscription or group.
+  `malicious_ips` is null until `finish`, which counts the likely-malicious rows listing the
+  resource (or one in the subscription or group): exact unless such a row lists more than 16
+  resources (`resources_more`) or the anomaly cap cut rows (`verdicts_complete`).

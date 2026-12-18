@@ -511,7 +511,7 @@ def join_episodes(camps: Sequence[Campaign], t0: dict[str, float], eps: Sequence
             out.setdefault(c.id, []).append({
                 "ts": d["first"], "stage": d["stage"], "source": d["source"], "join": how,
                 "joins": sorted(kinds[i], key=_JOIN_ORDER.index), "confidence": conf, "what": _what(d), "n": d["n"], "verbs": d.get("verbs", []),
-                "last": d["last"]})
+                "last": d["last"], "device": d.get("device", "") or ""})
             if d["source"] == "aad_audit":           # transitive identity joins
                 new = sorted(_ep_idents(d) - idents[i])
                 idents[i].update(new)

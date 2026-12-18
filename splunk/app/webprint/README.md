@@ -64,6 +64,17 @@ from the engine and should not be edited.
      coloured by archetype, emerging and vanished behaviour, drift, and shared request motifs.
    * **Campaigns**: a timeline of campaigns across days and networks with the kill-chain events
      from the extra sources, and the kill chain of each campaign stage by stage.
+   * **Threat IPs**: one row per client address of the window: tiles for unique, likely
+     malicious and new addresses, requests, the WAF-blocked share, malicious addresses blocked,
+     the median time to detect (first seen to first malicious request) and to block (first
+     malicious request to first WAF block) and requests that succeeded after a block, each with
+     its change against the previous day or the first half of the day; per-hour or per-day
+     series; a sortable top-IP table (a row opens Investigate with the address's Metrics card);
+     attack types with MITRE ATT&CK ids, the outcome per attack type, the targeted assets and
+     the Azure resources targeted (filter by subscription and resource group, with an Open in
+     Azure portal link). It is computed only from the data of this run plus the baseline for
+     "seen before": no history across runs, no threat intelligence, no response or ticket
+     metrics, no outbound traffic.
    * **Graph**: clients, sessions, routes, hosts, campaigns and clusters as a network.
 4. **Look up one address.** Type an IP address, a range in CIDR notation, or an entity id (the
    `ip:` or `net:` ids the tables show) in the search box at the top (press `/` to jump to it, Enter to
