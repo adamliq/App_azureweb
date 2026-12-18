@@ -4,6 +4,11 @@
 //
 //   node tools/parity_dump.mjs --dir DATA --out OUT [--config FILE] [--baseline a,b]
 //        [--live a,b] [--set key=JSON ...] [--learn] [--no-detail] [--no-tune-apply] [--stages]
+//        [--target-ip X ...] [--live-window a,b] [--ir-rewrite FROM=TO ...]
+//
+// --target-ip (repeatable, commas allowed) runs a targeted detect (splunk/DESIGN.md 22), as
+// `python -m webprint.ir run --target-ip`; --live-window (epoch seconds) is ir.run's live_window.
+// --ir-rewrite replaces a literal text in every IR file before the run (the IPv6 parity case).
 //
 // DATA may hold a demo manifest.json (file lists and config are read from it). OUT receives:
 //   report.json   canonical report (ir.canonical)      tune.json  canonical tune output
@@ -24,7 +29,8 @@ const E = path.join(here, "..", "src", "engine");
 const imp = (m) => import(path.join(E, m));
 
 function args(argv) {
-  const o = { set: [], detail: true, tuneApply: true, learn: false, stages: false };
+  const o = { set: [], detail: true, tuneApply: true, learn: false, stages: false, target: [],
+    liveWindow: null, rewrite: [] };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const val = () => argv[++i];
@@ -38,6 +44,9 @@ function args(argv) {
     else if (a === "--no-detail") o.detail = false;
     else if (a === "--no-tune-apply") o.tuneApply = false;
     else if (a === "--stages") o.stages = true;
+    else if (a === "--target-ip") o.target.push(val());
+    else if (a === "--live-window") o.liveWindow = val().split(",").map(Number);
+    else if (a === "--ir-rewrite") { const v = val(), i = v.indexOf("="); o.rewrite.push([v.slice(0, i), v.slice(i + 1)]); }
     else throw new Error(`unknown argument ${a}`);
   }
   if (!o.dir || !o.out) throw new Error("usage: parity_dump.mjs --dir DATA --out OUT [options]");
@@ -65,11 +74,13 @@ async function main() {
     const i = s.indexOf("=");
     cfg[s.slice(0, i)] = JSON.parse(s.slice(i + 1));
   }
-  const rd = (names) => names.map((n) => readText(path.isAbsolute(n) ? n : path.join(o.dir, n)));
+  const rewrite = (t) => o.rewrite.reduce((x, [a, b]) => x.split(a).join(b), t);
+  const rd = (names) => names.map((n) => rewrite(readText(path.isAbsolute(n) ? n : path.join(o.dir, n))));
   fs.mkdirSync(o.out, { recursive: true });
   const t0 = Date.now();
   const res = await runIr({ cfg, baseline: rd(baseline), live: rd(live), tuneApply: o.tuneApply,
-    learn: o.learn, detail: o.detail });
+    learn: o.learn, detail: o.detail, liveWindow: o.liveWindow,
+    target: o.target.length ? o.target.join(",") : null });
   const ms = Date.now() - t0;
   const rep = canonical(res.report);
   fs.writeFileSync(path.join(o.out, "report.json"), rep);

@@ -294,14 +294,21 @@ async function clusters(lives, Q, nn, cfg, runtime = null) {
  * the pool or the GPU; the result is identical.
  */
 export async function detect(run, state, { learn = false, detail = false, patternReadonly = false,
-  episodes = null, runtime = null, progress = null } = {}) {
+  episodes = null, runtime = null, progress = null, target = null } = {}) {
+  // a targeted run (engine/target.js, splunk/DESIGN.md 22.4): never learns, patterns read-only,
+  // no CLUSTER, no populations / emerging, report.target
+  if (target === null) target = run.target || null;
+  if (target !== null) {
+    if (learn) throw new Error("a targeted run never learns");
+    patternReadonly = true;
+  }
   const cfg = state.cfg;
   const step = progress || (() => {});
   const batch = run.batch;
   const stats = run.parse_stats, window = run.window, nRequests = run.requests, sources = run.sources;
   if (episodes === null) episodes = [...(run.episodes || [])];
   const wafTrunc = run.blocks.truncated;
-  const pctx = cfg.patterns && PATTERNS ? PATTERNS.PatternCtx.forDetect(state, detail, patternReadonly) : null;
+  const pctx = cfg.patterns && PATTERNS ? PATTERNS.PatternCtx.forDetect(state, detail, patternReadonly, target !== null) : null;
   step("fingerprint");
   const emb = state.embedder;
   const items = [];
@@ -352,7 +359,7 @@ export async function detect(run, state, { learn = false, detail = false, patter
     if (nn[j] < cfg.outlier_threshold) types[j].push("OUTLIER");
   }
   step("clusters");
-  const [cls, member, clTrunc] = await clusters(lives, Q, nn, cfg, runtime);
+  const [cls, member, clTrunc] = target !== null ? [new Map(), new Map(), 0] : await clusters(lives, Q, nn, cfg, runtime);
   for (const c of cls.values()) for (const j of c.members) if (!types[j].includes("CLUSTER")) types[j].push("CLUSTER");
   let prun = null;
   if (pctx) {
@@ -418,6 +425,7 @@ export async function detect(run, state, { learn = false, detail = false, patter
     anomalies,
     sources: Object.fromEntries(srcKeys.map((s) => [s, Math.trunc(sources.get(s) || 0)])),
   };
+  if (target !== null) report.target = target.report(stats, lives);
   if (prun) prun.finish(report, anomalies);
   if (trunc) report.anomalies_truncated = trunc;
   if (clTrunc) report.clusters_truncated = clTrunc;

@@ -22,13 +22,13 @@ export function KillChain({ campaign }) {
         <span class="wp-muted wp-small">{Object.keys(stages).length} of {TABLES.kill_chain.length} stages in {fmtOffset(kc.elapsed_s)}
           {kc.machine_speed ? " \u00b7 machine speed" : ""}{kc.order_ok === false ? " \u00b7 stages out of order" : ""}{kc.within_window === false ? " \u00b7 outside the window" : ""}</span>
       </div>
-      <div class="wp-stepper" role="list" aria-label="Kill-chain stages">
+      <div class="wp-stepper-box"><div class="wp-stepper" role="list" aria-label="Kill-chain stages">
         {TABLES.kill_chain.map((s) => (
           <div key={s} role="listitem" class={`wp-step ${s in stages ? "seen" : ""}`} style={s in stages ? { borderTop: `3px solid ${STAGE_COLORS[s]}` } : undefined}>
             <div class="n">{stageLabel(s)}</div>
             <div class="t">{s in stages ? fmtOffset(tts[s] ?? 0) : "not seen"}</div>
           </div>))}
-      </div>
+      </div></div>
       {events.map((e, i) => (
         <div class="wp-evidence" key={i}>
           <span class="wp-tag" style={{ borderLeft: `3px solid ${STAGE_COLORS[e.stage] || "var(--axis)"}` }}>{stageLabel(e.stage)}</span>

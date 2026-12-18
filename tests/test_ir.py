@@ -306,12 +306,13 @@ def test_spl_is_well_formed():
         unq = re.sub(r'"(?:[^"\\]|\\.)*"', '""', d)          # string literals out
         assert unq.count("(") == unq.count(")"), name
         assert unq.count("[") == unq.count("]"), name
-        assert d.count('"') % 2 == 0, name
+        assert re.sub(r"\\.", "", d).count('"') % 2 == 0, name      # escaped quotes out
         for rx in re.findall(r'mvfind\([^,]+, "([^"]+)"\)', d):
             re.compile(rx)
+    web = ir.expand_macros("`webprint_ir_web`")
     for f in ("isreceivedfromclient", "webprintquerydigest", "requestheaders"):
-        assert f'"^{f}$"' in m["webprint_ir_web"]
-    assert m["webprint_ir_web"].endswith('| append [| makeresults | eval cat="~end" | table cat]')
+        assert f'"^{f}$"' in web
+    assert web.endswith('| append [| makeresults | eval cat="~end" | table cat]')
     assert "table cat f00" in m["webprint_ir_extras"]
     assert ir.expand_macros("`webprint_ir_web`").count("`") == 0
 
@@ -427,3 +428,124 @@ def test_ir_cli_run_and_records(synth3, tmp_path):
 def test_js_vectors_are_current():
     want = json.loads((FIX / "ir" / "vectors.json").read_text(encoding="utf-8"))
     assert want == json.loads(json.dumps(ir.vectors()))
+
+
+# ------------------------------------------------------------------- targeted runs (22.3)
+
+# sha256 of the expansion of `webprint_ir_web` before the macro was split in two
+WEB_EXPANSION_SHA256 = "ce9a1931a7d3f318ebb1604df89518b3e88f2cb9f23e915e7528a1e884cf8613"
+
+
+def test_split_web_macro_expands_to_the_same_text():
+    import hashlib
+    m = ir.spl()
+    web = ir.expand_macros("`webprint_ir_web`")
+    assert hashlib.sha256(web.encode()).hexdigest() == WEB_EXPANSION_SHA256
+    assert m["webprint_ir_web"] == ("`webprint_base` `webprint_web_terms` | "
+                                    "`webprint_ir_web_body` `webprint_ir_tail`")
+    assert m["webprint_ir_tail"].startswith("| table cat f00 ")
+    assert m["webprint_ir_web_body"].startswith("`webprint_records` | eval cat=")
+
+
+def test_target_ips_macro_slots_come_from_web_fields():
+    t = ir.spl()["webprint_target_ips"]
+    assert t.startswith("rex field=f20 max_match=0 ")           # apim requestheaders
+    assert 'cat=="afd", mvappend(f10, f11)' in t
+    assert 'cat=="waf", mvappend(f03, f04)' in t
+    assert 'cat=="apim", mvappend(f19, wp_xff)' in t
+    assert 'cat=="app", f02' in t
+    assert ir.WEB_FIELDS["apim"][20] == "requestheaders"
+
+
+@pytest.mark.parametrize("cidrs,terms", [
+    (["203.0.113.150/32"], "(TERM(203.0.113.150*))"),
+    (["203.0.113.0/24"], "(TERM(203.0.113.*))"),
+    (["203.0.113.192/26"], "(TERM(203.0.113.*))"),
+    (["203.0.112.0/20"], "(TERM(203.0.*))"),
+    (["2001:db8:5::96/128"], ""),       # review F2: no IPv6 term, a log may spell it many ways
+    (["203.0.113.150/32", "2001:db8:5::96/128"], ""),
+    (["2001:db8:5::/64"], ""),
+    (["203.0.113.150/32", "2001:db8:5::/64"], ""),
+    (["198.51.100.23/32", "192.0.2.150/32", "192.0.2.150/32"],
+     "(TERM(198.51.100.23*) OR TERM(192.0.2.150*))"),
+])
+def test_target_terms(cidrs, terms):
+    assert ir.target_terms(cidrs) == terms
+
+
+def test_extras_census_macro_counts_every_extra_category():
+    """Review F4: a targeted plan counts the extra-source events it fetches whole. tstats takes
+    no quoted phrase (checked in docker: the quoted form counts nothing), so a hyphenated
+    category is a TERM()."""
+    d = ir.spl()["webprint_extras_census"]
+    assert d.startswith("tstats count where `webprint_base` (") and d.endswith(") by _time span=1h")
+    assert '"' not in d
+    inner = d[len("tstats count where `webprint_base` ("):-len(") by _time span=1h")]
+    assert set(inner.split(" OR ")) == {f"TERM({n})" if "-" in n else n
+                                        for n in ir.EXTRA_CATEGORY_ALIASES}
+
+
+def test_targeted_search_texts():
+    c = ["203.0.113.150/32", "2001:db8:5::/64"]
+    where = ('where isnotnull(mvfilter(cidrmatch("203.0.113.150/32", wp_ips) OR '
+             'cidrmatch("2001:db8:5::/64", wp_ips)))')
+    assert ir.target_where(c) == where
+    assert ir.target_web_search(c) == (
+        "`webprint_base` `webprint_web_terms` | `webprint_ir_web_body` | `webprint_target_ips` | "
+        + where + " `webprint_ir_tail`")
+    assert ir.target_census_search(c) == "| `webprint_census` | eval t=_time | fields t count"
+    c1 = ["203.0.113.150/32"]
+    assert ir.target_web_search(c1) == (
+        "`webprint_base` `webprint_web_terms` (TERM(203.0.113.150*)) | `webprint_ir_web_body` | "
+        "`webprint_target_ips` | where isnotnull(mvfilter(cidrmatch(\"203.0.113.150/32\", "
+        "wp_ips))) `webprint_ir_tail`")
+    assert ir.target_census_search(c1) == ("| tstats count where `webprint_base` "
+                                           "(TERM(203.0.113.150*)) by _time span=1h "
+                                           "| eval t=_time | fields t count")
+    assert ir.expand_macros(ir.target_web_search(c1)).count("`") == 0
+
+
+@pytest.mark.parametrize("bad", [[], ["203.0.113.150"], ["203.0.113.150/32\" OR 1=1"],
+                                 ["2001:DB8::/64"], ["1.2.3.4/32 | delete"], [None]])
+def test_targeted_search_refuses_unnormalised_cidrs(bad):
+    with pytest.raises(ValueError):
+        ir.target_web_search(bad)
+
+
+def test_target_row_keep_matches_the_vectors():
+    for row, cidrs, want in ir.target_vectors()["keep_row"]:
+        assert ir.target_row_keep(row, cidrs) is want, (row[0], cidrs)
+
+
+def test_fetch_with_a_target(tmp_path, monkeypatch):
+    seen = []
+
+    def fake(url, search, earliest, latest, **kw):
+        seen.append(search)
+        yield b"cat,f00\r\n~end,\r\n"
+
+    monkeypatch.setattr(ir, "export_search", fake)
+    res = ir.fetch("https://splunk:8089", 1797206400.0, 1797206400.0 + 7200, tmp_path, auth="x",
+                   slice_s=3600, target=["203.0.113.150", "203.0.113.150/32"])
+    assert len(res["files"]) == 4
+    web = ir.target_web_search(["203.0.113.150/32"])
+    assert seen == [web, "`webprint_ir_extras`", web, "`webprint_ir_extras`"]
+    for p in res["files"]:
+        meta = json.loads(Path(p).read_text().splitlines()[0][4:])
+        assert meta["target"] == ["203.0.113.150/32"]
+    seen.clear()
+    ir.fetch("https://splunk:8089", 0, 3600, tmp_path / "x", auth="x", target=["2001:db8:5::96"],
+             macros=ir.spl(), extras=False)
+    assert seen == [ir.expand_macros(ir.target_web_search(["2001:db8:5::96/128"]))]
+    from webprint.target import TargetError
+    with pytest.raises(TargetError):
+        ir.fetch("https://splunk:8089", 0, 3600, tmp_path / "y", auth="x", target=["10.0.0.0/8"])
+
+
+def test_fetch_and_run_cli_refuse_a_bad_target(tmp_path, capsys):
+    assert ir.main(["fetch", "--url", "https://x:8089", "--earliest", "0", "--latest", "1",
+                    "--out", str(tmp_path), "--target-ip", "1.2.3.4:80"]) == 2
+    assert "1.2.3.4:80" in capsys.readouterr().err
+    assert ir.main(["run", "--baseline", "b", "--live", "l", "--report", str(tmp_path / "r"),
+                    "--target-ip", "203.0.113.150", "--learn"]) == 2
+    assert "never learns" in capsys.readouterr().err

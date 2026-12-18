@@ -13,7 +13,7 @@ const { pw, launch, serve } = require("./_pw.cjs");
 const UI = path.join(__dirname, "..", "..");
 const DEMO_DATA = path.join(UI, "..", "..", "docs", "demo", "data");
 const OUT = path.join(__dirname, "out");
-const TABS = ["overview", "anomalies", "patterns", "campaigns", "graph", "data", "settings"];
+const TABS = ["overview", "anomalies", "patterns", "campaigns", "graph", "investigate", "data", "settings"];
 const skip = (!pw && "playwright unavailable") || (!fs.existsSync(DEMO_DATA) && "no demo data");
 
 async function openUi(browser, srv, theme) {
@@ -65,6 +65,8 @@ test("the anomalies table is virtualised, scrolls, sorts and opens a session", {
     await page.click("#tab-anomalies");
     const table = page.locator(".wp-vt").first();
     await table.waitFor();
+    // the rows arrive from the worker after the table mounts (aria-rowcount 1 until then)
+    await page.waitForFunction(() => document.querySelector(".wp-vt")?.getAttribute("aria-rowcount") !== "1", null, { timeout: 60000 }).catch(() => {});
     assert.equal(await table.getAttribute("aria-rowcount"), "463");
     await page.waitForFunction(() => document.querySelectorAll(".wp-vt .wp-vt-row[role=row] [role=cell]").length > 0
       && !document.querySelector(".wp-vt .wp-vt-row")?.textContent.startsWith("\u2026"));

@@ -62,7 +62,8 @@ Results are deterministic and do not depend on `--workers`.
 * [Screenshots](#screenshots)
 * [Overview](#overview)
 * [How to use](#how-to-use): [in Splunk Cloud](#a-in-splunk-cloud-the-browser-app),
-  [from the command line](#b-from-the-command-line), [live from Event Hub](#c-live-from-event-hub)
+  [from the command line](#b-from-the-command-line), [live from Event Hub](#c-live-from-event-hub),
+  [investigate one IP](#d-investigate-one-ip)
 * [Command-line quick start](#quick-start), [Connecting to Event Hub](#connecting-to-event-hub),
   [Splunk Cloud app](#splunk-cloud-app), [Command line](#command-line), [Tests](#tests),
   [Known gaps](#known-gaps)
@@ -86,6 +87,10 @@ engine's byte for byte. Click an image for full size. To try it yourself, open t
 | [![Campaigns](screenshots/06-campaigns.png)](screenshots/06-campaigns.png) | [![Graph](screenshots/08-graph.png)](screenshots/08-graph.png) |
 | **Data**: build the baseline from Splunk, tune, analyse a live window, import or export state | **Settings**: what the browser offers, the compute path in use and its benchmark (every path gives identical results), storage, configuration |
 | [![Data](screenshots/09-data.png)](screenshots/09-data.png) | [![Settings](screenshots/10-settings-capabilities.png)](screenshots/10-settings-capabilities.png) |
+| **Investigate one IP**: a targeted run of `203.0.113.150` over the live day (3 253 of 56 185 rows fetched, 1.1 s against 14.0 s for the whole day): the banner, the address's summary, its session and its campaign's FULL CHAIN | **Analyse one IP**: the Data card for a targeted run: an address or range, a window, learn always off |
+| [![Investigate one IP](screenshots/11-investigate-ip.png)](screenshots/11-investigate-ip.png) | [![Analyse one IP](screenshots/12-data-analyse-one-ip.png)](screenshots/12-data-analyse-one-ip.png) |
+| **Search**: `198.51.100.160` typed in the header search box on the full run: every session of the address and of its /24, with verdicts and a link to the raw events in Search | |
+| [![Search](screenshots/13-search.png)](screenshots/13-search.png) | |
 
 ## Overview
 
@@ -171,6 +176,65 @@ webprint watch --namespace mynamespace.servicebus.windows.net --eventhub afd-log
 Build the baseline first (`webprint consume` for two to four weeks, then `webprint baseline`).
 Set-up of diagnostic settings, consumer groups and roles is in
 [Connecting to Event Hub](#connecting-to-event-hub).
+
+### D. Investigate one IP
+
+There are two ways to ask "what do we know about this address?":
+
+* **Search** looks an address up in the results that are already open. It computes nothing new.
+* **Analyse one IP** (a *targeted run*) analyses only that address, or a range, over any window
+  against the existing baseline. Splunk returns only the rows that can belong to it, so it costs
+  a fraction of a full window.
+
+In the app:
+
+1. **Search.** Type an IP, a CIDR (`203.0.113.0/24`, `2001:db8:5::/64`) or an entity
+   (`ip:203.0.113.150`) into the search box in the header (`/` focuses it, `Escape` clears it)
+   and press `Enter`. The **Investigate** tab lists the matching sessions, with their verdicts,
+   campaigns and kill chains, the sessions of the same /24 (/64), and links to the graph and to
+   the raw events in Search.
+2. **Analyse one IP.** In **Data**, the **Analyse one IP** card takes up to 16 addresses or
+   ranges (IPv4 /16 or narrower, IPv6 /48 or narrower) and a From/To window. Press **Analyse**.
+   Investigate offers the same with *Analyse this IP over a longer window*.
+
+[![A targeted run of 203.0.113.150 open in Investigate](screenshots/11-investigate-ip.png)](screenshots/11-investigate-ip.png)
+
+In the docker end-to-end test, the targeted run of `203.0.113.150` over the live day fetched 3 253
+of the day's 56 185 rows and took 1.1 s against 14.0 s for the whole day; its report equals the
+Python engine's (`ir run --target-ip`) byte for byte.
+
+On the command line, add `--target-ip` to `detect` (repeatable; commas allowed):
+
+```bash
+webprint detect wp_demo/live.jsonl wp_demo/live_extras.jsonl --state wp_demo/state \
+    --target-ip 203.0.113.150 --report wp_demo/ip.report.json
+```
+
+For IR files, `python -m webprint.ir run ... --target-ip 203.0.113.150` analyses the live input
+only, and `python -m webprint.ir fetch ... --target-ip 203.0.113.150` pulls only the target's web
+rows from Splunk (the extra sources are pulled in full).
+
+What a targeted run gives:
+
+* **The target's own sessions are judged against the baseline as in a full run.** Their
+  patterns, verdict and the kill chain of their campaign (for example ARTEX's full chain from
+  the web through Entra, Defender, Key Vault and Graph) are those of the full run. Their outlier
+  score and rarity signals can differ slightly (the last point below).
+* **The client address is the one the engine trusts.** It is the Front Door socket address, the
+  trusted X-Forwarded-For hop or the App Service client. A forged `X-Forwarded-For` or `clientIp`
+  can neither pull another client's traffic in nor hide the target's. Requests that only *claim*
+  the target are counted as spoofed claims.
+* **Some results need every client, so they are not evaluated:** clusters, emerging and vanished
+  archetypes, drift and archetype status.
+* **Some are partial, computed over the target and the baseline only:** campaign membership,
+  shared motifs, related sessions, the distributed-scan and WAF-then-success marks, and the
+  popularity of routes and client software among live clients. Because of that last one, a
+  route or client family that other live clients share can read as rare.
+* **A targeted run never learns and never changes the state.** `--learn` with `--target-ip` is
+  an error.
+
+The report has a `target` block that names the CIDRs, the window, the request counts and what
+was not evaluated or is partial. In the app, a banner on every tab says the same.
 
 ## Quick start
 
@@ -420,7 +484,7 @@ webprint baseline  LOG... --state DIR [--append]
 webprint tune      --state DIR [--outlier-pct 0.5] [--margin 0.02] [--apply]
 webprint detect    LOG... --state DIR [--report FILE] [--analyst heuristic|claude] [--learn]
                    [--outlier-threshold X] [--cluster-threshold X] [--min-risk N] [--detail]
-                   [--pattern-readonly]
+                   [--pattern-readonly] [--target-ip IP|CIDR ...]
 webprint show      LOG... [--state DIR] [--entity E]          print fingerprints
 webprint export    LOG... --out FILE.jsonl[.gz] [--entity E]  session aggregates
 webprint graph     LOG... --out FILE.cypher [--report FILE]   Neo4j import script

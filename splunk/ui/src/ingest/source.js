@@ -29,7 +29,9 @@ export class SliceError extends Error {
 }
 
 export function sliceMeta(slice) {
-  return { ir: IR_VERSION, kind: slice.kind, slice: slice.id, window: slice.window };
+  const m = { ir: IR_VERSION, kind: slice.kind, slice: slice.id, window: slice.window };
+  if (slice.target) m.target = slice.target;          // a targeted web slice (ir.fetch --target-ip)
+  return m;
 }
 
 /** Halve a slice (a finalized search): two slices with the same pad, ids suffixed a/b. */

@@ -2,8 +2,11 @@
 // customer repoints the app by editing `webprint_index` / `webprint_sourcetype`, never the
 // code. Results come back as CSV; the census and skew parsers live here.
 
+import { SCHEMA } from "../engine/ir.js";
+import { NetClassifier } from "../engine/net.js";
+
 export const MACROS = Object.freeze({ web: "webprint_ir_web", extras: "webprint_ir_extras",
-  census: "webprint_census", skew: "webprint_skew" });
+  census: "webprint_census", extrasCensus: "webprint_extras_census", skew: "webprint_skew" });
 
 /** Expand `name` references (no arguments) with given definitions (tests, the docker harness). */
 export function expandMacros(search, defs, depth = 8) {
@@ -19,16 +22,146 @@ export function expandMacros(search, defs, depth = 8) {
   return search;
 }
 
-/** The IR search of one slice kind ("web" | "extras"). */
-export function irSearch(kind, defs = null) {
+/**
+ * The IR search of one slice kind ("web" | "extras"). With `target` (normalised CIDRs from
+ * engine/target.js), the web search is the targeted one (splunk/DESIGN.md 22.3); the extras
+ * search is never filtered.
+ */
+export function irSearch(kind, defs = null, { target = null } = {}) {
   const m = MACROS[kind];
   if (!m || (kind !== "web" && kind !== "extras")) throw new Error(`unknown IR kind ${kind}`);
+  if (kind === "web" && target && target.length) return expandMacros(targetWebSearch(target), defs);
   return expandMacros("`" + m + "`", defs);
 }
 
-/** Events per hour (tstats): rows t (epoch), count. */
-export function censusSearch(defs = null) {
+/**
+ * Extra-source events per hour (tstats): rows t, count. A targeted plan fetches every one of
+ * them (they are never filtered by IP), so its estimate counts them.
+ */
+export function extrasCensusSearch(defs = null) {
+  return expandMacros("| `" + MACROS.extrasCensus + "` | eval t=_time | fields t count", defs);
+}
+
+/** Events per hour (tstats): rows t (epoch), count. With `target`, only the target's events. */
+export function censusSearch(defs = null, { target = null } = {}) {
+  if (target && target.length) return expandMacros(targetCensusSearch(target), defs);
   return expandMacros("| `" + MACROS.census + "` | eval t=_time | fields t count", defs);
+}
+
+// --------------------------------------------------------------------- targeted searches
+// ir.target_terms / target_where / target_web_search / target_census_search (22.3), byte-equal
+// to Python (vectors.json "target.spl"). Built from normalised CIDRs only; any other text throws.
+
+export const TARGET_CIDR_RE = /^(?:[0-9.]+\/\d{1,2}|[0-9a-f:]+\/\d{1,3})$/;
+
+function checkCidrs(cidrs) {
+  if (!Array.isArray(cidrs) || !cidrs.length) throw new Error("targeted search: no CIDRs");
+  for (const c of cidrs) {
+    if (typeof c !== "string" || !TARGET_CIDR_RE.test(c)) throw new Error(`targeted search: not a normalised CIDR: ${JSON.stringify(c)}`);
+  }
+  return cidrs;
+}
+
+/**
+ * The raw-term of one CIDR, or null. IPv6 has none, even for one address: logs may spell it
+ * expanded, with leading zeros or in upper case, which one TERM cannot cover (the exact filter
+ * and the engine accept every spelling).
+ */
+function termOf(c) {
+  const [a, p] = c.split("/");
+  const n = Number(p);
+  if (a.includes(":")) return null;
+  const o = a.split(".");
+  if (n === 32) return `${a}*`;
+  if (n >= 24) return `${o[0]}.${o[1]}.${o[2]}.*`;
+  if (n >= 16) return `${o[0]}.${o[1]}.*`;
+  return null;
+}
+
+/** "(TERM(t1) OR TERM(t2) ...)", terms de-duplicated in CIDR order; "" when any CIDR has none */
+export function targetTerms(cidrs) {
+  checkCidrs(cidrs);
+  const terms = [];
+  for (const c of cidrs) {
+    const t = termOf(c);
+    if (t === null) return "";
+    if (!terms.includes(t)) terms.push(t);
+  }
+  return "(" + terms.map((t) => `TERM(${t})`).join(" OR ") + ")";
+}
+
+/** where isnotnull(mvfilter(cidrmatch("c1", wp_ips) OR ...)) */
+export function targetWhere(cidrs) {
+  checkCidrs(cidrs);
+  return "where isnotnull(mvfilter(" + cidrs.map((c) => `cidrmatch("${c}", wp_ips)`).join(" OR ") + "))";
+}
+
+/** The targeted web IR search: raw-term prefilter, the projection, wp_ips, the exact filter */
+export function targetWebSearch(cidrs) {
+  const terms = targetTerms(cidrs);
+  return ["`webprint_base` `webprint_web_terms`", terms, "| `webprint_ir_web_body` | `webprint_target_ips` |",
+    targetWhere(cidrs), "`webprint_ir_tail`"].filter((x) => x !== "").join(" ");
+}
+
+/** The targeted census (today's census when the prefilter is empty) */
+export function targetCensusSearch(cidrs) {
+  const terms = targetTerms(cidrs);
+  if (!terms) return "| `" + MACROS.census + "` | eval t=_time | fields t count";
+  return "| tstats count where `webprint_base` " + terms + " by _time span=1h | eval t=_time | fields t count";
+}
+
+// ir.TARGET_IP_FIELDS / ir.TARGET_XFF: the slots webprint_target_ips reads
+export const TARGET_IP_FIELDS = Object.freeze({ afd: Object.freeze(["clientip", "socketip"]),
+  waf: Object.freeze(["clientip", "socketip"]), apim: Object.freeze(["calleripaddress"]), app: Object.freeze(["cip"]) });
+export const TARGET_XFF = Object.freeze(["apim", "requestheaders"]);
+
+const XFF_RE = /\[[ \t\n\v\f\r]*"x-forwarded-for"[ \t\n\v\f\r]*,[ \t\n\v\f\r]*"([^"]*)"/gi;
+const BRACKET_RE = /^\[([^\]]*)\][^]*$/;
+const SLOT_OF = new Map();
+for (const [cat, d] of Object.entries(SCHEMA.web)) SLOT_OF.set(cat, new Map(d.fields.map((f, i) => [f, i + 1])));
+
+/** The candidate client addresses of a projected web row, as webprint_target_ips computes wp_ips
+ * (ir._row_ips); null for rows that are not web rows */
+export function targetRowIps(row) {
+  const cat = row && row[0];
+  const fields = Object.hasOwn(TARGET_IP_FIELDS, cat) ? TARGET_IP_FIELDS[cat] : null;
+  if (!fields) return null;
+  const slots = SLOT_OF.get(cat);
+  const vals = [];
+  for (const f of fields) {
+    const i = slots.get(f);
+    if (i < row.length && row[i]) vals.push(row[i]);
+  }
+  if (cat === TARGET_XFF[0]) {
+    const i = slots.get(TARGET_XFF[1]);
+    const h = i < row.length ? row[i] || "" : "";
+    const hops = h ? [...h.matchAll(XFF_RE)].map((m) => m[1]) : [];
+    if (hops.length) vals.push(...hops.join(",").split(","));
+  }
+  return vals.map((v) => {
+    v = v.replace(/^[ \t]+|[ \t]+$/g, "");
+    if (v.startsWith("[")) { const m = BRACKET_RE.exec(v); return m ? m[1] : v; }
+    if (v.split(":").length === 2) return v.split(":", 1)[0];
+    return v;
+  });
+}
+
+const ROW_NC = new Map();
+
+/**
+ * ir.target_row_keep: the reference of the SPL superset filter on one IR row. A web row is kept
+ * when a candidate client address is in a CIDR; extra-source, ~drop and ~end rows always are.
+ */
+export function targetRowKeep(row, cidrs) {
+  const ips = targetRowIps(row);
+  if (ips === null) return true;
+  const key = checkCidrs(cidrs).join("\u0000");
+  let nc = ROW_NC.get(key);
+  if (!nc) {
+    if (ROW_NC.size > 16) ROW_NC.clear();
+    ROW_NC.set(key, nc = new NetClassifier(cidrs));
+  }
+  return ips.some((v) => v && nc.contains(v));
 }
 
 export function skewSearch(defs = null) {

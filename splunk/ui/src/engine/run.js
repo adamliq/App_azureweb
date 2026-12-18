@@ -8,6 +8,7 @@ import { runPlan } from "./plan.js";
 import { buildBaseline, tune, detect } from "./pipeline.js";
 import { analyseAll } from "./analyst.js";
 import { cmpStr } from "./pystr.js";
+import { asTarget } from "./target.js";
 import "./extras.js";          // registers the extra-source parser with parser.js
 
 const sortedObj = (o) => Object.fromEntries(Object.entries(o).sort((a, b) => cmpStr(a[0], b[0])));
@@ -16,9 +17,13 @@ const sortedObj = (o) => Object.fromEntries(Object.entries(o).sort((a, b) => cmp
  * cfg: a config dict (or Config). baseline / live: IR file texts (decompressed), in order.
  * baselineWindow: [[a, b], ...] or null; liveWindow: [a, b] or null.
  * runtime: optional compute ladder for the batch scoring; progress(stage): optional.
+ * target: raw items (string or list), a {ips} object, a payload or a Target; it applies to the
+ * live input only (ir.run(target=...)), with the window liveWindow. Throws TargetError.
  */
 export async function runIr({ cfg, baseline, live, baselineWindow = null, liveWindow = null, tuneApply = true,
-  learn = false, detail = true, runtime = null, progress = null } = {}) {
+  learn = false, detail = true, runtime = null, progress = null, target = null } = {}) {
+  const tgt = target === null || target === undefined ? null : asTarget(target, liveWindow);
+  if (tgt !== null && learn) throw new Error("a targeted run never learns");
   const base = cfg instanceof Config ? cfg : Config.fromDict(cfg || {});
   const step = progress || (() => {});
   const irstats = {}, lstats = {};
@@ -40,7 +45,7 @@ export async function runIr({ cfg, baseline, live, baselineWindow = null, liveWi
   }
   step("detect");
   st.cfg = Config.fromDict(st.cfg.toDict());
-  const lrun = runPlan(lrecs, st.cfg, { purpose: "detect" });
+  const lrun = runPlan(lrecs, st.cfg, { purpose: "detect", target: tgt });
   lrecs.length = 0;
   const report = await detect(lrun, st, { learn, detail, runtime });
   analyseAll(report, { campaignMinKeys: st.cfg.campaign_min_keys });

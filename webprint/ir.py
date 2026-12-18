@@ -42,6 +42,7 @@ import io
 import json
 import math
 import os
+import re
 import shutil
 import ssl
 import sys
@@ -838,8 +839,14 @@ def spl() -> dict[str, str]:
         slots.append(f"{SLOT_NAMES[i]}={_spl_case(br)}")
     table = "table " + " ".join(HEADER)
     tail = (f'| {table} | append [| makeresults | eval cat="{SENTINEL}" | table cat]')
-    m["webprint_ir_web"] = ("`webprint_base` `webprint_web_terms` | `webprint_records` "
-                            f"| {pre} | {typed} | eval " + ", ".join(slots) + f" {tail}")
+    # webprint_ir_web is split in two so a targeted search (section 22.3) can put its filter
+    # between the projection and the tail; its expansion is the same text as before the split
+    m["webprint_ir_web_body"] = (f"`webprint_records` | {pre} | {typed} | eval "
+                                 + ", ".join(slots))
+    m["webprint_ir_tail"] = tail
+    m["webprint_ir_web"] = ("`webprint_base` `webprint_web_terms` | `webprint_ir_web_body` "
+                            "`webprint_ir_tail`")
+    m["webprint_target_ips"] = _spl_target_ips()
 
     # extra sources
     xcats = {s: sorted(k for k, v in EXTRA_CATEGORY_ALIASES.items() if v == s)
@@ -897,6 +904,13 @@ def spl() -> dict[str, str]:
         f"| {xpre} | {drop} | {xtr} | eval " + ", ".join(xslots) +
         f' | eval cat=if(isnull(wp_drop), cat, "{DROP}") {tail}')
     m["webprint_census"] = "tstats count where `webprint_base` by _time span=1h"   # run as "| `webprint_census`"
+    # the extra-source events per hour (run as "| `webprint_extras_census`"): a targeted plan
+    # fetches them all (splunk/DESIGN.md 22.3 T4), so its estimate counts them. tstats takes
+    # bare terms but not a quoted phrase, so a hyphenated category is a TERM().
+    m["webprint_extras_census"] = (
+        "tstats count where `webprint_base` (" + " OR ".join(
+            f"TERM({n})" if "-" in n else n for n in sorted(set(EXTRA_CATEGORY_ALIASES)))
+        + ") by _time span=1h")
     m["webprint_skew"] = (
         "`webprint_base` `webprint_web_terms` | `webprint_records` | head 5000 "
         '| eval wp_t=coalesce(json_extract(wp_rec, "time"), json_extract(wp_rec, "TimeGenerated"), '
@@ -904,6 +918,147 @@ def spl() -> dict[str, str]:
         '| eval lag=_time - strptime(substr(wp_t, 1, 19), "%Y-%m-%dT%H:%M:%S") '
         "| stats count p1(lag) as p01 p99(lag) as p99 max(lag) as max min(lag) as min")
     return m
+
+
+# ===================================================================== targeted runs
+
+# The candidate client addresses of a projected web row (splunk/DESIGN.md 22.3): SPL keeps a
+# web row when any of them is in a target CIDR (a superset; the engine then decides exactly).
+TARGET_IP_FIELDS = {"afd": ("clientip", "socketip"), "waf": ("clientip", "socketip"),
+                    "apim": ("calleripaddress",), "app": ("cip",)}
+TARGET_XFF = ("apim", "requestheaders")
+TARGET_CIDR_RE = re.compile(r"(?:[0-9.]+/\d{1,2}|[0-9a-f:]+/\d{1,3})", re.ASCII)
+_XFF_RE = re.compile(r'\[[ \t\n\v\f\r]*"x-forwarded-for"[ \t\n\v\f\r]*,[ \t\n\v\f\r]*"([^"]*)"',
+                     re.ASCII | re.IGNORECASE)
+_BRACKET_RE = re.compile(r"\[([^\]]*)\].*", re.DOTALL)
+
+
+def _slot_of(cat: str, f: str) -> str:
+    return SLOT_NAMES[WEB_FIELDS[cat].index(f)]
+
+
+def _spl_target_ips() -> str:
+    xcat, xf = TARGET_XFF
+    branches = []
+    for c in WEB_CATS:
+        vals = [_slot_of(c, f) for f in TARGET_IP_FIELDS[c]]
+        if c == xcat:
+            vals.append("wp_xff")
+        branches.append((f'cat=="{c}"', vals[0] if len(vals) == 1
+                         else "mvappend(" + ", ".join(vals) + ")"))
+    return (f'rex field={_slot_of(xcat, xf)} max_match=0 '
+            r'"(?i)\[\s*\"x-forwarded-for\"\s*,\s*\"(?<wp_xff>[^\"]*)\"" '
+            '| eval wp_xff=if(isnull(wp_xff), null(), split(mvjoin(wp_xff, ","), ",")) '
+            f"| eval wp_ips={_spl_case(branches)} "
+            "| eval wp_ips=mvmap(wp_ips, trim(wp_ips)) "
+            r'| eval wp_ips=mvmap(wp_ips, case(match(wp_ips, "^\["), '
+            r'replace(wp_ips, "^\[([^\]]*)\].*$", "\1"), '
+            'mvcount(split(wp_ips, ":"))==2, mvindex(split(wp_ips, ":"), 0), true(), wp_ips))')
+
+
+def _check_cidrs(cidrs: Sequence[str]) -> list[str]:
+    cidrs = list(cidrs)
+    if not cidrs:
+        raise ValueError("no target CIDRs")
+    for c in cidrs:
+        if not isinstance(c, str) or not TARGET_CIDR_RE.fullmatch(c):
+            raise ValueError(f"not a normalised CIDR: {c!r}")
+    return cidrs
+
+
+def _target_term(cidr: str) -> str | None:
+    import ipaddress
+    net = ipaddress.ip_network(cidr)
+    if net.version == 6:       # no term: logs may spell one address many ways (expanded, 0db8)
+        return None
+    a = str(net.network_address).split(".")
+    if net.prefixlen == 32:
+        return ".".join(a) + "*"
+    if net.prefixlen >= 24:
+        return ".".join(a[:3]) + ".*"
+    if net.prefixlen >= 16:
+        return ".".join(a[:2]) + ".*"
+    return None
+
+
+def target_terms(cidrs: Sequence[str]) -> str:
+    """The raw-term prefilter of normalised CIDRs: "(TERM(t1) OR ...)", or "" when any CIDR
+    has no term (any IPv6 target, or an IPv4 range broader than /16)."""
+    terms: list[str] = []
+    for c in _check_cidrs(cidrs):
+        t = _target_term(c)
+        if t is None:
+            return ""
+        if t not in terms:
+            terms.append(t)
+    return "(" + " OR ".join(f"TERM({t})" for t in terms) + ")"
+
+
+def target_where(cidrs: Sequence[str]) -> str:
+    """The exact SPL filter on wp_ips (webprint_target_ips)."""
+    return ("where isnotnull(mvfilter(" + " OR ".join(
+        f'cidrmatch("{c}", wp_ips)' for c in _check_cidrs(cidrs)) + "))")
+
+
+def target_web_search(cidrs: Sequence[str]) -> str:
+    """The targeted web IR search (macros not expanded)."""
+    parts = ["`webprint_base` `webprint_web_terms`", target_terms(cidrs),
+             "| `webprint_ir_web_body` | `webprint_target_ips` |", target_where(cidrs),
+             "`webprint_ir_tail`"]
+    return " ".join(p for p in parts if p)
+
+
+def target_census_search(cidrs: Sequence[str]) -> str:
+    """The targeted census (events per hour); today's census when there is no prefilter."""
+    terms = target_terms(cidrs)
+    if not terms:
+        return "| `webprint_census` | eval t=_time | fields t count"
+    return ("| tstats count where `webprint_base` " + terms +
+            " by _time span=1h | eval t=_time | fields t count")
+
+
+_ROW_NC: dict = {}
+
+
+def _row_ips(row: Sequence[str]) -> list[str]:
+    cat = row[0]
+    vals = []
+    for f in TARGET_IP_FIELDS[cat]:
+        i = 1 + WEB_FIELDS[cat].index(f)
+        if i < len(row) and row[i]:
+            vals.append(row[i])
+    xcat, xf = TARGET_XFF
+    if cat == xcat:
+        i = 1 + WEB_FIELDS[cat].index(xf)
+        hops = _XFF_RE.findall(row[i]) if i < len(row) and row[i] else []
+        if hops:
+            vals.extend(",".join(hops).split(","))
+    out = []
+    for v in vals:
+        v = v.strip(" \t")
+        if v.startswith("["):
+            m = _BRACKET_RE.fullmatch(v)
+            v = m.group(1) if m else v
+        elif v.count(":") == 1:
+            v = v.split(":", 1)[0]
+        out.append(v)
+    return out
+
+
+def target_row_keep(row: Sequence[str], cidrs: Sequence[str]) -> bool:
+    """The Python reference of the targeted web search's filter on one IR row: a web row is
+    kept when a candidate client address (webprint_target_ips) is in a CIDR; extra-source,
+    ~drop and ~end rows are always kept."""
+    if not row or row[0] not in WEB_CATS:
+        return True
+    from .config import NetClassifier
+    key = tuple(_check_cidrs(cidrs))
+    nc = _ROW_NC.get(key)
+    if nc is None:
+        if len(_ROW_NC) > 16:
+            _ROW_NC.clear()
+        nc = _ROW_NC[key] = NetClassifier(key)
+    return any(v and nc.contains(v) for v in _row_ips(row))
 
 
 def macros_conf() -> str:
@@ -965,7 +1120,106 @@ def vectors() -> dict:
     return {"times": [[x, parser.parse_time(x)] for x in TIME_VECTORS],
             "row_times": [row_time(r) for r in rows],
             "window": {"window": list(win),
-                       "kept": [i for i, r in enumerate(rows) if in_windows(row_time(r), [win])]}}
+                       "kept": [i for i, r in enumerate(rows) if in_windows(row_time(r), [win])]},
+            "target": target_vectors()}
+
+
+# The target grammar, the targeted SPL and target_row_keep on edge cases (splunk/DESIGN.md
+# 22.9): target.js and ingest/spl.js must give the same results.
+TARGET_SPLIT_VECTORS = (
+    "203.0.113.150", " 203.0.113.150 , 198.51.100.0/24\n2001:db8::1\t", ",,", "", "a,,b  c",
+    "1.2.3.4;5.6.7.8", "1.2.3.4\u00a05.6.7.8")
+TARGET_PARSE_VECTORS = (
+    ["203.0.113.150"], ["203.0.113.150/32"], ["203.0.113.7/24"], ["203.0.113.150/20"],
+    ["203.0.0.0/16"], ["203.0.0.0/15"], ["10.0.0.0/8"], ["0.0.0.0/0"], ["255.255.255.255"],
+    ["2001:db8:5::96"], ["2001:DB8:0005:0000:0000:0000:0000:0096"], ["2001:db8:5::96/64"],
+    ["2001:db8:5::/48"], ["2001:db8::/47"], ["::"], ["::1"], ["1::"], ["1:2:3:4:5:6:7:8"],
+    ["1:2:3:4:5:6:7::"], ["::2:3:4:5:6:7:8"], ["1:2:3:4:5:6:7:8:9"], ["1::2::3"], [":::"],
+    [":1:2:3:4:5:6:7"], ["1:2:3:4:5:6:7:"], ["12345::"], ["::ffff:1.2.3.4"], ["::ffff:0102:0304"],
+    ["fe80::1%eth0"], ["[2001:db8::1]"], ["[2001:db8::1]:443"], ["203.0.113.150:443"],
+    ["01.2.3.4"], ["1.2.3.04"], ["1.2.3.256"], ["1.2.3"], ["1.2.3.4.5"], ["1.2.3.4/"],
+    ["1.2.3.4/33"], ["1.2.3.4/032"], ["1.2.3.4/0024"], ["1.2.3.4/2a"], ["1.2.3.4/24/24"],
+    ["2001:db8::/129"], ["2001:db8::/128"], ["/24"], ["1.2.3.4 "], ["  "], [], ["", " "],
+    ["x"], ["g::1"], ["1.2.3.4\u00e9"], ["1" * 50], ["1" * 49], ["1.2.3.4", "1.2.3.4"],
+    ["1.2.3.4", "1.2.3.4/32", "1.2.3.0/24"], ["2001:db8::1", "1.2.3.4", "1.2.3.0/24", "9.9.9.9"],
+    ["bad", "1.2.3.4", "1.2.3.4/8"], [f"10.{i}.0.0/16" for i in range(17)],
+    [f"10.{i}.0.0/16" for i in range(16)] + ["10.0.0.0/16", "10.99.0.0/16", "10.98.0.0/16"],
+    ["::ffff:102:304"], ["0:0:0:0:0:ffff:cb00:7196"], ["::FFFF:CB00:7196/120"], ["::ffff:0:0/96"],
+    ["::ffff:0:0/95"], ["::ffff:203.0.113.150"], ["0:0:0:0:0:ffff:1.2.3.4"], ["::1.2.3.4"],
+    ["::fffe:1.2.3.4"], ["::fffe:102:304"], ["1::ffff:102:304"])
+TARGET_SPL_VECTORS = (
+    ["203.0.113.150/32"], ["203.0.113.0/24"], ["203.0.113.128/25"], ["203.0.112.0/20"],
+    ["203.0.0.0/16"], ["2001:db8:5::96/128"], ["2001:db8:5::/64"],
+    ["198.51.100.23/32", "192.0.2.150/32"], ["203.0.113.0/24", "203.0.113.150/32"],
+    ["203.0.113.150/32", "2001:db8:5::/64"], ["203.0.113.150/32", "2001:db8:5::96/128"])
+
+
+def _row(cat: str, **slots: str) -> list[str]:
+    r = [cat] + [""] * NSLOTS
+    for f, v in slots.items():
+        r[1 + WEB_FIELDS[cat].index(f)] = v
+    return r
+
+
+def _keep_row_vectors() -> list:
+    tg = ["203.0.113.150/32"]
+    tn = ["203.0.113.0/24", "2001:db8:5::/64"]
+    xff = lambda v: _compact([["User-Agent", "x"], ["X-Forwarded-For", v]])
+    rows = [
+        (_row("afd", clientip="203.0.113.150", socketip="203.0.113.150"), tg),
+        (_row("afd", clientip="203.0.113.150", socketip="198.51.100.7"), tg),
+        (_row("afd", clientip="198.51.100.7", socketip="203.0.113.150"), tg),
+        (_row("afd", clientip="198.51.100.7", socketip="198.51.100.8"), tg),
+        (_row("afd", clientip="203.0.113.1500", socketip=""), tg),
+        (_row("afd", clientip="203.0.113.150:51234"), tg),
+        (_row("afd", clientip=" 203.0.113.150 "), tg),
+        (_row("afd", socketip="[2001:db8:5::96]:443"), tn),
+        (_row("afd", socketip="2001:db8:5:0:1::7"), tn),
+        (_row("afd", socketip="2001:db8:6::7"), tn),
+        (_row("afd", clientip="2001:db8:5:0:0:0:0:96"), ["2001:db8:5::96/128"]),
+        (_row("afd", clientip="2001:0DB8:0005::0096"), ["2001:db8:5::96/128"]),
+        (_row("waf", clientip="203.0.113.9", socketip="10.0.0.1"), tn),
+        (_row("waf", clientip="10.0.0.1", socketip="10.0.0.2"), tn),
+        (_row("apim", calleripaddress="203.0.113.150"), tg),
+        (_row("apim", calleripaddress="147.243.10.20",
+              requestheaders=xff("203.0.113.150, 147.243.10.21")), tg),
+        (_row("apim", calleripaddress="198.51.100.7", requestheaders=xff("203.0.113.150")), tg),
+        (_row("apim", calleripaddress="198.51.100.7",
+              requestheaders=xff("198.51.100.9 ,203.0.113.150:80")), tg),
+        (_row("apim", calleripaddress="198.51.100.7",
+              requestheaders=_compact([["x-forwarded-for", "198.51.100.9"],
+                                       ["X-FORWARDED-FOR", "203.0.113.150"]])), tg),
+        (_row("apim", calleripaddress="198.51.100.7",
+              requestheaders=_compact([["x-forwarded-host", "203.0.113.150"]])), tg),
+        (_row("apim", calleripaddress="198.51.100.7", requestheaders=xff("198.51.100.9")), tg),
+        (_row("apim", calleripaddress="198.51.100.7", requestheaders="not json"), tg),
+        (_row("app", cip="203.0.113.150"), tg),
+        (_row("app", cip="147.243.10.20"), tg),
+        (_row("app", cip="203.0.113.77"), tn),
+        (_row("app"), tg),
+        (["kv"] + ["x"] * NSLOTS, tg),
+        ([DROP] + [""] * NSLOTS, tg),
+        (["mde_proc"] + [""] * NSLOTS, tg),
+    ]
+    return [[r, c, target_row_keep(r, c)] for r, c in rows]
+
+
+def target_vectors() -> dict:
+    from .target import SEARCH_MIN_PREFIX, parse_targets, split_items
+
+    def res(items, mp=None):
+        c, q, e = parse_targets(items) if mp is None else parse_targets(items, mp)
+        return {"cidrs": c, "query": q, "errors": e}
+
+    return {
+        "split": [[t, split_items(t)] for t in TARGET_SPLIT_VECTORS],
+        "parse": [[list(x), res(x)] for x in TARGET_PARSE_VECTORS],
+        "parse_search": [[list(x), res(x, SEARCH_MIN_PREFIX)] for x in TARGET_PARSE_VECTORS],
+        "spl": [[list(c), {"terms": target_terms(c), "where": target_where(c),
+                           "web": target_web_search(c), "census": target_census_search(c)}]
+                for c in TARGET_SPL_VECTORS],
+        "keep_row": _keep_row_vectors(),
+    }
 
 
 def schema_json() -> str:
@@ -1017,14 +1271,24 @@ def run(*, cfg, baseline: Sequence[str | Path], live: Sequence[str | Path],
         baseline_window: Sequence[tuple[float, float]] | None = None,
         live_window: tuple[float, float] | None = None, tune_apply: bool = True,
         learn: bool = False, detail: bool = True, state_dir: str | Path | None = None,
-        workers: int = 1, results_out: str | Path | None = None, prog=None) -> dict:
+        workers: int = 1, results_out: str | Path | None = None, prog=None,
+        target=None) -> dict:
     """The browser's default flow in Python, exactly as the CLI runs it: `webprint baseline`
     on the baseline IR, `webprint tune --apply` (or tune only), `webprint detect --detail`
     with the heuristic analyst on the live IR. Returns {"report", "tune", "ir": counters}.
-    The state directory, when given, keeps the saved state."""
+    The state directory, when given, keeps the saved state.
+
+    `target` (a string or list of addresses/CIDRs, or a target.Target): a targeted detect of the live
+    input only (DESIGN.md section 24); the baseline is always built from the full baseline
+    IR, the window recorded is `live_window`, and the state is never saved after detect."""
     from .analyst import analyse_all
     from .config import Config
     from .engine import State, aggs_from_paths, build_baseline, detect, tune
+    from .target import Target
+    if target is not None and not isinstance(target, Target):
+        target = Target.parse(target if isinstance(target, str) else list(target), live_window)
+    if target is not None and learn:
+        raise ValueError("a targeted run never learns")
     cfg = _load_cfg(cfg)
     tmp = Path(tempfile.mkdtemp(prefix="webprint-ir-"))
     try:
@@ -1058,10 +1322,10 @@ def run(*, cfg, baseline: Sequence[str | Path], live: Sequence[str | Path],
         st.cfg.workers = workers
         st.store.block_cells = st.cfg.score_block_cells
         dout = Path(results_out) if results_out else tmp / "report.results.jsonl"
-        with aggs_from_paths([lfile], st.cfg, prog=prog) as r:
+        with aggs_from_paths([lfile], st.cfg, prog=prog, target=target) as r:
             report = detect(r, st, learn=learn, detail=detail, detail_out=dout, prog=prog)
         analyse_all(report, "heuristic", None, campaign_min_keys=st.cfg.campaign_min_keys)
-        if learn or st.patterns_changed:
+        if target is None and (learn or st.patterns_changed):
             st.save(sdir)
         results = None
         if report.get("results_file") and not results_out:
@@ -1101,9 +1365,18 @@ def demo(out: str | Path, seed: int = 7, days: int = 10, workers: int = 1) -> di
                   workers=workers)
         canon = canonical(res["report"])
         rpath = out / "report.py.json.gz"
-        with open(rpath, "wb") as raw:
-            with gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as gz:
-                gz.write(canon.encode("utf-8"))
+        _write_gz(rpath, canon)
+        # the targeted run the demo page checks (splunk/DESIGN.md 22.8): the ARTEX attacker
+        # over the live IR's whole days
+        live = [out / "live.wpir.csv.gz", out / "live_extras.wpir.csv.gz"]
+        ts = [t for t in (row_time(r) for r in iter_rows(live)) if t is not None]
+        lw = (math.floor(min(ts) / 86400) * 86400.0, math.floor(max(ts) / 86400) * 86400.0 + 86400)
+        tres = run(cfg=json.loads(cfg_text),
+                   baseline=[out / "baseline.wpir.csv.gz", out / "baseline_extras.wpir.csv.gz"],
+                   live=live, live_window=lw, target=list(DEMO_TARGET), workers=workers)
+        tcanon = canonical(tres["report"])
+        tpath = out / "report.target.py.json.gz"
+        _write_gz(tpath, tcanon)
         manifest = {
             "ir": IR_VERSION, "webprint": __version__, "seed": seed, "days": days,
             "config": "config.json",
@@ -1116,12 +1389,25 @@ def demo(out: str | Path, seed: int = 7, days: int = 10, workers: int = 1) -> di
                        "sessions": res["report"].get("sessions"),
                        "anomalies": len(res["report"].get("anomalies") or [])},
             "tune": canonical(res["tune"]),
+            "target_report": {"query": list(DEMO_TARGET), "window": list(lw), "file": tpath.name,
+                              "canonical_sha256": hashlib.sha256(tcanon.encode("utf-8")).hexdigest(),
+                              "sessions": tres["report"].get("sessions"),
+                              "anomalies": len(tres["report"].get("anomalies") or [])},
         }
         (out / "manifest.json").write_text(json.dumps(manifest, indent=1, sort_keys=True) + "\n",
                                            encoding="utf-8")
         return manifest
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+DEMO_TARGET = ("203.0.113.150",)
+
+
+def _write_gz(path: Path, text: str) -> None:
+    with open(path, "wb") as raw:
+        with gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as gz:
+            gz.write(text.encode("utf-8"))
 
 
 def _sha256(p: Path) -> str:
@@ -1161,14 +1447,24 @@ def export_search(url: str, search: str, earliest, latest, *, auth: str,
 
 def fetch(url: str, earliest: float, latest: float, out: str | Path, *, auth: str,
           verify: bool = True, slice_s: float = 3600.0, pad: float = 3600.0,
-          extras: bool = True, tries: int = 3, macros: dict | None = None) -> dict:
+          extras: bool = True, tries: int = 3, macros: dict | None = None,
+          target=None) -> dict:
     """Pull the IR of [earliest, latest) through the REST export, one slice at a time (each
     padded by `pad` seconds of _time, the record-time window applied by the readers), with the
     sentinel checked and an incomplete slice retried. Writes <out>/web-<i>.wpir.csv(.gz) and
     extras-<i>.wpir.csv. The searches use the app's macros (run in the app's namespace), or,
-    when `macros` is given, the generated definitions inlined."""
+    when `macros` is given, the generated definitions inlined.
+
+    `target` (a string or list of addresses/CIDRs, or a target.Target): the web slices come from
+    target_web_search (a superset of the target's rows); the extras stay unfiltered."""
+    from .target import Target
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
+    cidrs = None
+    if target is not None:
+        if not isinstance(target, Target):
+            target = Target.parse(target if isinstance(target, str) else list(target))
+        cidrs = list(target.cidrs)
     kinds = [("web", "webprint_ir_web")] + ([("extras", "webprint_ir_extras")] if extras else [])
     written = []
     t = float(earliest)
@@ -1176,7 +1472,10 @@ def fetch(url: str, earliest: float, latest: float, out: str | Path, *, auth: st
     while t < latest:
         hi = min(float(latest), t + slice_s)
         for kind, macro in kinds:
-            search = expand_macros(f"`{macro}`", macros) if macros is not None else f"`{macro}`"
+            search = (target_web_search(cidrs) if cidrs is not None and kind == "web"
+                      else f"`{macro}`")
+            if macros is not None:
+                search = expand_macros(search, macros)
             for attempt in range(tries):
                 body = b"".join(export_search(url, search, t - pad, hi + pad, auth=auth,
                                               verify=verify))
@@ -1189,6 +1488,8 @@ def fetch(url: str, earliest: float, latest: float, out: str | Path, *, auth: st
             p = out / f"{kind}-{i:05d}.wpir.csv"
             meta = {"ir": IR_VERSION, "kind": kind, "window": [t, hi], "search": macro,
                     "fetched": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+            if cidrs is not None:
+                meta["target"] = cidrs
             with open(p, "w", encoding="utf-8", errors="surrogatepass", newline="") as fp:
                 fp.write("#wp " + json.dumps(meta, sort_keys=True, separators=(",", ":")) + "\n")
                 fp.write(text)
@@ -1242,6 +1543,25 @@ def _windows_arg(s: str | None):
     return [_pair(x) for x in s.split(";") if x.strip()]
 
 
+def _target_arg(values, learn: bool = False, window=None):
+    """The Target of --target-ip values, None without any, or False after printing the errors
+    (the caller exits with 2)."""
+    if not values:
+        return None
+    from .target import MESSAGES, Target, TargetError, split_items
+    try:
+        t = Target.parse([x for v in values for x in split_items(v)], window)
+    except TargetError as e:
+        for x in e.errors:
+            print(f"--target-ip {x['item']!r}: {MESSAGES[x['code']]}", file=sys.stderr)
+        return False
+    if learn:
+        print("--learn cannot be used with --target-ip: a targeted run never learns",
+              file=sys.stderr)
+        return False
+    return t
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m webprint.ir", description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -1268,6 +1588,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--state")
     p.add_argument("--workers", type=int, default=1)
     p.add_argument("--canonical", action="store_true", help="write the canonical form")
+    p.add_argument("--target-ip", action="append", metavar="IP|CIDR",
+                   help="targeted detect of the live input (repeatable, commas allowed)")
     p = sub.add_parser("canonical", help="a report (or any JSON) in canonical form")
     p.add_argument("file")
     sub.add_parser("macros", help="the text of default/macros.conf")
@@ -1291,6 +1613,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--no-extras", action="store_true")
     p.add_argument("--inline-macros", action="store_true",
                    help="send the generated SPL instead of the app's macros")
+    p.add_argument("--target-ip", action="append", metavar="IP|CIDR",
+                   help="fetch only the web rows that may be this address or range's "
+                        "(repeatable, commas allowed); extras are fetched in full")
     a = ap.parse_args(argv)
 
     if a.cmd == "project":
@@ -1304,12 +1629,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(json.dumps({"records": n, **st}, sort_keys=True))
         return 0
     if a.cmd == "run":
+        lw = _pair(a.live_window) if a.live_window else None
+        tgt = _target_arg(a.target_ip, a.learn, lw)
+        if tgt is False:
+            return 2
         cfg = json.loads(Path(a.config).read_text(encoding="utf-8")) if a.config else {}
         res = run(cfg=cfg, baseline=a.baseline, live=a.live,
                   baseline_window=_windows_arg(a.baseline_window),
-                  live_window=(_pair(a.live_window) if a.live_window else None),
+                  live_window=lw,
                   tune_apply=not a.no_tune, learn=a.learn, state_dir=a.state,
-                  workers=a.workers, results_out=a.results)
+                  workers=a.workers, results_out=a.results, target=tgt)
         rep = res["report"]
         if a.canonical:
             Path(a.report).write_text(canonical(rep), encoding="utf-8")
@@ -1335,6 +1664,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(json.dumps(m["report"], sort_keys=True))
         return 0
     if a.cmd == "fetch":
+        tgt = _target_arg(a.target_ip)
+        if tgt is False:
+            return 2
         tok = os.environ.get(a.token_env)
         if tok:
             auth = "Bearer " + tok
@@ -1346,7 +1678,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             auth = "Basic " + base64.b64encode(f"{a.user}:{pw}".encode()).decode()
         res = fetch(a.url, _ts(a.earliest), _ts(a.latest), a.out, auth=auth,
                     verify=not a.insecure, slice_s=a.slice, pad=a.pad, extras=not a.no_extras,
-                    macros=spl() if a.inline_macros else None)
+                    macros=spl() if a.inline_macros else None, target=tgt)
         print(json.dumps(res, sort_keys=True))
         return 0
     return 2

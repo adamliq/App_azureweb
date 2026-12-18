@@ -12,15 +12,20 @@ import { CampaignsView } from "./views/campaigns.jsx";
 import { GraphView } from "./views/graph.jsx";
 import { DataView } from "./views/data.jsx";
 import { SettingsView } from "./views/settings.jsx";
+import { InvestigateView } from "./views/investigate.jsx";
+import { SearchBox } from "./components/SearchBox.jsx";
+import { TargetBanner } from "./components/TargetBanner.jsx";
 import { RenderClient } from "../render/client.js";
 
 export const Ctx = createContext(null);
 
 export const TABS = [
   ["overview", "Overview"], ["anomalies", "Anomalies"], ["patterns", "Patterns"], ["campaigns", "Campaigns"],
-  ["graph", "Graph"], ["data", "Data"], ["settings", "Settings"],
+  ["graph", "Graph"], ["investigate", "Investigate"], ["data", "Data"], ["settings", "Settings"],
 ];
 const SOURCE_LABEL = { splunk: "Splunk", demo: "demo", files: "files" };
+const LOOKUP_KEY = "webprint:lookup";
+const storedLookup = () => { try { return sessionStorage.getItem(LOOKUP_KEY) || null; } catch { return null; } };
 
 export function App({ api, env, boot = null }) {
   const engine = api.engine;
@@ -35,7 +40,7 @@ export function App({ api, env, boot = null }) {
   });
   const [op, setOp] = useState(null);
   const [toasts, setToasts] = useState([]);
-  const [focus, setFocus] = useState({ session: null, campaign: null, graph: null, pattern: null });
+  const [focus, setFocus] = useState(() => ({ session: null, campaign: null, graph: null, pattern: null, lookup: storedLookup(), target: null }));
   const [theme, setThemeState] = useState(() => {
     let t = null;
     try { t = localStorage.getItem("webprint:theme"); } catch { /* storage blocked */ }
@@ -122,6 +127,16 @@ export function App({ api, env, boot = null }) {
   const openCampaign = useCallback((id) => { setFocus((f) => ({ ...f, campaign: id })); setTab("campaigns"); }, []);
   const showGraph = useCallback((g) => { setFocus((f) => ({ ...f, graph: g })); setTab("graph"); }, []);
   const openPattern = useCallback((id) => { setFocus((f) => ({ ...f, pattern: id })); setTab("anomalies"); }, []);
+  /** Open the Investigate view on an IP, a range, an entity id or a text (22.8). */
+  const investigate = useCallback((q) => {
+    const query = String(q ?? "").trim();
+    try { sessionStorage.setItem(LOOKUP_KEY, query); } catch { /* storage blocked */ }
+    setFocus((f) => ({ ...f, lookup: query, lookupAt: Date.now() }));
+    setTab("investigate");
+    requestAnimationFrame(() => document.getElementById("wp-panel")?.scrollIntoView?.({ block: "start" }));
+  }, []);
+  /** Open Data's "Analyse one IP" card with the address (and a window) filled in. */
+  const analyseTarget = useCallback((ips, window = null) => { setFocus((f) => ({ ...f, target: { ips: String(ips ?? ""), window, at: Date.now() } })); setTab("data"); }, []);
 
   // ARIA tabs: arrow keys, Home and End move between tabs (one tab stop for the bar).
   const onTabKey = (e) => {
@@ -137,20 +152,21 @@ export function App({ api, env, boot = null }) {
   const notes = bannerNotes({ caps, storage: init.storage, ladder, jobs: init.jobs || [], wasDiscarded: !!document.wasDiscarded, gpuLost, readOnlyRun: !!run?.readOnly });
   if (boot?.engineError) notes.unshift({ id: "engine", level: "error", text: `The browser engine did not start (${boot.engineError}). Imported reports still open read-only.` });
   const ctx = { api, engine, env, run, setRun: openRunSummary, ladder, setLadder, caps, runOp, toast, openSession, openCampaign, openPattern,
-    showGraph, focus, setFocus, setTab, logs, theme, render, badge, setBadge, init };
+    showGraph, focus, setFocus, setTab, logs, theme, render, badge, setBadge, init, investigate, analyseTarget };
 
   return (
     <Ctx.Provider value={ctx}>
       <div class="wp-top" ref={top}>
       <header class="wp-header">
-        <div class="wp-brand">webprint<small>Azure web sessions: outliers, clusters, patterns, campaigns</small></div>
+        <div class="wp-brand" title="webprint: Azure web sessions: outliers, clusters, patterns, campaigns">webprint<small>Azure web sessions: outliers, clusters, patterns, campaigns</small></div>
+        <SearchBox onSearch={investigate} value={focus.lookup || ""} />
         <div class="wp-pills" data-testid="pills">
           <span class="wp-pill" title="Where the data comes from">source <b>{SOURCE_LABEL[env.source] || env.source}</b></span>
-          {init.baselines?.length > 0 && <span class="wp-pill" title="Baselines in this browser">baseline <b>{init.baselines[0].name || init.baselines[0]}</b>{init.baselines[0].version ? ` ${init.baselines[0].version}` : ""}</span>}
-          {run && <span class="wp-pill" title={run.readOnly ? "An imported report (read-only)" : "The open analysis"}>run <b>{run.label || run.runId}</b>{run.readOnly ? " (read-only)" : ""}</span>}
+          {init.baselines?.length > 0 && <span class="wp-pill" title={`Baselines in this browser: ${init.baselines[0].name || init.baselines[0]}`}>baseline <b>{init.baselines[0].name || init.baselines[0]}</b>{init.baselines[0].version ? ` ${init.baselines[0].version}` : ""}</span>}
+          {run && <span class="wp-pill" title={`${run.readOnly ? "An imported report (read-only)" : "The open analysis"}: ${run.label || run.runId}`}>run <b>{run.label || run.runId}</b>{run.readOnly ? " (read-only)" : ""}</span>}
           <span class={`wp-pill ${ladder?.rung ? "" : "warn"}`} data-testid="rung" title="The compute rung chosen by the capability check and benchmark">compute <b>{ladder ? rungLabel(ladder.rung, ladder.P) : engine ? "starting" : "none"}</b></span>
           <span class={`wp-pill ${init.storage === "memory" ? "warn" : ""}`} title="Where state and spills live">storage <b>{storageLabel(init.storage)}</b></span>
-          {badge && <span class={`wp-pill ${badge.ok ? "ok" : "err"}`} data-testid="parity" title={badge.detail || ""}>{badge.text}</span>}
+          {badge && <span class={`wp-pill ${badge.ok ? "ok" : "err"}`} data-testid="parity" title={badge.detail ? `${badge.text}: ${badge.detail}` : badge.text}>{badge.text}</span>}
           <button class="wp-iconbtn" type="button" title="Light or dark theme" onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? "Light" : "Dark"}</button>
           {env.inSplunk && !globalThis.WEBPRINT_MANUAL && <a class="wp-iconbtn" href={`${env.root}/${env.locale}/app/${env.app}/search`} title="Splunk search in this app">Search</a>}
         </div>
@@ -164,12 +180,14 @@ export function App({ api, env, boot = null }) {
       </nav>
       </div>
       <CapabilityBanner notes={notes} onAction={setTab} runKey={run?.runId || ""} />
+      <TargetBanner target={run?.target} onInvestigate={tab === "investigate" ? null : () => investigate((run.target.query?.length ? run.target.query : run.target.cidrs || []).join(" "))} />
       <main class="wp-main" id="wp-panel" role="tabpanel" aria-labelledby={`tab-${tab}`}>
         {tab === "overview" && <OverviewView />}
         {tab === "anomalies" && <AnomaliesView />}
         {tab === "patterns" && <PatternsView />}
         {tab === "campaigns" && <CampaignsView />}
         {tab === "graph" && <GraphView />}
+        {tab === "investigate" && <InvestigateView />}
         {tab === "data" && <DataView />}
         {tab === "settings" && <SettingsView />}
       </main>

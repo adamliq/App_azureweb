@@ -1,14 +1,15 @@
 // Data (DESIGN.md 13.6): the source, baselines (plan, build, append, export, import), analysis
 // (analyse, learn, re-score, tune), jobs to resume, IR diagnostics, the vector store and runs.
 // Actions the engine build does not implement yet are disabled with the reason.
-import { useContext, useEffect, useState } from "preact/hooks";
+import { useContext, useEffect, useRef, useState } from "preact/hooks";
 import { Ctx } from "../app.jsx";
 import { Card, useAsync, ErrorNote } from "../components/basic.jsx";
 import { VirtualTable } from "../components/VirtualTable.jsx";
 import { Chart, binsOption } from "../charts.jsx";
 import { fmtNum, fmtBytes, fmtTime, fmtPct, fmtScore } from "../format.js";
 import { download, readMaybeGzip } from "../download.js";
-import { runDemo } from "../demo.js";
+import { runDemo, runDemoTarget, demoLiveWindow } from "../demo.js";
+import { checkTarget, targetEstimateText } from "../model/lookup.js";
 
 const NEEDS_ENGINE = "Needs the browser engine, which this build does not include yet.";
 
@@ -38,6 +39,106 @@ function useKept(key, init) {
 /** "2026-12-14T00:00:06Z" → "12-14 00:00" (the full value is in the cell's title). */
 const shortTs = (v) => (typeof v === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(v) ? `${v.slice(5, 10)} ${v.slice(11, 16)}` : String(v ?? ""));
 const isoLocal = (d) => new Date(d).toISOString().slice(0, 16);
+
+/**
+ * "Analyse one IP" (splunk/DESIGN.md 22.8): a targeted run of one address or range (or up to 16)
+ * against the baseline. In Splunk only the target's web rows are fetched (and every extra-source
+ * row, counted by Estimate); in the demo the live IR is read in full and the engine keeps the target's views; with
+ * files, the chosen live IR files. The run never learns.
+ */
+function TargetCard({ hasBaseline, NO_BASELINE, refresh, openSummary }) {
+  const { api, env, runOp, toast, focus, setFocus, investigate, setBadge } = useContext(Ctx);
+  const now = Date.now(), hour = 3600e3;
+  const [ips, setIps] = useKept("tips", "");
+  const [twin, setTwin] = useKept("twin", { earliest: isoLocal(Math.floor(now / hour) * hour - 24 * hour), latest: isoLocal(Math.floor(now / hour) * hour) });
+  const [est, setEst] = useKept("testimate", null);
+  const [touched, setTouched] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [files, setFiles] = useState([]);
+  const [demoWin, setDemoWin] = useState(null);
+  const field = useRef(null);
+  const card = useRef(null);
+  const toEpoch = (x) => Math.floor(Date.parse(`${x}:00Z`) / 1000);
+  const fromEpoch = (t) => isoLocal(t * 1000);
+  const splunk = env.source === "splunk", demo = env.source === "demo";
+  useEffect(() => { if (demo) demoLiveWindow(globalThis.WEBPRINT_DEMO_DATA || "data/").then(setDemoWin); }, [demo]);
+  // "Analyse this IP over a longer window" from Investigate: fill in, scroll to and focus the card
+  useEffect(() => {
+    const t = focus.target;
+    if (!t) return;
+    setIps(t.ips || "");
+    setTouched(true);
+    setEst(null);
+    if (t.window && Number.isFinite(t.window.earliest) && Number.isFinite(t.window.latest)) setTwin({ earliest: fromEpoch(t.window.earliest), latest: fromEpoch(t.window.latest) });
+    setFocus((f) => ({ ...f, target: null }));
+    requestAnimationFrame(() => { card.current?.scrollIntoView?.({ block: "center" }); field.current?.focus(); });
+  }, [focus.target?.at]);
+
+  const chk = checkTarget(ips);
+  const winOk = demo || !splunk || (toEpoch(twin.latest) > toEpoch(twin.earliest));
+  const needFiles = !splunk && !demo;
+  const why = !api.has("detect") ? NEEDS_ENGINE : !hasBaseline ? NO_BASELINE : !chk.ok ? (chk.message || "Enter an IP address or a CIDR range")
+    : !winOk ? "The window ends before it starts" : needFiles && !files.length ? "Choose the live IR files to analyse" : busy ? "Running" : "";
+  const estimate = () => runOp("planIr", async () => setEst(await api.call("planIr", { purpose: "live", earliest: toEpoch(twin.earliest), latest: toEpoch(twin.latest), extras: true, target: { ips: chk.query } })))
+    .catch(() => null);
+  const analyse = async () => {
+    if (why) return;
+    setBusy(true);
+    try {
+      await runOp("detect", async (signal) => {
+        let runId, badge = null;
+        if (demo) {
+          const r = await runDemoTarget(api, globalThis.WEBPRINT_DEMO_DATA || "data/", chk.query, { signal });
+          runId = r.run.runId; badge = r.badge;
+        } else if (splunk) {
+          runId = (await api.call("detect", { plan: { earliest: toEpoch(twin.earliest), latest: toEpoch(twin.latest) }, learn: false, detail: true, target: { ips: chk.query } }, { signal })).runId;
+        } else {
+          const data = await Promise.all(files.map(async (f) => ({ name: f.name, data: await f.arrayBuffer() })));
+          runId = (await api.call("detect", { files: data, learn: false, detail: true, target: { ips: chk.query } }, { transfer: data.map((f) => f.data), signal })).runId;
+        }
+        const sum = await api.openRun(runId);
+        if (badge) setBadge(badge);
+        openSummary(sum);
+        investigate(chk.query.join(" "));
+      });
+      refresh();
+    } catch { /* the job panel showed the error */ } finally { setBusy(false); }
+  };
+  const showErr = touched && !chk.ok && chk.message;
+  return (
+    <div ref={card} id="wp-target-card" style={{ minWidth: 0 }}>
+    <Card title="Analyse one IP" sub="Score only one address or range (up to 16, comma separated) against the baseline. In Splunk only its web traffic is fetched (all of it for an IPv6 target), but the Entra, Defender, Key Vault and Graph logs of the window are fetched whole, because they join by device and identity: use Estimate before a long window. Clusters, campaigns across clients and emerging or vanished archetypes are not evaluated, and the run never learns.">
+      <div data-testid="target-card">
+        <form class="wp-row" style={{ alignItems: "flex-start" }} onSubmit={(e) => { e.preventDefault(); setTouched(true); analyse(); }}>
+          <label class="wp-field" style={{ flex: "1 1 220px" }}>IP address or CIDR
+            <input ref={field} value={ips} placeholder="203.0.113.150 or 203.0.113.0/24" class="wp-mono" data-testid="target-ips" spellcheck={false} autocomplete="off"
+              aria-invalid={showErr ? "true" : "false"} aria-describedby="wp-target-msg"
+              onInput={(e) => { setIps(e.currentTarget.value); setEst(null); }} onBlur={() => setTouched(true)} /></label>
+          {splunk && <>
+            <label class="wp-field">From (UTC)<input type="datetime-local" value={twin.earliest} onInput={(e) => { setTwin({ ...twin, earliest: e.target.value }); setEst(null); }} /></label>
+            <label class="wp-field">To (UTC)<input type="datetime-local" value={twin.latest} onInput={(e) => { setTwin({ ...twin, latest: e.target.value }); setEst(null); }} /></label>
+          </>}
+          {demo && <label class="wp-field">Window (UTC)<input disabled value={demoWin ? `${fromEpoch(demoWin[0]).replace("T", " ")} – ${fromEpoch(demoWin[1]).replace("T", " ")}` : "the demo's live IR"} title="The demo analyses its live IR" style={{ width: "260px" }} /></label>}
+          {needFiles && <label class="wp-field">Live IR files<input type="file" multiple data-testid="target-files" onChange={(e) => setFiles([...e.currentTarget.files])} /></label>}
+          <label class="wp-check" style={{ alignSelf: "flex-end", paddingBottom: "6px" }} title="A targeted run never learns: it is a question asked of the baseline, not new normal behaviour">
+            <input type="checkbox" checked={false} disabled data-testid="target-learn" /> learn</label>
+        </form>
+        <div class="wp-small" id="wp-target-msg" aria-live="polite" style={{ minHeight: "18px", marginTop: "4px" }}>
+          {showErr ? <span class="wp-warntext" data-testid="target-error">{chk.message}</span>
+            : chk.ok ? <span class="wp-muted">Target: <span class="wp-mono">{chk.cidrs.join(", ")}</span></span> : null}
+        </div>
+        <div class="wp-row" style={{ marginTop: "6px" }}>
+          <button class="wp-btn primary" type="button" data-testid="target-analyse" disabled={!!why} title={why} onClick={() => { setTouched(true); analyse(); }}>Analyse</button>
+          {splunk && <button class="wp-btn" type="button" disabled={!api.has("planIr") || !chk.ok || !winOk} title={!chk.ok ? chk.message || "Enter an IP address" : "Count the target's web rows and the extra-source events the run would fetch"} onClick={estimate}>Estimate</button>}
+          {busy && <span class="wp-small wp-muted" role="status">Analysing {chk.query.join(", ")}{"…"}</span>}
+          {!busy && why && why !== chk.message && <span class="wp-small wp-muted">{why}</span>}
+        </div>
+        {est && <p class="wp-small" data-testid="target-estimate">{targetEstimateText(est, { fmtNum, fmtBytes })}</p>}
+      </div>
+    </Card>
+    </div>
+  );
+}
 
 export function DataView() {
   const { api, env, runOp, toast, setRun, setBadge, init, logs } = useContext(Ctx);
@@ -168,6 +269,8 @@ export function DataView() {
           {tune.hist && <Chart option={binsOption({ hist: tune.hist, xName: "leave-one-out similarity", line: tune.suggested_outlier_threshold })} height={200} label="Leave-one-out similarities" />}
         </div>}
       </Card>
+
+      <TargetCard hasBaseline={hasBaseline} NO_BASELINE={NO_BASELINE} refresh={refresh} openSummary={openSummary} />
 
       <Card title="Jobs" sub="Runtime jobs checkpoint after every step and resume after a reload. A build or an analysis pauses while the tab sleeps and carries on when it wakes; after a reload, build again.">
         {jobs.length ? jobs.map((j) => <div class="wp-row" key={j.id}>

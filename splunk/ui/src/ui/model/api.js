@@ -4,7 +4,7 @@
 // same result shapes (DESIGN.md 13.8), so the views do not know which it is.
 import { ReportModel, parseReportText } from "./report.js";
 
-export const VIEW_QUERIES = ["overview", "anomalies", "facets", "session", "explain", "patterns", "campaigns", "graph", "vectors", "exportRun", "prompt"];
+export const VIEW_QUERIES = ["overview", "anomalies", "facets", "session", "explain", "patterns", "campaigns", "graph", "vectors", "exportRun", "prompt", "lookup"];
 
 export class NotAvailable extends Error {
   constructor(what, why) { super(`${what} is not available: ${why}`); this.name = "NotAvailable"; }

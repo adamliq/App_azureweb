@@ -52,10 +52,28 @@ class Shuffle {
   }
 }
 
-function emitViews(sp, r, seq, cfg, vs = null) {
+/**
+ * parallel._emit_views. With a target (engine/target.js, splunk/DESIGN.md 22.4) only the views
+ * the target keeps are emitted; the primary flag and peers stay those of the full view list, and
+ * the counters go to `stats`. Join facts (emitFact) always see every view.
+ */
+function emitViews(sp, r, seq, cfg, vs = null, target = null, stats = null) {
   if (vs === null) vs = views(r, cfg);
+  if (!vs.length) return;
+  let keep = null;
+  if (target !== null) {
+    keep = new Set();
+    for (let i = 0; i < vs.length; i++) if (target.keep(vs[i])) keep.add(i);
+    if (keep.size) inc(stats, "target_requests");
+    else {
+      inc(stats, "target_other_requests");
+      if (target.claims(r)) inc(stats, "target_claimed_requests");
+      return;
+    }
+  }
   const n = cfg.partitions;
   for (let i = 0; i < vs.length; i++) {
+    if (keep !== null && !keep.has(i)) continue;
     const v = vs[i];
     sp.add("p", crc(v.group) % n, [v.group, v.entity, r.ts, r.id, 1, seq,
       [r, v.kind, v.display, v.target, v.peers, i === 0]]);
@@ -84,8 +102,8 @@ function groupsOf(recs) {
 
 /** MAP, one record at a time: `seq` is the record's global index in input order */
 class Mapper {
-  constructor(cfg, sp, stats) {
-    this.cfg = cfg; this.sp = sp; this.stats = stats;
+  constructor(cfg, sp, stats, target = null) {
+    this.cfg = cfg; this.sp = sp; this.stats = stats; this.target = target;
     this.enr = new Enricher(cfg);
     this.seq = -1;
   }
@@ -112,13 +130,13 @@ class Mapper {
       sp.add(k[0] === "b" ? "b" : "t", crc(k) % cfg.join_shards, [k, r.ts, r.id, seq, 0, r]);
     } else {
       const vs = views(r, cfg);
-      emitViews(sp, r, seq, cfg, vs);
+      emitViews(sp, r, seq, cfg, vs, this.target, stats);
       if (r.category === "apim") emitFact(sp, r, cfg, seq, vs);
     }
   }
 }
 
-function tJoin(sp, cfg, shard, stats) {
+function tJoin(sp, cfg, shard, stats, target = null) {
   const recs = sp.take("t", shard, cmpJoin);
   if (!recs) return;
   for (const grp of groupsOf(recs)) {
@@ -129,13 +147,13 @@ function tJoin(sp, cfg, shard, stats) {
     for (const r of joinTGroup(items, cfg, stats)) {
       const seq = seqs.has(r.id) ? seqs.get(r.id) : first;
       const vs = views(r, cfg);
-      emitViews(sp, r, seq, cfg, vs);
+      emitViews(sp, r, seq, cfg, vs, target, stats);
       emitFact(sp, r, cfg, seq, vs);
     }
   }
 }
 
-function bJoin(sp, cfg, shard, stats) {
+function bJoin(sp, cfg, shard, stats, target = null) {
   const recs = sp.take("b", shard, cmpJoin);
   if (!recs) return;
   const n = cfg.partitions;
@@ -152,7 +170,7 @@ function bJoin(sp, cfg, shard, stats) {
       } else {
         const seq = seqs.has(x.id) ? seqs.get(x.id) : -1;
         seqs.delete(x.id);
-        emitViews(sp, x, seq, cfg);
+        emitViews(sp, x, seq, cfg, null, target, stats);
       }
     }
   }
@@ -310,12 +328,14 @@ export function mergeOutputs(outs, cfg, purpose) {
  *   const pb = new PlanBuilder(cfg, { purpose });  for (const rec of ...) pb.add(rec);  pb.finish()
  */
 export class PlanBuilder {
-  constructor(cfg, { purpose = "detect", progress = null } = {}) {
+  constructor(cfg, { purpose = "detect", progress = null, target = null } = {}) {
+    if (target !== null && purpose === "baseline") throw new Error("a baseline run takes no target");
     this.cfg = cfg; this.purpose = purpose;
+    this.target = target;
     this.step = progress || (() => {});
     this.sp = new Shuffle();
     this.stats = {};
-    this.mapper = new Mapper(cfg, this.sp, this.stats);
+    this.mapper = new Mapper(cfg, this.sp, this.stats, target);
     this.done = false;
     this.step("map");
   }
@@ -347,10 +367,10 @@ export class PlanBuilder {
   *_steps() {
     if (this.done) throw new Error("PlanBuilder.finish called twice");
     this.done = true;
-    const { cfg, sp, stats, step, purpose } = this;
+    const { cfg, sp, stats, step, purpose, target } = this;
     step("join");
-    for (let s = 0; s < cfg.join_shards; s++) { tJoin(sp, cfg, s, stats); yield; }
-    for (let s = 0; s < cfg.join_shards; s++) { bJoin(sp, cfg, s, stats); yield; }
+    for (let s = 0; s < cfg.join_shards; s++) { tJoin(sp, cfg, s, stats, target); yield; }
+    for (let s = 0; s < cfg.join_shards; s++) { bJoin(sp, cfg, s, stats, target); yield; }
     let episodes = [];
     if (sp.dest.x.size) {
       step("extras");
@@ -364,6 +384,7 @@ export class PlanBuilder {
     const res = mergeOutputs(outs, cfg, purpose);
     for (const [k, v] of Object.entries(stats)) inc(res.parse_stats, k, v);
     res.episodes = episodes;
+    res.target = target;
     return new AggRun(cfg, res);
   }
 }
@@ -371,10 +392,10 @@ export class PlanBuilder {
 /**
  * engine.aggs_from_paths over flat records (parser input), in memory.
  * `records`: iterable of plain record objects in input order. `purpose`: "detect" | "baseline".
- * `progress(stage)`: optional callback.
+ * `progress(stage)`: optional callback. `target`: an engine/target.js Target (detect only).
  */
-export function runPlan(records, cfg, { purpose = "detect", progress = null } = {}) {
-  const pb = new PlanBuilder(cfg, { purpose, progress });
+export function runPlan(records, cfg, { purpose = "detect", progress = null, target = null } = {}) {
+  const pb = new PlanBuilder(cfg, { purpose, progress, target });
   for (const rec of records) pb.add(rec);
   return pb.finish();
 }

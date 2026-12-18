@@ -1,0 +1,247 @@
+// webprint/target.py in the browser (splunk/DESIGN.md 22.2, 22.4, 22.6): the target grammar of a
+// targeted run (one IP or range), the view filter and report.target. Same names (camelCase),
+// same results, same error codes as Python.
+//
+// Pure: it imports only net.js and pystr.js, so the page bundle can use it for inline validation.
+// Only the normalised CIDR text this module produces ever reaches SPL (ingest/spl.js).
+
+import { parseIp, parseNet, v4str, v6str, NetClassifier, stripIpPort } from "./net.js";
+import { cmpStr, cpLen } from "./pystr.js";
+
+export const TARGET_VERSION = 1;
+export const MAX_TARGETS = 16;
+export const MIN_PREFIX = Object.freeze({ 4: 16, 6: 48 });
+export const SEARCH_MIN_PREFIX = Object.freeze({ 4: 8, 6: 32 });
+export const NOT_EVALUATED = Object.freeze(["cluster", "emerging", "vanished", "drift", "archetype_status", "learn"]);
+export const PARTIAL = Object.freeze(["campaign", "motifs", "batch_popularity", "related", "waf_then_success",
+  "distributed", "origin_join"]);
+/** The longest item: a full IPv6 address (39) and "/128" fits, with room to spare */
+export const MAX_ITEM = 49;
+
+/** route.FLAG_BIT.xff_spoof, duplicated to keep this module pure (a test checks it) */
+const B_XFF = 2 ** 24;
+
+/** A target that failed the grammar: .errors [{item, code}] in input order */
+export class TargetError extends Error {
+  constructor(errors) {
+    super(errors.map((e) => `${e.item === "" ? "(empty)" : e.item}: ${e.code}`).join("; ") || "invalid target");
+    this.name = "TargetError";
+    this.errors = errors;
+    this.detail = { errors };          // the worker RPC sends {name, message, detail}
+  }
+}
+
+// ASCII whitespace only, so Python and JS split and trim alike (anything else is a `chars` error)
+const SPLIT = /[ \t\n\r\f\v,]+/;
+const TRIM = /^[ \t\n\r\f\v]+|[ \t\n\r\f\v]+$/g;
+const CHARS = /^[0-9A-Fa-f.:/]+$/;
+const PREFIX = /^[0-9]{1,3}$/;
+const HEX4 = /^[0-9A-Fa-f]{1,4}$/;
+
+/** split_items: a field split on commas and (ASCII) whitespace, empty items dropped */
+export function splitItems(text) {
+  if (typeof text !== "string") return [];
+  return text.split(SPLIT).filter((x) => x !== "");
+}
+
+/** IPv6 text without an embedded dotted quad: 8 groups of 1..4 hex digits, or fewer and one "::" */
+function strictV6(a) {
+  if (a.includes(".")) return null;
+  const dbl = a.split("::").length - 1;
+  if (dbl > 1) return null;
+  if (dbl === 0) {
+    const g = a.split(":");
+    if (g.length !== 8 || !g.every((x) => HEX4.test(x))) return null;
+  } else {
+    const [l, r] = a.split("::");
+    const gl = l ? l.split(":") : [], gr = r ? r.split(":") : [];
+    if (!gl.every((x) => HEX4.test(x)) || !gr.every((x) => HEX4.test(x))) return null;
+    if (gl.length + gr.length > 7) return null;
+  }
+  const ip = parseIp(a);
+  return ip && ip.v === 6 ? ip : null;
+}
+
+/** str(IPv6Address) as Python 3.13 writes it: an IPv4-mapped address ends in its dotted quad */
+function v6text(n) {
+  if (n >> 32n === 0xffffn) return "::ffff:" + v4str(Number(n & 0xffffffffn));
+  return v6str(n);
+}
+
+const v4ok = (a) => /^[0-9.]+$/.test(a) && parseIp(a) !== null;
+
+/** an IPv4-mapped address (::ffff:0:0/96) */
+const isMapped = (n) => n >> 32n === 0xffffn;
+
+/** IPv6 text ending in a dotted quad whose value is IPv4-mapped (target._mapped_dotted) */
+function mappedDotted(a) {
+  const i = a.lastIndexOf(":");
+  if (i <= 0) return false;
+  const tail = a.slice(i + 1);
+  if (!v4ok(tail)) return false;
+  const q = tail.split(".").map(Number);
+  const ip = strictV6(`${a.slice(0, i)}:${(q[0] * 256 + q[1]).toString(16)}:${(q[2] * 256 + q[3]).toString(16)}`);
+  return !!ip && isMapped(ip.n);
+}
+
+/**
+ * One trimmed, non-empty item -> {v, n (network), p, text} or {code} (target._parse_one). An
+ * IPv4-mapped IPv6 address is a `mapped` error unless mappedOk (net keys).
+ */
+function parseItem(item, minPrefix, mappedOk = false) {
+  if (cpLen(item) > MAX_ITEM) return { code: "too_long" };
+  if (!CHARS.test(item)) return { code: "chars" };
+  const parts = item.split("/");
+  if (parts.length > 2) return { code: "prefix" };
+  const [addr, ptext] = parts;
+  const v = addr.includes(":") ? 6 : 4;
+  const bits = v === 4 ? 32 : 128;
+  let p = bits;
+  if (ptext !== undefined) {
+    if (!PREFIX.test(ptext) || Number(ptext) > bits) return { code: "prefix" };
+    p = Number(ptext);
+  }
+  const ip = v === 6 ? strictV6(addr) : v4ok(addr) ? parseIp(addr) : null;
+  if (!ip) return { code: v === 6 && !mappedOk && mappedDotted(addr) ? "mapped" : "address" };
+  const net = parseNet(`${v === 4 ? v4str(ip.n) : v6str(ip.n)}/${p}`);
+  if (v === 6 && !mappedOk && isMapped(net.n)) return { code: "mapped" };
+  if (p < minPrefix[v]) return { code: "too_broad" };
+  const text = `${v === 4 ? v4str(net.n) : v6text(net.n)}/${p}`;
+  return { v, n: net.n, p, text, net };
+}
+
+const cmpNum = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * parse_targets(items, min_prefix=MIN_PREFIX) -> {cidrs, query, errors}. `items` are strings
+ * (or one string, split with splitItems).
+ */
+export function parseTargets(items, minPrefix = MIN_PREFIX) {
+  if (typeof items === "string") items = splitItems(items);
+  const errors = [], query = [], seen = new Map();
+  let n = 0;
+  let many = false;
+  for (const raw of items || []) {
+    const item = String(raw).replace(TRIM, "");
+    if (item === "") continue;
+    n++;
+    query.push(item);
+    const r = parseItem(item, minPrefix);
+    if (r.code) { errors.push({ item, code: r.code }); continue; }
+    if (seen.has(r.text)) continue;
+    if (seen.size >= MAX_TARGETS) {
+      if (!many) errors.push({ item, code: "too_many" });     // reported once, on the 17th
+      many = true;
+      continue;
+    }
+    seen.set(r.text, r);
+  }
+  if (n === 0) errors.push({ item: "", code: "empty" });
+  const cidrs = [...seen.values()].sort((a, b) => (a.v - b.v) || cmpNum(a.n, b.n) || (a.p - b.p)).map((x) => x.text);
+  return { cidrs, query, errors };
+}
+
+/** engine._iso: %Y-%m-%dT%H:%M:%SZ of an epoch time (microseconds rounded half-even first) */
+function iso(t) {
+  let s = Math.floor(t);
+  const x = (t - s) * 1e6;
+  let us = Math.round(x);
+  if (Math.abs(x % 1) === 0.5) us = 2 * Math.round(x / 2);
+  if (us >= 1e6) s += 1;
+  return new Date(s * 1000).toISOString().slice(0, 19) + "Z";
+}
+
+const inside = (net, c) => net.v === c.v && net.p >= c.p &&
+  (net.v === 4 ? ((net.n & c.mask) >>> 0) === c.n : (net.n & c.mask) === c.n);
+
+/** A validated target: normalised CIDRs, the query as given, the analysis window or null */
+export class Target {
+  constructor(cidrs, query, window = null) {
+    this.cidrs = Object.freeze([...cidrs]);
+    this.query = Object.freeze([...query]);
+    this.window = window ? Object.freeze([Number(window[0]), Number(window[1])]) : null;
+    this._cls = new NetClassifier(this.cidrs);
+    this._nets = this.cidrs.map(parseNet);
+    Object.freeze(this);
+  }
+
+  /** Target.parse: throws TargetError on any error (or no CIDR) */
+  static parse(items, window = null) {
+    const { cidrs, query, errors } = parseTargets(items);
+    if (errors.length) throw new TargetError(errors);
+    return new Target(cidrs, query, window);
+  }
+
+  /** the address (strip_ip_port'ed) is in a target CIDR */
+  contains(ip) {
+    if (!ip || typeof ip !== "string") return false;
+    const a = stripIpPort(ip);
+    return !!a && this._cls.contains(a);
+  }
+
+  /** a net key ("a.b.c.0/24", "x::/64") lies wholly inside one CIDR; ASNs and junk -> false */
+  coversNet(key) {
+    if (typeof key !== "string" || !key.includes("/")) return false;
+    const r = parseItem(key, { 4: 0, 6: 0 }, true);
+    if (r.code) return false;
+    return this._nets.some((c) => inside(r.net, c));
+  }
+
+  /** the rule of keep() on an entity string (aggregate files, search) */
+  keepEntity(entity) {
+    if (typeof entity !== "string") return false;
+    if (entity.startsWith("ip:")) return this.contains(entity.slice(3).split("|", 1)[0]);
+    if (entity.startsWith("net:")) return this.coversNet(entity.slice(4));
+    return false;
+  }
+
+  /** an ip: view whose address is a target's; a net: view inside one CIDR; nothing else */
+  keep(view) {
+    return view.kind === "ip" || view.kind === "net" ? this.keepEntity(view.entity) : false;
+  }
+
+  /** a request that was not kept but named the target in a claim the engine does not believe */
+  claims(r) {
+    return this.contains(r.client_ip) || (!!(r.flags & B_XFF) && this.contains(r.xff));
+  }
+
+  payload() {
+    return { cidrs: [...this.cidrs], query: [...this.query], window: this.window ? [...this.window] : null };
+  }
+
+  static fromPayload(d) {
+    return new Target(d.cidrs, d.query, d.window || null);
+  }
+
+  /** report.target (22.6). `lives`: the run's sessions ({entity, kind}). */
+  report(stats, lives) {
+    const g = (k) => {
+      const v = stats instanceof Map ? stats.get(k) : stats ? stats[k] : 0;
+      return Math.trunc(v || 0);
+    };
+    const nets = new Set();
+    for (const x of lives) if (x.kind === "net") nets.add(x.entity);
+    return {
+      version: TARGET_VERSION,
+      query: [...this.query],
+      cidrs: [...this.cidrs],
+      window: this.window ? { start: iso(this.window[0]), end: iso(this.window[1]) } : null,
+      requests: g("target_requests"),
+      other_requests: g("target_other_requests"),
+      claimed_requests: g("target_claimed_requests"),
+      sessions: lives.length,
+      nets: [...nets].sort(cmpStr),
+      not_evaluated: [...NOT_EVALUATED],
+      partial: [...PARTIAL],
+    };
+  }
+}
+
+/** A Target from a Target, a payload, or raw items (throws TargetError) */
+export function asTarget(t, window = null) {
+  if (t === null || t === undefined) return null;
+  if (t instanceof Target) return t;
+  if (typeof t === "object" && !Array.isArray(t) && Array.isArray(t.cidrs)) return Target.fromPayload(t);
+  if (typeof t === "object" && !Array.isArray(t) && t.ips !== undefined) return Target.parse(t.ips, window);
+  return Target.parse(t, window);
+}

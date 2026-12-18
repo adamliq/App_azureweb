@@ -366,12 +366,15 @@ class PatternCtx:
         return out
 
     def detect_parent(self, lives, types, Q, window, stats, run, work: Path, nparts: int,
-                      episodes=None) -> "PatternRun":
+                      episodes=None, targeted: bool = False) -> "PatternRun":
         pr = PatternRun(self, lives, window, stats, work)
+        pr.targeted = targeted
         pr.flag_patterns(types)
-        if self.arch and self.ps.archetypes and self.centres is not None:
+        # populations and emerging behaviour need the whole live population: a targeted run
+        # (DESIGN.md section 24) does not evaluate them
+        if self.arch and self.ps.archetypes and self.centres is not None and not targeted:
             pr.populations()
-        if self.arch:
+        if self.arch and not targeted:
             pr.emerging(Q)
         if self.motifs:
             pr.mine_motifs(types)
@@ -403,6 +406,7 @@ class PatternRun:
         self.unlinked: list = []
         self.anoms_of: dict[str, list[str]] = {}
         self.arch_status: dict[int, str] = {}
+        self.targeted = False
 
     # ---------------------------------------------------------------- PATTERN flags
 
@@ -710,7 +714,8 @@ class PatternRun:
         d = {"id": ar.id, "sim": x.pat[3]}
         if full:
             d["label"] = list(ar.label)
-            d["status"] = self.arch_status.get(a, "stable")
+            if not self.targeted:
+                d["status"] = self.arch_status.get(a, "stable")
         return d
 
     def result_fields(self, r: dict, j: int, fpd: dict) -> None:

@@ -47,3 +47,53 @@ export async function runDemo(api, dataBase, { progress = () => {}, signal = nul
     ? { ok: true, text: "Python engine report (verified)", detail: `The browser engine is not in this build, so the demo shows the Python engine's report on the same IR. sha-256 ${got}` }
     : { ok: false, text: "report digest mismatch", detail: `got ${got}, manifest ${want}` } };
 }
+
+/**
+ * A targeted run on the demo's live IR (splunk/DESIGN.md 22.8): the engine reads the files in
+ * full and keeps the target's views; the window is the live IR's (manifest.target_report.window).
+ * Python's reference (`ir run --target-ip`) starts from the demo baseline, freshly built and
+ * tuned, so the run does too, on a scratch state: the analyst's own config, baseline (learned or
+ * appended sessions included) and tune result are kept aside first and put back after, even when
+ * the run fails or is cancelled. A targeted run never changes the state. When the target is the
+ * manifest's, the canonical report is compared with Python's, giving a parity badge; otherwise
+ * badge is null.
+ */
+export async function runDemoTarget(api, dataBase, ips, { signal = null } = {}) {
+  if (!api.has("stashState") || !api.has("restoreState")) throw new Error("this engine build cannot keep the current state aside");
+  const man = await (await fetch(`${dataBase}manifest.json`, { credentials: "same-origin" })).json();
+  const tr = man.target_report || null;
+  const files = async (names) => Promise.all(names.map(async (n) => ({ name: n, data: await fetchBytes(`${dataBase}${n}`) })));
+  const config = man.config ? await (await fetch(`${dataBase}${man.config}`)).json() : null;
+  const base = await files(man.baseline);
+  const live = await files(man.live);
+  const window = Array.isArray(tr?.window) ? tr.window : null;
+  await api.call("stashState");
+  let run;
+  try {
+    // the reference config on top of the defaults, as runDemo sets it on a fresh page
+    if (config && api.has("resetConfig")) await api.call("resetConfig");
+    if (config && api.has("setConfig")) await api.call("setConfig", { config, replace: false });
+    await api.call("buildBaseline", { files: base, name: "demo", mode: "replace" }, { transfer: base.map((f) => f.data), signal });
+    await api.call("tune", { apply: man.flow?.tune_apply !== false }, { signal });
+    run = await api.call("detect", { files: live, learn: false, detail: man.flow?.detail !== false, target: { ips, window } },
+      { transfer: live.map((f) => f.data), signal });
+  } finally {
+    await api.call("restoreState");
+  }
+  let badge = null;
+  if (tr && JSON.stringify(run.target?.query || []) === JSON.stringify(tr.query || []) && api.has("exportRun")) {
+    const got = await sha256Hex((await api.call("exportRun", { runId: run.runId, format: "canonical" })).text);
+    badge = got === tr.canonical_sha256
+      ? { ok: true, text: "targeted run identical to the Python engine", detail: `${(tr.query || []).join(", ")}: sha-256 ${got}` }
+      : { ok: false, text: "targeted run differs from the Python engine", detail: `browser ${got}, Python ${tr.canonical_sha256}` };
+  }
+  return { run, badge, window };
+}
+
+/** The demo's live window (epoch seconds) from its manifest, or null. */
+export async function demoLiveWindow(dataBase) {
+  try {
+    const man = await (await fetch(`${dataBase}manifest.json`, { credentials: "same-origin" })).json();
+    return Array.isArray(man.target_report?.window) ? man.target_report.window : null;
+  } catch { return null; }
+}

@@ -102,3 +102,23 @@ export function useAsync(fn, deps) {
 }
 
 export const ErrorNote = ({ error }) => (error ? <div class="wp-banner error" role="alert">{error.message || String(error)}</div> : null);
+
+/**
+ * The small "investigate" action next to an entity id (splunk/DESIGN.md 22.8): opens the
+ * Investigate view on it. In table rows it is a mouse shortcut (tabIndex -1: the row keeps the
+ * single tab stop; the session panel's Investigate button is the keyboard path).
+ */
+export function InvestigateButton({ entity, onInvestigate, inRow = false }) {
+  if (!onInvestigate || !entity) return null;
+  return (
+    <button class="wp-inv" type="button" title={`Investigate ${entity}`} aria-label={`Investigate ${entity}`} tabIndex={inRow ? -1 : undefined}
+      data-testid="investigate" onClick={(e) => { e.stopPropagation(); onInvestigate(entity); }} onKeyDown={(e) => e.stopPropagation()}>
+      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.6" /><path d="M10.5 10.5L14 14" /></svg>
+    </button>
+  );
+}
+
+/** An entity id in a table cell: the id (ellipsised, full text in the cell's tooltip) and the action. */
+export const EntityCell = ({ entity, onInvestigate }) => (
+  <span class="wp-ent"><span class="wp-mono id">{entity}</span><InvestigateButton entity={entity} onInvestigate={onInvestigate} inRow /></span>
+);

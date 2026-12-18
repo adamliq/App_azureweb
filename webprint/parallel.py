@@ -200,6 +200,7 @@ class Plan:
     cfg: Config
     root: Path                  # spill directory of this run
     purpose: str = "detect"     # "detect" | "baseline"
+    target: object = None       # target.Target | None (section 24): only its views are emitted
 
     @property
     def parts_dir(self) -> Path:
@@ -329,20 +330,36 @@ def _primary(r: WebRequest, cfg: Config) -> View | None:
     return vs[0] if vs else None
 
 
-def _emit_views(sp: Spiller, r: WebRequest, seq: tuple, cfg: Config, vs=None) -> None:
+def _emit_views(sp: Spiller, r: WebRequest, seq: tuple, cfg: Config, vs=None, target=None,
+                stats: Counter | None = None) -> None:
     """Every view of a joined request to its partition: (group, entity, ts, id, rank=1, seq,
     payload). The payload carries the request once per view (marshal shares the strings).
-    `vs`: the request's views when the caller already has them."""
+    `vs`: the request's views when the caller already has them.
+
+    `target` (section 24): only the views it keeps are emitted, with their unfiltered primary
+    flag and peers; a request with none is counted (target_other_requests, and
+    target_claimed_requests when it named the target through a claim not believed)."""
     if vs is None:
         vs = views(r, cfg)
     if not vs:
         return
+    keep = None
+    if target is not None:
+        keep = {n for n, v in enumerate(vs) if target.keep(v)}
+        if keep:
+            stats["target_requests"] += 1
+        else:
+            stats["target_other_requests"] += 1
+            if target.claims(r):
+                stats["target_claimed_requests"] += 1
+            return
     w = wire(r)
     nparts = cfg.partitions
     for n, v in enumerate(vs):
-        sp.add("p", crc(v.group) % nparts,
-               (v.group, v.entity, r.ts, r.id, 1, seq,
-                (w, v.kind, v.display, v.target, v.peers, n == 0)))
+        if keep is None or n in keep:
+            sp.add("p", crc(v.group) % nparts,
+                   (v.group, v.entity, r.ts, r.id, 1, seq,
+                    (w, v.kind, v.display, v.target, v.peers, n == 0)))
 
 
 def _emit_fact(sp: Spiller, r: WebRequest, cfg: Config, seq: tuple, vs=None) -> None:
@@ -352,9 +369,15 @@ def _emit_fact(sp: Spiller, r: WebRequest, cfg: Config, seq: tuple, vs=None) -> 
         sp.add("b", crc(f.key) % cfg.join_shards, (f.key, f.ts, f.id, seq, 1, tuple(f)))
 
 
+def _task_target(args):
+    from .target import target_of
+    return target_of(args[3]) if len(args) > 3 else None
+
+
 def map_task(args) -> Counter:
-    cfg_d, root, chunk = args
+    cfg_d, root, chunk = args[:3]
     cfg = Config.from_dict(cfg_d) if isinstance(cfg_d, dict) else cfg_d
+    tgt = _task_target(args)
     stats: Counter = Counter()
     sp = Spiller(Path(root), f"map{chunk.no:06d}", cfg.spill_records, cfg.spill_compress)
     enr = Enricher(cfg)
@@ -382,7 +405,7 @@ def map_task(args) -> Counter:
             sp.add(stage, crc(k) % shards, (k, r.ts, r.id, seq, 0, wire(r)))
         else:
             vs = views(r, cfg)
-            _emit_views(sp, r, seq, cfg, vs)
+            _emit_views(sp, r, seq, cfg, vs, tgt, stats)
             if r.category == "apim":
                 _emit_fact(sp, r, cfg, seq, vs)
     sp.close()
@@ -444,8 +467,9 @@ def _groups(stream: Iterator) -> Iterator[tuple[str, list]]:
 
 
 def t_join_task(args) -> Counter:
-    cfg_d, root, shard = args
+    cfg_d, root, shard = args[:3]
     cfg = Config.from_dict(cfg_d) if isinstance(cfg_d, dict) else cfg_d
+    tgt = _task_target(args)
     root = Path(root)
     stats: Counter = Counter()
     sp = Spiller(root, f"tj{shard:05d}", cfg.spill_records, cfg.spill_compress)
@@ -459,7 +483,7 @@ def t_join_task(args) -> Counter:
         for r in join_t_group(items, cfg, stats):
             seq = seqs.get(r.id) or first
             vs = views(r, cfg)
-            _emit_views(sp, r, seq, cfg, vs)
+            _emit_views(sp, r, seq, cfg, vs, tgt, stats)
             _emit_fact(sp, r, cfg, seq, vs)
     sp.close()
     shutil.rmtree(d, ignore_errors=True)
@@ -467,8 +491,9 @@ def t_join_task(args) -> Counter:
 
 
 def b_join_task(args) -> Counter:
-    cfg_d, root, shard = args
+    cfg_d, root, shard = args[:3]
     cfg = Config.from_dict(cfg_d) if isinstance(cfg_d, dict) else cfg_d
+    tgt = _task_target(args)
     root = Path(root)
     stats: Counter = Counter()
     sp = Spiller(root, f"bj{shard:05d}", cfg.spill_records, cfg.spill_compress)
@@ -487,7 +512,7 @@ def b_join_task(args) -> Counter:
                 sp.add("p", crc(x.group) % nparts,
                        (x.group, x.entity, x.ts, x.id, 0, (), tuple(x)))
             else:
-                _emit_views(sp, x, seqs.pop(x.id, ()), cfg)
+                _emit_views(sp, x, seqs.pop(x.id, ()), cfg, None, tgt, stats)
     sp.close()
     shutil.rmtree(d, ignore_errors=True)
     return stats
@@ -617,9 +642,14 @@ def reduce_task(args) -> ReduceOut:
 # --- driver ------------------------------------------------------------------------------
 
 def run_plan(paths: Sequence[str | Path], cfg: Config, root: Path, *, purpose: str = "detect",
-             prog=None) -> PlanResult:
-    """MAP → T-JOIN → B-JOIN → REDUCE → parent merge. `root` is the (empty) spill directory."""
+             prog=None, target=None) -> PlanResult:
+    """MAP → T-JOIN → B-JOIN → REDUCE → parent merge. `root` is the (empty) spill directory.
+    `target` (target.Target, section 24): only the target's views reach REDUCE."""
     from .progress import silent
+    if target is not None and purpose == "baseline":
+        raise ValueError("a baseline run takes no target")
+    plan = Plan(cfg, Path(root), purpose, target)
+    tp = target.payload() if target is not None else None
     prog = silent(prog)
     root = Path(root)
     workers = cfg.n_workers()
@@ -628,14 +658,14 @@ def run_plan(paths: Sequence[str | Path], cfg: Config, root: Path, *, purpose: s
     cfg_d = _cfg_payload(cfg)
     stats: Counter = Counter()
     prog.step("map", "parsing records", len(chunks))
-    for c in run_tasks(map_task, [(cfg_d, str(root), ch) for ch in chunks], workers):
+    for c in run_tasks(map_task, [(cfg_d, str(root), ch, tp) for ch in chunks], workers):
         stats.update(c)
     prog.count(stats.get("records", 0))
     prog.step("join", "joining WAF, APIM and App Service records", cfg.join_shards * 2)
-    for c in run_tasks(t_join_task, [(cfg_d, str(root), s) for s in range(cfg.join_shards)
+    for c in run_tasks(t_join_task, [(cfg_d, str(root), s, tp) for s in range(cfg.join_shards)
                                      if (root / "t" / f"{s:05d}").is_dir()], workers):
         stats.update(c)
-    for c in run_tasks(b_join_task, [(cfg_d, str(root), s) for s in range(cfg.join_shards)
+    for c in run_tasks(b_join_task, [(cfg_d, str(root), s, tp) for s in range(cfg.join_shards)
                                      if (root / "b" / f"{s:05d}").is_dir()], workers):
         stats.update(c)
     episodes: list = []
@@ -645,7 +675,7 @@ def run_plan(paths: Sequence[str | Path], cfg: Config, root: Path, *, purpose: s
         stats.update(xst)
     prog.step("reduce", "sessionizing and aggregating", cfg.partitions)
     (root / "aggs").mkdir(parents=True, exist_ok=True)
-    outs = run_tasks(reduce_task, [(cfg_d, str(root), p, purpose)
+    outs = run_tasks(reduce_task, [(cfg_d, str(root), p, plan.purpose)
                                    for p in range(cfg.partitions)], workers)
     prog.count(sum(o.sessions for o in outs))
     prog.step("cross", "cross-session marks")

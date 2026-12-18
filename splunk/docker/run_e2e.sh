@@ -8,10 +8,12 @@
 #   SKIP_BROWSER=1 ...                  # steps 1-5 only
 #   SKIP_BUILD=1 ...                    # install the existing splunk/dist package as it is
 #   RUNGS=gpu,js ...                    # the rungs step 6 drives (default: all, then auto)
+#   TARGET=203.0.113.150 ...            # the targeted run of steps 5a and 6 (none skips it)
 #
 # Steps: 1 container, 2 data (synth seed 7 through HEC in the three Event Hub shapes), 3 app
 # (installed from splunk/dist/webprint-*.spl when D's package exists), 4-5 SPL fidelity and the
-# Python engine on the SPL output (test_e2e.py), 5b the JS ingest layer (ingest_e2e.mjs), 6 the page in Chromium (page_e2e.cjs), 7 the
+# Python engine on the SPL output (test_e2e.py), 5a the targeted reference (ir fetch/run
+# --target-ip), 5b the JS ingest layer (ingest_e2e.mjs), 6 the page in Chromium (page_e2e.cjs), 7 the
 # AppInspect gate (D's tools/appinspect.sh), 8 RESULTS.md. Exit 1 on any failed check.
 # Needs docker, python3 (with webprint importable) and, for step 6, node with playwright.
 set -euo pipefail
@@ -115,6 +117,19 @@ fi
 # search in the webprint namespace as the page does.
 python3 splunk/docker/test_e2e.py --work "$WORK" --synth "$WORK/synth" --inline-macros \
   --results splunk/docker/RESULTS.md || status=1
+
+# 5a. the targeted reference (splunk/DESIGN.md 22.9): only TARGET's web rows from Splunk, then
+# baseline -> tune --apply -> targeted detect over the live day; step 6 compares the page with it
+TARGET=${TARGET:-203.0.113.150}
+if [ "$TARGET" != none ]; then
+  rm -rf "$WORK/ir/target"
+  python3 -m webprint.ir fetch --url "$API" --earliest 2026-12-14T00:00:00Z --latest 2026-12-15T00:00:00Z \
+    --out "$WORK/ir/target" --insecure --inline-macros --target-ip "$TARGET" >/dev/null || status=1
+  python3 -m webprint.ir run --config "$WORK/synth/config.json" --baseline "$WORK"/ir/baseline/*.wpir.csv \
+    --live "$WORK"/ir/target/*.wpir.csv --live-window 1797206400,1797292800 --target-ip "$TARGET" \
+    --canonical --report "$WORK/report_target_py.json" || status=1
+fi
+export TARGET
 
 # 5b. the browser's ingest layer (Node) on the same Splunk: export and job paths --------------
 INGEST_ARGS=()

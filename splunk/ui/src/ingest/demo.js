@@ -4,6 +4,8 @@
 // digest, which the demo compares with the browser engine's.
 import { maybeGunzip, readAll } from "./gunzip.js";
 import { fnv1a } from "./plan.js";
+import { IrReader, formatRow, HEADER, SENTINEL } from "../engine/ir.js";
+import { targetRowKeep, TARGET_CIDR_RE } from "./spl.js";
 
 function hex(buf) {
   return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -54,22 +56,33 @@ export class DemoSource {
     return new TextDecoder().decode(bytes);
   }
 
+  /**
+   * req: {purpose, extras, target?: string[] (normalised CIDRs, engine/target.js)}. A target
+   * (splunk/DESIGN.md 22) marks the web slices: open() then keeps only the web rows that name a
+   * target address, as the targeted SPL search does (ir.target_row_keep); extras stay whole.
+   */
   async plan(req = {}, { signal } = {}) {
     const m = await this.load(signal);
     const purpose = req.purpose === "live" ? "live" : "baseline";
+    const target = Array.isArray(req.target) && req.target.length ? [...req.target] : null;
+    if (target && purpose === "baseline") throw new Error("a baseline takes no target");
+    if (target && !target.every((c) => typeof c === "string" && TARGET_CIDR_RE.test(c))) throw new Error("demo plan: the target must be normalised CIDRs");
     const names = (m[purpose] || []).filter((n) => req.extras !== false || !/extras/.test(n));
-    const slices = names.map((name, i) => ({
-      id: `demo-${purpose}-${i}`, kind: /extras/.test(name) ? "extras" : "web", name,
-      earliest: -Infinity, latest: Infinity, window: [-Infinity, Infinity],
-      estRows: Object.values(m.files?.[name]?.rows || {}).reduce((a, n) => a + (Number(n) || 0), 0),
-      sentinel: true, ownMeta: true,
-    }));
-    return { id: `demo-${purpose}-${fnv1a(JSON.stringify([m.seed, m.days, names]))}`, purpose,
+    const slices = names.map((name, i) => {
+      const kind = /extras/.test(name) ? "extras" : "web";
+      return { id: `demo-${purpose}-${i}`, kind, name,
+        earliest: -Infinity, latest: Infinity, window: [-Infinity, Infinity],
+        estRows: Object.values(m.files?.[name]?.rows || {}).reduce((a, n) => a + (Number(n) || 0), 0),
+        sentinel: true, ownMeta: true, ...(target && kind === "web" ? { target } : {}) };
+    });
+    return { id: `demo-${purpose}-${fnv1a(JSON.stringify([m.seed, m.days, names, ...(target ? [target] : [])]))}`, purpose,
              window: [-Infinity, Infinity], pad: 0, slices, sampled: false,
-             estRows: slices.reduce((a, s) => a + s.estRows, 0), source: "demo", flow: m.flow };
+             estRows: slices.reduce((a, s) => a + s.estRows, 0), source: "demo", flow: m.flow,
+             ...(target ? { target } : {}) };
   }
 
   async open(slice, signal) {
+    if (slice.target) return this._openTargeted(slice, signal);
     const res = await this._get(slice.name, signal);
     if (this.verify) {
       const want = this.manifest?.files?.[slice.name]?.sha256;
@@ -84,5 +97,24 @@ export class DemoSource {
       if (first) { const b = first; first = null; return b; }
       return (await this._get(slice.name, signal)).body;
     }, { Gunzip: this.Gunzip });
+  }
+
+  /** A web slice of a targeted plan: the file's meta line, the header and the kept rows. */
+  async _openTargeted(slice, signal) {
+    const res = await this._get(slice.name, signal);
+    const raw = new Uint8Array(await res.arrayBuffer());
+    const want = this.verify ? this.manifest?.files?.[slice.name]?.sha256 : null;
+    if (want && await sha256Hex(raw) !== want) throw new Error(`demo file ${slice.name}: sha-256 differs from the manifest`);
+    const plain = await readAll(await maybeGunzip(() => new ReadableStream({ start(c) { c.enqueue(raw); c.close(); } }),
+      { Gunzip: this.Gunzip }));
+    const out = [];
+    const rd = new IrReader((row) => { if (targetRowKeep(row, slice.target)) out.push(formatRow(row)); });
+    rd.push(new TextDecoder().decode(plain));
+    rd.end();
+    const complete = rd.complete;
+    const meta = rd.meta ? `#wp ${JSON.stringify({ ...rd.meta, target: slice.target })}\n` : "";
+    const text = meta + formatRow(HEADER) + out.join("") + (complete ? formatRow([SENTINEL]) : "");
+    const bytes = new TextEncoder().encode(text);
+    return new ReadableStream({ start(c) { c.enqueue(bytes); c.close(); } });
   }
 }

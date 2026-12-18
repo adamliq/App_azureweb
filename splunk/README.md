@@ -80,9 +80,10 @@ macros*, app **webprint** (or from the app's *Data* tab, link *Edit the macros*)
 | `webprint_index` | `index=azure` | the index or indexes that hold the Event Hub data, e.g. `(index=azure_web OR index=azure_sec)` |
 | `webprint_sourcetype` | `sourcetype="mscs:azure:eventhub"` | your sourcetype, if your add-on input renamed it |
 
-The other eight macros (`webprint_base`, `webprint_web_terms`, `webprint_extra_terms`,
-`webprint_records`, `webprint_ir_web`, `webprint_ir_extras`, `webprint_census`, `webprint_skew`)
-are generated from the engine (`python -m webprint.ir macros`) and must not be edited: they
+The other macros (`webprint_base`, `webprint_web_terms`, `webprint_extra_terms`,
+`webprint_records`, `webprint_ir_web`, `webprint_ir_web_body`, `webprint_ir_tail`,
+`webprint_target_ips`, `webprint_ir_extras`, `webprint_census`, `webprint_extras_census`,
+`webprint_skew`) are generated from the engine (`python -m webprint.ir macros`) and must not be edited: they
 project every record into exactly the fields the engine reads, in the order it reads them. Edit
 them and the browser no longer matches the Python engine.
 
@@ -152,7 +153,56 @@ Then read the results:
 | **Patterns** | the 28-pattern library with counts and explanations; the **archetype map** (PCA of every session vector, drawn with WebGL2 in a worker); emerging, vanished and drift; shared and novel request motifs |
 | **Campaigns** | the campaign timeline across days, networks and extra-source events; for a selected campaign, the **kill chain** stage by stage with the evidence and how each event was joined |
 | **Graph** | clients, sessions, routes, hosts, campaigns and clusters as a WebGL network (ForceAtlas2 layout in a worker); an adjacency table without WebGL2 |
+| **Investigate** | everything the open run knows about one IP, a range, an entity id or a text (below) |
 | **Settings** | the capability table and compute ladder with benchmark times, rung override, storage, memory ledger, the Edge JIT probe, and the engine configuration |
+
+### Search and investigate one IP
+
+The search box in the header (press `/` anywhere, **Enter** to search, **Escape** to clear) takes
+an IP address (`203.0.113.150`, `2001:db8::1`), a range (`203.0.113.0/24`, at least /8 or /32),
+an entity id (`ip:`, `net:`, `key:`, `user:`, `origin:`) or a text. A bad address gets an inline
+message under the box. **Investigate** then shows, with no new computation:
+
+* a summary: the network (/24 or /64), ASN and country when an MMDB is configured, first and last
+  seen, sessions and requests, anomalies, the worst verdict and risk, patterns, campaigns and
+  signals;
+* every session of the address, anomalous or not, and of its network (scope "same network"), in
+  a virtual table that opens the session panel;
+* the network context (the other addresses of the /24 and the `net:` entities that cover it), the
+  kill chain of its campaigns, and the most similar baseline sessions of other entities;
+* **Show in graph** (Graph, scope One entity), **Open raw events in Search** (the base macro and
+  the address's `TERM` prefilter over the run's window plus an hour each side) and **Analyse this
+  IP over a longer window**.
+
+Entity ids in the anomalies table, the session panel and the graph's node panel have a small
+magnifier that opens Investigate on them.
+
+### Analyse one IP (targeted run)
+
+**Data → Analyse one IP** scores only one address or range (up to 16, comma separated; at least
+/16 or /48) against the baseline over any window. Only the target's web rows are fetched from
+Splunk, so the web part of a week costs about what an hour of the whole estate does. The extra
+sources (Entra sign-ins and audit, Defender, Key Vault, Graph) are fetched whole for the window,
+because they join by device and identity rather than by IP; on a tenant with heavy Graph or Key
+Vault logging they can be most of the cost. **Estimate** counts both first: the target's web rows
+and the window's extra-source events. An IPv6 target has no raw-term prefilter (one address has
+many spellings in a log), so its web search reads every web event of the window. An IPv4-mapped
+address (`::ffff:a.b.c.d`) is refused: enter the IPv4 address. The run opens on Investigate, and every view shows a
+banner: *Targeted run: <ip> ... Clusters, campaigns across clients and emerging/vanished are not
+evaluated in targeted mode*. Per-session results (outliers, patterns, signals, fingerprints,
+neighbours, kill chains) are complete; campaigns, motifs and popularity are computed from the
+target and the baseline only (DESIGN.md 22.6). A targeted run never learns, so **learn** is
+disabled. The report is byte-identical to `python -m webprint.ir run --target-ip`.
+
+In the docker end-to-end test (section 13) the targeted run of `203.0.113.150` over the live day
+fetches 3 253 of the day's 56 185 rows and takes about 1.1 s against 14 s for the whole day
+(PERFORMANCE.md "Targeted runs").
+
+![Search: 198.51.100.160 on the full run](app/screenshot-search.png)
+
+![A targeted run of 203.0.113.150 open in Investigate](app/screenshot-investigate-target.png)
+
+![Data: Analyse one IP](app/screenshot-data-target.png)
 
 ![Anomalies](app/screenshot-anomalies.png)
 
@@ -322,7 +372,10 @@ WEBPRINT_DOCKER_E2E=1 pytest -q tests/test_splunk_e2e.py -k docker      # the do
   on every rung (and that the GPU really scored), `ladder.spec.cjs` the benchmark, device loss,
   no-adapter (VDI), CSP without `wasm-unsafe-eval` and storage fallbacks, `resume.spec.cjs`
   freeze/resume and reloads, `esm.spec.cjs` the JIT probe under `--jitless`, `ui.spec.cjs` and
-  `demo.spec.cjs` every view and the demo.
+  `demo.spec.cjs` every view and the demo, `search.spec.cjs` the header search (IP, CIDR, entity,
+  invalid, not found), the investigate actions and a targeted demo run (banner on every tab,
+  canonical report equal to Python's `report.target.py.json.gz`), with layout checks at 1280,
+  1920 and 125% zoom in both themes.
 
 ## 13. Docker end-to-end (a stand-in for Splunk Cloud)
 
@@ -343,7 +396,16 @@ HEC in all three Event Hub shapes, builds, packages and installs the app, and th
    Apply, Analyse) and compares the page's canonical report with the Python report byte for
    byte; checks that the GPU really scored on the GPU rung; checks "Copy LLM prompt" against
    `analyst.build_prompt` for every anomaly; screenshots every view into `app/`
-   (deviceScaleFactor 2); boots the classic view (`page_e2e.cjs`);
+   (deviceScaleFactor 2); boots the classic view. On every rung, between Apply and the full
+   Analyse, it analyses `TARGET` (default `203.0.113.150`, `TARGET=none` skips it) from
+   **Analyse one IP** over the live day and checks that the run opens in Investigate with FULL
+   CHAIN, the banner on every tab, FULL CHAIN on Campaigns, fewer fetched rows than the full run
+   (and as many as `ir fetch --target-ip` when `TARGET_IR` is set) and the canonical report
+   against `REPORT_TARGET_PY` (default `report_target_py.json` next to `REPORT_PY`, written by
+   `run_e2e.sh` step 5a with `ir fetch --target-ip` and `ir run --target-ip --live-window`). On
+   the first rung it also types `SEARCH` (default `198.51.100.160`) into the header search box
+   on the full run and checks that Investigate lists its sessions; the Data card, the targeted
+   Investigate view and the search are screenshotted too (`page_e2e.cjs`);
 5. runs the AppInspect gate;
 
 and writes [`docker/RESULTS.md`](docker/RESULTS.md). Last run: every rung **identical** to the
@@ -354,4 +416,8 @@ Python engine (1267 sessions, 462 anomalies, 13.7 MB canonical report).
 `npm run demo` writes `docs/demo/` (served by GitHub Pages) with the bundles and the synthetic
 estate's IR. The demo page has a strict CSP (`script-src 'self' 'wasm-unsafe-eval'`), runs the
 real engine on the IR, and shows a badge when the report's SHA-256 equals the Python engine's
-(`manifest.json`).
+(`manifest.json`). **Analyse one IP** on the demo builds and tunes a scratch baseline from the demo
+IR (so the run starts from the state Python's reference does, while the page's own config,
+baseline and tune result are kept aside and put back after), analyses the live IR for the address, and
+compares the targeted report with `report.target.py.json.gz` (`manifest.target_report`) for
+`203.0.113.150`.

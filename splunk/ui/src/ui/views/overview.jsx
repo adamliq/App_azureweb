@@ -20,15 +20,19 @@ export function OverviewView() {
   if (!run) return <NoRun setTab={setTab} what="The overview" />;
   const filterTo = (f) => { setFocus((x) => ({ ...x, filter: f, session: null })); setTab("anomalies"); };
   const c = run.counts || {};
+  const tg = !!run.target;     // a targeted run evaluates no clusters, emerging or vanished (22.6)
+  const NA = "n/a";
   return (
     <div>
       <div class="wp-tiles" data-testid="tiles">
         <Tile label="Sessions" value={fmtNum(run.sessions)} note={`${fmtNum(run.requests)} requests`} />
-        <Tile label="Anomalies" value={fmtNum(run.anomalies)} note={`outlier ${fmtNum(c.OUTLIER)} \u00b7 cluster ${fmtNum(c.CLUSTER)} \u00b7 pattern ${fmtNum(c.PATTERN)} \u00b7 campaign ${fmtNum(c.CAMPAIGN)}`} onClick={() => filterTo({})} />
+        <Tile label="Anomalies" value={fmtNum(run.anomalies)} note={`outlier ${fmtNum(c.OUTLIER)} \u00b7 cluster ${tg ? "n/a" : fmtNum(c.CLUSTER)} \u00b7 pattern ${fmtNum(c.PATTERN)} \u00b7 campaign ${fmtNum(c.CAMPAIGN)}`} onClick={() => filterTo({})} />
         <Tile label="Likely malicious" value={fmtNum(run.verdicts?.likely_malicious)} note={`${fmtNum(run.verdicts?.suspicious)} suspicious`} onClick={() => filterTo({ verdict: "likely_malicious" })} />
-        <Tile label="Clusters" value={fmtNum(run.clusters)} note="near-identical sessions across clients" onClick={() => filterTo({ type: "CLUSTER" })} />
+        {tg ? <Tile label="Clusters" value={NA} note="not evaluated (targeted run)" />
+          : <Tile label="Clusters" value={fmtNum(run.clusters)} note="near-identical sessions across clients" onClick={() => filterTo({ type: "CLUSTER" })} />}
         <Tile label="Campaigns" value={fmtNum(run.campaigns?.total)} note={`${fmtNum(run.campaigns?.new)} new \u00b7 ${fmtNum(run.campaigns?.agentic)} agentic \u00b7 ${fmtNum(run.campaigns?.full_chain)} full chain`} onClick={() => setTab("campaigns")} />
-        <Tile label="Emerging archetypes" value={fmtNum(run.emerging)} note={`${fmtNum(run.vanished)} vanished`} onClick={() => setTab("patterns")} />
+        {tg ? <Tile label="Emerging archetypes" value={NA} note="not evaluated (targeted run)" />
+          : <Tile label="Emerging archetypes" value={fmtNum(run.emerging)} note={`${fmtNum(run.vanished)} vanished`} onClick={() => setTab("patterns")} />}
       </div>
       <ErrorNote error={ov.error} />
       {!api.can("overview") && <div class="wp-banner info">The browser engine does not serve the overview charts for this run yet.</div>}

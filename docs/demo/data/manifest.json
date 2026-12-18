@@ -63,6 +63,19 @@
   "sessions": 1266
  },
  "seed": 7,
+ "target_report": {
+  "anomalies": 1,
+  "canonical_sha256": "b3ca3b7b8eaff2b11df2c46a4eee5bc6ab7049081790b41377e4d0460101373b",
+  "file": "report.target.py.json.gz",
+  "query": [
+   "203.0.113.150"
+  ],
+  "sessions": 1,
+  "window": [
+   1797206400.0,
+   1797292800.0
+  ]
+ },
  "tune": "{\"loo_p0_5\":0.7962,\"loo_p1\":0.8223,\"loo_p5\":0.8749,\"loo_p50\":0.9775,\"note\":\"cluster threshold is not tuned: benign cross-client similarity sits near 1.0; the signal requirement and cluster_max_nn gate clusters instead\",\"queries\":4156,\"sampled\":false,\"sessions\":4156,\"suggested_cluster_threshold\":null,\"suggested_outlier_threshold\":0.7762}",
  "webprint": "0.1.0"
 }

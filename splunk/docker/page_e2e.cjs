@@ -14,8 +14,23 @@
 // toast or failed check fails the run (exit 1). Results: OUT/page_e2e.json and a markdown
 // section appended to RESULTS (when set).
 //
+// On every rung, between Apply and the full Analyse, a targeted run (splunk/DESIGN.md 22.9):
+// TARGET (default 203.0.113.150, "none" to skip) is analysed over the live day from the Data
+// view's "Analyse one IP" card (Python's `ir run --target-ip` is baseline -> tune --apply ->
+// targeted detect, and a targeted run never changes the state, so the full run that follows is
+// unaffected). The run must open in Investigate on the IP with FULL CHAIN, the banner must be on
+// every tab, the campaign FULL CHAIN, the SPL must fetch fewer rows than the full run, and the
+// canonical report must equal REPORT_TARGET_PY (default <dir of REPORT_PY>/report_target_py.json:
+// Python's `ir run --target-ip --live-window` on the rows of `ir fetch --target-ip`) byte for byte.
+// When TARGET_IR (one IR file) is set, the web rows the page fetched must number the same.
+// On the first rung, after the full run, SEARCH (default 198.51.100.160, "none" to skip) is typed
+// into the header search box ("/" then Enter) and its sessions must be listed in Investigate.
+// Screenshots of the targeted Data card, the targeted Investigate view and the search go to SHOTS
+// too. Timings, targeted against full, go to RESULTS.
+//
 // Environment: BASE (https://localhost:8000), SPLUNK_USER (admin), SPLUNK_PASSWORD
-// (Webprint-test-1), RUNGS, SHOTS, RESULTS, PLAYWRIGHT_MODULE.
+// (Webprint-test-1), RUNGS, SHOTS, RESULTS, PLAYWRIGHT_MODULE, TARGET, REPORT_TARGET_PY, TARGET_IR,
+// SEARCH.
 "use strict";
 const fs = require("node:fs");
 const path = require("node:path");
@@ -39,6 +54,9 @@ const RUNGS = (process.env.RUNGS || "gpu,wasm,js,single,main,auto").split(",").f
 const GPU_FLAGS = ["--enable-unsafe-webgpu", "--enable-features=Vulkan", "--use-angle=swiftshader", "--use-webgpu-adapter=swiftshader"];
 const BASELINE = ["2026-12-04T00:00", "2026-12-14T00:00"];
 const LIVE = ["2026-12-14T00:00", "2026-12-15T00:00"];
+const TARGET = process.env.TARGET === "none" ? null : (process.env.TARGET || "203.0.113.150");
+const SEARCH = process.env.SEARCH === "none" ? null : (process.env.SEARCH || "198.51.100.160");
+const REPORT_TARGET_PY = process.env.REPORT_TARGET_PY || (process.env.REPORT_PY ? path.join(path.dirname(process.env.REPORT_PY), "report_target_py.json") : null);
 if (!REPORT_PY || !CONFIG) { console.error("set REPORT_PY and CONFIG"); process.exit(2); }
 fs.mkdirSync(OUT, { recursive: true });
 fs.mkdirSync(SHOTS, { recursive: true });
@@ -90,7 +108,7 @@ async function settle(page, label, timeout = 900000) {
 
 const card = (page, title) => page.locator("section.wp-card", { has: page.locator("h2", { hasText: new RegExp(`^${title}$`) }) });
 
-async function flow(page) {
+async function flow(page, beforeAnalyse = null) {
   const t = {};
   let t0 = Date.now();
   await page.click("#tab-data");
@@ -115,6 +133,10 @@ async function flow(page) {
   await an.locator("button:has-text('Apply suggested threshold')").click();
   await settle(page, "apply threshold");
   t.tune_ms = Date.now() - t0;
+  // the targeted run goes between Apply and the full Analyse: Python's `ir run --target-ip` is
+  // baseline -> tune --apply -> targeted detect, and a targeted run never changes the state
+  const mid = beforeAnalyse ? await beforeAnalyse() : null;
+  await page.click("#tab-data");
   await an.locator("label:has-text('From (UTC)') input").fill(LIVE[0]);
   await an.locator("label:has-text('To (UTC)') input").fill(LIVE[1]);
   t0 = Date.now();
@@ -129,7 +151,61 @@ async function flow(page) {
       c.call("lastFetch"), c.call("irDiagnostics"), c.call("storeStats")]);
     return { runId, text: canon.text, ladder: status.ladder, storage: status.storage, fetch, diag, store };
   });
-  return { t, planText, ...out };
+  return { t, planText, mid, ...out };
+}
+
+/** The targeted run (22.9): Data -> Analyse one IP over the live day; the banner, FULL CHAIN, the report. */
+async function targetFlow(page, shoot = true) {
+  await page.click("#tab-data");
+  const tc = page.locator('[data-testid="target-card"]');
+  await tc.locator('[data-testid="target-ips"]').fill(TARGET);
+  await tc.locator("label:has-text('From (UTC)') input").fill(LIVE[0]);
+  await tc.locator("label:has-text('To (UTC)') input").fill(LIVE[1]);
+  const learnOff = await tc.locator('[data-testid="target-learn"]').isDisabled();
+  await page.waitForSelector('[data-testid="target-analyse"]:not([disabled])', { timeout: 30000 });
+  const shots = [];
+  await tc.scrollIntoViewIfNeeded();
+  await page.evaluate(() => { document.activeElement?.blur?.(); document.querySelectorAll(".wp-toast").forEach((el) => el.click()); document.getElementById("wp-target-card")?.scrollIntoView({ block: "center" }); });
+  await page.waitForTimeout(500);
+  if (shoot) {
+    shots.push(path.join(SHOTS, "screenshot-data-target.png"));
+    await page.screenshot({ path: shots[shots.length - 1] });
+  }
+  const t0 = Date.now();
+  await tc.locator('[data-testid="target-analyse"]').click();
+  await settle(page, "targeted analyse");
+  const ms = Date.now() - t0;
+  await page.waitForSelector('[data-testid="target-banner"]', { timeout: 60000 });
+  // the run opens in Investigate on the target: its summary and the campaign's FULL CHAIN
+  await page.waitForSelector('[data-testid="inv-summary"]', { timeout: 60000 });
+  await page.waitForTimeout(1500);
+  const invFullChain = (await page.locator('[data-testid="inv-full-chain"]').count()) > 0;
+  const invText = (await page.textContent("main")).replace(/\s+/g, " ");
+  await page.evaluate(() => { document.querySelectorAll(".wp-toast").forEach((el) => el.click()); window.scrollTo(0, 0); });
+  await page.waitForTimeout(500);
+  if (shoot) {
+    shots.push(path.join(SHOTS, "screenshot-investigate-target.png"));
+    await page.screenshot({ path: shots[shots.length - 1] });
+  }
+  const tabs = await page.$$eval(".wp-tab", (ts) => ts.map((t) => t.id.replace(/^tab-/, "")));
+  const missing = [];
+  for (const tab of tabs) {
+    await page.click(`#tab-${tab}`);
+    await page.waitForTimeout(300);
+    if (!(await page.locator('[data-testid="target-banner"]').count())) missing.push(tab);
+  }
+  await page.click("#tab-campaigns");
+  await page.waitForTimeout(800);
+  const fullChain = /FULL/.test(await page.textContent("main"));
+  if (shoot) await page.screenshot({ path: path.join(OUT, "targeted-campaigns.png") });
+  const out = await page.evaluate(async () => {
+    const c = window.__webprint.client;
+    const runs = await c.call("runs");
+    const runId = runs[0].runId;
+    const [canon, fetch] = await Promise.all([c.call("exportRun", { runId, format: "canonical" }), c.call("lastFetch")]);
+    return { text: canon.text, target: runs[0].target, fetch: { slices: fetch?.slices?.length, rows: fetch?.rows, bytes: fetch?.bytes, target: fetch?.target } };
+  });
+  return { ms, learnOff, missing, fullChain, invFullChain, invHasIp: invText.includes(TARGET), shots, banner: (await page.textContent('[data-testid="target-banner"]')).replace(/\s+/g, " ").trim(), ...out };
 }
 
 async function screenshots(page, report) {
@@ -190,6 +266,31 @@ async function screenshots(page, report) {
   return files;
 }
 
+/** The header search on the full run (22.8): "/" focuses the box, Enter opens Investigate. */
+async function searchFlow(page, q) {
+  await page.click("#tab-overview");
+  await page.waitForTimeout(500);
+  await page.evaluate(() => document.activeElement?.blur?.());
+  await page.keyboard.press("/");
+  const box = page.locator('[data-testid="ip-search"]');
+  const focused = await box.evaluate((el) => el === document.activeElement);
+  await box.fill(q);
+  await box.press("Enter");
+  await page.waitForSelector('[data-testid="inv-sessions"]', { timeout: 60000 });
+  await page.waitForTimeout(1500);
+  // the Sessions card's virtual table (the address's own sessions first, then its network's)
+  const table = card(page, "Sessions \\(\\d+\\)").locator(".wp-vt .wp-vt-row");
+  const rows = await table.count();
+  const rowText = rows ? (await table.first().textContent()) : "";
+  const summary = (await page.textContent('[data-testid="inv-summary"]')).replace(/\s+/g, " ").trim();
+  const hash = await page.evaluate(() => location.hash);
+  await page.evaluate(() => { document.querySelectorAll(".wp-toast").forEach((el) => el.click()); window.scrollTo(0, 0); });
+  await page.waitForTimeout(500);
+  const shot = path.join(SHOTS, "screenshot-search.png");
+  await page.screenshot({ path: shot });
+  return { focused, rows, rowText, summary, hash, shot };
+}
+
 /** The page's "Copy LLM prompt" text for every anomaly against `python -m webprint.promptexport`. */
 async function promptParity(page) {
   const { execFileSync } = require("node:child_process");
@@ -233,7 +334,7 @@ async function promptParity(page) {
         result.caps = env.init.caps;
       }
       const t0 = Date.now();
-      const f = await flow(page);
+      const f = await flow(page, TARGET ? () => targetFlow(page, i === 0) : null);
       r.ms = Date.now() - t0;
       r.steps = f.t;
       r.ladder = { rung: f.ladder.rung, P: f.ladder.P, kernel: f.ladder.kernel, gpuStats: f.ladder.gpuStats || null };
@@ -257,6 +358,37 @@ async function promptParity(page) {
         result.screenshots = await screenshots(page, JSON.parse(f.text));
         ok &= check("Copy LLM prompt equals analyst.build_prompt", await promptParity(page), "every anomaly of the run");
         ok &= check("screenshots of every view", result.screenshots.length >= 9, result.screenshots.map((x) => path.basename(x)).join(", "));
+        if (SEARCH) {
+          const sf = await searchFlow(page, SEARCH);
+          result.search = { ip: SEARCH, rows: sf.rows, summary: sf.summary };
+          result.screenshots.push(sf.shot);
+          ok &= check(`search ${SEARCH}: "/" focuses the header search box`, sf.focused);
+          ok &= check(`search ${SEARCH}: Investigate lists its sessions on the full run`, sf.hash === "#investigate" && sf.rows > 0 && sf.rowText.includes(SEARCH), `${sf.rows} rows; ${sf.summary.slice(0, 160)}`);
+        }
+      }
+      if (TARGET) {
+        const tf = f.mid;
+        r.target = { ip: TARGET, ms: tf.ms, full_ms: f.t.detect_ms, fetch: tf.fetch, full_fetch: r.fetch, banner: tf.banner, report_bytes: tf.text.length };
+        ok &= check(`${rung}: target ${TARGET}: learn is disabled`, tf.learnOff);
+        ok &= check(`${rung}: target ${TARGET}: the banner is on every tab`, tf.missing.length === 0, tf.missing.join(", ") || tf.banner);
+        ok &= check(`${rung}: target ${TARGET}: FULL CHAIN on Campaigns`, tf.fullChain);
+        ok &= check(`${rung}: target ${TARGET}: the run opens in Investigate on the IP with FULL CHAIN`, tf.invFullChain && tf.invHasIp);
+        if (i === 0) result.screenshots.push(...tf.shots);
+        ok &= check(`${rung}: target ${TARGET}: the SPL fetched only the target's web rows`, (tf.fetch.rows || 0) > 0 && (tf.fetch.rows || 0) < (r.fetch.rows || Infinity), `${tf.fetch.rows} rows against ${r.fetch.rows}`);
+        if (process.env.TARGET_IR) {
+          const n = fs.readFileSync(process.env.TARGET_IR, "utf8").split("\n").filter((l) => l && !l.startsWith("#") && !l.startsWith("cat,")).length;
+          r.target.python_rows = n;
+          ok &= check(`${rung}: target ${TARGET}: the page fetched as many rows as ir fetch --target-ip`, tf.fetch.rows === n, `${tf.fetch.rows} against ${n}`);
+        }
+        if (REPORT_TARGET_PY && fs.existsSync(REPORT_TARGET_PY)) {
+          const eq = tf.text === fs.readFileSync(REPORT_TARGET_PY, "utf8");
+          r.target.equal = eq;
+          if (!eq) fs.writeFileSync(path.join(OUT, `report-target-${rung}.json`), tf.text);
+          ok &= check(`${rung}: target ${TARGET}: canonical report equals Python's ir run --target-ip`, eq, `${tf.text.length} bytes`);
+        } else {
+          fs.writeFileSync(path.join(OUT, `report-target-${rung}.json`), tf.text);
+          ok &= check(`${rung}: target ${TARGET}: canonical report equals Python's ir run --target-ip`, false, `no ${REPORT_TARGET_PY}; the page's report is in OUT/report-target-<rung>.json`);
+        }
       }
     } catch (e) {
       r.error = String(e?.stack || e);
@@ -277,7 +409,7 @@ async function promptParity(page) {
       await page.waitForFunction(() => window.__webprintReady || window.__webprintError, null, { timeout: 180000 });
       const s = await page.evaluate(() => ({ err: window.__webprintError || null, tabs: document.querySelectorAll(".wp-tab").length }));
       result.classic = s;
-      ok &= check("the classic view boots", !s.err && s.tabs === 7, s.err || `${s.tabs} tabs`);
+      ok &= check("the classic view boots", !s.err && s.tabs === 8, s.err || `${s.tabs} tabs`);
       await page.screenshot({ path: path.join(OUT, "classic.png") });
     } catch (e) { ok &= check("the classic view boots", false, e.message); }
     ok &= check("classic: no page errors", errors.length === 0, errors.slice(0, 3).join(" | "));
@@ -305,6 +437,14 @@ function markdown(r) {
     lines.push(`| ${x.label || k} | ${x.ladder?.P ?? "-"} | ${x.ladder?.kernel ?? "-"} | ${x.storage ?? "-"} | ${x.fetch?.slices ?? "-"} | ${s(x.steps?.plan_ms)} | ${s(x.steps?.baseline_ms)} | ${s(x.steps?.tune_ms)} | ${s(x.steps?.detect_ms)} | ${x.ladder?.rung === "gpu" && g ? `${g.queries} (${g.cpuFallback})` : "-"} | ${x.error ? `error: ${x.error.split("\n")[0]}` : x.equal ? "**yes**" : "**no**"} |`);
   }
   lines.push("", `Start-up benchmark (auto pass): ${(r.bench?.timings || []).map((t) => `${t.name} ${t.ok ? t.ms.toFixed(1) + " ms" : "failed"}`).join(", ") || "-"}; chose ${r.bench?.rung || "-"}.`);
+  for (const [k, x] of Object.entries(r.rungs)) {
+    if (!x.target) continue;
+    const t = x.target;
+    lines.push("", `Targeted run on ${x.label || k} (${t.ip}, the live day, from the Data view's "Analyse one IP"): ${t.fetch?.rows ?? "-"} rows in ${t.fetch?.slices ?? "-"} slices`
+      + ` against ${t.full_fetch?.rows ?? "-"} for the full window${t.python_rows !== undefined ? ` (ir fetch --target-ip: ${t.python_rows})` : ""}; analyse ${s(t.ms)} s against ${s(t.full_ms)} s;`
+      + ` report = Python: ${t.equal === undefined ? "not compared" : t.equal ? "**yes**" : "**no**"}.`);
+  }
+  if (r.search) lines.push("", `Header search on the full run: ${r.search.ip} -> Investigate, ${r.search.rows} session rows.`);
   lines.push(`Classic view: ${r.classic && !r.classic.err ? "boots" : "FAILED"}. Screenshots: ${r.screenshots.map((x) => `\`${path.relative(path.join(ROOT, "splunk"), x)}\``).join(", ")}.`);
   const failed = r.checks.filter((c) => !c.ok);
   lines.push(`Checks: ${r.checks.length - failed.length} passed, ${failed.length} failed${failed.length ? `: ${failed.map((c) => c.name).join("; ")}` : ""}.`, "");

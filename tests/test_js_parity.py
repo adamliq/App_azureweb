@@ -307,5 +307,89 @@ def test_estate3_variant(estate3, tmp_path, variant):
     compare(estate3, tmp_path, over, learn=learn)
 
 
+# ------------------------------------------------------------------- targeted runs (22.9)
+
+LIVE_WINDOW = (1797206400.0, 1797292800.0)          # the demo's live day, 2026-12-14
+TARGETED = {
+    "ip": (["203.0.113.150"], None),
+    "cidr": (["203.0.113.0/24"], LIVE_WINDOW),       # a net: view kept, the window in report.target
+    "two-ips": (["198.51.100.23,192.0.2.150"], None),
+}
+
+
+def compare_targeted(data: Path, out: Path, target: list[str], live_window=None) -> dict:
+    """`python -m webprint.ir run --target-ip` against `parity_dump.mjs --target-ip` on one IR
+    directory: canonical reports and results byte-identical. Returns the parsed report."""
+    from webprint import ir
+    cfg = json.loads((data / "config.json").read_text(encoding="utf-8"))
+    out.mkdir(parents=True, exist_ok=True)
+    extra: list[str] = []
+    for t in target:
+        extra += ["--target-ip", t]
+    if live_window:
+        extra += ["--live-window", f"{live_window[0]:.0f},{live_window[1]:.0f}"]
+    p = run_node(data, out / "js", *extra, cfg=data / "config.json")
+    try:
+        res = ir.run(cfg=cfg, baseline=[data / f for f in FILES[:2]], live=[data / f for f in FILES[2:]],
+                     target=[x for t in target for x in t.split(",")], live_window=live_window)
+    finally:
+        wait_node(p)
+    py_report = ir.canonical(res["report"])
+    assert_same(py_report, (out / "js" / "report.json").read_text(encoding="utf-8"), "targeted report")
+    if res.get("results"):
+        assert_same(ir.canonical(res["results"]),
+                    (out / "js" / "results.json").read_text(encoding="utf-8"), "targeted results")
+    return json.loads(py_report)
+
+
+def _has_target_run() -> bool:
+    import inspect
+    from webprint import ir
+    return "target" in inspect.signature(ir.run).parameters
+
+
+needs_target = pytest.mark.skipif(not _has_target_run(), reason="webprint.ir.run has no target yet")
+
+
+@needs_node
+@needs_target
+@pytest.mark.parametrize("case", sorted(TARGETED))
+def test_targeted_identical(tmp_path, case):
+    target, window = TARGETED[case]
+    rep = compare_targeted(DEMO, tmp_path, target, window)
+    t = rep["target"]
+    assert t["requests"] > 0 and t["sessions"] > 0
+    assert rep["clusters"] == [] and rep["archetypes"] == []
+    if case == "ip":
+        camp = [c for c in rep["campaigns"] if "203.0.113.150" in c.get("ips", [])]
+        assert camp and camp[0]["kill_chain"]["full_chain"]
+    if case == "cidr":
+        assert t["nets"] == ["net:203.0.113.0/24"]
+        assert t["window"] == {"start": "2026-12-14T00:00:00Z", "end": "2026-12-15T00:00:00Z"}
+
+
+@pytest.fixture(scope="module")
+def demo_v6(tmp_path_factory):
+    """The demo IR with 203.0.113.150 rewritten to 2001:db8:5::96 (the estate has no IPv6
+    clients), in every file, so both engines read the same text."""
+    import gzip
+    out = tmp_path_factory.mktemp("demo_v6")
+    for name in FILES:
+        text = gzip.decompress((DEMO / name).read_bytes()).decode("utf-8")
+        (out / name).write_bytes(gzip.compress(
+            text.replace("203.0.113.150", "2001:db8:5::96").encode("utf-8"), mtime=0))
+    shutil.copy(DEMO / "config.json", out / "config.json")
+    return out
+
+
+@needs_node
+@needs_target
+def test_targeted_ipv6_identical(demo_v6, tmp_path):
+    rep = compare_targeted(demo_v6, tmp_path, ["2001:db8:5::/64"])
+    assert rep["target"]["cidrs"] == ["2001:db8:5::/64"]
+    ents = {a["entity"] for a in rep["anomalies"]}
+    assert "ip:2001:db8:5::96" in ents
+
+
 if __name__ == "__main__":  # pragma: no cover
     sys.exit(pytest.main([__file__, "-q"]))

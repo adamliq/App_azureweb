@@ -52,6 +52,7 @@ Contents:
 21. Known gaps
 22. Phase 2: the Splunk app (not built now)
 23. Size budget and build order
+24. Targeted runs: one IP or range (`target.py`)
 
 ---
 
@@ -4649,7 +4650,8 @@ webprint baseline  LOG... --state DIR [--append]                 build (or with 
 webprint tune      --state DIR [--outlier-pct 0.5] [--margin 0.02] [--apply]
 webprint detect    LOG... --state DIR [--report FILE] [--analyst heuristic|claude] [--model M]
                    [--learn] [--outlier-threshold X] [--cluster-threshold X] [--min-risk N] [--detail]
-                   [--pattern-readonly]                     (pattern flags below)
+                   [--pattern-readonly] [--target-ip IP|CIDR ...]   (pattern flags below;
+                                                            --target-ip: section 24)
 webprint show      LOG... [--state DIR] [--entity E]             print fingerprints
 webprint export    LOG... --out FILE.jsonl[.gz] [--entity E]     session aggregates (streamed)
 webprint graph     LOG... --out FILE.cypher [--entity E] [--report FILE]
@@ -4956,3 +4958,169 @@ Build order for parallel work (each step needs only the interfaces above, not th
    `docs/PERFORMANCE.md` (section 2.9): every target with its measured value, met or missed,
    the machine, Python/numpy/orjson versions and the command lines. Profile (`cProfile`,
    `py-spy` if available) any stage that misses its target and record what was tried.
+
+---
+
+## 24. Targeted runs: one IP or range (`target.py`)
+
+A **targeted** detect analyses only the sessions of one or more client addresses or ranges
+against an existing baseline. It is the Python half of `splunk/DESIGN.md` section 22, which has
+the SPL, the browser and the evidence. The two engines give byte-identical reports for the same
+rows and target (`splunk/DESIGN.md` section 5).
+
+### 24.1 The target
+
+`webprint/target.py` (new) holds the grammar, the `Target` class and the constants. The grammar
+of `parse_targets` is in `splunk/DESIGN.md` 22.2:
+
+* strict IPv4 dotted quads, or IPv6 without an embedded quad or zone;
+* an optional `/prefix`, with the host bits cleared;
+* a target needs at least `/16` (v4) or `/48` (v6);
+* at most 16 CIDRs;
+* error codes `empty`, `too_long`, `chars`, `address`, `prefix`, `too_broad`, `too_many`,
+  `mapped` (an IPv4-mapped IPv6 address, in hex or dotted form: give the IPv4 address).
+
+`Target.cidrs` are the normalised `str(ip_network)` texts, sorted by (version, network, prefix).
+`Target.query` holds the items as given.
+
+```python
+Target.parse(items, window=None) -> Target            # TargetError(.errors) on any error
+Target.keep(view) -> bool          # ip: view whose address is in a CIDR; net: view whose network
+                                   # lies inside one CIDR; key:/user:/origin: never
+Target.keep_entity(entity) -> bool # the same on an entity string (aggregate files)
+Target.claims(r) -> bool           # not kept, but contains(r.client_ip) or (B_XFF and contains(r.xff))
+Target.report(stats, lives) -> dict
+```
+
+### 24.2 Where the filter runs
+
+The filter runs where a joined request's views are emitted to their partitions
+(`parallel._emit_views`). Joins, join facts and patches still see every request and every view.
+The views keep their unfiltered primary flag and peers.
+
+A request counts as the target's when one of its `ip:` views is kept. The `ip:` entity is the
+client address after the trust rules of sections 6.1 and 7.1:
+
+* Front Door: the socket IP, unless a trusted proxy;
+* APIM: the trusted right-most X-Forwarded-For hop;
+* App Service: the direct `CIp` only.
+
+So a forged header neither pulls another client's requests in nor pushes the target's out.
+`parse_stats` gains `target_requests`, `target_other_requests` and `target_claimed_requests`,
+but only in targeted runs.
+
+The target is plumbed through the plan:
+
+* `Plan.target`;
+* `run_plan(..., target=None)`;
+* `aggs_from_paths(..., target=None)` and `aggs_from_records(..., target=None)`, which set
+  `AggRun.target`;
+* aggregate files are filtered with `keep_entity`.
+
+A target with `purpose="baseline"` is a `ValueError`. `LivePipeline` (`watch`) takes no target.
+
+### 24.3 Detect in targeted mode
+
+`detect` reads `run.target` (or the `target=` keyword for an iterable of aggregates). With a
+target:
+
+* `learn=True` raises `ValueError("a targeted run never learns")`.
+* `pattern_readonly` is forced, so the pattern state is deep-copied and never saved.
+* CLUSTER is skipped (`clusters: []`).
+* `PatternRun.populations` and `PatternRun.emerging` are skipped (`archetypes: []`,
+  `emerging: []`, `vanished: []`, `drift: {"jsd": 0.0, "top": []}`), and an anomaly's
+  `archetype` has no `status`.
+* Motifs and campaigns run over the targeted sessions, linked against the baseline state's
+  campaigns.
+* `report["target"]` is set (`splunk/DESIGN.md` 22.6) with these keys:
+  * `version`, `query`, `cidrs`, `window`;
+  * `requests`, `other_requests`, `claimed_requests`, `sessions`, `nets`;
+  * `not_evaluated = ["cluster", "emerging", "vanished", "drift", "archetype_status", "learn"]`;
+  * `partial = ["campaign", "motifs", "batch_popularity", "related", "waf_then_success",
+    "distributed", "origin_join"]`.
+
+The per-session results are those of a full run of the same rows:
+
+* OUTLIER, PATTERN and signals;
+* fingerprints and neighbours;
+* the kill chains of the campaigns the target's sessions join.
+
+The tests compare them on six attacker IPs of the synthetic estate.
+
+### 24.4 Command line and IR entry points
+
+```
+webprint detect LOG... --state DIR --target-ip 203.0.113.150 [--target-ip 198.51.100.0/24 ...]
+python -m webprint.ir run ... --live-window a,b --target-ip IP|CIDR [--target-ip ...]
+python -m webprint.ir fetch ... --target-ip IP|CIDR [--target-ip ...]
+```
+
+* `--target-ip` can be repeated, and each value may hold several items separated by commas.
+* An invalid target, or `--learn` together with `--target-ip`, prints a message for each bad
+  item and exits. `webprint detect` exits with `EXIT_USAGE` (64), like its other usage errors,
+  because its code 2 already means "anomalies found". `python -m webprint.ir run|fetch` exit
+  with 2.
+* `detect --target-ip` never saves the state, even when the patterns changed.
+* `ir.run(..., target=None)` applies the target to the live input only; the baseline is always
+  built from the full baseline IR. The window is `live_window`.
+* `ir.fetch(..., target=None)` pulls the web slices with `ir.target_web_search(cidrs)` and the
+  extras unfiltered. It writes `"target": cidrs` in each `#wp` meta line.
+* `ir.target_row_keep(row, cidrs)` is the Python reference of the SPL superset filter: an IR web
+  row whose Front Door/WAF client or socket IP, APIM caller IP or any X-Forwarded-For hop, or App
+  Service `CIp`, is in a CIDR. Extra-source and `~drop` rows are always kept.
+* `webprint show/export/graph --entity E` are unchanged.
+
+### 24.5 As built (2026-12-18)
+
+Details the contract left open, which `target.js` must match (the vectors check them):
+
+* **Whitespace.** `split_items` splits on `[ \t\n\r\f\v,]+` (ASCII whitespace only, not
+  `\s`), and items are trimmed of the same six characters. Python and JS disagree on what
+  Unicode whitespace is, so any other space character is a `chars` error.
+* **Length.** `too_long` counts code points (Python `len`; JS `[...item].length`). It is
+  checked before `chars`.
+* **Empty items.** Empty items (after the trim) are skipped and are not in `query`. When no item
+  is left, the only error is `{"item": "", "code": "empty"}`.
+* **Query and errors.** `query` keeps every non-empty item, invalid ones and duplicates
+  included. `too_many` is reported once, on the 17th distinct valid CIDR; later items are
+  checked but not added. The prefix is checked before the address (`1.2.3.999/40` is `prefix`).
+* **Nets.** `covers_net(key)` parses the key with the same grammar and a minimum prefix of 0.
+  A key without `/` (ASN keys) is `False`. `report.target.nets` holds distinct entities, sorted.
+* **Claims.** `claims(r)` is counted only for a request none of whose views was kept.
+* **Iterable form.** `detect(aggs, state, target=T)` keeps only the aggregates `keep_entity`
+  accepts, like aggregate files.
+* **Terms.** `target_terms` always wraps its terms in parentheses, even when there is one term:
+  `(TERM(203.0.113.150*))`.
+* **`target_row_keep`.** It reads the X-Forwarded-For hops of the APIM headers cell with the
+  regex of `webprint_target_ips` (ASCII, case-insensitive), not a JSON parser, so it matches
+  the SPL. Values are trimmed of spaces and tabs (`trim`), and `[v6]...` and `a.b.c.d:port`
+  are cut as in the macro.
+* **Vectors.** `vectors.json` `target` has `split`, `parse`, `parse_search` (with
+  `SEARCH_MIN_PREFIX`), `spl` and `keep_row`.
+* **Demo.** `manifest.target_report` also has `window` (the live IR's whole UTC days,
+  `[1797206400, 1797292800]` for the demo). The demo page passes it as `liveWindow`, because
+  `ir.run` applies `live_window` to the live rows as well as recording it.
+
+**Batch popularity changes per-session results a little.** The live batch's route and
+user-agent popularity (`batch_popularity`, partial) counts only the target's sessions. So a
+client family or route that other live clients share can read as rare. On the 4-day synthetic
+estate, 198.51.100.160 and the stuffing cluster member gain a `rare_ua` signal ("Rare client
+software: headlesschrome"), and the nn score moves by up to 0.002 (0.548536 → 0.54654). The
+features, stages, patterns, verdicts and kill chains stay equal. `tests/test_target.py`
+compares the signals without `rare_ua`/`rare_route` and the nn scores within 0.01. On the docker
+e2e IR, the six attackers were exactly equal.
+
+**Measured** on the docker e2e IR (live day 2026-12-14, baseline state built once, workers 1;
+`detect` includes MAP/JOIN/REDUCE):
+
+| Input | Rows | Detect | Speed-up |
+|---|---|---|---|
+| Full live IR, untargeted | 56 185 | 5.82 s | 1× |
+| Full live IR, `--target-ip 203.0.113.150` (engine filter only) | 56 185 | 3.3–3.7 s | 1.6–1.8× |
+| `target_row_keep` rows (the targeted SPL), 203.0.113.150 | 3 253 | 0.29 s | 20× |
+| the same, 198.51.100.160 / 198.51.100.23 / 203.0.113.88 | 2 850 / 2 375 / 2 697 | 0.41 / 0.20 / 0.31 s | 14× / 29× / 19× |
+| the same, 192.0.2.150 / 91.200.15.27 | 1 522 / 1 589 | 0.07 / 0.09 s | 85× / 67× |
+| the same, 203.0.113.0/24 | 4 648 | 0.66 s | 9× |
+
+Most of the gain comes from fetching fewer rows. On the full IR, parsing and the joins still
+read every row.

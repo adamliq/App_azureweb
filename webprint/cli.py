@@ -200,6 +200,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--min-risk", type=int, default=0)
     p.add_argument("--detail", action="store_true")
     p.add_argument("--pattern-readonly", action="store_true")
+    p.add_argument("--target-ip", action="append", metavar="IP|CIDR",
+                   help="analyse only this client address or range against the baseline "
+                        "(repeatable, commas allowed; IPv4 /16 or longer, IPv6 /48 or longer; "
+                        "never learns, never saves the state)")
     _exec_flags(p)
     _config_flags(p)
     _pattern_flags(p)
@@ -496,22 +500,40 @@ def cmd_tune(args) -> int:
     return EXIT_OK
 
 
+def target_from_args(values, learn: bool = False, window=None):
+    """The Target of repeatable --target-ip values (None when there are none). Raises
+    UsageError with one line per bad item, or when --learn is given too."""
+    if not values:
+        return None
+    from .target import MESSAGES, Target, TargetError, split_items
+    items = [x for v in values for x in split_items(v)]
+    try:
+        t = Target.parse(items, window)
+    except TargetError as e:
+        raise UsageError("\n".join(f"--target-ip {x['item']!r}: {MESSAGES[x['code']]}"
+                                   for x in e.errors)) from None
+    if learn:
+        raise UsageError("--learn cannot be used with --target-ip: a targeted run never learns")
+    return t
+
+
 def cmd_detect(args) -> int:
     from .analyst import analyse_all
     from .engine import aggs_from_paths, detect
+    target = target_from_args(getattr(args, "target_ip", None), args.learn)
     st = _load_state(args)
     prog = _prog(args, "detect")
     detail_out = None
     if args.detail and args.report:
         detail_out = Path(args.report).with_suffix(".results.jsonl")
-    with aggs_from_paths(args.logs, st.cfg, prog=prog) as run:
+    with aggs_from_paths(args.logs, st.cfg, prog=prog, target=target) as run:
         report = detect(run, st, learn=args.learn, detail=args.detail, detail_out=detail_out,
-                        pattern_readonly=args.pattern_readonly, prog=prog)
+                        pattern_readonly=args.pattern_readonly or target is not None, prog=prog)
     if prog:
         prog.step("triage", "analysing anomalies", len(report["anomalies"]))
     analyse_all(report, args.analyst, args.model,
                 campaign_min_keys=st.cfg.campaign_min_keys)
-    if args.learn or (st.patterns_changed and not args.pattern_readonly):
+    if target is None and (args.learn or (st.patterns_changed and not args.pattern_readonly)):
         st.save(Path(args.state))
     if prog:
         prog.finish()
@@ -565,6 +587,13 @@ class _SafeOut:
 def _print_report(report: dict, min_risk: int = 0, out=None) -> None:
     out = _SafeOut(out or sys.stdout)
     an = report.get("anomalies", [])
+    tg = report.get("target")
+    if tg:
+        print(f"Targeted: {', '.join(tg.get('cidrs', ()))}: {tg.get('requests', 0)} requests, "
+              f"{tg.get('sessions', 0)} sessions ({tg.get('other_requests', 0)} other requests "
+              f"read, {tg.get('claimed_requests', 0)} spoofed claims); not evaluated: "
+              f"{', '.join(tg.get('not_evaluated', ()))}; partial: "
+              f"{', '.join(tg.get('partial', ()))}", file=out)
     c = Counter(t for a in an for t in a.get("types", ()))
     print(f"{report.get('sessions', 0)} sessions, {report.get('requests', 0)} requests: "
           f"{c.get('OUTLIER', 0)} outliers, {len(report.get('clusters', []))} clusters "

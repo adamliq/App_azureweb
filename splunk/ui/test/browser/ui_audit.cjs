@@ -344,6 +344,24 @@ async function captureAll(page, theme, vp) {
     await s("graph", "default");
     if (await selectGraphNode(page)) { await page.waitForTimeout(500); await s("graph", "node-selected"); } else log("no graph node hit");
   }
+  if (want("investigate")) {
+    // the header search (splunk/DESIGN.md 22.8): an attacker of the synthetic estate, then a bad query
+    const q = process.env.INVESTIGATE || "203.0.113.150";
+    await page.evaluate(() => document.activeElement?.blur?.());
+    await page.keyboard.press("/");
+    await page.fill('[data-testid="ip-search"]', q);
+    await page.press('[data-testid="ip-search"]', "Enter");
+    await page.waitForSelector('[data-testid="inv-summary"], [data-testid="inv-notfound"]', { timeout: 60000 }).catch(() => {});
+    await quiet(page, 900);
+    await s("investigate", "ip");
+    const row = page.locator('.wp-vt[aria-label="Sessions of the search"] .wp-vt-row').first();
+    if (await row.count()) { await row.click(); await quiet(page, 900); await s("investigate", "session"); }
+    await page.fill('[data-testid="ip-search"]', "999.1.1.1");
+    await page.press('[data-testid="ip-search"]', "Enter");
+    await page.waitForTimeout(300);
+    await s("investigate", "invalid");
+    await page.press('[data-testid="ip-search"]', "Escape");
+  }
   if (want("data")) { await page.click("#tab-data"); await quiet(page); await s("data", "default"); }
   if (want("settings")) {
     await page.click("#tab-settings"); await quiet(page); await page.evaluate(() => window.scrollTo(0, 0)); await s("settings", "default");

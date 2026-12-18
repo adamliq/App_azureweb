@@ -54,6 +54,41 @@ Integration fixes that this run found:
 * `prompt` (new): `src/engine/prompt.js` ports `analyst.build_prompt` from tables that
   `webprint/promptexport.py` (new file) writes to `generated/prompt.json`.
 
+## Targeted runs: one IP or range (2026-12-18)
+
+A targeted run (`splunk/DESIGN.md` 22, `DESIGN.md` 24) analyses only the sessions of a target's
+addresses against the full baseline. The JS half:
+
+* `src/engine/target.js` is the port of `webprint/target.py`: the grammar (`splitItems`,
+  `parseTargets`, the error codes), `Target` (`keep`, `keepEntity`, `coversNet`, `claims`,
+  `payload`, `report`) and the constants. It imports only `net.js` and `pystr.js`.
+* `plan.js` filters the views where they are emitted (`emitViews`, after the joins), with the
+  counters `target_requests`, `target_other_requests` and `target_claimed_requests`.
+  `pipeline.detect` skips CLUSTER, `patternrun.js` skips populations and emerging and omits the
+  archetype `status`, and `report.target` is set. A targeted run never learns and never settles
+  the state.
+* `ingest/spl.js` builds the targeted searches (`targetTerms`, `targetWhere`, `targetWebSearch`,
+  `targetCensusSearch`, `irSearch(kind, defs, {target})`, `censusSearch(defs, {target})`) and
+  holds `targetRowKeep`, the port of `ir.target_row_keep`.
+
+| Check | Where | Result |
+|---|---|---|
+| `split`, `parse`, `parse_search` (72 item lists each, the IPv4-mapped spellings included), `spl` (11 CIDR lists: terms, where, web, census; no IPv6 term) and `keep_row` (29 rows, expanded and zero-padded IPv6 spellings included) equal `vectors.json` `target` | `splunk/ui/test/target.test.mjs` | pass |
+| Targeted demo IR, byte-identical report and results: `203.0.113.150`; `203.0.113.0/24` with `--live-window` (a `net:` view kept, `report.target.window` set); `198.51.100.23,192.0.2.150` | `tests/test_js_parity.py::test_targeted_identical[...]` (3) | pass |
+| IPv6: the demo IR with `203.0.113.150` rewritten to `2001:db8:5::96`, target `2001:db8:5::/64` | `test_targeted_ipv6_identical` | pass |
+| Injection attempts (`1.2.3.4" \| delete`, `1.2.3.4 OR *`, newlines, backticks, macros, `TERM(...)`, subsearches, full-width digits) never parse; the SPL builders refuse anything that is not a normalised CIDR | `target.test.mjs` | pass |
+| The view filter: the socket IP decides, a forged `clientIp` neither pulls in nor pushes out, a claim is counted (`target_claimed_requests`) | `target.test.mjs` | pass |
+| Engine-worker `detect` with `target` on the demo: FULL CHAIN for 203.0.113.150 (`credential_attack/aad_signin/ip`, `foothold/mde_proc/device`, `credential_access/kv/ip`, `privilege/aad_audit/ip`, `cloud_recon/graph/ip`), the same nn score, signals and fingerprint as the full run, and a full detect afterwards still gives the manifest's sha256 (state unchanged) | `target.test.mjs` | pass |
+
+An IPv4-mapped IPv6 address (`::ffff:1.2.3.4`, `::ffff:102:304`, `0:0:0:0:0:ffff:cb00:7196`, or
+a range inside `::ffff:0:0/96`) is the error `mapped` in both grammars, so no CIDR the grammar
+accepts can fail the SPL builders' check (Python 3.13 would write it with a dotted quad, which
+the check refuses). Net keys (`covers_net`) skip this check. Vectors and
+`test_mapped_targets_never_reach_the_spl_builders` cover it.
+
+Not covered by a parity test: `webprint detect` on aggregate files (`keep_entity`); the JS engine
+reads IR only.
+
 ## Tolerances
 
 None in use. `splunk/ui/test/parity_tolerances.json` keeps one reviewed, inactive T1 entry for
@@ -148,6 +183,9 @@ control-character key separators are built with `String.fromCodePoint` in `parse
 ```
 python -m webprint.jsexport                      # regenerate splunk/ui/src/engine/generated
 pytest tests/test_js_parity.py -q                # Python against JS (needs node >= 22)
+pytest tests/test_js_parity.py -q -k targeted     # the targeted runs only
+node tools/parity_dump.mjs --dir ../../docs/demo/data --out OUT --target-ip 203.0.113.150 \
+     [--live-window 1797206400,1797292800]       # one targeted run (cd splunk/ui first)
 cd splunk/ui && node --test test/py.test.mjs test/engine.test.mjs
 node tools/parity_dump.mjs --dir ../../docs/demo/data --out OUT --stages   # stage dumps
 ```

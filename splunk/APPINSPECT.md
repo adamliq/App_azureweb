@@ -41,6 +41,12 @@ The skipped check is `check_for_valid_package_id`. It applies only to packages t
   answer as Python, and nothing in the app opens a connection to any address (every fetch is
   relative to Splunk Web; `tools/check_package.mjs` enforces it). Splitting the string to hide it
   from the scanner would defeat the check, so it is listed here instead.
+  The same warning also names "PRIVATE IP 10.0.0.0 is found in appserver/static/pages/webprint.js".
+  That is the first entry of the engine's private and bogon range tables (`src/engine/net.js`,
+  the port of the tables in `webprint/config.py` and `webprint/parser.py`: `10.0.0.0/8`, `172.16.0.0/12`, ...), which classify client
+  addresses. The UI bundle includes them since the IP search and Investigate view
+  (`src/engine/lookup.js`) parse and group addresses in the page. They are data, never a host
+  the app connects to.
 
 Reviewed public ranges in the engine bundle that AppInspect does not flag but
 `tools/check_package.mjs` would (they are allowed there by `REVIEWED_CONFIG_RANGES` in

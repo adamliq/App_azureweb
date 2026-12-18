@@ -401,6 +401,35 @@ The start-up benchmark decides per machine, and the decision is cached.
 The inverted kernels win at every density. The rows kernel is kept for dense query blocks and
 as a cross-check. JS and WASM results are bitwise equal.
 
+## Targeted runs: one IP against the whole window (docker e2e, `page_e2e.cjs`)
+
+Splunk Web over HTTPS in the `wp-https` container, Chromium with WebGPU on SwiftShader, the
+same machine as above. The baseline (2026-12-04 to 2026-12-14) is built and tuned once per rung;
+then the Data view's **Analyse one IP** runs `203.0.113.150` (the ARTEX attacker) over the live
+day 2026-12-14, and the Analyse card runs the whole live day. Times are wall clock from the button
+press until the job panel closes: the Splunk searches (census and slices), the transfer, parsing
+and detection. Three passes on two rungs (2026-12-18):
+
+| Rung | Pass | Rows fetched, targeted | Rows fetched, whole day | Targeted s | Whole day s | Speed-up |
+|---|---|---|---|---|---|---|
+| gpu | 1 | 3 253 | 56 185 | 1.2 | 15.5 | 13x |
+| gpu | 2 | 3 253 | 56 185 | 1.3 | 13.8 | 11x |
+| gpu | 3 | 3 253 | 56 185 | 1.1 | 14.0 | 13x |
+| js | 1 | 3 253 | 56 185 | 1.2 | 16.0 | 13x |
+| js | 2 | 3 253 | 56 185 | 1.8 | 18.7 | 10x |
+| js | 3 | 3 253 | 56 185 | 1.1 | 13.7 | 12x |
+
+* The targeted web search returns 5.8% of the day's rows (2 slices; the extra sources are
+  fetched unfiltered and are included in both counts). The targeted report (1 session, 801
+  requests, 1 anomaly, campaign K0016 FULL CHAIN) equals Python's `ir run --target-ip
+  203.0.113.150 --live-window 1797206400,1797292800` on the rows of `ir fetch --target-ip`, byte
+  for byte, on both rungs; the whole-day report stays identical to Python's after the targeted
+  run (a targeted run never changes the state).
+* The speed-up grows with the window, because the targeted cost is dominated by fixed costs
+  (search dispatch, the extra sources) while the whole-window cost scales with its rows. The
+  Python engine on the same IR (DESIGN.md 24.5) shows the detection part alone: 0.29 s on the
+  targeted rows against 5.82 s on the whole day (20x).
+
 ## Other checks
 
 * **JIT probe** (16 passes over 64K):

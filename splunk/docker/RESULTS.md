@@ -67,11 +67,32 @@ Start-up benchmark (auto pass): wasm 27.1 ms, js 22.1 ms, single 38.4 ms, gpu 53
 Classic view: boots. Screenshots: `app/screenshot-overview.png`, `app/screenshot-anomalies.png`, `app/screenshot-patterns.png`, `app/screenshot-patterns-archetype-map.png`, `app/screenshot-patterns-emerging.png`, `app/screenshot-campaigns.png`, `app/screenshot-campaigns-kill-chain.png`, `app/screenshot-graph.png`, `app/screenshot-data.png`, `app/screenshot-settings-capabilities.png`.
 Checks: 26 passed, 0 failed.
 
-## Step 7: AppInspect gate (PASS, `webprint-0.1.0.spl`)
+## Step 6, 2026-12-18: search and single-IP targeting (`page_e2e.cjs`, RUNGS=gpu,js)
+
+The same flow with the targeted step between Apply and the full Analyse, against `report_target_py.json` (step 5a), and the header search on the full run.
+
+The installed app, opened at `/en-US/app/webprint/webprint?wp_rung=<rung>` and driven through its own controls: the synth
+config dropped on the Data view, Plan, Build (2026-12-04 to 2026-12-14 from Splunk), Tune, Apply, Analyse (2026-12-14).
+The run's canonical report is compared byte for byte with the Python engine's report on the same SPL output.
+
+| rung | P | kernel | storage | slices (live) | plan s | baseline s | tune s | analyse s | GPU queries (CPU re-run) | report = Python |
+|---|---|---|---|---|---|---|---|---|---|---|
+| gpu | 3 | wasm | opfs-sync | 2 | 0.8 | 17.3 | 2.9 | 14.0 | 9549 (0) | **yes** |
+| js | 3 | js | opfs-sync | 2 | 0.6 | 17.0 | 0.5 | 13.7 | - | **yes** |
+
+Targeted run on gpu (203.0.113.150, the live day, from the Data view's "Analyse one IP"): 3253 rows in 2 slices against 56185 for the full window; analyse 1.1 s against 14.0 s; report = Python: **yes**.
+
+Targeted run on js (203.0.113.150, the live day, from the Data view's "Analyse one IP"): 3253 rows in 2 slices against 56185 for the full window; analyse 1.1 s against 13.7 s; report = Python: **yes**.
+
+Header search on the full run: 198.51.100.160 -> Investigate, 21 session rows.
+Classic view: boots. Screenshots: `app/screenshot-overview.png`, `app/screenshot-anomalies.png`, `app/screenshot-patterns.png`, `app/screenshot-patterns-archetype-map.png`, `app/screenshot-patterns-emerging.png`, `app/screenshot-campaigns.png`, `app/screenshot-campaigns-kill-chain.png`, `app/screenshot-graph.png`, `app/screenshot-data.png`, `app/screenshot-settings-capabilities.png`, `app/screenshot-search.png`, `app/screenshot-data-target.png`, `app/screenshot-investigate-target.png`.
+Checks: 28 passed, 0 failed.
+
+## Step 7: AppInspect gate (PASS, `webprint-0.1.0.spl`, 2026-12-18)
 
 ```
 cloud: error 0, failure 0, future_failure 0, warning 1, success 96, not_applicable 150, manual_check 0, skipped 1
-  WARNING check_hostnames_and_ips (justified in APPINSPECT.md): PRIVATE IP 169.254.169.254 is found in appserver/static/pages/engine.host.mjs:418 File: appserver/static/pages/engine.host.mjs Line Number: 418
+  WARNING check_hostnames_and_ips (justified in APPINSPECT.md): PRIVATE IP 169.254.169.254 is found in appserver/static/pages/engine.host.mjs:422 File: appserver/static/pages/engine.host.mjs Line Number: 422 | PRIVATE IP 10.0.0.0 is found in appserver/static/pages/webprint.js:1527 File: appserver/static/pages/webprint.js Line Number: 1527 | PRIVATE IP 203.0.113.
 private_victoria: error 0, failure 0, future_failure 0, warning 1, success 94, not_applicable 148, manual_check 0, skipped 1
-  WARNING check_hostnames_and_ips (justified in APPINSPECT.md): PRIVATE IP 169.254.169.254 is found in appserver/static/pages/engine.host.mjs:418 File: appserver/static/pages/engine.host.mjs Line Number: 418
+  WARNING check_hostnames_and_ips (justified in APPINSPECT.md): PRIVATE IP 169.254.169.254 is found in appserver/static/pages/engine.host.mjs:422 File: appserver/static/pages/engine.host.mjs Line Number: 422 | PRIVATE IP 10.0.0.0 is found in appserver/static/pages/webprint.js:1527 File: appserver/static/pages/webprint.js Line Number: 1527 | PRIVATE IP 203.0.113.
 ```

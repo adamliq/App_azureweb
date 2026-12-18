@@ -33,6 +33,7 @@ Contents:
 19. GitHub Pages demo
 20. Security, privacy and known gaps
 21. Build order and file ownership (assignments A to D)
+22. IP search and single-IP targeting
 
 ---
 
@@ -1851,3 +1852,475 @@ Order:
 | M3 full parity | full report, results and state equal on R2; on R1 and R0 in Playwright |
 | M4 Splunk | docker e2e green on every rung; screenshots; RESULTS.md |
 | M5 release | AppInspect gate (cloud + private_victoria) 0/0/0, warnings justified; demo published; PERFORMANCE.md written |
+
+---
+
+## 22. IP search and single-IP targeting
+
+Two features answer "what do we know about this address?". **Search** looks an IP, a range or
+an entity up in the run that is open, in the page, with no new computation. **Target** analyses
+only that address (or range) over any window against the existing baseline. SPL filters first,
+so a target costs a fraction of a full window. Python and the browser give byte-identical reports
+for a targeted run, as for any run (section 5). `DESIGN.md` section 24 is the Python half of this
+contract.
+
+### 22.1 Decisions
+
+| # | Decision | Why |
+|---|---|---|
+| T1 | The target is a list of IPv4/IPv6 addresses or CIDRs, validated by one grammar (22.2), the same in Python and JS. Only the normalised CIDR text it produces ever reaches SPL. | Never interpolate user text into a search. Parity needs one definition. |
+| T2 | **The filter is on views, after correlation.** A request is the target's when one of its `ip:` views names an address in a target CIDR. The `ip:` entity is the client IP that `sessionize.views` resolved with the join and X-Forwarded-For trust rules (`DESIGN.md` 6.1, 7.1), so a spoofed header cannot pull foreign traffic in or push the target out. Joins and facts still see every row. | The entity already encodes the trust rules. A filter on raw fields would either trust headers or re-implement the rules. |
+| T3 | **SPL fetches a superset; the engine decides.** SPL keeps a web row when any IP field it carries (including every hop of APIM's X-Forwarded-For) is in a target CIDR. The engine then applies T2 exactly. | SPL cannot know `afd_backend` / `trusted_proxies`. A superset is always safe. Rows SPL keeps that are not the target's are counted (22.5) and dropped. |
+| T4 | **Extra sources are fetched unfiltered** for the window. | Defender `DeviceProcessEvents` has no client IP and joins by device. Entra audit and Graph join by identity, and the identity often comes from an earlier joined episode. An IP filter would break the ARTEX chain (foothold via device). The extra sources are small on the synthetic live day (1 497 extra rows against 54 688 web rows), but a tenant with heavy Graph or Key Vault logging can have more extra rows than web rows, so a targeted plan counts them (`webprint_extras_census`, `plan.extrasEvents`) and the estimate and the UI say they are fetched whole. |
+| T5 | **App Service rows behind Front Door or APIM are not fetched.** App Service rows are fetched only when `CIp` is in the target, as for origin-bypass traffic. | Rows behind Front Door carry Front Door's egress address, not the client. They join the target's requests only through the heuristic join 3/5, whose sole effect on the target's sessions is `origin_status`/`sub_status`. Front Door's own status already reflects that. Fetching them would mean fetching every fronted App Service row, about 30% of the web rows. Measured (22.10): no difference for six attacker IPs. Recorded as `partial: origin_join`. |
+| T6 | Results that depend on the whole live population are either **not evaluated** (`cluster`, `emerging`, `vanished`, `drift`, `archetype_status`) or **partial**: computed over the targeted sessions and the baseline state only (`campaign`, `motifs`, `batch_popularity`, `related`, `waf_then_success`, `distributed`, `origin_join`). `report.target` lists both. Every view shows them in a banner. | Honest output. Per-session results (OUTLIER, PATTERN, signals, fingerprints, neighbours, kill chain) are valid. |
+| T7 | A targeted run **never learns and never changes the state**: `learn` is refused, and patterns run read-only (the pattern state is deep-copied, 13.5 of `DESIGN.md`). The baseline is always built from the full baseline window. | A target is a question asked of the baseline, not new normal behaviour. |
+| T8 | Search is a **page-side view query** (`lookup`) answered by `ReportModel`, for engine runs and imported reports alike. | It works in the Pages demo and on imported Python reports with no engine. |
+
+### 22.2 Target grammar (`webprint/target.py` and `splunk/ui/src/engine/target.js`)
+
+`split_items(text)` splits a field on commas and whitespace (`[\s,]+`) and drops empty items.
+`parse_targets(items, min_prefix=MIN_PREFIX)` reads each item in turn:
+
+1. Trim it. An empty list gives error `empty`.
+2. Length at most 49 characters, else `too_long`.
+3. Only `[0-9A-Fa-f.:/]` characters, else `chars`. This also rejects zone ids (`%`), brackets,
+   ports and spaces.
+4. At most one `/`. The prefix is 1 to 3 ASCII digits and at most 32 (v4) or 128 (v6), else
+   `prefix`. Without a prefix, the length is 32 or 128.
+5. The address:
+   * with a `:`, IPv6: 8 groups of 1 to 4 hex digits, or fewer with exactly one `::`. An
+     embedded dotted quad (`::ffff:1.2.3.4`) is rejected, because Python 3.13 changed its
+     `str()`.
+   * without a `:`, IPv4: 4 decimal parts of 1 to 3 digits, each at most 255, no leading zero
+     unless the part is `0`.
+   * anything else gives `address`, except an IPv6 text ending in a dotted quad whose value is
+     IPv4-mapped (`::ffff:1.2.3.4`), which gives `mapped`.
+6. An IPv6 network inside `::ffff:0:0/96` (an IPv4-mapped address in hex, `::ffff:102:304`)
+   is `mapped`: the engine and the searches key an IPv4 client by its IPv4 text, so the analyst
+   is asked for `1.2.3.4` instead. Net keys (`covers_net`) skip this check.
+7. The host bits are cleared (`ip_network(strict=False)`). The prefix must be at least
+   `min_prefix`: `{4: 16, 6: 48}` for a target, `{4: 8, 6: 32}` for search. A shorter prefix is
+   `too_broad`.
+8. The normalised text is Python's `str(ipaddress.ip_network(...))`: `203.0.113.150/32`,
+   `203.0.113.0/24`, `2001:db8:5::/64`, lower case, RFC 5952 compression.
+9. Duplicates (equal normalised text) are dropped. More than 16 distinct CIDRs is `too_many`,
+   reported on the 17th.
+
+Results:
+
+* `cidrs`: the CIDRs sorted by (version, network as an integer, prefix).
+* `query`: the trimmed items in the order given.
+* `errors`: `[{item, code}]` in input order.
+
+Error codes are the contract. The message texts are UI strings (`labels.js`).
+
+```python
+# webprint/target.py (new; PY)
+TARGET_VERSION = 1
+MAX_TARGETS = 16
+MIN_PREFIX = {4: 16, 6: 48}
+SEARCH_MIN_PREFIX = {4: 8, 6: 32}
+NOT_EVALUATED = ("cluster", "emerging", "vanished", "drift", "archetype_status", "learn")
+PARTIAL = ("campaign", "motifs", "batch_popularity", "related", "waf_then_success",
+           "distributed", "origin_join")
+
+class TargetError(ValueError):
+    errors: list[dict]                     # [{"item": str, "code": str}]
+
+def split_items(text: str) -> list[str]
+def parse_targets(items: Iterable[str], min_prefix: dict = MIN_PREFIX
+                  ) -> tuple[list[str], list[str], list[dict]]          # (cidrs, query, errors)
+
+@dataclass(frozen=True)
+class Target:
+    cidrs: tuple[str, ...]
+    query: tuple[str, ...]
+    window: tuple[float, float] | None = None
+    @classmethod
+    def parse(cls, items: Iterable[str], window=None) -> "Target"      # TargetError on any error
+    def contains(self, ip: str) -> bool        # NetClassifier(cidrs).contains(strip_ip_port(ip))
+    def covers_net(self, key: str) -> bool     # net key "a.b.c.0/24" or "x::/64" inside one CIDR;
+                                               # "AS13335" and unparsable keys -> False
+    def keep(self, view: View) -> bool         # 22.4
+    def keep_entity(self, entity: str) -> bool # the same rule on an entity string (agg files)
+    def claims(self, r: WebRequest) -> bool    # 22.4
+    def payload(self) -> dict                  # {"cidrs": [...], "query": [...], "window": [a, b] | None}
+    @classmethod
+    def from_payload(cls, d: dict) -> "Target" # worker processes
+    def report(self, stats: Mapping, lives) -> dict                     # 22.6
+```
+
+```js
+// splunk/ui/src/engine/target.js (new; JS). Same names, same results, same error codes.
+export const TARGET_VERSION, MAX_TARGETS, MIN_PREFIX, SEARCH_MIN_PREFIX, NOT_EVALUATED, PARTIAL;
+export class TargetError extends Error { /* name "TargetError"; .errors [{item, code}] */ }
+export function splitItems(text) → string[]
+export function parseTargets(items, minPrefix = MIN_PREFIX) → { cidrs: string[], query: string[], errors: {item, code}[] }
+export class Target {
+  constructor(cidrs, query, window = null)
+  static parse(items, window = null)          // throws TargetError
+  contains(ip); coversNet(key); keep(view); keepEntity(entity); claims(r);
+  payload(); static fromPayload(d); report(stats, lives)
+}
+```
+
+`target.js` is pure. It imports only `net.js` and `pystr.js`, so the page bundle can import it for
+inline validation in the Data view and the search box.
+
+### 22.3 SPL
+
+The generated macros change. `python -m webprint.ir macros` writes them, and the golden test
+keeps `macros.conf` current:
+
+| Macro | Definition |
+|---|---|
+| `webprint_ir_web_body` | `` `webprint_records` \| <pre> \| <typed> \| eval <slots> ``: today's `webprint_ir_web` without its first two macros and without the tail |
+| `webprint_ir_tail` | `\| table cat f00 ... f28 \| append [\| makeresults \| eval cat="~end" \| table cat]` |
+| `webprint_ir_web` | `` `webprint_base` `webprint_web_terms` \| `webprint_ir_web_body` `webprint_ir_tail` ``: **its expansion is byte-identical to today's** (tested) |
+| `webprint_target_ips` | the multivalue `wp_ips` of every candidate client address of a projected web row (below) |
+
+`webprint_target_ips` is generated. Slot numbers come from `WEB_FIELDS` by name and are never
+hard-coded:
+
+```
+rex field=<apim requestheaders slot> max_match=0 "(?i)\[\s*\"x-forwarded-for\"\s*,\s*\"(?<wp_xff>[^\"]*)\""
+| eval wp_xff=if(isnull(wp_xff), null(), split(mvjoin(wp_xff, ","), ","))
+| eval wp_ips=case(cat=="afd", mvappend(<afd clientip>, <afd socketip>),
+                   cat=="waf", mvappend(<waf clientip>, <waf socketip>),
+                   cat=="apim", mvappend(<apim calleripaddress>, wp_xff),
+                   cat=="app", <app cip>)
+| eval wp_ips=mvmap(wp_ips, trim(wp_ips))
+| eval wp_ips=mvmap(wp_ips, case(match(wp_ips, "^\["), replace(wp_ips, "^\[([^\]]*)\].*$", "\1"),
+                                  mvcount(split(wp_ips, ":"))==2, mvindex(split(wp_ips, ":"), 0),
+                                  true(), wp_ips))
+```
+
+`ir.TARGET_IP_FIELDS = {"afd": ("clientip", "socketip"), "waf": ("clientip", "socketip"), "apim":
+("calleripaddress",), "app": ("cip",)}` and `ir.TARGET_XFF = ("apim", "requestheaders")` drive
+both this macro and its Python reference `target_row_keep` (22.8). The last `eval` is
+`config.strip_ip_port` in SPL.
+
+**Dynamic parts.** These are built from normalised CIDRs only, by `ir.target_*` in Python and
+`ingest/spl.js` in JS, and the two outputs are byte-equal (vectors, 22.9):
+
+* **Raw-term prefilter** `target_terms(cidrs)`: `(TERM(t1) OR TERM(t2) ...)`, with terms
+  de-duplicated in CIDR order. Each term is the whole address or the covering octet-aligned prefix,
+  followed by `*`:
+
+  | CIDR | term |
+  |---|---|
+  | v4 `/32` | `TERM(203.0.113.150*)` |
+  | v4 `/24` to `/31` | `TERM(203.0.113.*)` |
+  | v4 `/16` to `/23` | `TERM(203.0.*)` |
+  | any v6 (`/128` included) | none: the **whole** prefilter is dropped (`""`) |
+
+  The trailing `*` also catches `ip:port`, `\"ip\"` (properties held as a JSON string: `\` is
+  not a breaker, so the indexed token is `203.0.113.150\`) and `[v6]:port`. A wrong match costs
+  only a row that the exact filter then drops.
+* **Exact filter** `target_where(cidrs)`:
+  `where isnotnull(mvfilter(cidrmatch("203.0.113.150/32", wp_ips) OR cidrmatch(...)))`.
+* **Targeted web search** `target_web_search(cidrs)`: the non-empty parts joined by single
+  spaces:
+  ``"`webprint_base` `webprint_web_terms` " + terms + " | `webprint_ir_web_body` | `webprint_target_ips` | " + where + " `webprint_ir_tail`"``.
+  With no terms, the text is ``"`webprint_base` `webprint_web_terms` | `webprint_ir_web_body` | ..."``.
+* **Targeted census** `target_census_search(cidrs)`:
+  ``"| tstats count where `webprint_base` " + terms + " by _time span=1h | eval t=_time | fields t count"``.
+  With no terms, it is today's census search, unchanged.
+* **Extra sources**: `` `webprint_ir_extras` ``, unchanged and unfiltered (T4). A targeted
+  plan also runs ``| `webprint_extras_census` | eval t=_time | fields t count`` (generated:
+  `tstats count where `webprint_base` (<extra category terms>) by _time span=1h`, a hyphenated
+  category written `TERM(...)` because tstats takes no quoted phrase) and records the sum as
+  `plan.extrasEvents`, which the estimate shows.
+* Defence in depth: both implementations throw unless every CIDR matches
+  `^(?:[0-9.]+/\d{1,2}|[0-9a-f:]+/\d{1,3})$` before building text.
+
+**To verify in docker (the UI builder's e2e step):** `TERM(x*)` in a search and in
+`tstats ... where`; `cidrmatch` inside `mvfilter` on v4 and v6. Fallbacks, if one fails: the
+quoted phrase `"203.0.113.150"` as the prefilter, and
+`mvmap(wp_ips, if(cidrmatch(c, wp_ips), wp_ips, null()))` as the filter. Record the result in
+`splunk/docker/RESULTS.md`.
+
+**IPv6 has no term.** One IPv6 address has many spellings in `_raw` (expanded
+`2001:db8:5:0:0:0:0:96`, leading zeros `2001:0db8:0005::0096`, upper case), and a `TERM` matches
+only one of them, while `cidrmatch` and the engine accept all. So an IPv6 target, even a `/128`,
+drops the prefilter: the targeted web search reads every web event of the window and keeps the
+target's rows with the exact filter, the census is today's, and Investigate offers no raw-events
+link for an IPv6 query. An IPv4-mapped v6 address in a log never matches a v4 target, and an
+IPv4-mapped target (`::ffff:a.b.c.d`, in any spelling) is refused with the `mapped` code (22.2).
+
+### 22.4 Engine semantics: which requests a targeted run keeps
+
+The filter runs where views are emitted. This is in `parallel._emit_views` in Python and
+`plan.js emitViews` in JS. It is never inside `views()`: `_primary`/`emitFact` (the join facts
+and their patches) still use the full view list of every request, so the target's Front Door
+requests receive their APIM and App Service patches from rows that are not the target's.
+
+```
+emit_views(sp, r, seq, cfg, vs=None, target=None, stats=None):
+    vs = views(r, cfg) if vs is None else vs
+    if not vs: return
+    keep = None
+    if target is not None:
+        keep = {n for n, v in enumerate(vs) if target.keep(v)}
+        if keep: stats["target_requests"] += 1
+        else:
+            stats["target_other_requests"] += 1
+            if target.claims(r): stats["target_claimed_requests"] += 1
+            return
+    for n, v in enumerate(vs):
+        if keep is None or n in keep:
+            emit(..., (wire(r), v.kind, v.display, v.target, v.peers, n == 0))   # primary flag and
+                                                                               # peers unfiltered
+```
+
+* `Target.keep(view)`:
+  * `ip:` views: the address is `entity[3:].split("|", 1)[0]` (the `ip+ua` form too), and
+    `contains(address)` decides.
+  * `net:` views: `covers_net(entity[4:])`, so a `net:` session is kept only when the network
+    lies wholly inside one target CIDR. Its copies then all come from target addresses, and the
+    session is complete. ASN nets are never kept.
+  * `key:`, `user:` and `origin:` views are dropped: they mix other clients. An API call by the
+    target still reaches its `ip:` session through the ip copy (7.1). A call that the exact Front
+    Door join already represents reaches it through the Front Door request.
+* Why spoofing cannot move traffic:
+  * Front Door: the entity is the TCP `socket_ip`; `clientIp` is used only behind a trusted
+    proxy. A foreign client that sends `X-Forwarded-For: <target>` stays itself, and the
+    target's own forged header leaves it the target.
+  * APIM: X-Forwarded-For is believed only from Front Door's backend or a trusted proxy, and the
+    client is the right-most hop that is not a trusted proxy.
+  * App Service: `CIp` is the TCP peer.
+* `Target.claims(r)` is true when the request was not kept and either `contains(r.client_ip)`,
+  or `r.flags & B_XFF` and `contains(r.xff)`. Such a request named the target only through a
+  claim the engine does not believe. The count is spoofing evidence and is shown, never
+  attributed.
+* Requests with no views (allow-listed clients and the like) are not counted.
+* Aggregate files (`webprint export` output) given to a targeted detect are filtered by
+  `keep_entity(agg.entity)`.
+* The batch plan carries the target:
+  * Python: `Plan.target: Target | None`, sent to workers as `Target.payload()`;
+    `run_plan(..., target=None)`, `aggs_from_paths(..., target=None)`,
+    `aggs_from_records(..., target=None)`; `AggRun.target`.
+  * JS: `new PlanBuilder(cfg, {purpose, progress, target})`,
+    `runPlan(records, cfg, {purpose, progress, target})`; `AggRun.target`.
+  * The baseline purpose refuses a target (`ValueError`).
+* The cross-session marks run on what is left: `drop_benign_nets`, `mark_distributed` and
+  `mark_waf_then_success` (marked partial).
+
+`detect(run, state, ...)` reads `run.target`. The Iterable-of-aggs form takes a `target=` keyword
+in Python and the `target` option in JS. When a target is set:
+
+1. `learn=True` raises `ValueError("a targeted run never learns")` (JS: `Error`, same message).
+2. `pattern_readonly` is forced to true, so the pattern state is deep-copied and
+   `patterns_changed` stays false. The caller never saves the state. JS `EngineSession.detect`
+   does not `settle()`.
+3. CLUSTER is skipped. `_clusters` is not called; `clusters = {}`, `member = {}` and no session
+   gets the `CLUSTER` type. `report.clusters` is `[]`.
+4. In `PatternRun`, `populations()` and `emerging()` are skipped. The report gets
+   `archetypes: []`, `emerging: []`, `vanished: []` and `drift: {"jsd": 0.0, "top": []}` (the
+   existing fallbacks). `_arch(x, full=True)` **omits** `status`.
+5. `mine_motifs` and `campaigns` run unchanged on the targeted sessions. Campaigns link against
+   the baseline state's campaigns. New campaign ids (`K....`) are local to the run.
+6. `report["target"] = target.report(run.parse_stats, lives)` (22.6) is set right after the
+   report dict is built, before `prun.finish`.
+7. Everything else is unchanged: OUTLIER, PATTERN, CAMPAIGN flags, signals, fingerprints,
+   neighbours, results rows, kill chains and the analyst.
+
+### 22.5 Counters
+
+When a target is set, `parse_stats` gains `target_requests`, `target_other_requests` and
+`target_claimed_requests`. They are absent otherwise, so the reports of untargeted runs do not
+change.
+
+### 22.6 `report.target`
+
+`report.target` is present only in targeted runs:
+
+```json
+"target": {
+  "version": 1,
+  "query": ["203.0.113.150"],
+  "cidrs": ["203.0.113.150/32"],
+  "window": {"start": "2026-12-14T00:00:00Z", "end": "2026-12-15T00:00:00Z"},
+  "requests": 412,
+  "other_requests": 1187,
+  "claimed_requests": 0,
+  "sessions": 1,
+  "nets": [],
+  "not_evaluated": ["cluster", "emerging", "vanished", "drift", "archetype_status", "learn"],
+  "partial": ["campaign", "motifs", "batch_popularity", "related", "waf_then_success",
+              "distributed", "origin_join"]
+}
+```
+
+| Field | Value |
+|---|---|
+| `window` | the requested analysis window (`ir.run`'s `live_window`, JS `runIr`'s `liveWindow`, the Splunk plan's `[earliest, latest]`), formatted with `engine._iso`; `null` when the run read files with no window |
+| `requests`, `other_requests`, `claimed_requests` | the 22.5 counters, 0 when absent |
+| `sessions` | the number of targeted sessions |
+| `nets` | the sorted entities of the `net:` sessions that were kept |
+| `not_evaluated`, `partial` | the module constants, in their order |
+
+`report.window` stays the data-derived window, as today.
+
+### 22.7 Ingest and RPC
+
+* `SlicePlan.target?: string[]` (CIDRs). `Slice.target?: string[]` is set on `web` slices only.
+* `makePlan(req, ctx)` copies `req.target`.
+* `SplunkSource.plan(req)` runs the targeted census when `req.target` is set.
+* `SplunkSource.open(slice)` uses `irSearch(slice.kind, macros, {target: slice.target})`.
+* `collect(source, plan)` passes `target` through when it plans a bare request.
+* The census of a targeted plan is small, so its slices are large (still at most 24 h).
+* `lastFetch` records the target.
+
+`ingest/spl.js`:
+
+```js
+export const TARGET_CIDR_RE = /^(?:[0-9.]+\/\d{1,2}|[0-9a-f:]+\/\d{1,3})$/;
+export function targetTerms(cidrs) → string                 // "" when any CIDR has no term
+export function targetWhere(cidrs) → string
+export function irSearch(kind, defs = null, { target = null } = {})      // only kind "web" is filtered
+export function censusSearch(defs = null, { target = null } = {})
+```
+
+Engine-worker methods (section 12):
+
+| Method | Change |
+|---|---|
+| `detect` | adds `target?: {ips: string[]}` to `{files?, plan?, learn?, detail?}`. The worker runs `Target.parse(ips, window)` with window `= plan ? [earliest, latest] : null`. A `TargetError` returns `{name: "TargetError", message, detail: {errors}}`. `learn` with a target is an error. The fetch plan gets `target: cidrs`, and the PlanBuilder gets the Target. The result adds `target: report.target`. The run label is `IP <query joined by ", ">`. |
+| `planIr` | adds `target?: {ips}` → `SlicePlan.target`, with targeted estimates |
+| `runs` | each entry adds `target: {query, cidrs} \| null` |
+| `openRun` | the summary adds `target` |
+| `lookup` | a new view query (`VIEW_METHODS` in `engine/index.js` and `VIEW_QUERIES` in `ui/model/api.js`), answered by `ReportModel.lookup` (22.8) |
+
+`runIr({..., target = null})` (`engine/run.js`) takes the raw items and window `liveWindow`.
+`tools/parity_dump.mjs` takes `--target-ip X` (repeatable) and `--live-window a,b`.
+
+### 22.8 Search (`ReportModel.lookup`) and the UI
+
+**Query** (`ui/model/lookup.js`, `parseQuery(text) → {kind, cidrs, entity, text, error}`):
+
+* `^(ip|net|key|user|origin):\S+` is kind `entity`. An `ip:` entity also runs the IP lookup for
+  its address.
+* An IP or CIDR (22.2 with `SEARCH_MIN_PREFIX`) is kind `ip` (a `/32` or `/128`) or `cidr`.
+* Anything else of 3 or more characters is kind `text`: a case-insensitive substring of
+  `entity` or `display`.
+* Otherwise the error code from 22.2 is returned.
+
+**`lookup({query, offset = 0, limit = 200, sort = {key: "start", dir: "asc"}})`** works over the
+union of `report.results` (every session when the run has detail rows) and `report.anomalies`
+(by `session_id`; the anomaly wins). Without results, `coverage` is `"anomalies"`.
+
+```
+{ query, kind, cidrs: string[], net: string | null,          // the /24 (/64) of a single IP
+  error: string | null, coverage: "results" | "anomalies",
+  sessions: {total, offset, columns: {session_id, entity, display, kind, scope, start, end,
+             requests, types, anomaly, nn_score, verdict, risk, pattern, campaign, archetype}},
+  entities: [{entity, display, kind, scope, sessions, anomalies, requests, max_risk, first, last}],
+  verdicts: {verdict: n}, signals: [{kind, sessions}], patterns: [{id, sessions}],
+  campaigns: [{id, sessions, full_chain, status, kill_chain}],   // from report.campaigns
+  neighbours: [{session_id, entity, score, from}],    // top 10 other-entity baseline neighbours
+  related: [session_id],                              // union of the matched anomalies' related
+  window: {start, end} | null,
+  raw: {spl, earliest, latest} | null,                // null for a v6 range or in the demo
+  graph: [{scope: "entity", entity}],                 // one per matched ip:/net:/other entity, <= 20
+  target: report.target | null }
+```
+
+* **Scope** of a session:
+  * `ip` or `cidr`: `kind == "ip"` and its address is in the CIDRs.
+  * `net`:
+    * a `net:` session whose network contains or overlaps the address or range, or
+    * an `ip:` session in the same `/24` (`/64`, from `net_prefix_v4/v6` in the report's
+      config, default 24/64) that is not in the CIDRs.
+  * `entity`: an exact entity match (and `ip:X|ua` forms).
+  * `text`: a substring match.
+* `raw.spl` is `` `webprint_base` `` followed by `targetTerms(cidrs)`. It spans
+  `window.start - 3600` to `window.end + 3600`. Entities other than IPs use the existing
+  `rawEventsSpl`.
+
+**UI** (`src/ui/**`):
+
+* A search box in the header (`data-testid="ip-search"`, placeholder "IP, CIDR or entity").
+* `/` focuses it unless focus is in an `input`, `textarea`, `select` or `[contenteditable]`.
+  `Enter` opens the **Investigate** tab (`#investigate`, after Graph) with the query, and
+  `Escape` clears.
+* Inline validation uses `parseTargets`. The query is kept in `focus.lookup` and
+  `sessionStorage`.
+* The Investigate view (`views/investigate.jsx`) shows:
+  * a summary strip (sessions, anomalies, verdict counts, first and last seen);
+  * the sessions table (`VirtualTable` with a scope column), which opens the `SessionPanel`;
+  * entity rows with "Show in graph" (`showGraph({scope: "entity", entity})`);
+  * campaigns with their `KillChain` (FULL CHAIN badge);
+  * signals and patterns chips, and neighbours;
+  * "Open raw events in Search" (disabled outside Splunk, as in the session panel);
+  * "Analyse this IP over another window", which opens Data with the IP prefilled.
+* **Data view, "Analyse one IP" card** (`data-testid="target-card"`):
+  * fields: IP/CIDR list, From/To (UTC), and Analyse (`detect` with `target`);
+  * the learn checkbox is disabled while a target is set;
+  * an estimate comes from `planIr({purpose: "live", earliest, latest, target})` in Splunk;
+  * in the demo and with files, the IR is read in full and filtered by the engine. The demo's
+    window is the live IR's.
+* **Targeted banner** (`components/TargetBanner.jsx`, `data-testid="target-banner"`) on every view
+  while the open run has `target`:
+  "Targeted: 203.0.113.150 (window 2026-12-14 00:00 – 2026-12-15 00:00 UTC) · 412 requests,
+  1 session · not evaluated: clusters, emerging and vanished archetypes, drift, archetype status ·
+  partial: campaigns (baseline and target only), shared motifs, popularity, related sessions,
+  WAF-then-success, distributed marks, App Service joins behind Front Door", plus "spoofed claims:
+  N" when `claimed_requests > 0`.
+  * Code labels live in `labels.js` (`TARGET_LABELS`).
+  * Overview shows "n/a (targeted)" on the CLUSTER tile and the cluster count.
+  * Patterns shows "Not evaluated in a targeted run" in the emerging, vanished and drift panels.
+* The demo (Pages) runs both features. `python -m webprint.ir demo` also writes
+  `report.target.py.json.gz` (target `203.0.113.150`, the demo's live window) and
+  `manifest.target_report = {query, file, canonical_sha256}`. The parity badge compares a
+  targeted demo run with it.
+
+### 22.9 Tests
+
+| Where | Owner | What |
+|---|---|---|
+| `tests/test_target.py` (new) | PY | Grammar: valid, normalised, every error code, v6 compression, an embedded quad rejected, prefix bounds, dedupe, 17 items. `keep`: Front Door socket IP; behind a trusted proxy; a forged `clientIp` both ways; APIM via Front Door with a trusted X-Forwarded-For; APIM direct with a spoofed X-Forwarded-For (`B_XFF`, `claims`); App Service via Front Door dropped; App Service direct kept; `ip+ua`; a net covered, not covered, and an ASN. `detect` on the synthetic estate for each of 203.0.113.150, 198.51.100.160, 198.51.100.23, 203.0.113.88, 192.0.2.150 and 91.200.15.27: `report.target`; per session `nn_score`, signal kinds, top pattern and fingerprint text equal to the full run; `clusters == []`; no `CLUSTER`; learn refused; state files byte-unchanged; 203.0.113.150's campaign `full_chain` true with `foothold/mde_proc/device`. Targeted on the full IR equals targeted on `target_row_keep`-filtered IR, except `parse_stats` and `other_requests`. CLI: `detect --target-ip` and errors (exit 2); `--learn` with a target is exit 2. |
+| `tests/test_ir.py` | PY | the expansion of `webprint_ir_web` equals the old text; `macros.conf` golden; `target_*` text for v4/32, /24, /20, v6/128, a v6 range and a mix; `fetch(target=...)` builds the targeted web search and the unchanged extras search (fake `export_search`); `tests/fixtures/ir/vectors.json` gains `target` (below) |
+| `splunk/ui/test/target.test.mjs` (new) | JS | `parseTargets` and the SPL text equal `vectors.json.target`; the `keep` cases mirror Python's on synthetic requests; `SplunkSource` with a fake fetch runs the targeted census and web search, unfiltered extras, and puts `target` on the web slices |
+| `tests/test_js_parity.py` | JS | targeted variants, each with the canonical report and results equal: `203.0.113.150`; `203.0.113.0/24` (a `net:` view kept); `198.51.100.23,192.0.2.150`; v6 (the live IR rewritten `203.0.113.150` → `2001:db8:5::96`, target `2001:db8:5::/64`) |
+| `splunk/ui/test/ui.test.mjs` | UI | `parseQuery`, and `lookup` on the demo report (ip, cidr, entity, text, invalid, scopes, coverage) |
+| `splunk/ui/test/browser/search.spec.cjs` (new) | UI | On the demo: `/` focuses the box. `203.0.113.150` + Enter opens Investigate with its session, verdict `likely_malicious` and FULL CHAIN. A bad query shows an inline error. "Show in graph" opens scope entity. Then a targeted run from the Data card: the banner is on every tab, learn is disabled, and the canonical sha equals `manifest.target_report`. |
+| `splunk/docker/page_e2e.cjs` | UI | `TARGET=203.0.113.150` (on by default) after the main flow: Data → Analyse one IP over the live window. Assert the banner and FULL CHAIN on Campaigns. Export the canonical report, which must be byte-equal to `report_target_py.json` (Python `ir run --target-ip` on the rows of `ir fetch --target-ip`). The targeted SPL rows must equal, as a multiset, `target_row_keep` applied to the projected synthetic rows. Record SPL and browser times, targeted against full, in `RESULTS.md`. |
+
+`ir.vectors()["target"]` = `{"parse": [[items, {cidrs, query, errors}], ...], "spl": [[cidrs,
+{terms, where, web, census}], ...], "keep_row": [[row, cidrs, bool], ...]}`.
+
+### 22.10 Evidence (prototype on the docker IR, 2026-12-18)
+
+A view-level filter was patched into `parallel._emit_views`. Baseline: the e2e baseline IR. Live
+window: 2026-12-14 to 15 (55 910 records).
+
+* **Row reduction.** With the T3/T4/T5 fetch (web rows that name the IP, plus every
+  extra-source row), the records fell to 3 215 for 203.0.113.150 (5.8%). Detect took 0.28 s
+  instead of 3.0 s.
+* **Session-level results matched the full run.** For 203.0.113.150, 198.51.100.160,
+  198.51.100.23, 203.0.113.88, 192.0.2.150 and 91.200.15.27, the targeted anomalies had the
+  same nn score, verdict, risk, signals and patterns as the full run. Dropping the fronted App
+  Service rows changed nothing.
+* **What differed was the population-dependent part, as T6 predicts:**
+  * 91.200.15.27 lost CLUSTER;
+  * 198.51.100.23 lost CAMPAIGN (its campaign spans other scanners);
+  * archetype status (`drift_down` became `stable`, hence T6 omits it);
+  * motif `shared_by`, `related` and the local campaign ids.
+* **The ARTEX chain stayed complete.** 203.0.113.150 kept FULL CHAIN with
+  `credential_attack/aad_signin/ip`, `foothold/mde_proc/device`, `credential_access/kv/ip`,
+  `privilege/aad_audit/ip` and `cloud_recon/graph/ip`.
+
+### 22.11 File ownership (two parallel builders, then the UI builder)
+
+| Builder | Files |
+|---|---|
+| **PY** | `webprint/target.py` (new); `webprint/parallel.py` (`Plan.target`, emission filter, counters); `webprint/engine.py` (`AggRun.target`, `aggs_from_paths`/`aggs_from_records` `target=`, agg-file filter, the `detect` semantics of 22.4, `report.target`); `webprint/patternrun.py` (skip populations and emerging, no `status`); `webprint/ir.py` (macro split, `webprint_target_ips`, `TARGET_IP_FIELDS`, `target_terms`/`target_where`/`target_web_search`/`target_census_search`/`target_row_keep`, `run(target=)`, `fetch(target=)`, the `run`/`fetch --target-ip` options, vectors, the demo target report); `webprint/cli.py` (`detect --target-ip`); `splunk/app/webprint/default/macros.conf` (regenerated); `tests/**` except the targeted case in `test_js_parity.py`; `tests/fixtures/ir/vectors.json`; `docs/demo/data/*` (regenerated); `DESIGN.md` section 24; the CLI parts of `README.md` |
+| **JS** | `splunk/ui/src/engine/target.js` (new); `engine/plan.js`, `engine/pipeline.js`, `engine/patternrun.js`, `engine/run.js`, `engine/index.js` (`detect`/`planIr`/`runs` arguments, no settle when targeted); `splunk/ui/src/ingest/spl.js`, `ingest/plan.js`, `ingest/splunk.js`, `ingest/collect.js`; `splunk/ui/tools/parity_dump.mjs`; `splunk/ui/test/target.test.mjs`, `ingest.test.mjs`, `engine.test.mjs`; the targeted case in `tests/test_js_parity.py`; `splunk/PARITY.md` |
+| **UI** (after JS) | `splunk/ui/src/ui/**` (`app.jsx`, `views/investigate.jsx` new, `views/data.jsx`, `views/overview.jsx`, `views/patterns.jsx`, `components/TargetBanner.jsx` new, `model/report.js` `lookup` + `summary().target`, `model/lookup.js` new, `model/api.js`, `labels.js`, `env.js`, `style.css`); the one line adding `"lookup"` to `VIEW_METHODS` in `engine/index.js`; `splunk/ui/test/ui.test.mjs`; `splunk/ui/test/browser/search.spec.cjs`; `splunk/docker/page_e2e.cjs` (targeted step); `splunk/README.md` (user docs); `splunk/DESIGN.md` as-built notes |
+
+PY and JS start together. The shared contract is everything in 22.2 to 22.7 and the `vectors.json`
+format. JS can start from the section text and switch to the generated vectors when PY lands them.
+The UI builder needs the JS `detect`/`planIr` arguments and `target.js`; until they land, it can
+build search against the demo report alone.

@@ -291,3 +291,124 @@ test("virtual table helpers: rows from columns and the pages a window needs", as
   assert.deepEqual(v, { cx: 5, cy: 10, ppu: 20 });
   assert.deepEqual(fitView([], [], 100, 100), { cx: 0, cy: 0, ppu: 1 });
 });
+
+// ---- search and targeting (splunk/DESIGN.md 22.8)
+test("parseQuery sorts searches into ip, cidr, entity and text, and gives the grammar's error codes", async () => {
+  const { parseQuery } = await import("../src/ui/model/lookup.js");
+  assert.equal(parseQuery("203.0.113.150").kind, "ip");
+  assert.deepEqual(parseQuery(" 203.0.113.150 ").cidrs, ["203.0.113.150/32"]);
+  assert.equal(parseQuery("203.0.113.7/24").kind, "cidr");
+  assert.deepEqual(parseQuery("203.0.113.7/24").cidrs, ["203.0.113.0/24"]);
+  assert.equal(parseQuery("2001:DB8::1").kind, "ip");
+  assert.equal(parseQuery("ip:203.0.113.150").kind, "entity");
+  assert.deepEqual(parseQuery("ip:203.0.113.150").cidrs, ["203.0.113.150/32"]);
+  assert.equal(parseQuery("key:contoso-apim/partner-acme").kind, "entity");
+  assert.equal(parseQuery("contoso").kind, "text");
+  assert.equal(parseQuery("").error, "empty");
+  assert.equal(parseQuery("999.1.1.1").error, "address");
+  assert.equal(parseQuery("1.2.3").error, "address");
+  assert.equal(parseQuery("10.0.0.0/4").error, "too_broad");
+  assert.equal(parseQuery("010.1.1.1").error, "address");
+});
+
+test("ReportModel.lookup finds every session of an IP with its /24 context, and the summary is the IP's own", async () => {
+  const { summarise, targetOfQuery, investigateQuery } = await import("../src/ui/model/lookup.js");
+  const m = M();
+  const x = m.lookup({ query: "203.0.113.150", limit: 5000, sort: { key: "risk", dir: "desc" }, raw: true });
+  assert.equal(x.kind, "ip");
+  assert.equal(x.net, "203.0.113.0/24");
+  assert.equal(x.coverage, "results");
+  assert.equal(x.sessions.total, 7);
+  const own = x.sessions.columns.scope.filter((s) => s !== "net").length;
+  assert.equal(own, 1);
+  const s = summarise(x.sessions.columns);
+  assert.equal(s.sessions, 1);
+  assert.equal(s.context, 6);
+  assert.equal(s.verdict, "likely_malicious");
+  assert.deepEqual(s.entities, ["ip:203.0.113.150"]);
+  const camp = x.campaigns.find((c) => c.id === s.campaigns[0][0]);
+  assert.equal(camp.full_chain, true);
+  assert.ok(camp.kill_chain && camp.kill_chain.full_chain);
+  // the raw-events search is the base macro and the address's TERM prefilter, around the window
+  assert.equal(x.raw.spl, "`webprint_base` (TERM(203.0.113.150*))");
+  assert.ok(x.raw.earliest < Date.parse(x.window.start) / 1000 && x.raw.latest > Date.parse(x.window.end) / 1000);
+  assert.equal(targetOfQuery(x), "203.0.113.150");
+  assert.equal(investigateQuery("ip:203.0.113.150"), "203.0.113.150");
+  assert.equal(investigateQuery("key:a/b"), "key:a/b");
+  // paging and sorting the same result
+  const p = m.lookup({ query: "203.0.113.150", offset: 2, limit: 2, sort: { key: "start", dir: "asc" } });
+  assert.equal(p.sessions.total, 7);
+  assert.equal(p.sessions.columns.session_id.length, 2);
+  assert.equal(p.raw, null);
+  // a range, an entity, a text, an invalid query, nothing found
+  assert.equal(m.lookup({ query: "203.0.113.0/24", limit: 0 }).sessions.total, 7);
+  assert.equal(m.lookup({ query: "net:203.0.113.0/24", limit: 0 }).sessions.total, 3);
+  assert.ok(m.lookup({ query: "contoso", limit: 0 }).sessions.total > 0);
+  assert.equal(m.lookup({ query: "999.1.1.1" }).error, "address");
+  assert.equal(m.lookup({ query: "198.18.0.1" }).sessions.total, 0);
+  // the view model answers it through the Api too, and the summary has no target
+  assert.equal(m.summary().target, null);
+});
+
+test("checkSearch and checkTarget validate with the grammar's messages", async () => {
+  const { checkSearch, checkTarget } = await import("../src/ui/model/lookup.js");
+  assert.equal(checkSearch("203.0.113.150").ok, true);
+  assert.match(checkSearch("999.1.1.1").message, /Not a valid IPv4 or IPv6 address/);
+  assert.match(checkSearch("").message, /Enter an IP address/);
+  assert.match(checkSearch("10.0.0.0/4").message, /at least \/8 for IPv4 and \/32 for IPv6/);
+  assert.deepEqual(checkTarget("203.0.113.150, 2001:db8:5::/64"), { ok: true, cidrs: ["203.0.113.150/32", "2001:db8:5::/64"], query: ["203.0.113.150", "2001:db8:5::/64"], message: "" });
+  assert.match(checkTarget("203.0.0.0/8").message, /^203\.0\.0\.0\/8: Range too broad: at least \/16 for IPv4 and \/48 for IPv6/);
+  assert.equal(checkTarget("").ok, false);
+  assert.equal(checkTarget("").message, "");
+  assert.match(checkTarget(Array.from({ length: 17 }, (_, i) => `10.0.${i}.1`).join(",")).message, /At most 16/);
+});
+
+test("the targeted banner names the target, the window and what is not evaluated", async () => {
+  const { targetBanner } = await import("../src/ui/model/lookup.js");
+  const { TARGET_LABELS } = await import("../src/ui/labels.js");
+  const { NOT_EVALUATED, PARTIAL } = await import("../src/engine/target.js");
+  for (const k of NOT_EVALUATED) assert.ok(TARGET_LABELS.not_evaluated[k], `label for ${k}`);
+  for (const k of PARTIAL) assert.ok(TARGET_LABELS.partial[k], `label for ${k}`);
+  const t = JSON.parse(gunzipSync(readFileSync(join(DEMO, "report.target.py.json.gz"))).toString("utf8"));
+  const m = new ReportModel(t, { runId: "t" });
+  assert.deepEqual(m.summary().target.query, ["203.0.113.150"]);
+  const b = targetBanner(m.summary().target);
+  assert.equal(b.who, "203.0.113.150");
+  assert.equal(b.window, "2026-12-14 00:00 \u2013 2026-12-15 00:00 UTC");
+  assert.equal(b.counts, "801 requests, 1 session");
+  assert.ok(b.notEvaluated.includes("clusters") && !b.notEvaluated.includes("learning"));
+  assert.equal(b.claims, 0);
+  assert.equal(targetBanner(null), null);
+  // the targeted report answers the search too: the one session, FULL CHAIN
+  const x = m.lookup({ query: "203.0.113.150", limit: 50 });
+  assert.equal(x.sessions.total, 1);
+  assert.deepEqual(x.target.cidrs, ["203.0.113.150/32"]);
+  assert.ok(x.campaigns.some((c) => c.full_chain));
+});
+
+test("review fixes: mapped addresses, the analyse label, the no-target reason, the targeted estimate", async () => {
+  const { checkSearch, checkTarget, whyNoTarget, analyseLabel, targetEstimateText, targetOfQuery } = await import("../src/ui/model/lookup.js");
+  // F1: an IPv4-mapped IPv6 address is refused with a clear message, in the search and the target field
+  for (const q of ["::ffff:102:304", "::ffff:203.0.113.150", "0:0:0:0:0:ffff:cb00:7196"]) {
+    const s = checkSearch(q);
+    assert.equal(s.ok, false, q);
+    assert.match(s.message, /IPv4-mapped/, q);
+    assert.match(checkTarget(q).message, /IPv4-mapped/, q);
+  }
+  // F4: the button names what it analyses; a broad range says why it has no button
+  assert.equal(analyseLabel("203.0.113.150"), "Analyse this IP over a longer window");
+  assert.equal(analyseLabel("2001:db8::1"), "Analyse this IP over a longer window");
+  assert.equal(analyseLabel("203.0.113.0/24"), "Analyse this range over a longer window");
+  assert.equal(analyseLabel("198.51.100.0/24, 203.0.113.150"), "Analyse these addresses over a longer window");
+  const broad = { kind: "cidr", cidrs: ["1.0.0.0/8"] };
+  assert.equal(targetOfQuery(broad), null);
+  assert.match(whyNoTarget(broad), /^No targeted analysis for this search\. 1\.0\.0\.0\/8: Range too broad: at least \/16 for IPv4/);
+  assert.equal(whyNoTarget({ kind: "ip", cidrs: ["203.0.113.150/32"] }), null);
+  assert.equal(whyNoTarget({ kind: "text", cidrs: [] }), null);
+  // F4: the estimate counts the extra-source events, which a targeted run fetches whole
+  const est = { estRows: 3253, slices: [{ kind: "web" }, { kind: "extras" }, { kind: "extras" }], extrasEvents: 1497 };
+  assert.equal(targetEstimateText(est, { fmtNum: (n) => n.toLocaleString("en-US") }),
+    "About 3,253 web rows to read for the target in 1 slice, plus all 1,497 extra-source events of the window (Entra, Defender, Key Vault, Graph), which are never filtered by IP.");
+  assert.match(targetEstimateText({ estRows: 5, slices: [] }), /plus every extra-source event of the window/);
+  assert.equal(targetEstimateText(null), "");
+});

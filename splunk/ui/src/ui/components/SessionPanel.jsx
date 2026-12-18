@@ -1,6 +1,6 @@
 // Everything about one session (DESIGN.md 13.2): triage, signals, patterns with their evidence,
 // timing, motifs, stages, campaign and cluster, fingerprint, edges, neighbours, related sessions.
-import { Card, Empty, Verdict, Risk, TypeBadges, CopyButton, FamilyTag } from "./basic.jsx";
+import { Card, Empty, Verdict, Risk, TypeBadges, CopyButton, FamilyTag, InvestigateButton } from "./basic.jsx";
 import { VirtualTable } from "./VirtualTable.jsx";
 import { PatternEvidence } from "./Explain.jsx";
 import { fmtNum, fmtScore, fmtTime, fmtBytes, fmtDur, plural } from "../format.js";
@@ -37,7 +37,7 @@ const EDGE_COLUMNS = [
   { key: "sensitive", label: "Sensitive", width: 90, render: (r) => r.sensitive || "" },
 ];
 
-export function SessionPanel({ detail, onOpen, env, toast, api, onCampaign, onGraph }) {
+export function SessionPanel({ detail, onOpen, env, toast, api, onCampaign, onGraph, onInvestigate }) {
   if (!detail) return <Empty title="Select a session">Pick a row to see its triage, signals, matched patterns and nearest baseline sessions.</Empty>;
   const d = detail;
   const a = d.analysis;
@@ -62,7 +62,7 @@ export function SessionPanel({ detail, onOpen, env, toast, api, onCampaign, onGr
       </div>
       <p class="wp-small" style={{ margin: "2px 0 8px" }}>{d.display}</p>
       <dl class="wp-kv" style={{ margin: "8px 0" }}>
-        <dt>Entity</dt><dd class="wp-mono">{d.entity} <span class="wp-muted">({d.kind})</span></dd>
+        <dt>Entity</dt><dd><span class="wp-mono">{d.entity}</span> <span class="wp-muted">({d.kind})</span>{onInvestigate && <>{" "}<InvestigateButton entity={d.entity} onInvestigate={onInvestigate} /></>}</dd>
         <dt>Window</dt><dd>{fmtTime(d.start)} {"\u2192"} {fmtTime(d.end)} ({fmtDur((d.end || d.start) - d.start)})</dd>
         <dt>Result</dt><dd><TypeBadges types={d.types} /></dd>
         <dt>NN similarity</dt><dd>{fmtScore(d.nn_score)} (own history {fmtScore(d.own_history_score)}){d.nn_session ? <> to <button class="wp-link wp-mono" type="button" onClick={() => onOpen?.(d.nn_session)}>{d.nn_session}</button></> : ""}</dd>

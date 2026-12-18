@@ -120,29 +120,32 @@ function LibraryPanel({ p }) {
   );
 }
 
+const NOT_EVALUATED = <div class="wp-muted" data-testid="not-evaluated">Not evaluated in a targeted run: it needs the whole live population.</div>;
+
 function ArchetypeTables({ p }) {
-  const { setFocus, setTab } = useContext(Ctx);
+  const { setFocus, setTab, run } = useContext(Ctx);
+  const tg = !!run?.target;
   const arch = new Map(p.archetypes.map((a) => [a.id, a]));
   const days = (id) => arch.get(id)?.days || [];
   const toSessions = (sessions) => { if (sessions?.[0]) { setFocus((f) => ({ ...f, session: sessions[0] })); setTab("anomalies"); } };
   return (
     <div class="wp-grid cols-2">
-      <Card title={`Emerging (${p.emerging.length})`} sub="New or rare behaviour groups in this run.">
-        <div class="wp-table-wrap"><table class="wp-table"><thead><tr><th>Group</th><th>Kind</th><th>Label</th><th class="num">Sessions</th><th class="num">Keys</th><th>Top pattern</th><th>Trend</th></tr></thead>
+      <Card title={tg ? "Emerging" : `Emerging (${p.emerging.length})`} sub="New or rare behaviour groups in this run.">
+        {tg ? NOT_EVALUATED : <div class="wp-table-wrap"><table class="wp-table"><thead><tr><th>Group</th><th>Kind</th><th>Label</th><th class="num">Sessions</th><th class="num">Keys</th><th>Top pattern</th><th>Trend</th></tr></thead>
           <tbody>{p.emerging.map((e) => <tr key={e.id} class="clickable" onClick={() => toSessions(e.sessions_sample)}>
             <td class="wp-mono wp-id">{e.id}</td><td>{e.kind}</td><td class="wp-small" title={(e.label || []).join("\n")}>{(e.label || []).slice(0, 3).join(" ")}</td>
             <td class="num">{fmtNum(e.sessions)}</td><td class="num">{fmtNum(e.cluster_keys)}</td><td>{e.top_pattern ? patternLabel(e.top_pattern) : "\u2013"}</td>
-            <td><Sparkline values={days(e.id)} title={`${e.id} sessions per day`} /></td></tr>)}</tbody></table></div>
+            <td><Sparkline values={days(e.id)} title={`${e.id} sessions per day`} /></td></tr>)}</tbody></table></div>}
       </Card>
-      <Card title={`Vanished (${p.vanished.length})`} sub="Baseline archetypes absent from this run.">
-        <div class="wp-table-wrap"><table class="wp-table"><thead><tr><th>Archetype</th><th>Label</th><th class="num">Expected</th><th class="num">Observed</th><th>Sample entities</th><th>Trend</th></tr></thead>
+      <Card title={tg ? "Vanished" : `Vanished (${p.vanished.length})`} sub="Baseline archetypes absent from this run.">
+        {tg ? NOT_EVALUATED : <div class="wp-table-wrap"><table class="wp-table"><thead><tr><th>Archetype</th><th>Label</th><th class="num">Expected</th><th class="num">Observed</th><th>Sample entities</th><th>Trend</th></tr></thead>
           <tbody>{p.vanished.map((v) => <tr key={v.id}><td class="wp-mono wp-id">{v.id}</td><td class="wp-small">{(v.label || []).slice(0, 3).join(" ")}</td>
             <td class="num">{fmtNum(v.expected, 1)}</td><td class="num">{fmtNum(v.observed)}</td>
             <td class="wp-small wp-wrap" title={(v.sample_entities || []).join("\n")}><span class="wp-mono">{(v.sample_entities || []).slice(0, 2).join(", ")}{(v.sample_entities || []).length > 2 ? ` +${v.sample_entities.length - 2}` : ""}</span></td>
-            <td><Sparkline values={days(v.id)} /></td></tr>)}</tbody></table></div>
+            <td><Sparkline values={days(v.id)} /></td></tr>)}</tbody></table></div>}
       </Card>
-      <Card title="Drift" sub={p.drift ? `Jensen-Shannon divergence between the baseline and this run's archetype mix: ${fmtScore(p.drift.jsd)}.` : "No drift computed."}>
-        {p.drift && <div class="wp-table-wrap"><table class="wp-table"><thead><tr><th>Archetype</th><th>Pattern</th><th class="num">Expected</th><th class="num">Observed</th><th class="num">z</th><th>Trend</th></tr></thead>
+      <Card title="Drift" sub={tg ? "How this run's archetype mix differs from the baseline's." : p.drift ? `Jensen-Shannon divergence between the baseline and this run's archetype mix: ${fmtScore(p.drift.jsd)}.` : "No drift computed."}>
+        {tg ? NOT_EVALUATED : p.drift && <div class="wp-table-wrap"><table class="wp-table"><thead><tr><th>Archetype</th><th>Pattern</th><th class="num">Expected</th><th class="num">Observed</th><th class="num">z</th><th>Trend</th></tr></thead>
           <tbody>{(p.drift.top || []).map((d) => <tr key={d.id}><td class="wp-mono wp-id">{d.id}</td><td>{arch.get(d.id)?.pattern ? patternLabel(arch.get(d.id).pattern) : "\u2013"}</td>
             <td class="num">{fmtNum(d.expected, 1)}</td><td class="num">{fmtNum(d.observed)}</td><td class="num">{fmtNum(d.z, 2)}</td><td><Sparkline values={days(d.id)} /></td></tr>)}</tbody></table></div>}
       </Card>

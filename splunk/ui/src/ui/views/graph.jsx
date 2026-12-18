@@ -10,6 +10,7 @@ import { Card, Seg, Empty } from "../components/basic.jsx";
 import { VirtualTable } from "../components/VirtualTable.jsx";
 import { themeVars } from "../charts.jsx";
 import { fmtNum } from "../format.js";
+import { investigateQuery } from "../model/lookup.js";
 
 // Squares are the non-session nodes (clients, hosts, campaigns, clusters; colour tells them apart),
 // small grey circles are routes, and a session's shape is its type: OUTLIER diamond, CLUSTER
@@ -70,7 +71,7 @@ function toGraphology(data, pos, t) {
 }
 
 export function GraphView() {
-  const { api, run, render, runOp, focus, setFocus, openSession, openCampaign, toast, setTab, theme } = useContext(Ctx);
+  const { api, run, render, runOp, focus, setFocus, openSession, openCampaign, toast, setTab, theme, investigate } = useContext(Ctx);
   const [scope, setScope] = useState("anomalies");
   const [arg, setArg] = useState("");
   const [maxNodes, setMaxNodes] = useState(5000);
@@ -257,7 +258,8 @@ export function GraphView() {
             {sel.kind === "cluster" && <button class="wp-btn sm" type="button" onClick={() => { setScope("cluster"); setArg(sel.label); draw("cluster", sel.label); }}>Graph this cluster</button>}
             {sel.kind === "client" && <>
               <button class="wp-btn sm" type="button" onClick={() => { setScope("entity"); setArg(sel.label); draw("entity", sel.label); }}>Graph this entity</button>
-              <button class="wp-btn sm" type="button" onClick={() => { setFocus((f) => ({ ...f, filter: { text: sel.label } })); setTab("anomalies"); }}>Show its anomalies</button></>}
+              <button class="wp-btn sm" type="button" onClick={() => { setFocus((f) => ({ ...f, filter: { text: sel.label } })); setTab("anomalies"); }}>Show its anomalies</button>
+              <button class="wp-btn sm" type="button" data-testid="investigate" onClick={() => investigate(investigateQuery(sel.label))}>Investigate</button></>}
           </div>
         </div>}
       </div>}

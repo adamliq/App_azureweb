@@ -155,7 +155,9 @@ export function planBlocks(census, earliest, latest, opts = {}) {
 
 /**
  * The SlicePlan of section 7.1.
- *   req: {purpose, earliest, latest, budgetRows?, extras}
+ *   req: {purpose, earliest, latest, budgetRows?, extras, target?: string[] (normalised CIDRs)}
+ *   A target (splunk/DESIGN.md 22.7) is copied to the plan and to every web slice; extras
+ *   slices are never targeted.
  *   ctx: {census, pad, sliceRows?, blockHours?, idleGap?, seed?, rowsPerEvent?, source?}
  */
 export function makePlan(req, ctx) {
@@ -166,13 +168,15 @@ export function makePlan(req, ctx) {
   if (!(latest > earliest)) throw new Error("plan: latest must be after earliest");
   const pad = Number(o.pad ?? 0);
   const census = o.census || [];
+  const target = Array.isArray(req.target) && req.target.length ? [...req.target] : null;
   const sel = planBlocks(census, earliest, latest, { ...o, budgetRows });
   const slices = [];
   let estRows = 0;
   for (const [a, b] of sel.blocks) {
     for (const w of sliceWindows(census, a, b, o)) {
       slices.push({ id: `web-${String(slices.length).padStart(5, "0")}`, kind: "web",
-        earliest: w.window[0] - pad, latest: w.window[1] + pad, window: w.window, estRows: w.estRows });
+        earliest: w.window[0] - pad, latest: w.window[1] + pad, window: w.window, estRows: w.estRows,
+        ...(target ? { target } : {}) });
       estRows += w.estRows;
     }
   }
@@ -187,11 +191,13 @@ export function makePlan(req, ctx) {
     }
   }
   const key = JSON.stringify([purpose, earliest, latest, budgetRows === Infinity ? null : budgetRows,
-    !!req.extras, pad, o.sliceRows, o.blockHours, o.idleGap, o.seed, o.rowsPerEvent, census]);
+    !!req.extras, pad, o.sliceRows, o.blockHours, o.idleGap, o.seed, o.rowsPerEvent, census,
+    ...(target ? [target] : [])]);
   return {
     id: `${purpose}-${fnv1a(key)}`, purpose, window: [earliest, latest], pad, slices, estRows,
     sampled: sel.sampled, ...(sel.sampled ? { blocks: sel.blocks } : {}),
     ...(sel.overBudget ? { overBudget: true } : {}), source: o.source || null,
+    ...(target ? { target } : {}),
   };
 }
 

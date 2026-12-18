@@ -84,6 +84,7 @@ class AggRun:
     root: Path | None = None
     owned: bool = False
     episodes: list = field(default_factory=list)   # extra-source episodes (section 13.9)
+    target: object = None                          # target.Target of a targeted run (section 24)
 
     def __iter__(self) -> Iterator[SessionAgg]:
         """k-way merge of the parts by (start, entity), marks applied."""
@@ -115,13 +116,15 @@ def _is_agg_file(path: Path) -> bool:
     return b'"webprint_aggs"' in head
 
 
-def _ingest_aggs(files: Sequence[Path], cfg: Config, root: Path, purpose: str
+def _ingest_aggs(files: Sequence[Path], cfg: Config, root: Path, purpose: str, target=None
                  ) -> list[parallel.ReduceOut]:
     """Aggregate files (`export`): streamed and routed to partitions by group; each partition
-    produces the same projections a REDUCE task would."""
+    produces the same projections a REDUCE task would. A target keeps its own entities only."""
     sp = parallel.Spiller(root, "aggin", cfg.spill_records, cfg.spill_compress)
     for f in files:
         for a in iter_aggs(f):
+            if target is not None and not target.keep_entity(a.entity):
+                continue
             sp.add("ap", parallel.partition_of(a, cfg), ((a.start, a.entity), a.to_wire()))
     sp.close()
     outs = []
@@ -160,9 +163,12 @@ def _ingest_aggs(files: Sequence[Path], cfg: Config, root: Path, purpose: str
 
 
 def aggs_from_paths(paths: Sequence[str | Path], cfg: Config, *, purpose: str = "detect",
-                    prog: Progress | None = None, pool=None) -> AggRun:
+                    prog: Progress | None = None, pool=None, target=None) -> AggRun:
     """Log files, or aggregate files written by `export` (sniffed by the "webprint_aggs" key in
-    the first 4 KB); mixed input is allowed. purpose "baseline" also collects first-use."""
+    the first 4 KB); mixed input is allowed. purpose "baseline" also collects first-use.
+    `target` (target.Target, section 24): only the target's sessions; never with "baseline"."""
+    if target is not None and purpose == "baseline":
+        raise ValueError("a baseline run takes no target")
     from .parser import expand_paths
     files = expand_paths(paths)
     if not files:
@@ -178,10 +184,11 @@ def aggs_from_paths(paths: Sequence[str | Path], cfg: Config, *, purpose: str = 
         outs: list[parallel.ReduceOut] = []
         stats: Counter = Counter()
         if log_files:
-            res = parallel.run_plan(log_files, cfg, root, purpose=purpose, prog=prog)
+            res = parallel.run_plan(log_files, cfg, root, purpose=purpose, prog=prog,
+                                    target=target)
             stats.update(res.parse_stats)
             # re-wrap the plan's merged result as one pseudo-output so agg files can join it
-            run = _run_from(cfg, res, root, owned)
+            run = _run_from(cfg, res, root, owned, target)
             if not agg_files:
                 return run
             outs.extend(_outs_from_parts(run))
@@ -189,11 +196,11 @@ def aggs_from_paths(paths: Sequence[str | Path], cfg: Config, *, purpose: str = 
         else:
             episodes = []
         if agg_files:
-            outs.extend(_ingest_aggs(agg_files, cfg, root, purpose))
+            outs.extend(_ingest_aggs(agg_files, cfg, root, purpose, target))
         res = parallel.merge_outputs(outs, cfg, purpose)
         res.parse_stats.update(stats)
         res.episodes = episodes
-        return _run_from(cfg, res, root, owned)
+        return _run_from(cfg, res, root, owned, target)
     except BaseException:
         if owned:
             shutil.rmtree(root, ignore_errors=True)
@@ -234,13 +241,15 @@ def _outs_from_parts(run: AggRun) -> list[parallel.ReduceOut]:
     return outs
 
 
-def _run_from(cfg: Config, res: parallel.PlanResult, root: Path, owned: bool) -> AggRun:
+def _run_from(cfg: Config, res: parallel.PlanResult, root: Path, owned: bool,
+              target=None) -> AggRun:
     return AggRun(cfg, res.parts, res.sessions, res.requests, res.window, res.parse_stats,
                   res.marks, res.blocks, res.batch, res.first_use, res.site_via, res.sources,
-                  root, owned, list(getattr(res, "episodes", ()) or ()))
+                  root, owned, list(getattr(res, "episodes", ()) or ()), target)
 
 
-def aggs_from_records(records: Iterable[dict], cfg: Config, *, purpose: str = "detect") -> AggRun:
+def aggs_from_records(records: Iterable[dict], cfg: Config, *, purpose: str = "detect",
+                      target=None) -> AggRun:
     """In memory, workers=1: tests and LivePipeline's small polls. The records go through the
     very same plan (written to a private JSONL file first), so there is one code path."""
     cfg1 = replace(cfg, workers=1)
@@ -252,8 +261,8 @@ def aggs_from_records(records: Iterable[dict], cfg: Config, *, purpose: str = "d
                 fp.write(json.dumps(rec, ensure_ascii=False) + "\n")
         sub = root / "run"
         sub.mkdir()
-        res = parallel.run_plan([src], cfg1, sub, purpose=purpose)
-        return _run_from(cfg1, res, root, owned)
+        res = parallel.run_plan([src], cfg1, sub, purpose=purpose, target=target)
+        return _run_from(cfg1, res, root, owned, target)
     except BaseException:
         shutil.rmtree(root, ignore_errors=True)
         raise
@@ -778,12 +787,23 @@ def _edge_dict(e) -> dict:
 
 def detect(run: AggRun | Iterable[SessionAgg], state: State, *, learn: bool = False,
            detail: bool = False, detail_out: Path | None = None, pattern_readonly: bool = False,
-           episodes: list | None = None, prog: Progress | None = None, pool=None) -> dict:
+           episodes: list | None = None, prog: Progress | None = None, pool=None,
+           target=None) -> dict:
     """OUTLIER and CLUSTER detection of every session of `run` against the state (section
-    12.4). Never changes profiles or vectors unless learn=True."""
+    12.4). Never changes profiles or vectors unless learn=True.
+
+    A targeted run (`run.target`, or `target=` for an iterable of aggregates; section 24)
+    never learns, runs the patterns read-only, skips CLUSTER, archetype populations and
+    emerging behaviour, and adds report["target"]."""
     prog = silent(prog)
     cfg = state.cfg
     owned_root = None
+    if target is None and isinstance(run, AggRun):
+        target = run.target
+    if target is not None:
+        if learn:
+            raise ValueError("a targeted run never learns")
+        pattern_readonly = True
     if isinstance(run, AggRun):
         batch = run.batch
         parts = list(run.parts)
@@ -792,7 +812,8 @@ def detect(run: AggRun | Iterable[SessionAgg], state: State, *, learn: bool = Fa
         stats, window, n_requests, sources = run.parse_stats, run.window, run.requests, run.sources
         n_sessions = run.sessions
     else:
-        aggs = sorted(run, key=lambda a: (a.start, a.entity))
+        aggs = sorted((a for a in run if target is None or target.keep_entity(a.entity)),
+                      key=lambda a: (a.start, a.entity))
         batch = BatchStats.from_aggs(aggs, cfg.popularity_cap)
         parts = [None]
         aggs_by_part = [aggs]
@@ -816,7 +837,7 @@ def detect(run: AggRun | Iterable[SessionAgg], state: State, *, learn: bool = Fa
                 stats["extras_" + d["source"]] += d["n"]
         return _detect(run, aggs_by_part, parts, work, state, batch, stats, window, n_requests,
                        n_sessions, sources, learn, detail, detail_out, prog, pool,
-                       pattern_readonly, episodes)
+                       pattern_readonly, episodes, target)
     finally:
         _CTX.clear()
         shutil.rmtree(work, ignore_errors=True)
@@ -826,7 +847,7 @@ def detect(run: AggRun | Iterable[SessionAgg], state: State, *, learn: bool = Fa
 
 def _detect(run, aggs_by_part, parts, work, state, batch, stats, window, n_requests, n_sessions,
             sources, learn, detail, detail_out, prog, pool, pattern_readonly=False,
-            episodes=()) -> dict:
+            episodes=(), target=None) -> dict:
     cfg = state.cfg
     waf_trunc = run.blocks.truncated if run is not None else 0
     pctx = (_PatternCtx.for_detect(state, detail, pattern_readonly) if cfg.patterns
@@ -886,7 +907,10 @@ def _detect(run, aggs_by_part, parts, work, state, batch, stats, window, n_reque
             types[j].append("OUTLIER")
     # CLUSTER
     prog.step("clusters", "linking near-identical sessions")
-    clusters, member, cl_trunc = _clusters(lives, Q, nn, cfg)
+    if target is None:
+        clusters, member, cl_trunc = _clusters(lives, Q, nn, cfg)
+    else:       # whole-population result: not evaluated in a targeted run
+        clusters, member, cl_trunc = {}, {}, 0
     for cid, c in clusters.items():
         for j in c["members"]:
             if "CLUSTER" not in types[j]:
@@ -896,7 +920,7 @@ def _detect(run, aggs_by_part, parts, work, state, batch, stats, window, n_reque
     if pctx is not None:
         prog.step("patterns", "patterns, archetypes, motifs and campaigns", len(lives))
         prun = pctx.detect_parent(lives, types, Q, window, stats, run, work, len(parts),
-                                  episodes)
+                                  episodes, targeted=target is not None)
         if not pattern_readonly:
             state.patterns_changed = True
     flagged = [j for j in range(len(lives)) if types[j]]
@@ -975,6 +999,8 @@ def _detect(run, aggs_by_part, parts, work, state, batch, stats, window, n_reque
                      "graph")},
     }
     enr.close()
+    if target is not None:
+        report["target"] = target.report(stats, lives)
     if prun is not None:
         prun.finish(report, anomalies)
     if trunc:

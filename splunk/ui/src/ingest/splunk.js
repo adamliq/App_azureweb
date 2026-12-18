@@ -1,7 +1,7 @@
 // SplunkSource (splunk/DESIGN.md sections 6 and 7.1): census → skew → slices, each slice's IR
 // streamed from search/v2/jobs/export, or from a search job when export does not work here.
 import { SplunkClient, SplunkError, isTransient } from "./rest.js";
-import { irSearch, censusSearch, skewSearch, parseCensus, parseSkew, padFromSkew, PAD_DEFAULT } from "./spl.js";
+import { irSearch, censusSearch, extrasCensusSearch, skewSearch, parseCensus, parseSkew, padFromSkew, PAD_DEFAULT } from "./spl.js";
 import { makePlan, DEFAULTS } from "./plan.js";
 import { readAll } from "./gunzip.js";
 
@@ -53,18 +53,22 @@ export class SplunkSource {
     return true;
   }
 
-  async census(earliest, latest, signal) {
+  async census(earliest, latest, signal, target = null) {
     // hours start on the hour: widen to whole hours so the first and last are counted whole
     const a = Math.floor(earliest / 3600) * 3600, b = Math.ceil(latest / 3600) * 3600;
-    return parseCensus(await this._small(censusSearch(this.macros), { earliest: a, latest: b, signal }));
+    return parseCensus(await this._small(censusSearch(this.macros, { target }), { earliest: a, latest: b, signal }));
   }
 
   async skew(earliest, latest, signal) {
     return parseSkew(await this._small(skewSearch(this.macros), { earliest, latest, signal }));
   }
 
+  /** req: {purpose, earliest, latest, budgetRows?, extras, target?: CIDRs}; a target runs the
+   * targeted census, so the slices of a targeted plan are few and large. */
   async plan(req, { signal } = {}) {
-    const census = await this.census(req.earliest, req.latest, signal);
+    const target = Array.isArray(req.target) && req.target.length ? req.target : null;
+    if (target && req.purpose === "baseline") throw new Error("a baseline takes no target");
+    const census = await this.census(req.earliest, req.latest, signal, target);
     // The skew search samples 5 000 events; the docker run found its extremes (1 069 s) far
     // below the true spread of one Event Hub body (3 542 s), and a pad below the spread drops
     // rows at slice edges. So the pad is the clamp maximum unless the user sets one; the
@@ -73,6 +77,13 @@ export class SplunkSource {
     const pad = this.padOverride ?? PAD_DEFAULT;
     const plan = makePlan(req, { ...this.planOpts, census, pad, rowsPerEvent: this.rowsPerEvent, source: "splunk" });
     plan.census = census;
+    // a targeted plan fetches every extra-source event of the window (T4): count them, so the
+    // estimate does not look cheap on a tenant whose Graph or Key Vault logs are large
+    if (target && req.extras) {
+      const a = Math.floor(req.earliest / 3600) * 3600, b = Math.ceil(req.latest / 3600) * 3600;
+      const xc = parseCensus(await this._small(extrasCensusSearch(this.macros), { earliest: a, latest: b, signal }));
+      plan.extrasEvents = xc.reduce((n, [, c]) => n + c, 0);
+    }
     plan.skew = skew;
     plan.suggestedPad = padFromSkew(skew);
     const worst = Math.max(...[skew.p01, skew.p99, skew.max, skew.min].filter((x) => x !== null).map(Math.abs), 0);
@@ -82,7 +93,7 @@ export class SplunkSource {
   }
 
   async open(slice, signal, { attempt = 0 } = {}) {
-    const search = irSearch(slice.kind, this.macros);
+    const search = irSearch(slice.kind, this.macros, { target: slice.kind === "web" ? slice.target || null : null });
     const range = { earliest: slice.earliest, latest: slice.latest, signal };
     if (this.mode === "export") {
       try {

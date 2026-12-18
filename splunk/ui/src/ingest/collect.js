@@ -36,7 +36,8 @@ export async function collect(source, plan, { purpose, signal, progress = () => 
   if (!isPlanned(plan)) {
     progress({ stage: "plan", detail: "census and skew" });
     plan = await source.plan({ purpose: purpose || plan?.purpose || "baseline", earliest: Number(plan.earliest), latest: Number(plan.latest),
-      budgetRows: plan.budgetRows, extras: plan.extras !== false }, { signal });
+      budgetRows: plan.budgetRows, extras: plan.extras !== false,
+      ...(Array.isArray(plan.target) && plan.target.length ? { target: plan.target } : {}) }, { signal });
   }
   const dec = new TextDecoder("utf-8");
   const bySlice = new Map();

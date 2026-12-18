@@ -16,7 +16,9 @@ import "./extras.js";
 import "./patternrun.js";
 import { registerMethods } from "../worker/host.js";
 import { IrReader, SCHEMA, DROP } from "./ir.js";
-import { collect, splunkSource } from "../ingest/collect.js";
+import { collect, splunkSource, isPlanned } from "../ingest/collect.js";
+import { Target, TargetError } from "./target.js";
+import { lookupReport } from "./lookup.js";
 import { Ticker } from "../compute/sched.js";
 import { ReportModel } from "../ui/model/report.js";
 
@@ -27,6 +29,8 @@ export { runPlan } from "./plan.js";
 export { buildBaseline, detect, extendBaseline, tune, State } from "./pipeline.js";
 export { analyseAll, heuristicAnalysis, heuristicRisk } from "./analyst.js";
 export { canonical } from "./pyjson.js";
+export { Target, TargetError, parseTargets, splitItems } from "./target.js";
+export { lookupReport, parseQuery } from "./lookup.js";
 export { LIBRARY, LIBRARY_VERSION, Matcher, buildView } from "./patterns.js";
 
 // ------------------------------------------------------------------------------ files
@@ -160,6 +164,29 @@ export class EngineSession {
   resetConfig() { this.cfg = new Config(); return { config: this.cfg.toDict() }; }
 
   /**
+   * Keep the config, the baseline state and the tune result aside (one slot), so a scratch
+   * baseline can be built, tuned and scored (the demo's targeted run, which starts from Python's
+   * reference state) and the analyst's own state put back after. buildBaseline (replace),
+   * setConfig and tune replace these objects rather than change them, so the kept ones stay as
+   * they were. Runs are not touched: a run's model holds its own report.
+   */
+  stashState() {
+    this.stash = { cfg: this.cfg, state: this.state, baselineName: this.baselineName, tuned: this.tuned };
+    return { stashed: true, baseline: !!this.state };
+  }
+
+  restoreState() {
+    const k = this.stash;
+    if (!k) return { restored: false };
+    this.stash = null;
+    this.cfg = k.cfg;
+    this.state = k.state;
+    this.baselineName = k.baselineName;
+    this.tuned = k.tuned;
+    return { restored: true, ...this.summary() };
+  }
+
+  /**
    * Stream the IR of a call into a PlanBuilder (MAP runs while the bytes arrive): the given
    * files (each decompressed and decoded piece by piece), or the slices of a Splunk plan fetched
    * now. The IR diagnostics are counted in the same pass. Records are never all held.
@@ -187,7 +214,8 @@ export class EngineSession {
     } else if (plan) {
       if (!source) throw new Error(`${what}: Splunk windows need the app running inside Splunk Web; elsewhere pass IR files`);
       const got = await collect(source, plan, { purpose: what === "buildBaseline" ? "baseline" : "live", signal, progress: step });
-      this.lastFetch = { what, plan: got.plan, slices: got.slices, rows: got.rows, bytes: got.bytes };
+      this.lastFetch = { what, plan: got.plan, slices: got.slices, rows: got.rows, bytes: got.bytes,
+        target: got.plan?.target || null };
       for (let i = 0; i < got.texts.length; i++) {
         const rr = new RecordReader(onRecord, { onRow });
         rr.push(got.texts[i]);
@@ -201,6 +229,7 @@ export class EngineSession {
   }
 
   async buildBaseline({ files = null, plan = null, name = "baseline", mode = "replace" } = {}, { runtime = null, step = () => {}, source = null, signal = null } = {}) {
+    if (plan && Array.isArray(plan.target) && plan.target.length) throw new Error("a baseline takes no target: plan the window without one");
     const append = mode === "append" && this.state;
     const cfg = append ? this.state.cfg : Config.fromDict(this.cfg.toDict());
     const pb = new PlanBuilder(cfg, { purpose: append ? "detect" : "baseline" });
@@ -242,11 +271,34 @@ export class EngineSession {
     return res;
   }
 
-  async detect({ files = null, plan = null, learn = false, detail = true } = {}, { runtime = null, step = () => {}, source = null, signal = null } = {}) {
+  /**
+   * Score a live window against the baseline. `target: {ips: string[]}` (splunk/DESIGN.md 22.7)
+   * makes it a targeted run: the items are validated (TargetError with .errors), a Splunk plan
+   * fetches only the target's web rows (and every extra-source row), the engine keeps only the
+   * target's views, and the run never learns nor changes the state.
+   */
+  async detect({ files = null, plan = null, learn = false, detail = true, target = null } = {}, { runtime = null, step = () => {}, source = null, signal = null } = {}) {
     this.need();
+    let tgt = null;
+    if (target !== null && target !== undefined) {
+      const ips = Array.isArray(target) || typeof target === "string" ? target : target.ips;
+      const win = plan && Number.isFinite(Number(plan.earliest ?? plan.window?.[0])) && Number.isFinite(Number(plan.latest ?? plan.window?.[1]))
+        ? [Number(plan.earliest ?? plan.window[0]), Number(plan.latest ?? plan.window[1])] : null;
+      // with files, `target.window` ([a, b] epoch s, e.g. the demo's live window) only records the
+      // window in report.target, as ir.run's live_window does; the rows are not cut to it
+      const fw = Array.isArray(target?.window) && target.window.length === 2 && target.window.every((x) => Number.isFinite(Number(x)))
+        ? target.window.map(Number) : null;
+      tgt = Target.parse(ips ?? [], files ? fw : win);
+      if (learn) throw new Error("a targeted run never learns");
+      if (plan && !files) {
+        if (isPlanned(plan)) {
+          if (JSON.stringify(plan.target || null) !== JSON.stringify(tgt.cidrs)) throw new Error("the plan was made for another target: plan the window again with this target");
+        } else plan = { ...plan, target: [...tgt.cidrs] };
+      }
+    } else if (plan && isPlanned(plan) && plan.target) throw new Error("a targeted plan needs the target");
     const st = this.state;
     st.cfg = Config.fromDict(st.cfg.toDict());
-    const pb = new PlanBuilder(st.cfg, { purpose: "detect" });
+    const pb = new PlanBuilder(st.cfg, { purpose: "detect", target: tgt });
     await this.ingest("detect", { files, plan }, pb, { source, step, signal });
     step("aggregate");
     const tick = new Ticker(16);
@@ -254,13 +306,16 @@ export class EngineSession {
     const report = await detect(run, st, { learn, detail, runtime, progress: step });
     analyseAll(report, { campaignMinKeys: st.cfg.campaign_min_keys });
     if (report.results_file) { report.results = report._results; delete report._results; delete report.results_file; }
-    if (learn || st.patterns_changed) st.settle();
+    if (!tgt && (learn || st.patterns_changed)) st.settle();      // a targeted run never settles
     const runId = `run-${++this.seq}`;
-    const model = new ReportModel(report, { runId, label: `detect ${this.seq}`, source: "engine", readOnly: false });
+    const label = tgt ? `IP ${tgt.query.join(", ")}` : `detect ${this.seq}`;
+    const model = new ReportModel(report, { runId, label, source: "engine", readOnly: false });
     this.runs.set(runId, model);
     this.current = runId;
     const s = model.summary();
-    return { runId, sessions: s.sessions, requests: s.requests, counts: s.counts, anomalies: s.anomalies };
+    const out = { runId, sessions: s.sessions, requests: s.requests, counts: s.counts, anomalies: s.anomalies };
+    if (tgt) out.target = report.target;
+    return out;
   }
 
   model(runId) {
@@ -272,8 +327,9 @@ export class EngineSession {
   listRuns() {
     return [...this.runs.values()].reverse().map((m) => {
       const s = m.summary();
+      const t = m.r?.target;
       return { runId: m.runId, label: m.label, source: m.source, readOnly: false, sessions: s.sessions,
-        anomalies: s.anomalies, window: s.window };
+        anomalies: s.anomalies, window: s.window, target: t ? { query: t.query, cidrs: t.cidrs } : null };
     });
   }
 
@@ -284,7 +340,7 @@ export class EngineSession {
   }
 }
 
-const VIEW_METHODS = ["overview", "anomalies", "facets", "session", "explain", "patterns", "campaigns", "graph", "vectors", "prompt"];
+const VIEW_METHODS = ["overview", "anomalies", "facets", "session", "explain", "patterns", "campaigns", "graph", "vectors", "prompt", "lookup"];
 
 /** The engine-worker methods (worker/host.js registerMethods): fn(args, host, {signal}) */
 export function engineMethods() {
@@ -304,11 +360,19 @@ export function engineMethods() {
     getConfig: async (a, host) => sess(host).getConfig(a || {}),
     setConfig: async (a, host) => sess(host).setConfig(a || {}),
     resetConfig: async (a, host) => sess(host).resetConfig(),
+    stashState: async (a, host) => sess(host).stashState(),
+    restoreState: async (a, host) => sess(host).restoreState(),
     planIr: async (a, host, x = {}) => {
       const src = source(host);
       if (!src) throw new Error("planIr: Splunk windows need the app running inside Splunk Web");
       const p = a || {};
-      return src.plan({ purpose: p.purpose || "baseline", earliest: Number(p.earliest), latest: Number(p.latest), budgetRows: p.budgetRows, extras: p.extras !== false }, { signal: x.signal });
+      const req = { purpose: p.purpose || "baseline", earliest: Number(p.earliest), latest: Number(p.latest), budgetRows: p.budgetRows, extras: p.extras !== false };
+      if (p.target !== null && p.target !== undefined) {
+        if (req.purpose === "baseline") throw new Error("a baseline takes no target");
+        const ips = Array.isArray(p.target) || typeof p.target === "string" ? p.target : p.target.ips;
+        req.target = [...Target.parse(ips ?? []).cidrs];
+      }
+      return src.plan(req, { signal: x.signal });
     },
     irDiagnostics: async (a, host) => sess(host).lastIr || null,
     baselineSummary: async (a, host) => sess(host).summary(),
@@ -327,7 +391,17 @@ export function engineMethods() {
       const s = sess(host);
       const model = s.model(a?.runId);
       s.current = model.runId;
-      return model.summary();
+      const sum = model.summary();
+      if (!("target" in sum)) sum.target = model.r?.target || null;
+      return sum;
+    },
+    // search the run for an IP, a range, an entity or a text (splunk/DESIGN.md 22.8); answered
+    // by ReportModel.lookup when the page model has it, else by engine/lookup.js directly
+    lookup: async (a, host) => {
+      const model = sess(host).model(a?.runId);
+      const q = { ...(a || {}) };
+      if (typeof model.lookup === "function") return model.lookup(q);
+      return lookupReport(model.r, q, { raw: !!host.args?.splunk });
     },
     deleteRun: async (a, host) => ({ deleted: sess(host).runs.delete(a?.runId) }),
     exportRun: async (a, host) => sess(host).exportRun(a || {}),

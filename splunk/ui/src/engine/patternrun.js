@@ -54,11 +54,12 @@ function csrRows(rows) {
 
 /** The pattern layers of one engine run */
 export class PatternCtx {
-  constructor(cfg, ps, embedder = null, detail = false, readonly = false) {
+  constructor(cfg, ps, embedder = null, detail = false, readonly = false, targeted = false) {
     this.cfg = cfg;
     this.ps = ps;
     this.detail = detail;
-    this.readonly = readonly;
+    this.readonly = readonly || targeted;
+    this.targeted = targeted;       // a targeted run: no populations, no emerging, no status
     this.lib = cfg.layer("library");
     this.motifs = cfg.layer("motifs");
     this.arch = cfg.layer("archetypes");
@@ -81,13 +82,14 @@ export class PatternCtx {
 
   static forBaseline(cfg) { return new PatternCtx(cfg, new PatternState()); }
 
-  static forDetect(state, detail = false, readonly = false) {
+  static forDetect(state, detail = false, readonly = false, targeted = false) {
+    if (targeted) readonly = true;
     let ps = state.patterns;
     if (ps === null || ps === undefined) {
       ps = new PatternState();
       if (!readonly) state.patterns = ps;
     } else if (readonly) ps = ps.clone();
-    return new PatternCtx(state.cfg, ps, state.embedder, detail, readonly);
+    return new PatternCtx(state.cfg, ps, state.embedder, detail, readonly, targeted);
   }
 
   setEmbedder(emb) {
@@ -304,8 +306,10 @@ export class PatternCtx {
   detectParent(lives, types, Q, window, stats, run, fps, episodes = null) {
     const pr = new PatternRun(this, lives, window, stats);
     pr.flagPatterns(types);
-    if (this.arch && this.ps.archetypes.length && this.centres !== null) pr.populations();
-    if (this.arch) pr.emerging(Q);
+    if (!this.targeted) {
+      if (this.arch && this.ps.archetypes.length && this.centres !== null) pr.populations();
+      if (this.arch) pr.emerging(Q);
+    }
     if (this.motifs) pr.mineMotifs(types);
     if (this.camp) {
       const eps = episodes !== null ? episodes : (run && run.episodes) || [];
@@ -649,7 +653,7 @@ export class PatternRun {
     const d = { id: ar.id, sim: x.pat[3] };
     if (full) {
       d.label = [...ar.label];
-      d.status = this.archStatus.has(a) ? this.archStatus.get(a) : "stable";
+      if (!this.ctx.targeted) d.status = this.archStatus.has(a) ? this.archStatus.get(a) : "stable";
     }
     return d;
   }

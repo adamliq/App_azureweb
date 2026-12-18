@@ -71,3 +71,34 @@ export const sigLabel = (k) => SIGNAL_LABEL[k] || humanize(k);
 export const stageLabel = (k) => STAGE_LABEL[k] || humanize(k);
 export const sourceLabel = (k) => SOURCE_LABEL[k] || k;
 export const patternLabel = (id) => patternInfo(id).name;
+
+// Targeted runs (splunk/DESIGN.md 22.6, 22.8): what report.target.not_evaluated and .partial name,
+// and the messages for the 22.2 error codes of the search box and the "Analyse one IP" field.
+export const TARGET_LABELS = {
+  not_evaluated: {
+    cluster: "clusters", emerging: "emerging archetypes", vanished: "vanished archetypes", drift: "drift",
+    archetype_status: "archetype status", learn: "learning",
+  },
+  partial: {
+    campaign: "campaigns (baseline and target only)", motifs: "shared motifs", batch_popularity: "popularity (rare UA and route)",
+    related: "related sessions", waf_then_success: "WAF-then-success", distributed: "distributed marks",
+    origin_join: "App Service joins behind Front Door",
+  },
+  errors: {
+    empty: "Enter an IP address, a CIDR range or an entity id (ip:, net:, key:, user:, origin:).",
+    too_long: "Too long: an address or range has at most 49 characters.",
+    chars: "Only digits, the letters a-f, '.', ':' and one '/' are allowed in an address.",
+    address: "Not a valid IPv4 or IPv6 address (IPv4 is four numbers 0-255 without leading zeros).",
+    prefix: "Bad prefix length: use /0-32 for IPv4 and /0-128 for IPv6.",
+    too_broad: "Range too broad.",
+    too_many: "At most 16 addresses or ranges.",
+    mapped: "An IPv4-mapped IPv6 address (::ffff:a.b.c.d): enter the IPv4 address itself.",
+  },
+};
+export const targetNotEvaluated = (k) => TARGET_LABELS.not_evaluated[k] || humanize(k);
+export const targetPartial = (k) => TARGET_LABELS.partial[k] || humanize(k);
+/** The message of a 22.2 error code; min: {4, 6} the smallest prefix allowed (search or target). */
+export function targetError(code, min = null) {
+  if (code === "too_broad" && min) return `Range too broad: at least /${min[4]} for IPv4 and /${min[6]} for IPv6.`;
+  return TARGET_LABELS.errors[code] || `Invalid input (${code}).`;
+}

@@ -2,18 +2,19 @@
 // the engine or the report model) and the sticky session panel.
 import { useContext, useEffect, useMemo, useState, useCallback } from "preact/hooks";
 import { Ctx, NoRun } from "../app.jsx";
-import { Card, Seg, TypeChips, Verdict, Risk, useAsync } from "../components/basic.jsx";
+import { Card, Seg, TypeChips, Verdict, Risk, EntityCell, useAsync } from "../components/basic.jsx";
 import { VirtualTable } from "../components/VirtualTable.jsx";
 import { SessionCard } from "../components/SessionPanel.jsx";
 import { fmtScore, fmtTime, fmtNum } from "../format.js";
 import { TYPES, VERDICTS, VERDICT_LABEL, KIND_LABEL, sigLabel, patternLabel } from "../labels.js";
 import { download } from "../download.js";
+import { investigateQuery } from "../model/lookup.js";
 
 // Identity first (risk, entity, verdict, what), then the context columns; Risk and Entity stay in
 // view when the table scrolls sideways, and What takes the width the card has left.
-export const ANOMALY_TABLE = [
+export const anomalyTable = (onInvestigate) => [
   { key: "risk", label: "Risk", width: 80, num: true, render: (r) => <Risk score={r.risk} /> },
-  { key: "entity", label: "Entity", width: 200, render: (r) => <span class="wp-mono">{r.entity}</span> },
+  { key: "entity", label: "Entity", width: 200, render: (r) => <EntityCell entity={r.entity} onInvestigate={onInvestigate} /> },
   { key: "verdict", label: "Verdict", width: 132, render: (r) => <Verdict verdict={r.verdict} />, title: (r) => VERDICT_LABEL[r.verdict] || r.verdict },
   { key: "display", label: "What", width: 220, grow: true, sortable: false, render: (r) => <span>{r.display}</span> },
   { key: "types", label: "Types", width: 96, render: (r) => <TypeChips types={r.types} />, title: (r) => (r.types || []).join(", ") || "normal" },
@@ -26,7 +27,9 @@ export const ANOMALY_TABLE = [
 ];
 
 export function AnomaliesView() {
-  const { api, env, run, focus, setFocus, toast, setTab, openCampaign, showGraph } = useContext(Ctx);
+  const { api, env, run, focus, setFocus, toast, setTab, openCampaign, showGraph, investigate } = useContext(Ctx);
+  const onInvestigate = useCallback((e) => investigate(investigateQuery(e)), [investigate]);
+  const columns = useMemo(() => anomalyTable(onInvestigate), [onInvestigate]);
   const init = focus.filter || {};
   const [scope, setScope] = useState("anomalies");
   const [type, setType] = useState(init.type || "");
@@ -98,14 +101,14 @@ export function AnomaliesView() {
           </select>
           <input class="wp-input" type="search" placeholder="Filter entity, session, signal" value={text} onInput={(e) => setText(e.target.value)} style={{ flex: "1 1 160px" }} aria-label="Filter text" />
         </div>
-        <VirtualTable columns={ANOMALY_TABLE} fetchPage={fetchPage} queryKey={queryKey} sort={sort} onSort={setSort} height={620} freeze={2}
+        <VirtualTable columns={columns} fetchPage={fetchPage} queryKey={queryKey} sort={sort} onSort={setSort} height={620} freeze={2}
           selectedKey={selected} onRowClick={(r) => setFocus((x) => ({ ...x, session: r.session_id }))} label="Anomalies" />
         {f.signals?.length > 0 && <p class="wp-small wp-muted" style={{ marginTop: "8px" }}>
           Most common signals: {f.signals.slice(0, 8).map(([k, n]) => `${sigLabel(k)} (${n})`).join(", ")}.</p>}
         <p class="wp-small wp-muted">Thresholds of this run: OUTLIER &lt; {run.thresholds?.outlier ?? "\u2013"}, CLUSTER {"\u2265"} {run.thresholds?.cluster ?? "\u2013"}.</p>
       </Card>
       <SessionCard detail={detail} loading={loading} env={env} toast={toast} api={api}
-        onOpen={(sid) => setFocus((x) => ({ ...x, session: sid }))} onCampaign={openCampaign} onGraph={(e) => showGraph({ scope: "entity", entity: e })} />
+        onOpen={(sid) => setFocus((x) => ({ ...x, session: sid }))} onCampaign={openCampaign} onGraph={(e) => showGraph({ scope: "entity", entity: e })} onInvestigate={onInvestigate} />
     </div>
   );
 }

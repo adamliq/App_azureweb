@@ -8,6 +8,7 @@
 
 import { TABLES, patternInfo } from "../labels.js";
 import { buildPrompt, primaryType, SYSTEM_PROMPT } from "../../engine/prompt.js";
+import { lookupReport, lookupRows } from "../../engine/lookup.js";
 
 const cmpStr = (a, b) => (a < b ? -1 : a > b ? 1 : 0);   // code-point order, as Python sorts
 const num = (x) => (typeof x === "number" && Number.isFinite(x) ? x : null);
@@ -113,7 +114,20 @@ export class ReportModel {
       sources: r.sources || {}, parse_stats: r.parse_stats || {}, score_distribution: r.score_distribution || null,
       enrichment: r.enrichment ?? null, layers: r.patterns?.layers || [], library_version: r.patterns?.library_version || null,
       hasResults: Array.isArray(r.results) && r.results.length > 0,
+      target: r.target && typeof r.target === "object" ? r.target : null,
     };
+  }
+
+  // ---------------------------------------------------------------- search (splunk/DESIGN.md 22.8)
+  /**
+   * Look an IP, a range, an entity or a text up in this run: every session when the report has
+   * detail rows, else the anomalies. raw: also build the Splunk search of the address (the page
+   * passes it; the SPL is plain text, the link is only offered inside Splunk).
+   */
+  lookup({ query = "", offset = 0, limit = 200, sort = { key: "start", dir: "asc" }, raw = false } = {}) {
+    if (!this._lookupRows) this._lookupRows = lookupRows(this.r);
+    // the report carries no config: the /24 and /64 context uses the defaults (22.8)
+    return lookupReport(this.r, { query, offset, limit, sort }, { raw: !!raw, rows: this._lookupRows });
   }
 
   overview({ bins = 40, topN = 15, heatKinds = 10 } = {}) {

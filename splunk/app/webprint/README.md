@@ -65,7 +65,24 @@ from the engine and should not be edited.
    * **Campaigns**: a timeline of campaigns across days and networks with the kill-chain events
      from the extra sources, and the kill chain of each campaign stage by stage.
    * **Graph**: clients, sessions, routes, hosts, campaigns and clusters as a network.
-4. **Settings** shows what your browser can do and which compute path was chosen, and holds the
+4. **Look up one address.** Type an IP address, a range in CIDR notation, or an entity id (the
+   `ip:` or `net:` ids the tables show) in the search box at the top (press `/` to jump to it, Enter to
+   search, Escape to clear). The **Investigate** tab then shows everything the open run knows
+   about it: a summary (network, first and last seen, sessions, anomalies, worst verdict,
+   patterns, campaigns and signals), every session of the address and of its /24 (/64 for IPv6),
+   anomalous or not, the kill chain of its campaigns, similar sessions, and buttons to show it in
+   the graph and to open its raw events in Search. Search computes nothing new.
+5. **Analyse one IP.** To look at one address or range over a window you have not analysed, use
+   **Data > Analyse one IP**: enter up to 16 addresses or ranges (IPv4 /16 or narrower, IPv6 /48
+   or narrower), a From/To window, and press **Analyse** (**Estimate** first counts the rows).
+   Only that traffic is fetched from Splunk (the sign-in, Defender, Key Vault and audit sources
+   come in full), so a long window stays cheap. The run opens in Investigate, and a banner on
+   every tab says it is a targeted run: clusters, emerging and vanished behaviour and drift need
+   every client and are not evaluated, and campaigns, shared motifs and the rarity of a route or
+   client are computed from the target and the baseline only. The address's own sessions are
+   judged against the baseline as in a full run. A targeted run never learns and never changes
+   the baseline.
+6. **Settings** shows what your browser can do and which compute path was chosen, and holds the
    engine configuration (the same JSON the Python `webprint --config` reads).
 
 The baseline and the runs live in the browser tab's memory. If the browser puts the tab to
