@@ -1,0 +1,81 @@
+{
+ "baseline": [
+  "baseline.wpir.csv.gz",
+  "baseline_extras.wpir.csv.gz"
+ ],
+ "config": "config.json",
+ "days": 10,
+ "files": {
+  "baseline.wpir.csv.gz": {
+   "rows": {
+    "afd": 43891,
+    "apim": 11932,
+    "app": 38101,
+    "waf": 8397
+   },
+   "sha256": "e0e7fef0cb9a79571a8c52c5fd7fa49c5617ab563dc63c4d99f1255a1e1c6eb5"
+  },
+  "baseline_extras.wpir.csv.gz": {
+   "rows": {
+    "aad_signin": 50,
+    "graph": 4814,
+    "kv": 4331,
+    "mde_proc": 30,
+    "~drop": 10
+   },
+   "sha256": "57516251fd6c28de675de209b9e58bf3e8d61f1dda0349038fe657ba268e85f6"
+  },
+  "live.wpir.csv.gz": {
+   "rows": {
+    "afd": 24449,
+    "apim": 2089,
+    "app": 16026,
+    "waf": 11886
+   },
+   "sha256": "25347a8324299bc3d255747aebb822035bfa1a292faba078e36b08a756d1468e"
+  },
+  "live_extras.wpir.csv.gz": {
+   "rows": {
+    "aad_audit": 1,
+    "aad_signin": 45,
+    "graph": 798,
+    "kv": 586,
+    "mde_proc": 28,
+    "~drop": 1
+   },
+   "sha256": "5fd35fd68319621c9ca9242dc5a5720382a9c31bd5af9eab3d055a413196b4a5"
+  }
+ },
+ "flow": {
+  "detail": true,
+  "learn": false,
+  "tune_apply": true
+ },
+ "ir": 3,
+ "live": [
+  "live.wpir.csv.gz",
+  "live_extras.wpir.csv.gz"
+ ],
+ "report": {
+  "anomalies": 462,
+  "canonical_sha256": "abcefbe05786e4878bd49c5324ff413c4e0ce8beb7d14e749617140e20c64de9",
+  "file": "report.py.json.gz",
+  "sessions": 1266
+ },
+ "seed": 7,
+ "target_report": {
+  "anomalies": 1,
+  "canonical_sha256": "7f4337079a7630bda892e9f1ffcc61daca20379e834172f3c4b1a2f964a8088c",
+  "file": "report.target.py.json.gz",
+  "query": [
+   "203.0.113.150"
+  ],
+  "sessions": 1,
+  "window": [
+   1797206400.0,
+   1797292800.0
+  ]
+ },
+ "tune": "{\"loo_p0_5\":0.7962,\"loo_p1\":0.8223,\"loo_p5\":0.8749,\"loo_p50\":0.9775,\"note\":\"cluster threshold is not tuned: benign cross-client similarity sits near 1.0; the signal requirement and cluster_max_nn gate clusters instead\",\"queries\":4156,\"sampled\":false,\"sessions\":4156,\"suggested_cluster_threshold\":null,\"suggested_outlier_threshold\":0.7762}",
+ "webprint": "0.1.0"
+}
