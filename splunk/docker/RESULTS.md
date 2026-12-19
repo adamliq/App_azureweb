@@ -6,8 +6,8 @@ Splunk 10.6.2.5 (splunk/splunk:latest, HTTPS), webprint 0.1.0, macros: inline (g
 
 | window | slices (complete) | rows | expected | equal | missing | extra | bytes/row | fetch s |
 |---|---|---|---|---|---|---|---|---|
-| baseline 2026-12-04..2026-12-14 | 20 (20) | 111556 | 111556 | yes | 0 | 0 | 518 | 77.2 |
-| live 2026-12-14..2026-12-15 | 2 (2) | 55910 | 55910 | yes | 0 | 0 | 547 | 26.9 |
+| baseline 2026-12-04..2026-12-14 | 20 (20) | 111556 | 111556 | yes | 0 | 0 | 518 | 60.3 |
+| live 2026-12-14..2026-12-15 | 2 (2) | 55910 | 55910 | yes | 0 | 0 | 547 | 23.2 |
 
 Rows per code (baseline): aad_signin 50, afd 43891, apim 11932, app 38101, graph 4814, kv 4331, mde_proc 30, waf 8397, ~drop 10
 
@@ -24,21 +24,21 @@ Rows per code (live): aad_audit 1, aad_signin 45, afd 24449, apim 2089, app 1602
 
 | search | seconds | lines | bytes |
 |---|---|---|---|
-| select_web_events | 0.8 | 2 | 12 |
-| records | 4.3 | 2 | 12 |
-| ir_web | 24.53 | 54453 | 30026845 |
-| ir_web_nocisa | 18.27 | 54453 | 30012980 |
-| ir_extras | 1.3 | 1461 | 569022 |
-| ir_extras_nocisa | 1.04 | 1461 | 569003 |
+| select_web_events | 0.61 | 2 | 12 |
+| records | 3.95 | 2 | 12 |
+| ir_web | 20.14 | 54453 | 30026845 |
+| ir_web_nocisa | 14.04 | 54453 | 30012980 |
+| ir_extras | 1.06 | 1461 | 569022 |
+| ir_extras_nocisa | 0.73 | 1461 | 569003 |
 
 Skew (lag between `_time` and the record time, seconds; pad = clamp(ceil(max |lag|) + 60, 300, 3600)):
 
 * macro: count=5000, max=0.999500, min=-1069.319390, p01=-126.447528, p99=0.990000, pad=1130
-* all_events: count=167466, max=0.999993, min=-3541.641442, p01=-388.917101, p99=0.990000, pad=3600
+* all_events: count=167466, max=0.999993, min=-3541.641442, p01=-388.931683, p99=0.990000, pad=3600
 
 ## Step 5: the Python engine on the SPL output
 
-`ir.run` (baseline, tune --apply, detect --detail, heuristic analyst) on the fetched IR: 1267 sessions, 462 anomalies, 32.8 s.
+`ir.run` (baseline, tune --apply, detect --detail, heuristic analyst) on the fetched IR: 1267 sessions, 462 anomalies, 32.0 s.
 
 * report equal to the report on the projected IR (canonical bytes): **yes**
 * tune output equal: **yes**
@@ -50,14 +50,14 @@ parse_stats: `{"aad_audit": 1, "aad_signin": 45, "afd": 24161, "allow_rejected":
 
 The 69 frozen vectors (`tests/fixtures/cisa/vectors.json`, table `c261455@fceb8a6c854a`) fed to the generated macros as `| makeresults | eval _raw=<record>` (nothing indexed; index=azure is unchanged): the row Splunk returns equals `ir.project_record` on the same record (every cell), f29 equals the vector's expected slot under the table tag, and the `~end` row carries `c261455@fceb8a6c854a`.
 
-Result: **69/69 equal**, 47 records with an indicator cell, 53.3 s for 69 searches.
+Result: **69/69 equal**, 47 records with an indicator cell, 44.7 s for 69 searches.
 
 
 ## Step 4d: the CISA ARTEX extra fixture through the file path (`cisa_fixture.py`)
 
 `tests/fixtures/cisa/artex_fixture.json` (59 records on 2026-12-20, not indexed) projected with `ir project`, analysed against the estate's baseline IR by `ir run` (Python) and `parity_dump.mjs` (the browser engine).
 
-* canonical reports byte-identical: **yes** (Python 22.3 s, JS 8.9 s)
+* canonical reports byte-identical: **yes** (Python 20.6 s, JS 7.3 s)
 * report.cisa.status `on`; 46 records with an indicator (aad_audit 2, aad_signin 1, afd 24, apim 2, app 6, graph 1, kv 3, mde_proc 6, waf 1); 8 sessions, 8 addresses (attributed 4, shared egress 1, claimed 1); by strength {'medium': 1, 'strong': 5, 'weak': 2}; extras events 13
 * indicator ids in the report: 108; every id the fixture's records match (106) is listed: **yes**
 * anomalies with a CISA block: 9
@@ -70,8 +70,8 @@ streamed every slice through the row splitter, and `readIr` read the chunks back
 
 | path | slices (complete) | rows streamed | outside window | records | expected | equal | rows/s | fetch s |
 |---|---|---|---|---|---|---|---|---|
-| export (`search/v2/jobs/export`) | 5 (5) | 89202 | 33292 | 55910 | 55910 | yes | 4912 | 18.16 |
-| search jobs (CSV pages of 50 000) | 5 (5) | 89202 | 33292 | 55910 | 55910 | yes | 4978 | 17.92 |
+| export (`search/v2/jobs/export`) | 5 (5) | 89202 | 33292 | 55910 | 55910 | yes | 4529 | 19.7 |
+| search jobs (CSV pages of 50 000) | 5 (5) | 89202 | 33292 | 55910 | 55910 | yes | 4500 | 19.82 |
 
 
 ## Step 6: the app in Splunk Web (`page_e2e.cjs`, Chromium, WebGPU on SwiftShader)
@@ -82,14 +82,14 @@ The run's canonical report is compared byte for byte with the Python engine's re
 
 | rung | P | kernel | storage | slices (live) | plan s | baseline s | tune s | analyse s | GPU queries (CPU re-run) | report = Python |
 |---|---|---|---|---|---|---|---|---|---|---|
-| gpu | 3 | wasm | opfs-sync | 2 | 0.9 | 31.4 | 3.8 | 23.4 | 9549 (0) | **yes** |
-| js | 3 | js | opfs-sync | 2 | 0.8 | 30.8 | 0.5 | 22.2 | - | **yes** |
+| gpu | 3 | wasm | opfs-sync | 2 | 0.9 | 36.6 | 4.6 | 26.3 | 9549 (0) | **yes** |
+| js | 3 | js | opfs-sync | 2 | 0.7 | 33.0 | 0.5 | 27.0 | - | **yes** |
 
 Start-up benchmark (auto pass): -; chose -.
 
-Targeted run on gpu (203.0.113.150, the live day, from the Data view's "Analyse one IP"): 3253 rows in 2 slices against 56185 for the full window; analyse 2.0 s against 23.4 s; report = Python: **yes**.
+Targeted run on gpu (203.0.113.150, the live day, from the Data view's "Analyse one IP"): 3253 rows in 2 slices against 56185 for the full window; analyse 2.2 s against 26.3 s; report = Python: **yes**.
 
-Targeted run on js (203.0.113.150, the live day, from the Data view's "Analyse one IP"): 3253 rows in 2 slices against 56185 for the full window; analyse 1.8 s against 22.2 s; report = Python: **yes**.
+Targeted run on js (203.0.113.150, the live day, from the Data view's "Analyse one IP"): 3253 rows in 2 slices against 56185 for the full window; analyse 2.5 s against 27.0 s; report = Python: **yes**.
 
 Threat IPs on the full run: 10203.0.113.150Likely maliciousCISA8011new 3AI-agentic attack (ARTEX-style) · T10596m1.9 MB; Azure resources contoso-fd, shop-web, contoso-apim, orders-api, legacy-reports; 2 portal links in the Metrics card.
 
@@ -97,7 +97,7 @@ CISA ARTEX on the full run: tile 1, 1 Threat IPs row(s) (badge strong), 2 anomal
 
 CISA fixture report through the file input: 9 anomalies with a CISA block, 41 indicator ids in their session panels, 108 ids in report.cisa, Threat IPs tile 8.
 
-Asset engagement on the full run: 7 rows (contoso-fd, shop-fd, WAF on contoso-fd, contoso-apim, shop-web, legacy-reports, orders-api), 128 columns in report.assets, 54 shown (anomalous or CISA), 109 table cells equal to the report; exact other 8999, 1, 128, 964, 4325, 57, 286; caption "columns 1–16 of 54 shown · 128 in report · rest in other"; pinned 203.0.113.150 × contoso-fd — Got through.
+Asset engagement on the full run: 7 rows (contoso-fd, shop-fd, WAF on contoso-fd, contoso-apim, shop-web, legacy-reports, orders-api), 128 columns in report.assets, 54 shown (anomalous or CISA), 109 table cells equal to the report; exact other 8999, 1, 128, 964, 4325, 57, 286; caption "columns 1–24 of 54 shown · 128 in report · rest in other"; pinned 203.0.113.150 × contoso-fd — Got through.
 
 Assets on the targeted run (gpu): 3 rows, 1 columns, 3 cells equal to the targeted report.
 

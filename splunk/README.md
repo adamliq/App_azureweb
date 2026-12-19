@@ -164,15 +164,18 @@ Then read the results:
 get?" from `report.assets` (DESIGN.md 27). Rows are the resources in request-path order, with
 IPs, thin-only IPs, anomalous IPs, % blocked (a dash on backends and on the WAF row: blocking
 happens at Front Door / WAF), % 401/403, addresses answered 2xx after a block, distinct paths
-and a risk relative to the run's addresses; names link to the Azure portal for strict resource
-ids. Columns are the riskiest addresses and campaigns (Threat IPs risk first), filtered to
+and a risk relative to the run's addresses (below a window of about 1,630 px the strip drops
+thin-only IPs, % 401/403 and paths so the heatmap keeps room); names link to the Azure portal
+for strict resource ids. Columns are the riskiest addresses and campaigns (Threat IPs risk first), filtered to
 **Anomalous or CISA** by default. A cell's outline and fill say the worst outcome at fixed
 lightness (grey Seen, amber Denied, red hatched Got through), its inner square the volume
 (requests, distinct paths or WAF blocks, log steps), and its glyphs 2xx after a block (▲), a
-CISA indicator (◆, or ◇ when it is not a through reason; a cell whose only reason is the indicator reads "IOC reached (CISA)") and over 10% 5xx (a bottom tick). Cells under 16 px show one glyph, in the legend's order.
+CISA indicator (◆, or ◇ when it is not a through reason; a cell whose only reason is the indicator reads "IOC reached (CISA)") and over 10% 5xx (a bottom tick). Cells under 16 px show one glyph, in the legend's order. The legend is one line of short keys; **What do the colours mean?** opens the full
+explanations. The heatmap shows as many columns as its width fits (20 px at least) and follows
+a resize or a zoom; the scrollbar and "columns a–b of N shown" move the window.
 **Other** is exact: the row less every shown column. Sparklines show the anomalous addresses'
 requests per hour or day. The **Table** view (the default under forced colours) is a keyboard
-grid of the same cells. Click or Enter pins a cell: **Investigate** the address (or a
+grid of the same cells; it scrolls sideways inside its card with the Asset column fixed. Click or Enter pins a cell: **Investigate** the address (or a
 campaign's sample addresses) on the cell's hosts only, the **Threat IPs row**, **Open in Azure
 portal**; "other" opens Threat IPs filtered to the resource. In a targeted run the bands are
 hidden and the notes say what can differ from a full run. A report from before this version

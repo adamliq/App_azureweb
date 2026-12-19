@@ -5856,6 +5856,20 @@ virtual row keeps "WAF on " and its portal link says it opens the Front Door pro
 `#investigate?hosts=` link's name is capped at 80 code points and its hosts apply only to a
 search this tab made.
 
+Layout fixes (2026-12-19): the legend is one line of short keys (Seen, Denied, Got through,
+IOC reached, ▲ 2xx after block, ◆ CISA, ◇ CISA not a through reason, – 5xx > 10%, dashed n/a,
+the volume steps) and a "What do the colours mean?" disclosure button (`aria-expanded`,
+keyboard reachable) whose panel holds the full explanations, built by `legendHelp()` in
+`model/assets.js` from the same reason lists as the cell texts. The heatmap's column window
+comes from `columnFit()` (`model/assets.js`): the chart box's own width (a ResizeObserver, so
+a resize or a zoom recomputes it) less the other bar and the sparklines, as many columns as fit
+at the 20 px minimum, the column width stretched to fill (44 px at most); the window keeps its
+first column across a resize (`clampWindow()`); the strip drops thin, % 401/403 and paths below
+a 1,560 px container (`STRIP_COMPACT_BELOW`) so 1440 px shows 24 columns, not 16. The Table
+scrolls sideways inside its card with the Asset column sticky, edge fades over a column cut by
+the scroll edge, scroll buttons and "Columns a–b of N in view"; a row header cut by its
+ellipsis carries the full name in its title.
+
 `splunk/ui/src/ui/views/assets.jsx` with `model/assets.js` (pure: decode, UI column order by
 `max_risk`, the "Anomalous or CISA" filter, the exact "other", find, cell texts, click
 targets; served as the `assets` view query by the worker and the page model alike),
@@ -5869,8 +5883,10 @@ takes `focus.lookupHosts/lookupResource` (kept in the hash `#investigate?hosts=.
 `resource_blocked` (virtual WAF rows map to their Front Door profile with blocked > 0) and the
 view says "Showing K of N addresses". Tests: `splunk/ui/test/ui.test.mjs` (model, links,
 option) and `test/browser/assets.spec.cjs` (light and dark at 1280-1920 and 125%, row
-alignment, 3:1 cell contrast, CVD screenshots, keyboard, Table equals chart, Investigate and
-Threat IPs click-through, an XSS fixture, forced colours, a targeted run).
+alignment, 3:1 cell contrast, CVD screenshots, a one-line legend at 1440 and its keyboard
+disclosure, the column window filling the width without overlap and growing with it (and on a
+resize), the Table's sticky column and reachable last column, keyboard, Table equals chart,
+Investigate and Threat IPs click-through, an XSS fixture, forced colours, a targeted run).
 
 ### 27.11 Review fixes (2026-12-19)
 

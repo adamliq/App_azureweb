@@ -982,3 +982,45 @@ test("Assets components and chart option: names, glyphs, times, escaped tooltip,
   assert.deepEqual(few.dataZoom, []);
   assert.ok(!few.series.some((s) => s.id === "other"));
 });
+
+test("Assets chart layout: the column window fills the width, never overlaps other / sparklines; the legend's explanations", async () => {
+  const A = await import("../src/ui/model/assets.js");
+  const L = A.CHART_LAYOUT;
+  let prev = 0;
+  for (const w of [300, 560, 609, 769, 852, 1000, 1400]) {
+    for (const showOther of [true, false]) {
+      const d = A.columnFit(w, 54, { showOther });
+      assert.ok(d.colW >= L.minCol && d.colW <= L.maxCol, `${w}: colW ${d.colW}`);
+      assert.ok(Math.abs(d.gW - d.fit * d.colW) < 1e-9);
+      assert.ok(d.x0 + d.gW + L.gap <= d.xo + 1e-9, `${w}: heatmap / other`);
+      if (showOther) assert.ok(d.xo + L.other + L.gap <= d.xs + 1e-9, `${w}: other / sparklines`);
+      assert.ok(d.xs + d.sparkW <= w + 1e-9, `${w}: past the width`);
+      // filled: less than one minimum column left over
+      assert.ok(d.fit === 54 || w - (d.xs + d.sparkW) < L.minCol + L.gap + 6 + 1e-9, `${w}: ${w - d.xs - d.sparkW} unused`);
+      assert.equal(d.sparkW, w >= L.sparkMin ? L.spark : 0);
+    }
+    const f = A.columnFit(w, 54).fit;
+    assert.ok(f >= prev, `${w}: the window shrank`);
+    prev = f;
+  }
+  assert.ok(A.columnFit(769, 54).fit > A.columnFit(609, 54).fit);
+  // few columns: all shown, the width capped (the other bar follows the last column)
+  const few = A.columnFit(1400, 3);
+  assert.equal(few.fit, 3); assert.equal(few.colW, L.maxCol); assert.equal(few.xo, L.x0 + 3 * L.maxCol + L.gap);
+  assert.deepEqual(A.columnFit(10, 0).fit, 1);
+  // the window after a resize keeps its first column where it still fits
+  assert.deepEqual(A.clampWindow(0, 16, 54), [0, 15]);
+  assert.deepEqual(A.clampWindow(30, 16, 54), [30, 45]);
+  assert.deepEqual(A.clampWindow(45, 16, 54), [38, 53]);
+  assert.deepEqual(A.clampWindow(5, 60, 54), [0, 53]);
+  assert.deepEqual(A.clampWindow(0, 1, 0), [0, 0]);
+  // the legend: short keys for one line, the full explanations from the cell semantics
+  const on = A.legendHelp({ cisa: true, metric: "requests" }), off = A.legendHelp({ cisa: false, metric: "distinct paths" });
+  const all = (xs) => xs.map((x) => `${x.term}: ${x.text}`).join("\n");
+  for (const [, t] of [...A.RED_REASONS, ...A.AMBER_REASONS]) assert.ok(all(on).includes(t), t);
+  assert.ok(!all(off).includes("CISA"), all(off));
+  assert.ok(all(off).includes("distinct paths on a log scale"));
+  assert.deepEqual(on.filter((x) => x.short).map((x) => x.short), ["Seen", "Denied", "Got through", "IOC reached", "2xx after block", "CISA", "CISA, not a through reason", "5xx > 10%", "n/a"]);
+  assert.ok(on.every((x) => x.short.length <= 26), "short keys stay short");
+  assert.equal(A.STRIP_COMPACT_BELOW > 1366, true, "the 1440 px layout uses the compact strip");
+});

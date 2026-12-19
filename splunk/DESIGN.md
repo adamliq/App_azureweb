@@ -3136,6 +3136,9 @@ host, dependency or permission is added, so `APPINSPECT.md` is unchanged.
 * `test/ui.test.mjs`: the model, links and the chart option.
 * `test/browser/assets.spec.cjs`:
   * light and dark at 1280-1920 px and at 125% zoom, with rows aligned and 3:1 cell contrast;
+  * a one-line legend at 1440 px and its keyboard disclosure; the column window filling the
+    width with no overlap of the other bar or sparklines, growing with the width and on a
+    resize; the Table's sticky Asset column, reachable last column and no clipped cell text;
   * CVD screenshots and the keyboard;
   * the Table equals the chart;
   * Investigate and Threat IPs click-through;

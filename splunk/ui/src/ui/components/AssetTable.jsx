@@ -2,7 +2,7 @@
 // of the same cells as the chart. A role="grid" table with scope headers and a roving tabindex:
 // arrow keys, Home / End and PageUp / PageDown move, Enter or Space pins the cell's detail. Every
 // cell's text says its outcome, requests and reasons ("Got through, 741 requests, ...").
-import { useMemo, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { fmtNum, DASH } from "../format.js";
 import { outcomeShort, cellText, LAYER_LABEL, F } from "../model/assets.js";
 
@@ -53,9 +53,41 @@ export function AssetTable({ m, shown, rows, other, showOther = true, pinned, on
     // key press reads the new position
     ref.current?.querySelector(`td[data-r="${r}"][data-c="${c}"]`)?.focus();
   };
+  // horizontal scroll inside the card: the Asset column stays (sticky), edge fades cover a column
+  // cut by the edge (never a hard cut mid-word) and the foot says which columns are fully in view
+  const [edge, setEdge] = useState({ l: false, r: false, a: 0, b: 0, stick: 0 });
+  const measure = () => {
+    const w = ref.current;
+    if (!w) return;
+    const wr = w.getBoundingClientRect();
+    const ths = [...w.querySelectorAll("thead th")];
+    const stick = ths[0] ? ths[0].getBoundingClientRect().width : 0;
+    let a = 0, b = 0;
+    ths.slice(1).forEach((th, i) => {
+      const r = th.getBoundingClientRect();
+      if (r.left >= wr.left + stick - 1 && r.right <= wr.left + w.clientWidth + 1) { if (!a) a = i + 1; b = i + 1; }
+    });
+    const next = { l: w.scrollLeft > 1, r: w.scrollLeft + w.clientWidth < w.scrollWidth - 1, a, b, stick };
+    setEdge((p) => (p.l === next.l && p.r === next.r && p.a === next.a && p.b === next.b && p.stick === next.stick ? p : next));
+  };
+  const raf = useRef(0);
+  const onScroll = () => { cancelAnimationFrame(raf.current); raf.current = requestAnimationFrame(measure); };
+  useLayoutEffect(measure, [shown, rows, showOther]);
+  useEffect(() => {
+    const w = ref.current;
+    if (!w || typeof ResizeObserver === "undefined") return undefined;
+    const ro = new ResizeObserver(() => onScroll());
+    ro.observe(w);
+    return () => { ro.disconnect(); cancelAnimationFrame(raf.current); };
+  }, []);
+  const page = (dir) => { const w = ref.current; if (w) w.scrollBy({ left: dir * Math.max(120, w.clientWidth - edge.stick - 40), behavior: "auto" }); };
   if (!rows.length) return <div class="wp-muted">No rows.</div>;
+  const scrolls = edge.l || edge.r;
   return (
-    <div class="wp-agrid-wrap" ref={ref}>
+    <div class="wp-agrid-box" data-testid="asset-table-box">
+    <div class={`wp-agrid-frame${edge.l ? " sl" : ""}${edge.r ? " sr" : ""}`}>
+    <div class={`wp-agrid-wrap${edge.l ? " sl" : ""}${edge.r ? " sr" : ""}`} ref={ref} onScroll={onScroll} data-testid="asset-table-scroll"
+      style={{ scrollPaddingLeft: `${edge.stick}px`, scrollPaddingRight: "56px", "--stick": `${edge.stick}px` }}>
       <table class="wp-agrid" role="grid" aria-label="Asset engagement table: resources by columns" aria-rowcount={rows.length + 1} aria-colcount={nc + 1}
         data-testid="asset-table" onKeyDown={onKey}>
         <thead><tr role="row">
@@ -69,7 +101,7 @@ export function AssetTable({ m, shown, rows, other, showOther = true, pinned, on
           const row = m.rows[ri];
           return (
             <tr key={row.key} role="row">
-              <th scope="row" role="rowheader" title={String(row.id || row.key)}>{LAYER_LABEL[row.layerName] || row.layerName}: {row.display}</th>
+              <th scope="row" role="rowheader" title={`${LAYER_LABEL[row.layerName] || row.layerName}: ${row.display}${row.id && row.id !== row.display ? ` (${row.id})` : ""}`}>{LAYER_LABEL[row.layerName] || row.layerName}: {row.display}</th>
               {shown.map((ci, c) => {
                 const cell = byKey.get(`${ri}|${ci}`);
                 const focus = pos.r === r && pos.c === c;
@@ -96,6 +128,13 @@ export function AssetTable({ m, shown, rows, other, showOther = true, pinned, on
             </tr>);
         })}</tbody>
       </table>
+    </div>
+    </div>
+      {scrolls && <div class="wp-agrid-foot" data-testid="asset-table-foot">
+        <button type="button" class="wp-btn" aria-label="Scroll the table left" disabled={!edge.l} onClick={() => page(-1)}>{"\u25c2"}</button>
+        <button type="button" class="wp-btn" aria-label="Scroll the table right" disabled={!edge.r} onClick={() => page(1)}>{"\u25b8"}</button>
+        <span>{edge.a ? `Columns ${edge.a}\u2013${edge.b} of ${nc} in view` : `${nc} columns`} {"\u00b7"} scroll sideways (Shift + wheel, or the arrow keys in the grid) for the rest</span>
+      </div>}
     </div>
   );
 }

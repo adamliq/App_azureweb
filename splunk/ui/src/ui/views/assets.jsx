@@ -15,12 +15,12 @@ import { AssetDetail, assetTime, multiDayOf } from "../components/AssetDetail.js
 import { echarts, esc, assetEngagementOption, ASSET_ROW_H, bucketLabel } from "../charts.jsx";
 import { fmtNum, DASH } from "../format.js";
 import { shownColumns, otherColumn, findColumn, cellText, cellReasons, statusClasses, assetsNotes, REASON_TEXT, outcomeLabel,
-  LAYER_LABEL, SIZE_STEPS, F } from "../model/assets.js";
+  LAYER_LABEL, SIZE_STEPS, F, legendHelp, columnFit, clampWindow, STRIP_COMPACT_BELOW } from "../model/assets.js";
 
 const METRICS = [["requests", "Requests"], ["paths", "Distinct paths"], ["blocked", "WAF blocks"]];
 const METRIC_WORD = { requests: "requests", paths: "distinct paths", blocked: "WAF blocks" };
 const VIEWS = [["chart", "Chart"], ["table", "Table"]];
-const BOTTOM = 42, GAP = 12, OTHER_W = 58, SPARK_W = 170, MAX_W = 1680;
+const BOTTOM = 42, MAX_W = 1680;
 const MONO = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
 const forcedColors = () => { try { return matchMedia("(forced-colors: active)").matches; } catch { return false; } };
 
@@ -65,24 +65,47 @@ function tipHtml(m, p, other, multi) {
   return `<div class="wp-atip">${lines.join("")}</div>`;
 }
 
+/** The legend: one compact line of keys, the full explanations behind a disclosure button
+ * (keyboard reachable, aria-expanded; not hover-only). */
 function Legend({ m, metric }) {
-  const cisa = !!m.data.cisa;
+  const [open, setOpen] = useState(false);
+  const items = legendHelp({ cisa: !!m.data.cisa, metric: METRIC_WORD[metric] });
   return (
-    <div class="wp-alegend" data-testid="asset-legend">
-      <span class="chip"><span class="wp-asw o1" aria-hidden="true"><i /></span>Seen (no block)</span>
-      <span class="chip"><span class="wp-asw o2" aria-hidden="true"><i /></span>Denied (WAF block, 401/403, WAF detect, failed attack, 2xx after a block {"\u25b2"})</span>
-      <span class="chip"><span class="wp-asw o3" aria-hidden="true"><i /></span>Got through (blocked route then 2xx here, attack session got 2xx/3xx here{cisa ? <>, CISA indicator {"\u25c6"} not blocked: read &ldquo;IOC reached&rdquo; when it is the only reason, whatever the status</> : ""})</span>
-      {cisa && <span class="chip" title="Weak-only CISA hits of thin addresses never become cells">{"\u25c6"} CISA {"\u25c7"} CISA indicator, not a through reason (weak, WAF-blocked or authorized)</span>}
-      <span class="chip">{"\u2013"} 5xx &gt; 10%</span>
-      {cisa && <span class="chip">narrow cells show {"\u25c6"}/{"\u25c7"} before {"\u25b2"}: the Table lists every glyph</span>}
-      <span class="chip">{METRICS.find(([k]) => k === metric)[1]} <span class="wp-asteps" aria-hidden="true">{SIZE_STEPS.map((s) => <i key={s} style={{ width: `${14 * s}px`, height: `${12 * s}px` }} />)}</span> 1 {"\u2192"} 10k+</span>
-      <span class="chip"><span class="wp-asw o1" aria-hidden="true" style={{ borderStyle: "dashed" }} /> n/a (no WAF on a backend, no paths on WAF)</span>
+    <div class="wp-alegend-box">
+      <div class="wp-alegend" data-testid="asset-legend">
+        {items.filter((x) => x.short).map((x) => (
+          <span key={x.key} class="chip" data-key={x.key}>
+            {x.swatch !== undefined
+              ? <span class={`wp-asw o${x.swatch || 1}`} aria-hidden="true" style={x.swatch === 0 ? { borderStyle: "dashed", borderColor: "var(--text-tertiary)" } : null}>{x.swatch ? <i /> : null}</span>
+              : <span class="g" aria-hidden="true">{x.glyph}</span>}
+            {x.short}</span>))}
+        <span class="chip" data-key="size">{METRICS.find(([k]) => k === metric)[1]} <span class="wp-asteps" aria-hidden="true">{SIZE_STEPS.map((s) => <i key={s} style={{ width: `${10 * s}px`, height: `${10 * s}px` }} />)}</span> 1{"\u2192"}10k+</span>
+        <button type="button" class="wp-link more" aria-expanded={open ? "true" : "false"} aria-controls="wp-alegend-help" data-testid="asset-legend-more"
+          onClick={() => setOpen((v) => !v)}>What do the colours mean?</button>
+      </div>
+      <dl id="wp-alegend-help" class="wp-alegend-help" data-testid="asset-legend-help" hidden={!open}>
+        {items.map((x) => <div key={x.key}><dt>{x.term}</dt><dd>{x.text}</dd></div>)}
+      </dl>
     </div>
   );
 }
 
 /** The canvas chart with its keyboard focus, column window and live region. */
-function EngagementChart({ m, shown, rows, other, metric, sparkShared, width, labelH, showOther, theme, focusReq, onPin, onWin }) {
+function EngagementChart({ m, shown, rows, other, metric, sparkShared, width: width0, labelH, showOther, theme, focusReq, onPin, onWin }) {
+  // the chart's own box (flex: the strip's neighbour) sets the width: a ResizeObserver follows a
+  // resize, a zoom or the strip changing its columns; the view's estimate is the first guess
+  const box = useRef(null);
+  const [boxW, setBoxW] = useState(0);
+  useLayoutEffect(() => {
+    const e = box.current;
+    if (!e || typeof ResizeObserver === "undefined") return undefined;
+    const read = () => setBoxW(Math.floor(e.getBoundingClientRect().width));
+    const ro = new ResizeObserver(read);
+    ro.observe(e);
+    read();
+    return () => ro.disconnect();
+  }, []);
+  const width = boxW > 0 ? boxW : width0;
   const el = useRef(null);
   const inst = useRef(null);
   const [focus, setFocusState] = useState(null);      // {pos (-1: other), rpos}
@@ -91,23 +114,26 @@ function EngagementChart({ m, shown, rows, other, metric, sparkShared, width, la
   const [live, setLive] = useState("");
   const liveT = useRef(0);
   const multi = multiDayOf(m);
-  const sparkW = width >= 560 && m.buckets > 0 ? SPARK_W : 0;
-  const heatW = Math.max(40, width - 8 - (showOther ? OTHER_W + GAP : 0) - (sparkW ? sparkW + GAP : 0) - GAP - 6);
-  const fit = Math.max(1, Math.min(Math.max(1, shown.length), Math.floor(heatW / 20)));
-  const colW = Math.min(44, heatW / fit);
-  const layout = { top: labelH, bottom: BOTTOM, x0: 8, gW: colW * fit, fit, otherW: OTHER_W, sparkW };
-  layout.xo = layout.x0 + layout.gW + GAP;
-  layout.xs = layout.xo + (showOther ? OTHER_W + GAP : 0);
+  // the column window fills the heatmap area of the current width (the box's ResizeObserver
+  // sets `width` on a resize or a zoom): as many columns as fit at the minimum width
+  const fitL = columnFit(width, shown.length, { showOther, spark: m.buckets > 0 });
+  const { fit, sparkW } = fitL;
+  const layout = { top: labelH, bottom: BOTTOM, x0: fitL.x0, gW: fitL.gW, fit, otherW: fitL.otherW, sparkW, xo: fitL.xo, xs: fitL.xs };
   const height = rows.length * ASSET_ROW_H + labelH + BOTTOM;
-  const win = useRef([0, fit - 1]);
-  const [cap, setCap] = useState([0, fit - 1]);
-  const key = `${shown.join(",")}|${fit}`;
-  const lastKey = useRef("");
-  if (lastKey.current !== key) { lastKey.current = key; win.current = [0, Math.min(fit, shown.length) - 1]; }
+  const win = useRef(clampWindow(0, fit, shown.length));
+  const [cap, setCap] = useState(win.current);
+  const lastShown = useRef(""), lastFit = useRef(fit);
+  const shownKey = shown.join(",");
+  if (lastShown.current !== shownKey) { lastShown.current = shownKey; lastFit.current = fit; win.current = clampWindow(0, fit, shown.length); }
+  else if (lastFit.current !== fit) { lastFit.current = fit; win.current = clampWindow(win.current[0], fit, shown.length); }
   // a filter or collapse change can leave the focus past the grid: drop it (a key press
   // starts again from the window), and clamp a stale one read before the effect runs
   const gridKey = `${shown.join(",")}|${rows.join(",")}`;
-  useEffect(() => { if (focusRef.current) { setFocus(null); setLive(""); } }, [gridKey]);
+  // (the ref is dropped while rendering, so a key press before the effect runs already starts
+  // from the window; the effect clears the drawn focus and the live region)
+  const lastGrid = useRef(gridKey);
+  if (lastGrid.current !== gridKey) { lastGrid.current = gridKey; focusRef.current = null; }
+  useEffect(() => { if (!focusRef.current) { setFocusState(null); setLive(""); } }, [gridKey]);
   const clampF = (f) => (f ? { pos: f.pos < 0 ? (showOther ? -1 : Math.max(0, shown.length - 1)) : Math.min(f.pos, shown.length - 1),
     rpos: Math.max(0, Math.min(rows.length - 1, f.rpos)) } : f);
   const handlers = useRef({});
@@ -189,7 +215,8 @@ function EngagementChart({ m, shown, rows, other, metric, sparkShared, width, la
   const lastB = Math.max(0, ...rows.map((ri) => m.rows[ri].series?.length || 0)) - 1;
   const sparkLab = (i) => bucketLabel(m.unit, m.t0, i * (m.series_step || 1), multi);
   return (
-    <div class="wp-achart" style={{ height: `${height}px` }}>
+    <div ref={box} class="wp-achart" style={{ height: `${height}px` }} data-testid="asset-chart-box" data-fit={fit} data-shown={shown.length} data-colw={fitL.colW.toFixed(2)}
+      data-x0={fitL.x0} data-gw={fitL.gW.toFixed(2)} data-xo={fitL.xo.toFixed(2)} data-xs={fitL.xs.toFixed(2)} data-other={showOther ? fitL.otherW : 0} data-spark={sparkW} data-width={width}>
       <div ref={el} class="canvas" style={{ height: `${height}px` }} role="application" aria-roledescription="chart" tabIndex={0} data-testid="asset-chart"
         aria-label={`Asset engagement: ${rows.length} resources by ${shown.length} columns; ${nT} cells got through. Arrow keys move a focus over the cells, Enter pins one; use the Table view for cell-by-cell navigation.`}
         onKeyDown={onKey} />
@@ -231,8 +258,17 @@ export function AssetsView() {
     setWidth(Math.min(MAX_W, Math.floor(e.clientWidth)));
     return () => ro.disconnect();
   }, [m?.available, view]);
-  const compact = width < 1320;
-  useLayoutEffect(() => { if (strip.current) setStripW(Math.ceil(strip.current.getBoundingClientRect().width)); }, [m, compact, width, collapsed, view]);
+  const compact = width < STRIP_COMPACT_BELOW;
+  useLayoutEffect(() => {
+    const e = strip.current;
+    if (!e) return undefined;
+    const read = () => setStripW(Math.ceil(e.getBoundingClientRect().width));
+    read();
+    if (typeof ResizeObserver === "undefined") return undefined;
+    const ro = new ResizeObserver(read);
+    ro.observe(e);
+    return () => ro.disconnect();
+  }, [m, compact, width, collapsed, view]);
 
   const shown = useMemo(() => (m?.available ? shownColumns(m, anomalousOnly) : []), [m, anomalousOnly]);
   const other = useMemo(() => (m?.available ? otherColumn(m, shown) : []), [m, shown]);

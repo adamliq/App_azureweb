@@ -254,6 +254,68 @@ export function assetsNotes(m, { anomalousOnly = true } = {}) {
   return out;
 }
 
+/** The legend's one-line keys and the disclosure's full explanations (contract 10 "Legend"): the
+ * words follow the cell semantics above (RED_REASONS, AMBER_REASONS, cisaOnly, the glyphs of the
+ * Table view). `metric` names the inner square's measure. Items with `cisa` only show when the
+ * report carries the CISA block. */
+export function legendHelp({ cisa = false, metric = "requests" } = {}) {
+  const red = RED_REASONS.filter(([b]) => cisa || b !== F.CISA).map(([, t]) => t);
+  const amber = AMBER_REASONS.map(([, t]) => t);
+  const items = [
+    { key: "seen", swatch: 1, short: "Seen", term: OUTCOME_LABEL[1],
+      text: "the address reached the resource and no request was blocked, denied or flagged: no Denied or Got through reason applies." },
+    { key: "denied", swatch: 2, short: "Denied", term: OUTCOME_LABEL[2],
+      text: `at least one of: ${amber.join(", ")}; and no Got through reason. WAF rows and cells partly from an older aggregate stop at Denied.` },
+    { key: "through", swatch: 3, short: "Got through", term: OUTCOME_LABEL[3],
+      text: `at least one of: ${red.join(", ")}${cisa ? " (a qualifying indicator that was not WAF-blocked or authorized)" : ""}.` },
+  ];
+  if (cisa) items.push({ key: "ioc", swatch: 3, short: "IOC reached", term: "IOC reached (CISA)",
+    text: "the same red fill, when a CISA indicator is the only Got through reason: the indicator request was not blocked; its status need not be 2xx." });
+  items.push({ key: "sab", glyph: "\u25b2", short: "2xx after block", term: "\u25b2 2xx after a block",
+    text: "the address got a 2xx/3xx answer here after a WAF block: a Denied reason (the Table and the detail count them)." });
+  if (cisa) {
+    items.push({ key: "cisa", glyph: "\u25c6", short: "CISA", term: "\u25c6 CISA",
+      text: "a qualifying CISA indicator on this resource: a Got through reason." });
+    items.push({ key: "cisaweak", glyph: "\u25c7", short: "CISA, not a through reason", term: "\u25c7 CISA indicator, not a through reason",
+      text: "CISA indicator hits that do not qualify (weak, WAF-blocked or authorized); weak-only CISA hits of thin addresses never become cells." });
+  }
+  items.push({ key: "5xx", glyph: "\u2013", short: "5xx > 10%", term: "\u2013 5xx > 10%", text: "more than 10% of the cell's requests were answered 5xx." });
+  items.push({ key: "na", swatch: 0, short: "n/a", term: "Dashed outline: n/a", text: "the measure does not apply (no WAF on a backend, no paths on WAF)." });
+  items.push({ key: "size", short: "", term: "Inner square",
+    text: `the cell's ${metric} on a log scale in five steps, 1 to 10k+; the fill is the worst outcome.` });
+  if (cisa) items.push({ key: "narrow", short: "", term: "Narrow cells",
+    text: "show \u25c6/\u25c7 before \u25b2 when there is room for one glyph only: the Table view lists every glyph." });
+  return items;
+}
+
+/** The chart's layout constants (px): the "other" bar, the sparklines, the gaps, the minimum and
+ * maximum heatmap column width (the minimum keeps the cell glyphs legible). */
+export const CHART_LAYOUT = { other: 58, spark: 170, gap: 12, x0: 8, minCol: 20, maxCol: 44, sparkMin: 560 };
+/** Below this container width the strip drops its secondary columns (thin, % 401/403, paths) so
+ * the heatmap keeps room for its columns. */
+export const STRIP_COMPACT_BELOW = 1560;
+
+/** The heatmap's column window for a chart `width` (px): how many of `n` shown columns fit at
+ * the minimum column width, the column width that fills the heatmap area, and the x of the
+ * "other" bar and the sparklines (never overlapping the heatmap). */
+export function columnFit(width, n, { showOther = true, spark = true } = {}) {
+  const L = CHART_LAYOUT;
+  const sparkW = spark && width >= L.sparkMin ? L.spark : 0;
+  const heatW = Math.max(40, width - L.x0 - (showOther ? L.other + L.gap : 0) - (sparkW ? sparkW + L.gap : 0) - L.gap - 6);
+  const fit = Math.max(1, Math.min(Math.max(1, n), Math.floor(heatW / L.minCol)));
+  const colW = Math.min(L.maxCol, heatW / fit);
+  const gW = colW * fit;
+  const xo = L.x0 + gW + L.gap;
+  const xs = xo + (showOther ? L.other + L.gap : 0);
+  return { fit, colW, gW, heatW, x0: L.x0, xo, xs, sparkW, otherW: L.other };
+}
+
+/** The column window after a resize: the same first column where it still fits. */
+export function clampWindow(start, fit, n) {
+  const s = Math.max(0, Math.min(start, Math.max(0, n - fit)));
+  return [s, Math.max(s, Math.min(n, s + fit) - 1)];
+}
+
 /** The reason message of an empty block. */
 export const REASON_TEXT = {
   no_resource_ids: "The run's records carry no Azure resource ids (an IR file made before resource ids were carried holds only the resource name), so there is nothing to place on the request path.",

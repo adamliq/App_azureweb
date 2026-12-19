@@ -96,6 +96,63 @@ function measure() {
   return out;
 }
 
+
+/** The legend's chips and its disclosure button: their rows (one line when every top is equal). */
+function legendLine() {
+  const lg = document.querySelector('[data-testid="asset-legend"]');
+  const kids = [...lg.children].map((c) => c.getBoundingClientRect());
+  const tops = kids.map((r) => Math.round(r.top + r.height / 2));
+  return { n: kids.length, h: lg.getBoundingClientRect().height, spread: Math.max(...tops) - Math.min(...tops), right: Math.max(...kids.map((r) => r.right)), box: lg.getBoundingClientRect().right };
+}
+
+/** The chart's column window against its box: fit, fill and no overlap of heatmap, other and sparklines. */
+function chartLayout() {
+  const b = document.querySelector('[data-testid="asset-chart-box"]');
+  const d = Object.fromEntries(["fit", "shown", "colw", "x0", "gw", "xo", "xs", "other", "spark", "width"].map((k) => [k, Number(b.dataset[k])]));
+  d.box = b.getBoundingClientRect().width;
+  d.cap = document.querySelector('[data-testid="asset-caption"]').textContent;
+  const head = b.querySelector(".sparkhead");
+  d.sparkHeadLeft = head ? head.getBoundingClientRect().left - b.getBoundingClientRect().left : null;
+  return d;
+}
+
+function assertChartLayout(d, where) {
+  assert.ok(d.width <= d.box + 1 && d.box - d.width <= 4, `${where}: the layout width ${d.width} is not the box width ${d.box}`);
+  assert.ok(d.colw >= 20 - 1e-6 && d.colw <= 44 + 1e-6, `${where}: column width ${d.colw}`);
+  assert.ok(Math.abs(d.gw - d.colw * d.fit) < 0.006 * d.fit + 0.01, `${where}: the window is not fit x column width ${JSON.stringify(d)}`);
+  assert.ok(d.x0 + d.gw + 6 <= d.xo, `${where}: the heatmap overlaps the other bar ${JSON.stringify(d)}`);
+  if (d.other) assert.ok(d.xo + d.other + 6 <= d.xs, `${where}: the other bar overlaps the sparklines ${JSON.stringify(d)}`);
+  if (d.spark) {
+    assert.ok(d.xs + d.spark <= d.width + 1, `${where}: the sparklines leave the chart ${JSON.stringify(d)}`);
+    assert.ok(d.sparkHeadLeft !== null && d.sparkHeadLeft >= d.xo + d.other, `${where}: the sparkline head overlaps the other bar ${JSON.stringify(d)}`);
+  }
+  // the window fills the width: either every column is shown or less than one column is left over
+  const rightEnd = d.xs + (d.spark || 0);
+  assert.ok(d.fit === d.shown || d.width - rightEnd < 20 + 12 + 6 + 1, `${where}: ${Math.round(d.width - rightEnd)}px unused ${JSON.stringify(d)}`);
+  assert.match(d.cap, new RegExp(`^columns \\d+\u2013\\d+ of ${d.shown} shown`), where);
+  const [, a, b] = d.cap.match(/^columns (\d+)\u2013(\d+)/);
+  assert.equal(Number(b) - Number(a) + 1, Math.min(d.fit, d.shown), `${where}: caption ${d.cap} for fit ${d.fit}`);
+}
+
+/** The Table view's horizontal scroll: sticky Asset column, the last column reachable, no clipped cell text. */
+function tableScroll(phase) {
+  const w = document.querySelector('[data-testid="asset-table-scroll"]');
+  const wr = w.getBoundingClientRect();
+  const out = { sw: w.scrollWidth, cw: w.clientWidth, sl: w.scrollLeft, foot: !!document.querySelector('[data-testid="asset-table-foot"]'),
+    fadeR: w.classList.contains("sr") && getComputedStyle(w).maskImage.includes("gradient"), fadeL: w.classList.contains("sl") && getComputedStyle(w).maskImage.includes("gradient") };
+  const rowHeads = [...w.querySelectorAll('th[scope="row"]')].map((t) => t.getBoundingClientRect().left - wr.left);
+  out.stickyOff = Math.max(...rowHeads.map((x) => Math.abs(x)));
+  const stick = w.querySelector("thead th").getBoundingClientRect().width;
+  const lastC = w.querySelector("thead tr").children.length - 1;
+  const last = [...w.querySelectorAll("tr")].map((tr) => tr.children[lastC]).filter(Boolean);
+  out.lastOut = phase === "end" ? last.filter((el) => { const r = el.getBoundingClientRect(); return r.left < wr.left + stick - 1 || r.right > wr.left + w.clientLeft + w.clientWidth + 1; }).map((el) => el.textContent.trim()) : [];
+  // a cell whose own box cuts its text must carry the whole text in its title / accessible name
+  out.cut = [...w.querySelectorAll("th, td")].filter((el) => el.scrollWidth > el.clientWidth + 1)
+    .filter((el) => { const full = el.textContent.replace(/\s+/g, " ").trim(); const nm = `${el.getAttribute("title") || ""} ${el.getAttribute("aria-label") || ""}`; return !full.split(" ").every((wd) => nm.includes(wd)); })
+    .map((el) => el.textContent.trim().slice(0, 40));
+  return out;
+}
+
 function assertClean(m, where) {
   assert.ok(m.scroll <= 1, `${where}: the page scrolls sideways by ${m.scroll}px`);
   assert.deepEqual(m.beyond, [], `${where}: beyond the viewport`);
@@ -133,6 +190,8 @@ test("Assets renders in light and dark: no errors, overflow, spill or overlap at
   const srv = await serve({ extraRoots: { "/demo-data/": DEMO_DATA } });
   const browser = await launch();
   const sizes = [["1280", 1280, 800, 1], ["1440", 1440, 900, 1], ["1920", 1920, 1080, 1], ["1280z125", 1024, 640, 1.25]];
+  const A = await model();
+  const fits = { light: {}, dark: {} };
   try {
     for (const theme of ["light", "dark"]) {
       for (const [key, width, height, dsf] of sizes) {
@@ -146,9 +205,58 @@ test("Assets renders in light and dark: no errors, overflow, spill or overlap at
         const cr = await page.evaluate(contrast);
         for (const [k, v] of Object.entries(cr)) assert.ok(v >= 3, `${where}: ${k} contrast ${v.toFixed(2)}`);
         await page.screenshot({ path: path.join(OUT, `assets-${theme}-${key}.png`), fullPage: true });
+        // the legend is one line at 1440 (and never wider than its box); the chart's column window
+        // fills the width without overlapping the other bar or the sparklines
+        const lg = await page.evaluate(legendLine);
+        assert.ok(lg.right <= lg.box + 1, `${where}: legend wider than its box ${JSON.stringify(lg)}`);
+        if (key === "1440" || key === "1920") assert.ok(lg.spread <= 2 && lg.h < 26, `${where}: the legend is not one line ${JSON.stringify(lg)}`);
+        const cl = await page.evaluate(chartLayout);
+        assertChartLayout(cl, where);
+        fits[theme][key] = cl.fit;
+        if (key === "1440") {
+          // the disclosure: reached with Tab after the skip link, opened with the keyboard, the full explanations inside
+          assert.equal(await page.isVisible('[data-testid="asset-legend-help"]'), false);
+          await page.focus('[data-testid="asset-skip"]');
+          await page.keyboard.press("Tab");
+          assert.equal(await page.evaluate(() => document.activeElement?.dataset?.testid), "asset-legend-more");
+          await page.keyboard.press("Enter");
+          await page.waitForSelector('[data-testid="asset-legend-help"]', { state: "visible" });
+          assert.equal(await page.getAttribute('[data-testid="asset-legend-more"]', "aria-expanded"), "true");
+          const help = (await page.textContent('[data-testid="asset-legend-help"]')).replace(/\s+/g, " ");
+          for (const [, t] of [...A.RED_REASONS, ...A.AMBER_REASONS]) assert.ok(help.includes(t), `${where}: the explanations miss "${t}"`);
+          for (const t of ["Seen (no block)", "IOC reached (CISA)", "its status need not be 2xx", "weak, WAF-blocked or authorized", "never become cells", "5xx > 10%",
+            "no WAF on a backend, no paths on WAF", "log scale in five steps", "the Table view lists every glyph", "WAF rows and cells partly from an older aggregate stop at Denied"]) assert.ok(help.includes(t), `${where}: the explanations miss "${t}"`);
+          assertClean(await page.evaluate(measure), `${where} legend open`);
+          await page.keyboard.press("Space");
+          await page.waitForSelector('[data-testid="asset-legend-help"]', { state: "hidden" });
+          // a resize recomputes the window: wider viewport, more columns, still clean
+          await page.setViewportSize({ width: 1920, height: 1080 });
+          await page.waitForFunction((f) => Number(document.querySelector('[data-testid="asset-chart-box"]')?.dataset.fit) > f, cl.fit, { timeout: 10000 });
+          await page.waitForTimeout(300);
+          assertChartLayout(await page.evaluate(chartLayout), `${where} resized to 1920`);
+          await page.setViewportSize({ width, height });
+          await page.waitForFunction((f) => Number(document.querySelector('[data-testid="asset-chart-box"]')?.dataset.fit) === f, cl.fit, { timeout: 10000 });
+          await page.waitForTimeout(300);
+        }
         // the Table view and a pinned detail have no layout problem either
         await page.click('.wp-assets .wp-seg[aria-label="View"] button:has-text("Table")');
         await page.waitForSelector('[data-testid="asset-table"]');
+        // the Table scrolls sideways inside its card: the Asset column stays, a fade and the foot
+        // say there is more, the last column is reachable and no cell cuts its text without a name
+        await page.waitForTimeout(150);
+        const t0 = await page.evaluate(tableScroll, "start");
+        assert.ok(t0.sw > t0.cw && t0.foot && t0.fadeR && !t0.fadeL, `${where}: no scroll affordance ${JSON.stringify(t0)}`);
+        assert.deepEqual(t0.cut, [], `${where}: clipped cell text`);
+        await page.click('[aria-label="Scroll the table right"]');
+        await page.waitForFunction(() => document.querySelector('[data-testid="asset-table-scroll"]').scrollLeft > 0);
+        await page.$eval('[data-testid="asset-table-scroll"]', (w) => { w.scrollLeft = w.scrollWidth; });
+        await page.waitForFunction(() => { const w = document.querySelector('[data-testid="asset-table-scroll"]'); return !w.classList.contains("sr") && w.classList.contains("sl"); }, null, { timeout: 5000 });
+        const t1 = await page.evaluate(tableScroll, "end");
+        assert.ok(t1.sl > 0 && t1.stickyOff <= 1.5, `${where}: the Asset column is not sticky ${JSON.stringify(t1)}`);
+        assert.deepEqual(t1.lastOut, [], `${where}: the last column is not fully reachable`);
+        assert.deepEqual(t1.cut, [], `${where}: clipped cell text at the end`);
+        if (key === "1440") await page.screenshot({ path: path.join(OUT, `assets-${theme}-table-end.png`) });
+        await page.$eval('[data-testid="asset-table-scroll"]', (w) => { w.scrollLeft = 0; });
         await page.locator('[data-testid="asset-table"] td[data-outcome]').first().click();
         await page.waitForSelector('[data-testid="asset-detail"]');
         await page.waitForTimeout(200);
@@ -163,6 +271,12 @@ test("Assets renders in light and dark: no errors, overflow, spill or overlap at
         assert.deepEqual(errors, [], where);
         await ctx.close();
       }
+    }
+    // the column window grows with the viewport width
+    for (const theme of ["light", "dark"]) {
+      const f = fits[theme];
+      assert.ok(f["1280"] < f["1440"] && f["1440"] < f["1920"], `${theme}: shown columns do not grow with the width ${JSON.stringify(f)}`);
+      assert.ok(f["1280z125"] <= f["1280"], `${theme}: 125% zoom shows more columns than 100% ${JSON.stringify(f)}`);
     }
     // colour-vision-deficiency step: the dark and light charts through protan, deutan and tritan matrices
     const CVD = {
