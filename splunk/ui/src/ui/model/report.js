@@ -11,7 +11,7 @@ import { buildPrompt, primaryType, SYSTEM_PROMPT } from "../../engine/prompt.js"
 import { lookupReport, lookupRows } from "../../engine/lookup.js";
 import { ipsPage, ipsSummary, ipRow, ipRows } from "./ips.js";
 import { assetsModel } from "./assets.js";
-import { ctxSummary, ctxPanel, gapList, closedList, compactLine, ctxOf } from "./context.js";
+import { ctxSummary, ctxPanel, gapList, closedList, compactLine, ctxOf, assetMarksOf } from "./context.js";
 import { cisaRow, cisaWant, cisaRank, cisaSummary, cisaSession } from "./cisa.js";
 
 const cmpStr = (a, b) => (a < b ? -1 : a > b ? 1 : 0);   // code-point order, as Python sorts
@@ -339,6 +339,8 @@ export class ReportModel {
   ctxLists({ hideTiOnly = true } = {}) { return { gap: gapList(this.r, { hideTiOnly }), closed: closedList(this.r) }; }
   /** One address's context panel model ({ip, now}). */
   ctxPanel({ ip = "", now = null } = {}) { return ctxPanel(this.r, ip, now); }
+  /** The Assets view's ES marks per address and campaign column (design ctx 11.6). */
+  ctxAssetMarks() { return assetMarksOf(this.r); }
 
   // ---------------------------------------------------------------- graph model (13.5)
   /** scope: "anomalies" | "entity" | "campaign" | "cluster"; nodes and edges as columns. */

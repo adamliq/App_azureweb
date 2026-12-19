@@ -179,7 +179,17 @@ grid of the same cells; it scrolls sideways inside its card with the Asset colum
 campaign's sample addresses) on the cell's hosts only, the **Threat IPs row**, **Open in Azure
 portal**; "other" opens Threat IPs filtered to the resource. In a targeted run the bands are
 hidden and the notes say what can differ from a full run. A report from before this version
-says to re-run.
+says to re-run. The Table's footer counts the shown columns like the chart's caption
+("Columns 1–7 of 54 shown · other at the end"); "other" is named, never counted.
+
+With Splunk context (section 5) an **ES context marks** toggle appears: ● an open ES notable,
+○ notables (none open, or open status unknown) and **TI** a threat intel match (scored when it fed WEB-031) after the
+address labels, and "K0015 ×40 · 3●" on a campaign with members that have open notables. The
+marks are display only, in the accent colour; cells keep their outcome colour. They are on by
+default unless more than 30 % of the visible address columns would be marked, and the choice is
+kept in the address (`#assets?es=1`). The Table view says the same in words in the column header
+and in every cell's name, and the pinned detail adds the ES compact line. Without context, or
+for an address that was not looked up or whose lookup failed, there is no mark and no "0".
 
 ![Assets on the full run of the docker estate (dark theme)](app/screenshot-asset-engagement.png)
 
@@ -388,6 +398,8 @@ assets, sessions or anomalies except through WEB-031 on fed TI entries.
 
 ![Settings: the Splunk context card](app/screenshot-context-settings.png)
 
+![Assets with the ES context marks](app/screenshot-context-asset-marks.png)
+
 ## 6. The capability ladder
 
 At start-up the engine worker detects the browser's capabilities and, unless a rung is forced,
@@ -463,8 +475,7 @@ OffscreenCanvas / WebGL2 in a render worker.
   scoring, leave-one-out and cluster linking. On the docker estate (111 556 baseline rows, 55 910
   live rows) a baseline takes about 18 s and an analysis about 14 s on every rung.
 * **UMAP** is offered only through the engine and not yet registered; the archetype map uses PCA.
-* **Splunk context.** The Assets view does not mark ES context yet; Incident Review links
-  target the ES 7 URL (the ES 8 parameter is unverified, so a *Copy event id* button sits
+* **Splunk context.** Incident Review links target the ES 7 URL (the ES 8 parameter is unverified, so a *Copy event id* button sits
   beside each link). The context has been tested against a stand-in ES app in docker
   (section 13), not against a live Enterprise Security site.
 * **No checkpoint/resume for engine builds.** Jobs and checkpoints are implemented in the
@@ -500,7 +511,19 @@ npm run package             # build + dist/webprint-<version>.spl
 npm run check               # heuristic package checks
 npm run gate                # build, package, check, then AppInspect (cloud and private_victoria)
 npm run demo                # docs/demo/ for GitHub Pages
+npm run release             # raise the app version (patch), then gate
 ```
+
+* **Releases.** Every release to `main` raises the app version and ships a new package:
+  `node tools/bump_version.mjs` (patch by default; `minor`, `major` or an explicit
+  `MAJOR.MINOR.PATCH` also work) writes one version to app.conf `[id]` and `[launcher]`,
+  app.conf `[install] build` (major * 10000 + minor * 100 + patch, so browsers fetch the new
+  static files), `package.json` and `package-lock.json`. Splunk Cloud only accepts an upgrade with
+  a higher version. The gate then builds `dist/webprint-<version>.spl` and runs AppInspect; a
+  failing gate stops the release. The package is committed as
+  `releases/webprint-<version>-<commit>.spl` with its `.sha256`, where `<commit>` is the source
+  commit it was built from. The engine version (`webprint/__init__.py`, written into every
+  report) is separate and only changes when report output changes.
 
 * **Build safety.** The build fails if a bundle contains dynamic code (`eval`, `new Function`,
   string timers, `blob:`/`data:` scripts, `importScripts`, streaming WebAssembly compiles, remote
@@ -523,7 +546,7 @@ passes when both have 0 error, 0 failure and 0 future_failure and every warning 
 [`APPINSPECT.md`](APPINSPECT.md). It uses `splunk-appinspect` from `PATH`, else
 `WEBPRINT_APPINSPECT`, else it creates `splunk/.venv-appinspect` with version 4.4.1.
 
-Latest result (splunk-appinspect 4.4.1, `webprint-0.1.0.spl`):
+Latest result (splunk-appinspect 4.4.1, `webprint-0.1.1.spl`):
 
 | Tag set | error | failure | future_failure | warning | success | not_applicable | skipped |
 |---|---:|---:|---:|---:|---:|---:|---:|

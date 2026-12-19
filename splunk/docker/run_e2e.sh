@@ -170,7 +170,7 @@ if [ -z "${SKIP_BROWSER:-}" ] && [ -n "$PKG" ] && [ -f splunk/docker/page_e2e.cj
     FIXTURE_REPORT="$WORK/fixture/report_fixture_py.json" \
     SHOTS=splunk/app RESULTS=splunk/docker/RESULTS.md node splunk/docker/page_e2e.cjs \
     | tee "$WORK/page.log" || status=1
-  # 6b. Splunk context in the page: feed mode live in Splunk Web, screenshots 22-26, and
+  # 6b. Splunk context in the page: feed mode live in Splunk Web, screenshots 22-27, and
   # Python ir.run on the page's own context input = the page's canonical report
   if [ "$CTX" != 0 ]; then
     WORK="$WORK" CONFIG="$WORK/synth/config.json" SHOTS=splunk/app node splunk/docker/ctx_page_e2e.cjs \

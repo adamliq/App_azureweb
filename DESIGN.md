@@ -5867,8 +5867,24 @@ at the 20 px minimum, the column width stretched to fill (44 px at most); the wi
 first column across a resize (`clampWindow()`); the strip drops thin, % 401/403 and paths below
 a 1,560 px container (`STRIP_COMPACT_BELOW`) so 1440 px shows 24 columns, not 16. The Table
 scrolls sideways inside its card with the Asset column sticky, edge fades over a column cut by
-the scroll edge, scroll buttons and "Columns a–b of N in view"; a row header cut by its
-ellipsis carries the full name in its title.
+the scroll edge, scroll buttons and "Columns a–b of N shown · other at the end" (or "· other
+in view"); a row header cut by its ellipsis carries the full name in its title.
+
+Column count fix (2026-12-19): the Table footer used to count "other" as a column ("of 55")
+while the chart's caption counted the shown columns only ("of 54 shown · 128 in report · rest
+in other"); with the filter off it read "of 129" against "of 128". The report was right (54
+columns pass the filter; `shownColumns` and `otherColumn` agree, both views get the same
+`shown`). The footer (`footText` in `AssetTable.jsx`) now counts the shown columns with the
+chart's wording (`chartCaption` in `views/assets.jsx`) and names "other" separately ("other in
+view · 54 columns shown" when only other is in view; "54 columns + other" before a measure);
+the grid's keyboard clamp and `aria-colcount` still include "other". `ui.test.mjs` and
+`assets.spec.cjs` assert the caption's and the footer's "of N shown" agree with the chart
+box's `data-shown`. Report output is unchanged.
+
+ES context marks (2026-12-19, section 28.9): with a report that carries `report.context`, the
+view offers an "ES context marks" toggle (default by the 30 % rule, kept in `#assets?es=`): ●/○
+and `TI` after the address and campaign labels, the third cell glyph slot from 22 px, the
+Table's header marks and cell texts, the legend entry and the detail's compact line.
 
 `splunk/ui/src/ui/views/assets.jsx` with `model/assets.js` (pure: decode, UI column order by
 `max_risk`, the "Anomalous or CISA" filter, the exact "other", find, cell texts, click
@@ -6077,6 +6093,33 @@ guard rows (same list, same order). On the e2e input (661 scope addresses, 14,16
 
 `search/parser` is POST-only on 10.6 (GET is 405), and its text is already expanded, so the 403
 fallback can tell a readable macro from a missing one but never the prefix form.
+
+### 28.9 The Assets marks and the notables table (UI, 2026-12-19)
+
+The Assets view shows the context as optional marks on its address columns (design ctx 11.6;
+`splunk/DESIGN.md` 26.2): the `ctxAssetMarks` view query (`assetMarksOf` in
+`ui/model/context.js`) marks an address with ● (an open ES notable), ○ (notables, none open,
+or "open status unknown" when the report has no notable status: raw mode or status not known)
+and `TI` (a threat intel hit, "scored" only when the entry fed WEB-031), adds the ES risk score
+to the words when it is above 0, and counts a campaign column's members with an open notable
+("K0015 ×40 · 3●"). The toggle exists only when the report carries `report.context`; it
+defaults on when at most 30 % of the visible address columns would be marked, and the choice
+is kept in `#assets?es=1|0` (written back on every tab switch to Assets). Marks use the `--accent` token, never the outcome red, and fixed
+glyphs only (no Splunk string reaches a chart label); cells keep their outcome colours; in a
+cell the ES glyph takes the third slot (CISA > SAB > ES) from 22 px. The Table view puts the
+mark in the address header (with its words for screen readers) and ends each cell's accessible
+name with ", open ES notable, ES risk 140, threat intel 80 (scored)"; the pinned detail adds the
+compact line (without its "ES context:" prefix, under the "Splunk context" key; a risk under
+0.5 reads "<1" there too). No context, an address out of scope, a failed lookup or no access show nothing,
+never 0. Forced colours draw the marks in `CanvasText`. Screenshot 27 (docker e2e, the app
+inside Splunk Web) shows them.
+
+The Investigate panel's notables table no longer cuts its Links column ("Inciden…" in
+screenshot 24): headers wrap, the date wraps before the time, "Before / in / after" stays on one
+line, and the links read "Review" and "Copy id" with full accessible names ("Open in Incident
+Review (a new tab)", "Copy id (the notable's event id)"; a disabled Review says "Incident Review:
+unavailable …" in visually hidden text). `context.spec.cjs` asserts that no column is cut and no
+cell clips its text from 1,100 to 1,920 px. Report output is unchanged.
 
 The live ES checks of design 14.4 (the real `notable` and `get_notable_index` definitions, the
 real `ip_intel` attributes, TI-derived rule names, the ES 8 `event_id` parameter, Splunk Cloud

@@ -105,6 +105,8 @@ engine's byte for byte. Click an image for full size. To try it yourself, open t
 | [![Splunk context, light](screenshots/23-context-threat-ips-light.png)](screenshots/23-context-threat-ips-light.png) | [![ES context panel](screenshots/24-context-ip-panel.png)](screenshots/24-context-ip-panel.png) |
 | **Splunk context settings**: what the role can read (ES app, notable macro and its plan, ip_intel and its match type, the indexes), the guard, the look-back and the limits | **No access is not zero**: the same card for a role that cannot read ES: every source *not available* with its reason; the Threat IPs cells show "–", never 0 |
 | [![Splunk context settings](screenshots/25-context-settings.png)](screenshots/25-context-settings.png) | [![Splunk context unavailable](screenshots/26-context-unavailable.png)](screenshots/26-context-unavailable.png) |
+| **ES context marks in Assets**: with Splunk context, the address columns carry ● (open ES notable), ○ (notables, none open or open status unknown) and **TI** (threat intel, scored when it fed WEB-031) in the accent colour, and a campaign label counts its members with an open notable (`· 3●`). Display only: cells keep their outcome colour; an "ES context marks" toggle (off by default when more than 30 % of the address columns would be marked); the Table view and the pinned detail say the same in words | |
+| [![ES context marks in Assets](screenshots/27-context-asset-marks.png)](screenshots/27-context-asset-marks.png) | |
 
 ## Overview
 
@@ -740,6 +742,8 @@ this on every path against `python -m webprint.ir run` on the same Splunk output
 
 * Install, macros, permissions, usage, Edge settings and troubleshooting:
   [splunk/README.md](splunk/README.md).
+* **Download:** ready-to-install packages are in [releases/](releases/), one
+  `webprint-<version>-<commit>.spl` per release with its sha256 (newest version is the latest).
 * Design: [splunk/DESIGN.md](splunk/DESIGN.md); parity: [splunk/PARITY.md](splunk/PARITY.md);
   vetting: [splunk/APPINSPECT.md](splunk/APPINSPECT.md).
 * `python -m webprint.ir` projects raw logs to the app's rows, fetches them from Splunk

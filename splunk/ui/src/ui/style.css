@@ -475,16 +475,25 @@ ul.wp-cisa-ind .wp-cisa-val { display: block; margin: 2px 0; }
 .wp-ctx-list { margin: 4px 0 6px 18px; padding: 0; }
 .wp-ctx-list li { margin: 2px 0; overflow-wrap: anywhere; }
 .wp-ctx-desc { color: var(--text-secondary); white-space: pre-wrap; overflow-wrap: anywhere; }
-.wp-ctx-links { display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; }
+.wp-ctx-links { display: inline-flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; white-space: nowrap; }
+/* the notables table fits the Investigate panel: headers wrap, the date wraps before the time,
+   the rule column is capped and the links are compact (no column is cut at the panel's edge) */
+.wp-table.wp-ctx-nb th { white-space: normal; vertical-align: bottom; }
+.wp-table.wp-ctx-nb th, .wp-table.wp-ctx-nb td { padding-left: 6px; padding-right: 6px; }
+.wp-table.wp-ctx-nb td.wp-wrap { min-width: 110px; max-width: 220px; }
+.wp-table.wp-ctx-nb .nw { white-space: nowrap; }
+.wp-table.wp-ctx-nb .wp-btn.sm { padding: 1px 6px; }
 .wp-ctx-form { border: 0; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px 14px; }
 .wp-ctx-form .wp-field.inline { flex-direction: row; align-items: center; gap: 6px; }
 .wp-ctx-form .wp-row { grid-column: 1 / -1; }
 .wp-ctx-form input[type="text"] { width: 100%; box-sizing: border-box; }
 .wp-err { color: var(--critical); }
 .wp-ctx-filter select { max-width: 190px; }
-.wp-amark { color: var(--accent); }
+.wp-amark { color: var(--accent); font-weight: 700; white-space: nowrap; }
+.wp-amark-ti { font-size: 8.5px; font-weight: 700; letter-spacing: .02em; margin-left: 1px; vertical-align: super; line-height: 0; }
+.wp-agrid thead th .wp-amark { margin-left: 2px; }
 @media (forced-colors: active) {
   .wp-ti-tag { forced-color-adjust: none; border: 1px solid CanvasText; color: CanvasText; background: Canvas; }
-  .wp-ctx-glyph, .wp-amark { color: CanvasText; }
+  .wp-ctx-glyph, .wp-amark { forced-color-adjust: none; color: CanvasText; }
   .wp-ctx-chip { border-left-color: CanvasText; }
 }

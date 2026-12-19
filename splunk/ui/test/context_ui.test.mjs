@@ -182,7 +182,7 @@ test("Assets marks: precedence of open over notable, TI flag, the 30 % rule", ()
   assert.equal(M.assetMark(row(r, "203.0.113.150")).glyph, "\u25cf");
   assert.equal(M.assetMark(row(r, "192.0.2.77")).glyph, "\u25cb");
   assert.equal(M.assetMark(row(r, "192.0.2.99")), null);
-  assert.equal(M.assetMarkText(M.assetMark(row(r, "203.0.113.150"))), ", open ES notable, threat intel 80 (scored)");
+  assert.equal(M.assetMarkText(M.assetMark(row(r, "203.0.113.150"))), ", open ES notable, ES risk 140, threat intel 80 (scored)");
   const few = M.assetMarks(r, ["203.0.113.150", "192.0.2.99", "192.0.2.88", "10.0.0.1"]);
   assert.equal(few.share, 0.5);
   assert.equal(few.defaultOn, false);
@@ -239,7 +239,7 @@ test("Assets mark text: '(scored)' only for a hit that fed WEB-031 (review F8)",
     assert.match(M.assetMarkText(M.assetMark(x)), /threat intel( \d+)? \(not scored\)$/);
   }
   const f = report("notables_risk_macro");
-  assert.equal(M.assetMarkText(M.assetMark(row(f, "203.0.113.150"))), ", open ES notable, threat intel 80 (scored)");
+  assert.equal(M.assetMarkText(M.assetMark(row(f, "203.0.113.150"))), ", open ES notable, ES risk 140, threat intel 80 (scored)");
   assert.equal(M.assetMarkText({ mark: null, ti: true, fed: false, w: null }), ", threat intel (not scored)");
 });
 
@@ -287,4 +287,90 @@ test("settings saved while a post-pass runs: the stale result is dropped and pen
   gb();
   assert.equal((await b).applied, true);
   assert.deepEqual([(await m.ctxStatus({ runId: "run-1" }, host)).run.pending, (await m.ctxStatus({ runId: "run-1" }, host)).run.hasInput], [false, true]);
+});
+
+test("Assets marks over the report's columns: marked addresses, compact lines, campaign counts; nothing without context", () => {
+  const none = report("absent");
+  assert.deepEqual(M.assetMarksOf(none), { available: false });
+  const r = report("notables_risk_macro");
+  // the vectors' report has no assets block: give it the columns of three addresses and a campaign
+  const ips = ["203.0.113.150", "192.0.2.77", "192.0.2.99"];
+  r.assets = { cols: { fields: ["kind", "key", "members"], data: [...ips.map((ip) => [0, ip, 1]), [1, "K0001", 3], [1, "K0002", 1]] } };
+  r.campaigns = [{ id: "K0001", ips: ["203.0.113.150", "192.0.2.77", "192.0.2.99"] }, { id: "K0002", ips: ["192.0.2.99"] }];
+  const a = M.assetMarksOf(r);
+  assert.equal(a.available, true);
+  assert.deepEqual(Object.keys(a.ips).sort(), ["192.0.2.77", "203.0.113.150"]);
+  assert.equal(a.ips["203.0.113.150"].glyph, "\u25cf");
+  assert.equal(Math.round(a.ips["203.0.113.150"].risk), 140);
+  assert.match(a.lines["203.0.113.150"], /^ES context: \d+ notables \(\d+ open\) \u00b7 ES risk 140 \u00b7 TI 80 \(scored\)$/);
+  assert.deepEqual(a.camps, { K0001: { open: 1, notable: 1, unknown: 0, ti: 2 } });
+  assert.equal(M.campMarkLabel(a.camps.K0001), " \u00b7 1\u25cf");
+  assert.equal(M.campMarkLabel({ open: 0, notable: 2, ti: 0 }), " \u00b7 2\u25cb");
+  assert.equal(M.campMarkLabel({ open: 0, notable: 0, ti: 1 }), "");
+  assert.equal(M.campMarkText(a.camps.K0001), ", 1 member with an open ES notable, 1 member with ES notables (none open), 2 with threat intel");
+  assert.equal(M.campMarkText(undefined), "");
+  // structured-cloneable (it crosses the worker boundary)
+  assert.deepEqual(structuredClone(a), a);
+});
+
+test("Assets marks never read 0: no notable, a risk of 0 or a failed lookup gives no mark and no risk text", () => {
+  assert.equal(M.assetMark({ ip: "x", ctx: { nb: 0, open: 0, risk: 0 } }), null);
+  assert.equal(M.assetMark({ ip: "x", ctx: { nb: null, open: null, risk: null } }), null);
+  assert.equal(M.assetMark({ ip: "x" }), null);
+  const m = M.assetMark({ ip: "x", ctx: { nb: 2, open: 0, risk: null } });
+  assert.equal(m.glyph, "\u25cb");
+  assert.equal(m.risk, null);
+  assert.equal(M.assetMarkText(m), ", ES notable");
+  assert.equal(M.assetMarkText(M.assetMark({ ip: "x", ctx: { nb: 2, open: 0, risk: 0 } })), ", ES notable");
+  assert.equal(M.assetMarkText(M.assetMark({ ip: "x", ctx: { nb: 2, open: 1, risk: 0.3 } })), ", open ES notable, ES risk <1");
+  assert.equal(M.assetMarkText(null), "");
+  // the 30 % rule over the visible address columns
+  const d = M.marksDefault((ip) => ip === "a", ["a", "b", "c", "d"]);
+  assert.deepEqual([d.share, d.defaultOn, d.note], [0.25, true, null]);
+  const e = M.marksDefault((ip) => ip !== "d", ["a", "b", "c", "d"]);
+  assert.equal(e.defaultOn, false);
+  assert.match(e.note, /75% of the visible address columns/);
+  assert.equal(M.marksDefault(() => true, []).defaultOn, true);
+});
+
+test("the engine answers the Assets marks query", () => {
+  assert.ok(VIEW_QUERIES.includes("ctxAssetMarks"));
+  const src = readFileSync(join(here, "..", "src", "engine", "index.js"), "utf8");
+  assert.match(src, /VIEW_METHODS = \[[^\]]*"ctxAssetMarks"/);
+});
+
+test("Assets marks: an unknown open status (raw mode, status not known) never reads 'none open' (review F1)", () => {
+  const r = { context: { version: 1, sources: { notables: { status: "ok", mode: "raw" }, ti: { status: "ok" }, risk: { status: "ok" } }, scope: {} },
+    ips: { rows: [{ ip: "198.51.100.7", ctx: { nb: 3, open: null, risk: null, ti: { hit: false } } }, { ip: "198.51.100.8", ctx: { nb: 2, open: null, risk: null, ti: { hit: false } } },
+      { ip: "198.51.100.9", ctx: { nb: 1, open: 0, risk: null, ti: { hit: false } } }] },
+    assets: { cols: { fields: ["kind", "key"], data: [[0, "198.51.100.7"], [1, "K0001"]] } },
+    campaigns: [{ id: "K0001", ips: ["198.51.100.7", "198.51.100.8", "198.51.100.9"] }] };
+  const a = M.assetMarksOf(r);
+  const m = a.ips["198.51.100.7"];
+  assert.deepEqual([m.mark, m.openUnknown, m.glyph], ["notable", true, "\u25cb"]);
+  assert.equal(M.assetMarkText(m), ", ES notable (open status unknown)");
+  assert.equal(M.assetMark(r.ips.rows[2]).openUnknown, false);
+  assert.equal(M.assetMarkText(M.assetMark(r.ips.rows[2])), ", ES notable");
+  assert.deepEqual(a.camps.K0001, { open: 0, notable: 1, unknown: 2, ti: 0 });
+  assert.equal(M.campMarkLabel(a.camps.K0001), " \u00b7 3\u25cb");
+  const t = M.campMarkText(a.camps.K0001);
+  assert.equal(t, ", 1 member with ES notables (none open), 2 members with ES notables (open status unknown)");
+  assert.equal(M.campMarkText({ open: 0, notable: 0, unknown: 2, ti: 0 }), ", 2 members with ES notables (open status unknown)");
+  assert.ok(!/none open/.test(M.campMarkText({ open: 0, notable: 0, unknown: 2, ti: 0 })));
+});
+
+test("ES risk under 0.5 reads '<1' in the compact line too, never 'ES risk 0' (review F2)", () => {
+  assert.equal(M.riskText(0.3), "<1");
+  assert.equal(M.riskText(0.5), "1");
+  assert.equal(M.riskText(140.2), "140");
+  for (const v of [0, null, undefined, -1, NaN, "0.3"]) assert.equal(M.riskText(v), null, String(v));
+  const r = report("notables_risk_macro");
+  const ip = "203.0.113.150";
+  row(r, ip).ctx.risk = 0.3;
+  r.assets = { cols: { fields: ["kind", "key"], data: [[0, ip]] } };
+  const a = M.assetMarksOf(r);
+  assert.match(M.assetMarkText(a.ips[ip]), /, ES risk <1,/);
+  assert.match(a.lines[ip], / \u00b7 ES risk <1 \u00b7 /);
+  assert.ok(!/ES risk 0\b/.test(a.lines[ip]));
+  assert.match(M.compactLine(M.ctxPanel(r, ip)), /ES risk <1/);
 });

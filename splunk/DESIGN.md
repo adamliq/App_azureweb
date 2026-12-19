@@ -3204,7 +3204,7 @@ host, dependency or permission is added, so `APPINSPECT.md` is unchanged.
 * **Investigate.** `ContextPanel`: "Used in scoring" (TI entries, seen in client / socket / XFF,
   attribution) apart from "Context only" (notables table with sides, counts before/during/after,
   open, ES urgency or severity, status, owner class, last time, the Incident Review link and
-  "Copy event id"; ES threat match; risk — "lookup failed … not 0" when the address's risk chunk
+  "Copy id"; ES threat match; risk — "lookup failed … not 0" when the address's risk chunk
   failed, never "ES risk score 0"). Status, owner and open are greyed after 24 h. The
   Incident Review link is built in code: a validated event id, the locale from a fixed regex, a
   same-origin assert, `rel="noopener noreferrer"`; "Show in Search" takes only a validated
@@ -3216,14 +3216,43 @@ host, dependency or permission is added, so `APPINSPECT.md` is unchanged.
 * **Anomalies.** JSON export drops the context unless "Include ES context" is ticked.
 * **Forced colours.** The `TI` tag and the glyphs keep a `CanvasText` border; glyphs always come
   with words.
+* **Assets marks (design 11.6).** A separate view query, `ctxAssetMarks` (`assetMarksOf` in
+  `model/context.js`, refetched on `ctxGen`, so a late arrival fills the marks in place), gives
+  the marked address columns (`assetMark`: ● open notable, ○ notables none open or open status
+  unknown (`openUnknown`, raw mode or status not known: the words say "open status unknown",
+  never "none open"), the `TI` flag
+  with "scored" only when the entry fed WEB-031, and the ES risk score when it is above 0), the
+  session panel's compact line of every address column in the scope, and per campaign column
+  the members (`report.campaigns[].ips`) with an open notable, notables (none open), notables
+  of unknown open status or TI. The view shows
+  an "ES context marks" toggle only when the report carries `report.context`; it defaults on
+  when at most 30 % of the visible address columns would be marked (`marksDefault`, with the
+  note otherwise) and the choice is kept in `#assets?es=1|0` (`esMarksPref` in `app.jsx`, so
+  `hashOf` writes it back on every tab switch to Assets). With the marks on: the chart's
+  rotated labels end in fixed glyphs in the `--accent` token (`203.0.113.150 ●TI`,
+  `K0015 ×40 · 3●`; never a Splunk string), a cell from 22 px wide draws the ES glyph in the
+  third slot (bottom left; CISA > SAB > ES, narrower cells drop it), the tooltip ("ES context (display only): open ES notable, …") and the
+  live region add the mark text, and the legend gains "ES ● open notable · ○ notable(s) · TI threat
+  intel" with a disclosure entry. The Table view's header carries the mark (`aria-hidden`) and
+  its words in a visually hidden span and the title, and each cell's accessible name and title
+  end in ", open ES notable, ES risk 140, threat intel 80 (scored)". Since the Table's columns
+  are the addresses, the marks sit in the address headers and cell text rather than in a
+  separate "ES context" column. The pinned detail adds "Splunk context: 5 notables (2 open) ·
+  ES risk 140 · TI 80 (scored) (display only …)". No context, an address out of the
+  scope, a failed lookup, no access or a risk of 0 give no mark and no text, never 0 (a risk
+  under 0.5 reads "<1" in the marks and the compact line alike: `riskText`). Forced colours draw the marks in `CanvasText` (`forced-color-adjust:
+  none`). Cell outcome colours never change.
+* **Notables table fit.** The panel's notables table wraps its headers, wraps "Last" between
+  the date and the time, keeps "Before / in / after" on one line (its full name in the header's
+  `aria-label`), caps the rule column, and the links are compact: "Review" (accessible name
+  "Open in Incident Review (a new tab)"; a disabled one carries "(Incident Review: unavailable …)"
+  in visually hidden text, not only a title) and "Copy id" (accessible name "Copy id (the
+  notable's event id)", so the visible label is in the name, WCAG 2.5.3),
+  wrapping onto two lines. No column is cut at the panel's edge from 1,100 px to 1,920 px
+  (screenshot 24 used to end in "Inciden…").
 
 ### 26.3 Not built
 
-* The optional Assets marks (design 11.6): the helpers (`assetMark`, `assetMarks` with the 30 %
-  rule, `assetMarkText`, which says "(scored)" only for a hit that fed WEB-031 and "(not
-  scored)" for display-mode or unfed hits) are unit-tested, but there is no toggle, legend or mark in the Assets
-  view. A campaign column only carries a member count, not its addresses, so the "×N · k●"
-  suffix cannot be computed.
 * ES 8: the link uses the classic `incident_review` path plus "Copy event id"; `siteEs` is not
   probed, so imported reports never link.
 * The live ES checks (design 14.4) were not run: no ES site.
@@ -3234,11 +3263,18 @@ host, dependency or permission is added, so `APPINSPECT.md` is unchanged.
 macro depth, 403 → POST parser → single / raw, canary, split-retry and still-cut addresses in
 `failed_ips`, results paged past `maxresultrows` with the pre-pass guard sentinel kept, warnings,
 `earliestTime` clamp, generation, semaphore, owner classes), `context_ui.test.mjs` (also a risk
-lookup failed for one address, the Assets "(not) scored" text, a settings change during a
-post-pass); `context_spl.test.mjs` also checks `validateInput` on the Python-made hand-edited
+lookup failed for one address, the Assets "(not) scored" text, the Assets marks over the
+report's columns with campaign counts and compact lines, marks that never read 0, the 30 % rule,
+a settings change during a post-pass); `ui.test.mjs` (the chart labels' mark suffixes, the 22 px
+glyph slot, the Table's column marks, `#assets?es=`, and the chart caption and the Table footer
+counting the same shown columns); `context_spl.test.mjs` also checks `validateInput` on the Python-made hand-edited
 inputs of `ir.vectors()["context"]["validate_input"]` and the pre-pass guard caps;
 `test/browser/context.spec.cjs` (every status, the lists, the panel, the link, an XSS fixture,
-stale cells, late arrival, forced colours, no off-origin request); the docker steps 4e, 5c, 5d
+stale cells, late arrival, forced colours, no off-origin request; the notables table with no
+column cut or cell clipped at 1,100-1,920 px; the Assets marks: no toggle without context, the
+30 % default, the legend and its disclosure, the Table header mark and accessible text, the cell
+names, an unmarked column without ES words, the pinned compact line, dark and forced colours,
+the toggle off and `#assets?es=0`); the docker steps 4e, 5c, 5d
 and 6b (`splunk/docker/README.md`, `RESULTS.md`).
 
 `context.build` on the e2e input (661 scope addresses, 14,165 guard rows, 2,788 ranges) took

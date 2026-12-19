@@ -32,7 +32,9 @@ const storedLookup = () => { try { return sessionStorage.getItem(LOOKUP_KEY) || 
  * view's host filter (DESIGN.md 27), so a reload keeps it. */
 export function parseHash(h) {
   const [tab, qs] = String(h || "").replace(/^#/, "").split("?", 2);
-  const out = { tab, hosts: null, resource: null, resourceName: null };
+  const out = { tab, hosts: null, resource: null, resourceName: null, esMarks: null };
+  // "#assets?es=1|0": the Assets view's ES context marks toggle (design ctx 11.6)
+  if (qs && tab === "assets") { const e = new URLSearchParams(qs).get("es"); out.esMarks = e === "1" ? true : e === "0" ? false : null; }
   if (qs && tab === "investigate") {
     const p = new URLSearchParams(qs);
     const hs = (p.get("hosts") || "").split(",").map((x) => x.trim()).filter(Boolean).slice(0, 8);
@@ -42,8 +44,18 @@ export function parseHash(h) {
   }
   return out;
 }
-const hashOf = (tab, f) => (tab === "investigate" && f?.lookupHosts?.length
-  ? `#investigate?${new URLSearchParams({ hosts: f.lookupHosts.join(","), resource: f.lookupResource || "", name: f.lookupResourceName || "" })}` : `#${tab}`);
+/** The Assets ES marks toggle the user chose (null: the 30 % rule decides). Kept here, not in the
+ * view, so every tab switch back to Assets writes it into the hash again ("#assets?es=1|0"). */
+let esPrefMem;
+export function esMarksPref() {
+  if (esPrefMem !== undefined) return esPrefMem;
+  try { esPrefMem = parseHash(globalThis.location?.hash).esMarks; } catch { esPrefMem = null; }
+  return esPrefMem;
+}
+export function setEsMarksPref(v) { esPrefMem = v === true ? true : v === false ? false : null; }
+export const hashOf = (tab, f) => (tab === "investigate" && f?.lookupHosts?.length
+  ? `#investigate?${new URLSearchParams({ hosts: f.lookupHosts.join(","), resource: f.lookupResource || "", name: f.lookupResourceName || "" })}`
+  : tab === "assets" && esMarksPref() !== null ? `#assets?es=${esMarksPref() ? 1 : 0}` : `#${tab}`);
 
 export function App({ api, env, boot = null }) {
   const engine = api.engine;

@@ -274,6 +274,14 @@ export function ctxPanel(r, ip, now = null) {
     near: x.near, gap: x.gap, cd: x.cd, window: c.window || null, lookback: c.lookback_days ?? null, stale: asOf(c, now).stale };
 }
 
+/** An ES risk score for display: "140", a fraction under 0.5 "<1" (never "0"); null when absent,
+ * failed, no access or not above 0. */
+export function riskText(score) {
+  const v = num(score);
+  if (v === null || !(v > 0)) return null;
+  return Math.round(v) > 0 ? fmtN(Math.round(v)) : "<1";
+}
+
 /** The compact line (session panel, Assets pinned detail): "ES context: 5 notables (2 open) · ES risk 140 · TI 80 (scored)" */
 export function compactLine(p) {
   if (!p?.available) return null;
@@ -282,7 +290,7 @@ export function compactLine(p) {
   const nb = p.notables;
   if (!nb.ok) out.push(nb.failed ? "notables: lookup failed" : "notables: \u2013");
   else out.push(`${fmtN(nb.n)} ${nb.n === 1 ? "notable" : "notables"}${nb.n > 0 && nb.open !== null && nb.open !== undefined ? ` (${fmtN(nb.open)} open)` : nb.n > 0 && !nb.raw ? " (open ?)" : ""}`);
-  if (p.risk.ok && p.risk.score > 0) out.push(`ES risk ${fmtN(Math.round(p.risk.score))}`);
+  if (p.risk.ok && riskText(p.risk.score) !== null) out.push(`ES risk ${riskText(p.risk.score)}`);
   else if (p.risk.failed) out.push("ES risk: lookup failed");
   if (p.ti.ok && p.ti.hit) out.push(`TI${p.ti.w === null ? "" : ` ${p.ti.w}`} (${p.ti.fed ? "scored" : "not scored"})`);
   return `ES context: ${out.join(" \u00b7 ")}`;
@@ -352,14 +360,30 @@ export function linksAllowed(c, { inSplunk = false, readOnly = false, siteEs = n
 
 // ------------------------------------------------------------------ Assets marks (11.6)
 
-/** The ES mark of an address: "open" (●), "notable" (○) or null, with the TI flag. */
+/** The ES mark of an address: "open" (●), "notable" (○) or null, with the TI flag. `openUnknown`:
+ * a ○ whose open status the report does not have (raw mode, status not known: ctx.open null);
+ * it never reads "none open". */
 export function assetMark(row) {
   const x = row?.ctx;
   if (!isObj(x)) return null;
   const nb = x.nb > 0 ? (x.open > 0 ? "open" : "notable") : null;
   const ti = isObj(x.ti) && x.ti.hit === true;
   if (!nb && !ti) return null;
-  return { mark: nb, ti, fed: ti && x.ti.fed === true, w: ti ? x.ti.w ?? null : null, glyph: nb === "open" ? "\u25cf" : nb ? "\u25cb" : "" };
+  // the ES risk score rides along on a marked address (display only; null when absent, failed
+  // or no access: never "0")
+  const risk = num(x.risk) !== null && x.risk > 0 ? x.risk : null;
+  const openUnknown = nb === "notable" && num(x.open) === null;
+  return { mark: nb, openUnknown, ti, fed: ti && x.ti.fed === true, w: ti ? x.ti.w ?? null : null, risk, glyph: nb === "open" ? "\u25cf" : nb ? "\u25cb" : "" };
+}
+
+/** The 30 % rule over the visible address columns: {share, defaultOn, note}. `marked`: has(ip). */
+export function marksDefault(marked, ips) {
+  const n = (ips || []).length;
+  const k = (ips || []).filter((ip) => marked(ip)).length;
+  const share = n ? k / n : 0;
+  const on = share <= CTX_MARKS_MAX_SHARE;
+  return { share, defaultOn: on,
+    note: on ? null : `ES context marks are off: ${Math.round(100 * share)}% of the visible address columns would be marked (over ${Math.round(100 * CTX_MARKS_MAX_SHARE)}%).` };
 }
 
 /** The marks of the Assets IP columns: {byIp: Map, share, defaultOn, note} (the 30 % rule) */
@@ -372,11 +396,70 @@ export function assetMarks(r, ips) {
     const m = assetMark(rows.get(ip));
     if (m) byIp.set(ip, m);
   }
-  const n = (ips || []).length;
-  const share = n ? byIp.size / n : 0;
-  const on = share <= CTX_MARKS_MAX_SHARE;
-  return { available: true, byIp, share, defaultOn: on,
-    note: on ? null : `ES context marks are off: ${Math.round(100 * share)}% of the visible address columns would be marked (over ${Math.round(100 * CTX_MARKS_MAX_SHARE)}%).` };
+  return { available: true, byIp, ...marksDefault((ip) => byIp.has(ip), ips) };
+}
+
+/**
+ * The Assets view's ES marks over the report's asset columns (plain data, structured-cloneable):
+ * {available, ips: {ip: mark}, lines: {ip: compact line}, camps: {K: {open, notable, ti}}}.
+ * `ips` holds the marked addresses only; `lines` every address column in the context scope (the
+ * pinned detail); `camps` the members of a campaign column with a mark (its label "· 3●"):
+ * {open, notable (none open), unknown (open status not known), ti}.
+ * No report.context: {available: false} and the view shows nothing.
+ */
+export function assetMarksOf(r) {
+  const c = ctxOf(r);
+  if (!c) return { available: false };
+  const a = r?.assets;
+  const cf = Array.isArray(a?.cols?.fields) ? a.cols.fields : [];
+  const ki = cf.indexOf("kind"), kk = cf.indexOf("key");
+  const cols = (Array.isArray(a?.cols?.data) ? a.cols.data : []).map((v) => ({ kind: v?.[ki], key: String(v?.[kk] ?? "") }));
+  const rows = new Map((r?.ips?.rows || []).filter((x) => x && typeof x.ip === "string").map((x) => [x.ip, x]));
+  const ips = {}, lines = {}, camps = {};
+  for (const col of cols) {
+    if (col.kind === 1) continue;
+    const row = rows.get(col.key);
+    const m = assetMark(row);
+    if (m) ips[col.key] = m;
+    if (isObj(row?.ctx)) lines[col.key] = compactLine(ctxPanel(r, col.key));
+  }
+  const members = new Map((r?.campaigns || []).filter((x) => x && typeof x.id === "string").map((x) => [x.id, Array.isArray(x.ips) ? x.ips : []]));
+  for (const col of cols) {
+    if (col.kind !== 1) continue;
+    let open = 0, notable = 0, unknown = 0, ti = 0;
+    for (const ip of members.get(col.key) || []) {
+      const m = assetMark(rows.get(ip));
+      if (!m) continue;
+      if (m.mark === "open") open++;
+      else if (m.mark && m.openUnknown) unknown++;
+      else if (m.mark) notable++;
+      if (m.ti) ti++;
+    }
+    if (open || notable || unknown || ti) camps[col.key] = { open, notable, unknown, ti };
+  }
+  return { available: true, ips, lines, camps };
+}
+
+/** A campaign column's mark suffix: " · 3●" (open), else " · 2○" (notables, none open or open
+ * status unknown), else "" (TI only:
+ * the Table and the detail say it). */
+export function campMarkLabel(k) {
+  if (!k) return "";
+  if (k.open) return ` \u00b7 ${k.open}\u25cf`;
+  if (k.notable || k.unknown) return ` \u00b7 ${(k.notable || 0) + (k.unknown || 0)}\u25cb`;
+  return "";
+}
+
+/** A campaign column's mark text: ", 3 members with an open ES notable, 1 with threat intel". */
+export function campMarkText(k) {
+  if (!k) return "";
+  const out = [];
+  if (k.open) out.push(`, ${k.open} ${k.open === 1 ? "member" : "members"} with an open ES notable`);
+  if (k.notable) out.push(`, ${k.notable} ${k.notable === 1 ? "member" : "members"} with ES notables (none open)`);
+  // the report does not have the open status (raw mode, status not known): never "none open"
+  if (k.unknown) out.push(`, ${k.unknown} ${k.unknown === 1 ? "member" : "members"} with ES notables (open status unknown)`);
+  if (k.ti) out.push(`, ${k.ti} with threat intel`);
+  return out.join("");
 }
 
 /** The Assets Table view's "ES context" cell text suffix. */
@@ -384,7 +467,9 @@ export function assetMarkText(m) {
   if (!m) return "";
   const out = [];
   if (m.mark === "open") out.push(", open ES notable");
-  else if (m.mark) out.push(", ES notable");
+  else if (m.mark) out.push(m.openUnknown ? ", ES notable (open status unknown)" : ", ES notable");
+  // a fraction under 0.5 reads "<1", never "ES risk 0" (the compact line uses the same rule)
+  if (riskText(m.risk) !== null) out.push(`, ES risk ${riskText(m.risk)}`);
   // scored only when the entry fed WEB-031; display-mode and unfed hits are context only (UX3)
   if (m.ti) out.push(`, threat intel${m.w === null ? "" : ` ${m.w}`} (${m.fed ? "scored" : "not scored"})`);
   return out.join("");

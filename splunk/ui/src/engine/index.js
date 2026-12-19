@@ -426,7 +426,7 @@ async function loadCtxSettings(host) {
   return host.wpCtxSettings;
 }
 
-const VIEW_METHODS = ["overview", "anomalies", "facets", "session", "explain", "patterns", "campaigns", "graph", "vectors", "prompt", "lookup", "ips", "ipsSummary", "ipRow", "ipRows", "assets", "ctxSummary", "ctxLists", "ctxPanel"];
+const VIEW_METHODS = ["overview", "anomalies", "facets", "session", "explain", "patterns", "campaigns", "graph", "vectors", "prompt", "lookup", "ips", "ipsSummary", "ipRow", "ipRows", "assets", "ctxSummary", "ctxLists", "ctxPanel", "ctxAssetMarks"];
 
 /** The engine-worker methods (worker/host.js registerMethods): fn(args, host, {signal}) */
 export function engineMethods() {

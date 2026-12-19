@@ -71,6 +71,15 @@ async function openUi(browser, srv, { splunk = false } = {}) {
   return { ctx, page, errors, offOrigin };
 }
 
+/** In the page: is any column of a table cut by its scroll box, or any cell clipping its text? */
+function clipCheck(t) {
+  const wr = t.parentElement, b = wr.getBoundingClientRect();
+  const cells = [...t.querySelectorAll("th, td")];
+  return { sw: wr.scrollWidth, cw: wr.clientWidth, heads: [...t.querySelectorAll("thead th")].map((h) => h.textContent.trim()),
+    out: cells.filter((e) => e.getBoundingClientRect().right > b.left + wr.clientLeft + wr.clientWidth + 1).map((e) => e.textContent.trim().slice(0, 30)),
+    clipped: cells.filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent.trim().slice(0, 30)) };
+}
+
 const VT = '.wp-vt[aria-label="Top IPs"]';
 const rowCount = (page) => page.evaluate((s) => Number(document.querySelector(s)?.getAttribute("aria-rowcount")) - 1, VT);
 const settle = (page) => page.waitForFunction((s) => {
@@ -139,6 +148,26 @@ test("Splunk context: column, TI tag, filter, tile, gap list, panel, stale, forc
     assert.ok(desc.filter(([t, el]) => t.includes(XSS_D) && !el).length >= 2 && desc.every(([, el]) => !el), JSON.stringify(desc));
     assert.ok(desc.every(([t]) => !t.includes("\u202e")), "bidi controls never reach the page");
     await page.screenshot({ path: path.join(OUT, "context-panel.png"), fullPage: true });
+    // the notables table fits the panel at the Investigate widths (split view from 1201 px, one
+    // column below): no column is cut at the edge (screenshot 24 showed "Inciden…"), no cell
+    // clips its own text, and the compact links keep their full accessible names
+    for (const w of [1201, 1280, 1400, 1920, 1100]) {
+      await page.setViewportSize({ width: w, height: 1000 });
+      await page.waitForTimeout(300);
+      const fit = await page.$eval('[data-testid="ctx-notables-table"]', clipCheck);
+      assert.ok(fit.sw <= fit.cw + 1, `${w}px: the notables table scrolls sideways (${fit.sw} > ${fit.cw})`);
+      assert.deepEqual(fit.out, [], `${w}px: columns past the panel's edge`);
+      assert.deepEqual(fit.clipped, [], `${w}px: cells that clip their text`);
+      assert.equal(fit.heads.length, 10, JSON.stringify(fit.heads));
+    }
+    await page.setViewportSize({ width: 1400, height: 1000 });
+    // the link's name says Incident Review: the enabled <a> by aria-label, the disabled span in its
+    // own (screen reader) text with the reason, never only in a title (review F2)
+    const irNames = await page.$$eval('[data-testid="ctx-notables-table"] .wp-ctx-links', (xs) => xs.map((x) => { const e = x.firstElementChild; return { tag: e?.tagName, name: e?.tagName === "A" ? e.getAttribute("aria-label") || "" : e?.textContent || "" }; }));
+    assert.ok(irNames.length > 0 && irNames.every((x) => /Incident Review/.test(x.name)), JSON.stringify(irNames.slice(0, 3)));
+    assert.ok(irNames.filter((x) => x.tag === "SPAN").every((x) => /^Review \(Incident Review: unavailable/.test(x.name)), JSON.stringify(irNames.slice(0, 3)));
+    // label in name (WCAG 2.5.3): the visible "Copy id" is inside the accessible name (review F4)
+    assert.ok(await page.$$eval('[data-testid="ctx-notables-table"] .wp-ctx-links button', (xs) => xs.length > 0 && xs.every((b) => b.getAttribute("aria-label").includes(b.textContent.trim()) && b.textContent.trim() === "Copy id")));
     // the XSS notable title on 203.0.113.88 is a text node too
     await page.evaluate(() => document.activeElement?.blur?.());
     await page.keyboard.press("/");
@@ -168,6 +197,97 @@ test("Splunk context: column, TI tag, filter, tile, gap list, panel, stale, forc
     assert.deepEqual(o.offOrigin, []);
     assert.deepEqual(o.errors, []);
     await o.ctx.close();
+  } finally { await browser.close(); await srv.close(); }
+});
+
+test("Splunk context: Assets marks on the address columns (chart, Table, detail, legend, toggle, forced colours, light/dark)", { skip, timeout: 900000 }, async () => {
+  fs.mkdirSync(OUT, { recursive: true });
+  const rep = await reportWithContext();
+  const srv = await serve({ extraRoots: { "/demo-data/": DEMO_DATA } });
+  const browser = await launch();
+  try {
+    const { ctx, page, errors, offOrigin } = await openUi(browser, srv);
+    // the demo report without context: no toggle, no legend entry, no marks
+    await page.click("#tab-assets");
+    await page.waitForSelector('[data-testid="asset-chart"]', { timeout: 60000 });
+    assert.equal(await page.locator('[data-testid="asset-es-toggle"]').count(), 0, "no report.context: no ES toggle");
+    assert.equal(await page.locator('[data-testid="asset-legend-es"]').count(), 0);
+    await page.click("#tab-data");
+    await page.setInputFiles('[data-testid="file-input"]', { name: "ctx_assets.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(rep)) });
+    await page.waitForSelector(".wp-toast:has-text('Opened ctx_assets.json')", { timeout: 120000 });
+    await page.click("#tab-assets");
+    await page.waitForSelector('[data-testid="asset-es-toggle"]', { timeout: 60000 });
+    // the 30 % rule: few of the visible address columns are marked, so the marks default on
+    assert.equal(await page.isChecked('[data-testid="asset-es-toggle"]'), true);
+    assert.equal(await page.locator('[data-testid="asset-es-note"]').count(), 0);
+    const leg = await page.textContent('[data-testid="asset-legend-es"]');
+    assert.match(leg, /ES \u25cf open notable \u00b7 \u25cb notable\(s\) \u00b7 TI threat intel/);
+    await page.click('[data-testid="asset-legend-more"]');
+    assert.match(await page.textContent('[data-testid="asset-legend-help"]'), /display only[\s\S]*never 0/);
+    // the chart's labels carry fixed glyphs only (the canvas: the option's formatter)
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: path.join(OUT, "context-assets-chart.png") });
+    // the Table view: the header mark, its accessible text, the cell text
+    await page.click('[data-testid="asset-skip"]');
+    await page.waitForSelector('[data-testid="asset-table"]');
+    const th = page.locator('[data-testid="asset-table"] thead th[data-es]').first();
+    assert.ok(await page.locator('[data-testid="asset-table"] thead th[data-es]').count() >= 1);
+    const marked = await page.$$eval('[data-testid="asset-table"] thead th[data-es]', (ths) => ths.map((t) => ({ col: t.dataset.col, title: t.title, text: t.textContent, mark: t.querySelector('[data-testid="asset-es-mark"]')?.textContent || "" })));
+    const h150 = marked.find((x) => x.title.startsWith("203.0.113.150"));
+    assert.ok(h150, JSON.stringify(marked.slice(0, 3)));
+    assert.equal(h150.mark, "\u25cfTI");
+    assert.match(h150.text, /, open ES notable, ES risk \d+, threat intel \d+ \(scored\)/, "the screen reader text of the mark");
+    assert.match(h150.title, /open ES notable/);
+    assert.equal(await th.locator(".wp-amark").getAttribute("aria-hidden"), "true");
+    const td = page.locator(`[data-testid="asset-table"] td[data-col="${h150.col}"][data-outcome]`).first();
+    assert.match(await td.getAttribute("aria-label"), /^[^,]+, 203\.0\.113\.150: .*, open ES notable, ES risk \d+, threat intel \d+ \(scored\)$/);
+    // an unmarked address column: no mark, no ES words, never "0"
+    const plain = await page.$$eval('[data-testid="asset-table"] thead th[data-col]:not([data-es])', (ths) => ths.map((t) => [t.dataset.col, t.textContent]));
+    assert.ok(plain.length > 0);
+    const pl = await page.$eval(`[data-testid="asset-table"] td[data-col="${plain[0][0]}"]`, (t) => t.getAttribute("aria-label"));
+    assert.doesNotMatch(pl, /ES|threat intel|notable/);
+    assert.ok(plain.every(([, t]) => !/\u25cf|\u25cb|TI$/.test(t)));
+    // the pinned detail: the compact line, display only
+    await td.click();
+    await page.waitForSelector('[data-testid="asset-es-line"]');
+    // the Kv key says "Splunk context": the line does not repeat "ES context:" (review F3)
+    assert.match(await page.textContent('[data-testid="asset-es-line"]'), /^\d+ notables? \(\d+ open\) \u00b7 ES risk \d+ \u00b7 TI \d+ \(scored\)$/);
+    assert.doesNotMatch(await page.textContent('[data-testid="asset-detail"]'), /ES context:/);
+    assert.match(await page.textContent('[data-testid="asset-detail"]'), /display only/);
+    await page.screenshot({ path: path.join(OUT, "context-assets-table.png") });
+    // dark theme keeps the accent mark legible; forced colours draw it in CanvasText
+    const dark = await page.evaluate(() => { document.querySelector(".wp-root").setAttribute("data-theme", "dark"); return getComputedStyle(document.querySelector('[data-testid="asset-es-mark"]')).color; });
+    assert.ok(dark && dark !== "rgba(0, 0, 0, 0)", dark);
+    await page.evaluate(() => document.querySelector(".wp-root").setAttribute("data-theme", "light"));
+    await page.emulateMedia({ forcedColors: "active" });
+    const fc = await page.$eval('[data-testid="asset-es-mark"]', (x) => { const cs = getComputedStyle(x); return { v: cs.visibility, fca: cs.forcedColorAdjust, c: cs.color }; });
+    assert.ok(fc.v === "visible" && fc.fca === "none", JSON.stringify(fc));
+    await page.screenshot({ path: path.join(OUT, "context-assets-forced.png") });
+    await page.emulateMedia({ forcedColors: "none" });
+    // the toggle off: no marks, no legend entry, the hash keeps it
+    await page.uncheck('[data-testid="asset-es-toggle"]');
+    await page.waitForFunction(() => !document.querySelector('[data-testid="asset-table"] thead th[data-es]'));
+    assert.equal(await page.locator('[data-testid="asset-legend-es"]').count(), 0);
+    assert.equal(await page.evaluate(() => location.hash), "#assets?es=0");
+    assert.doesNotMatch(await td.getAttribute("aria-label"), /ES notable/);
+    // a tab switch and back keeps the choice in the hash (a reload or a shared link keeps it; review F3)
+    await page.click("#tab-overview");
+    assert.equal(await page.evaluate(() => location.hash), "#overview");
+    await page.click("#tab-assets");
+    assert.equal(await page.evaluate(() => location.hash), "#assets?es=0");
+    await page.waitForSelector('[data-testid="asset-es-toggle"]');
+    assert.equal(await page.isChecked('[data-testid="asset-es-toggle"]'), false);
+    if (!(await page.locator('[data-testid="asset-table"]').count())) await page.click('[data-testid="asset-skip"]');
+    await page.waitForSelector('[data-testid="asset-table"]');
+    await page.locator(`[data-testid="asset-table"] td[data-col="${h150.col}"][data-outcome]`).first().click();
+    await page.waitForSelector('[data-testid="asset-es-line"]');
+    // the detail still says the context (the toggle hides the marks only)
+    assert.equal(await page.locator('[data-testid="asset-es-line"]').count(), 1);
+    await page.check('[data-testid="asset-es-toggle"]');
+    assert.equal(await page.evaluate(() => location.hash), "#assets?es=1");
+    assert.deepEqual(offOrigin, []);
+    assert.deepEqual(errors, []);
+    await ctx.close();
   } finally { await browser.close(); await srv.close(); }
 });
 

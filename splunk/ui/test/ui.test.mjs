@@ -49,11 +49,14 @@ async function jsx() {
     `export { cisaOfSessions } from ${src("ui/views/investigate.jsx")};`,
     `export { bucketLabel, ipSeriesOption, stackedBarsOption, outcomeBarsOption, categoryBarsOption, assetEngagementOption } from ${src("ui/charts.jsx")};`,
     `export { stripName } from ${src("ui/components/AssetStrip.jsx")};`,
-    `export { glyphs } from ${src("ui/components/AssetTable.jsx")};`,
+    `export { glyphs, footText, colMark } from ${src("ui/components/AssetTable.jsx")};`,
+    `export { chartCaption } from ${src("ui/views/assets.jsx")};`,
     `export { assetTime, multiDayOf } from ${src("ui/components/AssetDetail.jsx")};`,
     `export { hostChipText } from ${src("ui/views/investigate.jsx")};`,
     `export { resourceNote } from ${src("ui/views/ips.jsx")};`,
-    `export { parseHash } from ${src("ui/app.jsx")};`,
+    `export { parseHash, hashOf, esMarksPref, setEsMarksPref } from ${src("ui/app.jsx")};`,
+    `export { esTipText } from ${src("ui/views/assets.jsx")};`,
+    `export { NotableLinks } from ${src("ui/components/ContextPanel.jsx")};`,
   ].join("\n"));
   const out = join(dir, "out.mjs");
   await build({
@@ -944,6 +947,79 @@ test("Assets review fixes: cut resource lists, exact address, CISA-only wording,
   assert.deepEqual(h.hosts, ["a.test", "b.test"]);
   assert.equal([...h.resourceName].length, 80);
   assert.equal(parseHash("#assets").hosts, null);
+  // the Assets ES marks toggle (design ctx 11.6)
+  assert.equal(parseHash("#assets").esMarks, null);
+  assert.equal(parseHash("#assets?es=1").esMarks, true);
+  assert.equal(parseHash("#assets?es=0").esMarks, false);
+  assert.equal(parseHash("#assets?es=x").esMarks, null);
+  assert.equal(parseHash("#assets?es=1").tab, "assets");
+});
+
+test("Assets: the chart caption and the Table footer count the same shown columns ('other' named, never counted)", async () => {
+  const { footText, chartCaption } = await jsx();
+  // the repro of the 54 vs 55 mismatch: 54 shown of 128, other on
+  const ofN = (t) => Number((t.match(/ of ([\d,]+) shown/) || [])[1]?.replace(/,/g, ""));
+  const cap = chartCaption(1, 24, 54, 128, true);
+  assert.equal(cap, "columns 1\u201324 of 54 shown \u00b7 128 in report \u00b7 rest in other");
+  for (const [edge, want] of [
+    [{ a: 1, b: 7 }, "Columns 1\u20137 of 54 shown \u00b7 other at the end"],
+    [{ a: 49, b: 55 }, "Columns 49\u201354 of 54 shown \u00b7 other in view"],
+    [{ a: 50, b: 54 }, "Columns 50\u201354 of 54 shown \u00b7 other at the end"],
+  ]) {
+    const t = footText(edge, 54, true);
+    assert.equal(t, want);
+    assert.equal(ofN(t), ofN(cap), `${t} | ${cap}`);
+  }
+  assert.equal(footText({ a: 55, b: 55 }, 54, true), "other in view \u00b7 54 columns shown");
+  assert.equal(footText({ a: 0, b: 0 }, 54, true), "54 columns + other");
+  assert.equal(footText({ a: 0, b: 0 }, 54, false), "54 columns");
+  assert.equal(footText({ a: 3, b: 9 }, 54, false), "Columns 3\u20139 of 54 shown");
+  // the filter off: 128 shown, never "of 129"
+  assert.equal(ofN(footText({ a: 120, b: 129 }, 128, true)), ofN(chartCaption(120, 128, 128, 128, true)));
+  assert.equal(footText({ a: 1, b: 10 }, 1234, true), "Columns 1\u201310 of 1,234 shown \u00b7 other at the end");
+  assert.equal(chartCaption(1, 1, 0, 128, true), "no column passes the filter \u00b7 128 in report");
+});
+
+test("Assets ES marks: column labels, cell glyph slot, Table text; nothing when the marks are off or absent", async () => {
+  const { colMark, assetEngagementOption } = await jsx();
+  const A = await import("../src/ui/model/assets.js");
+  globalThis.document ??= { querySelector: () => null, body: { getAttribute: () => "light" } };
+  globalThis.getComputedStyle ??= () => ({ getPropertyValue: () => "#123456" });
+  const m = M().assets();
+  const shown = A.shownColumns(m, true);
+  const rows = m.rows.map((x) => x.index);
+  const other = A.otherColumn(m, shown);
+  const layout = { top: 100, bottom: 42, x0: 8, gW: 400, fit: 20, xo: 420, otherW: 58, xs: 490, sparkW: 170 };
+  const ip = m.cols[shown.find((i) => m.cols[i].kind !== 1)].key;
+  const camp = m.cols[shown.find((i) => m.cols[i].kind === 1)].key;
+  const marks = { available: true, ips: { [ip]: { mark: "open", ti: true, fed: true, w: 80, risk: 140, glyph: "\u25cf" } }, lines: {}, camps: { [camp]: { open: 3, notable: 0, ti: 0 } } };
+  assert.deepEqual(colMark(marks, { kind: 0, key: ip }), { glyph: "\u25cf", ti: true, text: ", open ES notable, ES risk 140, threat intel 80 (scored)" });
+  assert.deepEqual(colMark(marks, { kind: 1, key: camp }), { glyph: "3\u25cf", ti: false, text: ", 3 members with an open ES notable" });
+  assert.equal(colMark(null, { kind: 0, key: ip }), null);
+  assert.equal(colMark(marks, { kind: 0, key: "192.0.2.254" }), null);
+  const o = assetEngagementOption({ m, shown, rows, other, layout, win: [0, 19], marks });
+  const fmt = o.xAxis[0].axisLabel.formatter;
+  const pi = shown.findIndex((i) => m.cols[i].key === ip), pc = shown.findIndex((i) => m.cols[i].key === camp);
+  assert.equal(fmt(m.cols[shown[pi]].label, pi), `${m.cols[shown[pi]].label} {e|\u25cf}{t|TI}`);
+  assert.equal(fmt(m.cols[shown[pc]].label, pc), `{k|${m.cols[shown[pc]].label}} {e|\u00b7 3\u25cf}`);
+  assert.ok(o.xAxis[0].axisLabel.rich.e && o.xAxis[0].axisLabel.rich.t);
+  // an unmarked column keeps its plain label; no marks: the PR's labels exactly
+  const pu = shown.findIndex((i) => m.cols[i].kind !== 1 && m.cols[i].key !== ip);
+  assert.equal(fmt(m.cols[shown[pu]].label, pu), m.cols[shown[pu]].label);
+  const off = assetEngagementOption({ m, shown, rows, other, layout, win: [0, 19] });
+  assert.equal(off.xAxis[0].axisLabel.formatter(m.cols[shown[pi]].label, pi), m.cols[shown[pi]].label);
+  // the glyph slot: from 22 px the ES glyph takes the bottom-left slot; below, it is dropped
+  const cell = m.cells.find((c) => c.col === shown[pi]);
+  const draw = (o2, w) => {
+    const api = { value: (k) => [pi, rows.indexOf(cell.row), cell.index][k], coord: () => [100, 100], size: () => [w, 26] };
+    return o2.series[0].renderItem({}, api).children.filter((x) => x.type === "text").map((x) => x.style.text);
+  };
+  assert.ok(draw(o, 24).includes("\u25cf"));
+  assert.ok(!draw(o, 20).includes("\u25cf"));
+  assert.ok(!draw(off, 24).includes("\u25cf"));
+  // the legend's ES entry only with marks
+  assert.ok(A.legendHelp({ cisa: true, es: true }).some((x) => x.key === "es" && /never 0/.test(x.text)));
+  assert.ok(!A.legendHelp({ cisa: true }).some((x) => x.key === "es"));
 });
 
 test("Assets components and chart option: names, glyphs, times, escaped tooltip, structural zeros", async () => {
@@ -1023,4 +1099,46 @@ test("Assets chart layout: the column window fills the width, never overlaps oth
   assert.deepEqual(on.filter((x) => x.short).map((x) => x.short), ["Seen", "Denied", "Got through", "IOC reached", "2xx after block", "CISA", "CISA, not a through reason", "5xx > 10%", "n/a"]);
   assert.ok(on.every((x) => x.short.length <= 26), "short keys stay short");
   assert.equal(A.STRIP_COMPACT_BELOW > 1366, true, "the 1440 px layout uses the compact strip");
+});
+
+test("Assets ES marks toggle survives a tab switch: setTab('assets') writes es=1|0 back (review F3)", async () => {
+  const { hashOf, esMarksPref, setEsMarksPref } = await jsx();
+  globalThis.location ??= { hash: "" };
+  esMarksPref();
+  setEsMarksPref(null);
+  assert.equal(hashOf("assets", {}), "#assets");
+  setEsMarksPref(false);
+  assert.equal(hashOf("overview", {}), "#overview");
+  assert.equal(hashOf("assets", {}), "#assets?es=0");
+  setEsMarksPref(true);
+  assert.equal(hashOf("assets", null), "#assets?es=1");
+  assert.equal(hashOf("investigate", { lookupHosts: ["a.test"] }).startsWith("#investigate?hosts=a.test"), true);
+  setEsMarksPref(null);
+});
+
+test("Assets ES tooltip line: one parenthetical, no stray comma (review F3 wording)", async () => {
+  const { esTipText } = await jsx();
+  assert.equal(esTipText(", open ES notable, ES risk 140, threat intel 80 (scored)"), "ES context (display only): open ES notable, ES risk 140, threat intel 80 (scored)");
+  assert.equal(esTipText(", 3 members with an open ES notable"), "ES context (display only): 3 members with an open ES notable");
+});
+
+test("Notable links: Copy id's accessible name contains its label; a disabled Review says why in text (review F4, F2 a11y)", async () => {
+  const { NotableLinks } = await jsx();
+  const flat = (v, out = []) => {
+    if (v === null || v === undefined || v === false) return out;
+    if (Array.isArray(v)) { v.forEach((x) => flat(x, out)); return out; }
+    if (typeof v !== "object") { out.push(String(v)); return out; }
+    out.push(v); flat(v.props?.children, out); return out;
+  };
+  const text = (v) => flat(v).filter((x) => typeof x === "string").join("");
+  const off = NotableLinks({ q: { eventId: "ABC-123@@notable@@0123456789abcdef0123456789abcdef", eventTime: 1 }, allowed: false, env: {}, toast: () => {} });
+  const nodes = flat(off).filter((x) => typeof x === "object");
+  const copy = nodes.find((x) => x.props?.label === "Copy id");
+  assert.ok(copy, "the copy button");
+  assert.ok(copy.props.ariaLabel.includes(copy.props.label), `${copy.props.ariaLabel} contains ${copy.props.label}`);
+  const span = nodes.find((x) => x.props?.["data-testid"] === "ctx-ir-off");
+  assert.ok(span, "the disabled Review span");
+  assert.match(text(span), /^Review \(Incident Review: unavailable here, .+\)$/);
+  const none = NotableLinks({ q: { eventId: null }, allowed: true, env: {}, toast: () => {} });
+  assert.match(text(flat(none).find((x) => x.props?.["data-testid"] === "ctx-ir-off")), /Incident Review: unavailable, this notable has no usable event id/);
 });

@@ -5,6 +5,7 @@
 import { fmtNum, fmtTime, DASH } from "../format.js";
 import { portalUrl } from "../../engine/azres.js";
 import { LAYER_LABEL, outcomeLabel, cellReasons, statusClasses, safeQuery, ipsResourceOf, F } from "../model/assets.js";
+import { campMarkText } from "../model/context.js";
 
 /** "09:00:00 UTC" (with the date on multi-day windows). */
 export function assetTime(t, multiDay) {
@@ -17,7 +18,7 @@ export const multiDayOf = (m) => (m.buckets || 0) * (m.unit === "hour" ? 3600 : 
 
 const Kv = ({ k, children }) => <div><span class="k">{k}</span> {children}</div>;
 
-export function AssetDetail({ m, pinned, other, onInvestigate, onIps, onCampaign, onClose }) {
+export function AssetDetail({ m, pinned, other, onInvestigate, onIps, onCampaign, onClose, ctx = null }) {
   if (!pinned) return null;
   const multi = multiDayOf(m);
   if (pinned.kind === "other") {
@@ -59,6 +60,11 @@ export function AssetDetail({ m, pinned, other, onInvestigate, onIps, onCampaign
   const partial = (c.partial || 0) > 0;
   const head = isCamp ? `${col.key} \u00d7${fmtNum(col.members)} IPs` : col.key;
   const rules = c.rules || [];
+  // the ES compact line of an address column in the context scope, or the campaign's member
+  // count (design ctx 11.6); nothing without report.context
+  // the Kv key names it "Splunk context": the line drops compactLine's own "ES context: " prefix
+  const esLine = !ctx?.available ? null : isCamp ? (campMarkText(ctx.camps?.[col.key]) ? `${campMarkText(ctx.camps[col.key]).slice(2)} (of its listed members)` : null)
+    : ctx.lines?.[col.key] ? ctx.lines[col.key].replace(/^ES context: /, "") : null;
   return (
     <div class="wp-apin" data-testid="asset-detail" role="region" aria-label={`${head} on ${row.display}`}>
       <h3>{head} {"\u00d7"} {row.display} {"\u2014"} <span class={`o${c.outcome}`}>{outcomeLabel(c)}</span></h3>
@@ -78,6 +84,7 @@ export function AssetDetail({ m, pinned, other, onInvestigate, onIps, onCampaign
         {c.oc && <Kv k={row.folded ? "Address-resource pairs" : "Addresses"}>seen {fmtNum(c.oc[0])} {"\u00b7"} denied {fmtNum(c.oc[1])} {"\u00b7"} got through {fmtNum(c.oc[2])}</Kv>}
         <Kv k="First / last">{assetTime(c.first, multi)} {"\u2192"} {assetTime(c.last, multi)}</Kv>
         <Kv k="Hosts"><span class="wp-ahosts">{hosts.length ? hosts.map((h, i) => <span key={h} class="wp-mono">{h}{i < hosts.length - 1 ? ", " : ""}</span>) : DASH}{hostsCut && <span class="wp-muted"> and more</span>}</span></Kv>
+        {esLine && <Kv k="Splunk context"><span data-testid="asset-es-line">{esLine}</span> <span class="wp-muted">(display only: never an outcome or risk input)</span></Kv>}
         {partial && <Kv k="Partial">{fmtNum(c.partial)} sessions from an older aggregate without per-resource detail</Kv>}
       </div>
       <div class="act">

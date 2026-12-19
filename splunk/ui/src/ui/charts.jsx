@@ -9,6 +9,7 @@ import { CanvasRenderer } from "echarts/renderers";
 import { fmtTime, fmtScore } from "./format.js";
 import { sigLabel, stageLabel, sourceLabel, VERDICT_LABEL } from "./labels.js";
 import { fnv32 } from "./model/report.js";
+import { campMarkLabel } from "./model/context.js";
 
 echarts.use([BarChart, ScatterChart, HeatmapChart, CustomChart, GridComponent, TooltipComponent, LegendComponent,
   MarkLineComponent, MarkAreaComponent, DataZoomComponent, VisualMapComponent, CanvasRenderer]);
@@ -356,7 +357,7 @@ export const ASSET_ROW_H = 26;
 const GLYPH_SAB = "\u25b2", GLYPH_CISA = "\u25c6", GLYPH_WEAK = "\u25c7";
 
 function assetCellShape(rect, c, ctx) {
-  const { t, oc, metric, row, cisaOn, focus } = ctx;
+  const { t, oc, metric, row, cisaOn, focus, es } = ctx;
   const col = oc[c.outcome] || t.axis;
   const f = c.flags || 0;
   const v = metric === "paths" ? (c.paths ?? null) : metric === "blocked" ? (row && (row.layer === 2 || row.layer === 3) ? null : c.blocked || 0) : c.requests || 0;
@@ -387,6 +388,9 @@ function assetCellShape(rect, c, ctx) {
     if (f & 128) glyph(GLYPH_SAB, rect.x + 2, rect.y + 3, "left");
     if (cisa) glyph(cisa, rect.x + rect.width - 2, rect.y + 3, "right");
   }
+  // the ES context mark (design ctx 11.6) takes the third slot (bottom left) from 22 px only:
+  // CISA > SAB > ES; narrower cells drop it (the column label and the Table view keep it)
+  if (es && es.glyph && rect.width >= 22) ch.push({ type: "text", style: { text: es.glyph, x: rect.x + 2, y: rect.y + rect.height - 2, align: "left", verticalAlign: "bottom", fill: t.accent, fontSize: 8, stroke: t.surface, lineWidth: 2 } });
   if (f & 1024) ch.push({ type: "line", shape: { x1: rect.x + rect.width - 8, y1: rect.y + rect.height - 3, x2: rect.x + rect.width - 3, y2: rect.y + rect.height - 3 }, style: { stroke: t.text, lineWidth: 1.5 } });
   if (focus) ch.push({ type: "rect", shape: { x: rect.x, y: rect.y, width: rect.width, height: rect.height, r: 2 }, style: { fill: "rgba(0,0,0,0)", stroke: t.accent, lineWidth: 2 } });
   return { type: "group", children: ch };
@@ -403,7 +407,7 @@ function assetCellShape(rect, c, ctx) {
  *   layout: {top, bottom, x0, gW, xo, otherW, xs, sparkW, fit}; win: [start, end] positions
  */
 export function assetEngagementOption({ m, shown, rows, other, metric = "requests", layout, win, focus = null, sparkShared = false,
-  showOther = true, tip }) {
+  showOther = true, tip, marks = null }) {
   const t = { ...themeVars(), accent: getComputedStyle(document.querySelector(".wp-root") || document.body).getPropertyValue("--accent").trim() };
   const oc = cellColors();
   const rpos = new Map(rows.map((ri, i) => [ri, i]));
@@ -416,6 +420,18 @@ export function assetEngagementOption({ m, shown, rows, other, metric = "request
   }
   const yCats = rows.map((_, i) => i);
   const labels = shown.map((ci) => m.cols[ci].label);
+  // ES marks (design ctx 11.6): fixed glyphs after the label in the accent token, never a Splunk string
+  const esOf = (ci) => (marks && m.cols[ci]?.kind !== 1 ? marks.ips?.[m.cols[ci].key] || null : null);
+  const esSuffix = (ci) => {
+    const col = m.cols[ci];
+    if (!marks || !col) return "";
+    if (col.kind === 1) {
+      const k = marks.camps?.[col.key], g = campMarkLabel(k);
+      return g ? ` {e|${g.trim()}}` : k?.ti ? " {t|TI}" : "";
+    }
+    const e = esOf(ci);
+    return e ? ` ${e.glyph ? `{e|${e.glyph}}` : ""}${e.ti ? "{t|TI}" : ""}` : "";
+  };
   const series = [];
   const maxB = Math.max(0, ...rows.map((ri) => m.rows[ri].series?.length || 0));
   const sharedMax = Math.max(1, ...rows.flatMap((ri) => m.rows[ri].series || []));
@@ -425,7 +441,7 @@ export function assetEngagementOption({ m, shown, rows, other, metric = "request
       const p = api.coord([api.value(0), api.value(1)]), s = api.size([1, 1]);
       const c = m.cells[api.value(2)];
       return assetCellShape({ x: p[0] - s[0] / 2, y: p[1] - s[1] / 2, width: s[0], height: s[1] }, c,
-        { ...ctx, row: m.rows[c.row], focus: !!focus && focus.pos === api.value(0) && focus.rpos === api.value(1) });
+        { ...ctx, row: m.rows[c.row], es: esOf(c.col), focus: !!focus && focus.pos === api.value(0) && focus.rpos === api.value(1) });
     } });
   // the keyboard focus on an empty cell
   if (focus && focus.pos >= 0) {
@@ -483,8 +499,9 @@ export function assetEngagementOption({ m, shown, rows, other, metric = "request
     xAxis: [
       { gridIndex: 0, type: "category", data: labels, position: "top", axisTick: { show: false }, axisLine: { show: false },
         axisLabel: { rotate: 90, interval: 0, fontSize: 10.5, fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace", color: t.text2,
-          formatter: (v, i) => (m.cols[shown[i]]?.kind === 1 ? `{k|${v}}` : v),
-          rich: { k: { fontWeight: 700, color: t.text, fontSize: 10.5, fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" } } } },
+          formatter: (v, i) => `${m.cols[shown[i]]?.kind === 1 ? `{k|${v}}` : v}${esSuffix(shown[i])}`,
+          rich: { k: { fontWeight: 700, color: t.text, fontSize: 10.5, fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" },
+            e: { color: t.accent, fontSize: 10.5, fontWeight: 700 }, t: { color: t.accent, fontSize: 7.5, fontWeight: 700, verticalAlign: "top", padding: [0, 0, 0, 1] } } } },
       { gridIndex: 1, type: "category", data: ["other"], position: "top", show: showOther, axisTick: { show: false }, axisLine: { show: false },
         axisLabel: { rotate: 90, fontSize: 10.5, color: t.text2, fontStyle: "italic" } },
       { gridIndex: 2, type: "value", min: 0, max: Math.max(1, maxB - 1), show: false },

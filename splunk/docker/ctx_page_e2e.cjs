@@ -15,6 +15,7 @@
 //    screenshot-context-ip-panel.png          (Investigate: Used in scoring / Context only)
 //    screenshot-context-settings.png          (the Settings card: probe table and guard)
 //    screenshot-context-unavailable.png       (wp_plain: no ES object readable; never 0)
+//    screenshot-context-asset-marks.png       (Assets: the ES context marks on the address columns)
 //
 // Env: WORK, CONFIG, SHOTS, BASE (https://localhost:8000), SPLUNK_PASSWORD, PLAYWRIGHT_MODULE.
 "use strict";
@@ -231,6 +232,51 @@ async function flow(page) {
     const st = await page.addStyleTag({ content: ".wp-top { position: static !important; }" });
     await panel.screenshot({ path: shot("context-ip-panel") });
     await st.evaluate((el) => el.remove());
+    // the notables table fits the panel: no column cut at its edge (screenshot 24 once read "Inciden…")
+    const nbt = page.locator('[data-testid="ctx-notables-table"]').first();
+    if (await nbt.count()) {
+      const fit = await nbt.evaluate((t) => {
+        const wr = t.parentElement, b = wr.getBoundingClientRect();
+        const cells = [...t.querySelectorAll("th, td")];
+        return { sw: wr.scrollWidth, cw: wr.clientWidth, out: cells.filter((e) => e.getBoundingClientRect().right > b.left + wr.clientLeft + wr.clientWidth + 1).length,
+          clipped: cells.filter((e) => e.scrollWidth > e.clientWidth + 1).length };
+      });
+      check("Investigate: the notables table fits the panel (no column cut, no cell clipped)", fit.sw <= fit.cw + 1 && fit.out === 0 && fit.clipped === 0, JSON.stringify(fit));
+    }
+
+    // Assets: the ES context marks on the address columns (design ctx 11.6) -------------------
+    await page.click("#tab-assets");
+    await page.waitForSelector('[data-testid="asset-chart"]', { timeout: 60000 });
+    const tog = page.locator('[data-testid="asset-es-toggle"]');
+    await tog.waitFor({ timeout: 60000 });
+    if (!(await tog.isChecked())) await tog.check();
+    await page.waitForTimeout(800);
+    check("Assets: the ES marks legend entry with context", (await page.locator('[data-testid="asset-legend-es"]').count()) === 1);
+    await page.click('[data-testid="asset-skip"]');
+    await page.waitForSelector('[data-testid="asset-table"]', { timeout: 60000 });
+    const amarks = await page.$$eval('[data-testid="asset-table"] thead th[data-es]', (ths) => ths.map((t) => t.title));
+    check("Assets: ES marks on the address columns with context (Table header text)", amarks.length > 0 && amarks.every((t) => /ES notable|threat intel|members/.test(t)), amarks.slice(0, 3).join(" | "));
+    const zero = await page.$$eval('[data-testid="asset-table"] td[aria-label]', (tds) => tds.filter((t) => /ES risk 0\b|0 notables/.test(t.getAttribute("aria-label"))).length);
+    check("Assets: no ES mark reads 0", zero === 0, `${zero} cells`);
+    await page.locator('[data-testid="asset-table"] thead th[data-es]').first().scrollIntoViewIfNeeded();
+    const mcol = await page.$eval('[data-testid="asset-table"] thead th[data-es]', (t) => t.dataset.col);
+    const mcell = page.locator(`[data-testid="asset-table"] td[data-col="${mcol}"][data-outcome]`).first();
+    if (await mcell.count()) {
+      await mcell.click();
+      await page.waitForSelector('[data-testid="asset-detail"]', { timeout: 10000 });
+      const line = await page.locator('[data-testid="asset-es-line"]').textContent().catch(() => "");
+      check("Assets: the pinned detail's ES compact line", /^(\d+ notables?|notables: |not looked up)/.test(line || "") && !/ES context:|ES risk 0\b/.test(line || ""), line || "");
+    }
+    // screenshot 27: the chart with the marks (light), the Table's marks below it
+    await page.click('.wp-assets .controls [role="group"][aria-label="View"] button:has-text("Chart")');
+    await page.waitForSelector('[data-testid="asset-chart"]', { timeout: 60000 });
+    await clean(page, false);
+    await page.waitForTimeout(800);
+    const ast = await page.addStyleTag({ content: ".wp-top { position: static !important; }" });
+    const acard = page.locator('[data-testid="assets-view"] section.wp-card').first();
+    await acard.scrollIntoViewIfNeeded();
+    await acard.screenshot({ path: shot("context-asset-marks") });
+    await ast.evaluate((el) => el.remove());
 
     // Settings card ------------------------------------------------------------------------
     const stxt = await settingsShot(page, shot("context-settings"));

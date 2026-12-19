@@ -258,7 +258,7 @@ export function assetsNotes(m, { anomalousOnly = true } = {}) {
  * words follow the cell semantics above (RED_REASONS, AMBER_REASONS, cisaOnly, the glyphs of the
  * Table view). `metric` names the inner square's measure. Items with `cisa` only show when the
  * report carries the CISA block. */
-export function legendHelp({ cisa = false, metric = "requests" } = {}) {
+export function legendHelp({ cisa = false, metric = "requests", es = false } = {}) {
   const red = RED_REASONS.filter(([b]) => cisa || b !== F.CISA).map(([, t]) => t);
   const amber = AMBER_REASONS.map(([, t]) => t);
   const items = [
@@ -285,6 +285,12 @@ export function legendHelp({ cisa = false, metric = "requests" } = {}) {
     text: `the cell's ${metric} on a log scale in five steps, 1 to 10k+; the fill is the worst outcome.` });
   if (cisa) items.push({ key: "narrow", short: "", term: "Narrow cells",
     text: "show \u25c6/\u25c7 before \u25b2 when there is room for one glyph only: the Table view lists every glyph." });
+  // ES context marks (design ctx 11.6): only when the report carries Splunk context and the
+  // marks are on; display only, never an outcome or a risk input
+  if (es) items.push({ key: "es", es: true, short: "ES", term: "ES \u25cf open notable \u00b7 \u25cb notable(s) \u00b7 TI threat intel",
+    text: "Splunk context on an address column, display only (it never changes a cell's outcome or the risk order): \u25cf an open ES notable names the address; "
+      + "\u25cb ES notables, none open or their open status unknown (no notable status in the report); TI a threat intel match, \"scored\" when the entry fed WEB-031, else context only. A campaign label counts its members with an open notable (\u00b7 3\u25cf). "
+      + "No mark means no notable or threat intel match, or the address was not looked up or its lookup failed: never 0. Narrow cells drop the ES glyph first (the column label and the Table keep it)." });
   return items;
 }
 

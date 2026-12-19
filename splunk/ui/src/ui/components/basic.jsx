@@ -66,8 +66,8 @@ export function Seg({ value, options, onChange, label }) {
     <button type="button" key={String(v)} aria-pressed={value === v ? "true" : "false"} onClick={() => onChange(v)}>{text}</button>))}</span>;
 }
 
-export function CopyButton({ text, label = "Copy", toast, disabled = false, title }) {
-  return <button class="wp-btn sm" type="button" disabled={disabled} title={title} onClick={async () => {
+export function CopyButton({ text, label = "Copy", toast, disabled = false, title, ariaLabel }) {
+  return <button class="wp-btn sm" type="button" disabled={disabled} title={title} aria-label={ariaLabel} onClick={async () => {
     const ok = await copyText(typeof text === "function" ? await text() : text);
     toast?.(ok ? "Copied to clipboard" : "Copy failed: select and copy by hand", ok ? "info" : "warn");
   }}>{label}</button>;

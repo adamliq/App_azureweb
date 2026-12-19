@@ -7,7 +7,7 @@
 // hosts, the Threat IPs row or resource filter, the Azure portal) and the notes. Everything from
 // the logs reaches the page as text nodes, or the tooltip through esc().
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
-import { Ctx, NoRun } from "../app.jsx";
+import { Ctx, NoRun, esMarksPref, setEsMarksPref, hashOf } from "../app.jsx";
 import { Card, Seg, Empty, ErrorNote, useAsync } from "../components/basic.jsx";
 import { AssetStrip } from "../components/AssetStrip.jsx";
 import { AssetTable } from "../components/AssetTable.jsx";
@@ -16,6 +16,8 @@ import { echarts, esc, assetEngagementOption, ASSET_ROW_H, bucketLabel } from ".
 import { fmtNum, DASH } from "../format.js";
 import { shownColumns, otherColumn, findColumn, cellText, cellReasons, statusClasses, assetsNotes, REASON_TEXT, outcomeLabel,
   LAYER_LABEL, SIZE_STEPS, F, legendHelp, columnFit, clampWindow, STRIP_COMPACT_BELOW } from "../model/assets.js";
+import { marksDefault } from "../model/context.js";
+import { colMark } from "../components/AssetTable.jsx";
 
 const METRICS = [["requests", "Requests"], ["paths", "Distinct paths"], ["blocked", "WAF blocks"]];
 const METRIC_WORD = { requests: "requests", paths: "distinct paths", blocked: "WAF blocks" };
@@ -36,7 +38,13 @@ function labelHeight(labels) {
 }
 
 /** The tooltip (about 10 lines): every string through esc, numbers through toLocaleString. */
-function tipHtml(m, p, other, multi) {
+/** The tooltip's ES line: "ES context (display only): open ES notable, ES risk 140, threat intel 80
+ * (scored)" from a mark text (", open ES notable, ..."); one parenthetical, no stray comma. */
+export function esTipText(text) {
+  return `ES context (display only): ${String(text || "").replace(/^, /, "")}`;
+}
+
+function tipHtml(m, p, other, multi, marks) {
   const n = (v) => esc(Number(v || 0).toLocaleString("en-US"));
   if (p.seriesId === "other") {
     const row = m.rows[p.value[2]], o = other[p.value[2]];
@@ -61,20 +69,22 @@ function tipHtml(m, p, other, multi) {
     mitre.length ? `<div>ATT&amp;CK ${mitre.slice(0, 3).map(esc).join(", ")}${mMore ? ` +${mMore}` : ""}</div>` : "",
     c.sab ? `<div>\u25b2 2xx/3xx after a block: ${n(c.sab)}</div>` : "",
     cisa ? `<div>${esc(cisa)}</div>` : "",
+    colMark(marks, col) ? `<div class="s">${esc(esTipText(colMark(marks, col).text))}</div>` : "",
     `<div class="s">${esc(assetTime(c.first, multi))} \u2192 ${esc(assetTime(c.last, multi))} \u00b7 Enter / click to pin</div>`];
   return `<div class="wp-atip">${lines.join("")}</div>`;
 }
 
 /** The legend: one compact line of keys, the full explanations behind a disclosure button
  * (keyboard reachable, aria-expanded; not hover-only). */
-function Legend({ m, metric }) {
+function Legend({ m, metric, es = false }) {
   const [open, setOpen] = useState(false);
-  const items = legendHelp({ cisa: !!m.data.cisa, metric: METRIC_WORD[metric] });
+  const items = legendHelp({ cisa: !!m.data.cisa, metric: METRIC_WORD[metric], es });
   return (
     <div class="wp-alegend-box">
       <div class="wp-alegend" data-testid="asset-legend">
-        {items.filter((x) => x.short).map((x) => (
-          <span key={x.key} class="chip" data-key={x.key}>
+        {items.filter((x) => x.short).map((x) => (x.es
+          ? <span key={x.key} class="chip" data-key={x.key} data-testid="asset-legend-es">ES <span class="wp-amark" aria-hidden="true">{"\u25cf"}</span> open notable {"\u00b7"} <span class="wp-amark" aria-hidden="true">{"\u25cb"}</span> notable(s) {"\u00b7"} <span class="wp-amark" aria-hidden="true"><sup class="wp-amark-ti">TI</sup></span> threat intel</span>
+          : <span key={x.key} class="chip" data-key={x.key}>
             {x.swatch !== undefined
               ? <span class={`wp-asw o${x.swatch || 1}`} aria-hidden="true" style={x.swatch === 0 ? { borderStyle: "dashed", borderColor: "var(--text-tertiary)" } : null}>{x.swatch ? <i /> : null}</span>
               : <span class="g" aria-hidden="true">{x.glyph}</span>}
@@ -90,8 +100,15 @@ function Legend({ m, metric }) {
   );
 }
 
+/** The chart's caption: "columns 1–24 of 54 shown · 128 in report · rest in other". It counts the
+ * shown columns only ("other" is named, never counted), like the Table view's footer (footText). */
+export function chartCaption(a, b, ns, total, showOther) {
+  return ns ? `columns ${fmtNum(a)}\u2013${fmtNum(b)} of ${fmtNum(ns)} shown \u00b7 ${fmtNum(total)} in report${showOther ? " \u00b7 rest in other" : ""}`
+    : `no column passes the filter \u00b7 ${fmtNum(total)} in report`;
+}
+
 /** The canvas chart with its keyboard focus, column window and live region. */
-function EngagementChart({ m, shown, rows, other, metric, sparkShared, width: width0, labelH, showOther, theme, focusReq, onPin, onWin }) {
+function EngagementChart({ m, shown, rows, other, metric, sparkShared, width: width0, labelH, showOther, theme, focusReq, onPin, onWin, marks = null }) {
   // the chart's own box (flex: the strip's neighbour) sets the width: a ResizeObserver follows a
   // resize, a zoom or the strip changing its columns; the view's estimate is the first guess
   const box = useRef(null);
@@ -137,9 +154,9 @@ function EngagementChart({ m, shown, rows, other, metric, sparkShared, width: wi
   const clampF = (f) => (f ? { pos: f.pos < 0 ? (showOther ? -1 : Math.max(0, shown.length - 1)) : Math.min(f.pos, shown.length - 1),
     rpos: Math.max(0, Math.min(rows.length - 1, f.rpos)) } : f);
   const handlers = useRef({});
-  handlers.current = { onPin, other, m };
-  const option = useMemo(() => assetEngagementOption({ m, shown, rows, other, metric, layout, win: win.current, focus, sparkShared, showOther,
-    tip: (p) => tipHtml(m, p, handlers.current.other, multi) }), [m, shown, rows, other, metric, width, labelH, focus, sparkShared, showOther, theme]);
+  handlers.current = { onPin, other, m, marks };
+  const option = useMemo(() => assetEngagementOption({ m, shown, rows, other, metric, layout, win: win.current, focus, sparkShared, showOther, marks,
+    tip: (p) => tipHtml(m, p, handlers.current.other, multi, handlers.current.marks) }), [m, shown, rows, other, metric, width, labelH, focus, sparkShared, showOther, theme, marks]);
 
   useEffect(() => {
     const c = echarts.init(el.current, null, { renderer: "canvas" });
@@ -178,7 +195,7 @@ function EngagementChart({ m, shown, rows, other, metric, sparkShared, width: wi
     if (!row || (f.pos >= 0 && !m.cols[shown[f.pos]])) return "";
     if (f.pos < 0) { const o = other[rows[f.rpos]]; return `${row.display}, other: ${o.ips === null ? "" : `${fmtNum(o.ips)} addresses, `}${fmtNum(o.requests)} requests`; }
     const c = cellAt(f);
-    return `${row.display}, ${m.cols[shown[f.pos]].key}: ${c ? cellText(c, { cisa: !!m.data.cisa }) : "no engagement"}`;
+    return `${row.display}, ${m.cols[shown[f.pos]].key}: ${c ? cellText(c, { cisa: !!m.data.cisa }) : "no engagement"}${colMark(marks, m.cols[shown[f.pos]])?.text || ""}`;
   };
   const moveTo = (f0) => { const f = clampF(f0); setFocus(f); showWin(f.pos); say(describe(f)); };
   // the Find column input asks for a column
@@ -211,7 +228,7 @@ function EngagementChart({ m, shown, rows, other, metric, sparkShared, width: wi
   };
   const nT = m.cells.filter((c) => c.outcome === 3).length;
   const a = Math.min(cap[0], cap[1]) + 1, b = Math.min(shown.length, cap[1] + 1);
-  const capText = shown.length ? `columns ${a}\u2013${b} of ${fmtNum(shown.length)} shown \u00b7 ${fmtNum(m.cols.length)} in report${showOther ? " \u00b7 rest in other" : ""}` : `no column passes the filter \u00b7 ${fmtNum(m.cols.length)} in report`;
+  const capText = chartCaption(a, b, shown.length, m.cols.length, showOther);
   const lastB = Math.max(0, ...rows.map((ri) => m.rows[ri].series?.length || 0)) - 1;
   const sparkLab = (i) => bucketLabel(m.unit, m.t0, i * (m.series_step || 1), multi);
   return (
@@ -231,10 +248,20 @@ function EngagementChart({ m, shown, rows, other, metric, sparkShared, width: wi
 }
 
 export function AssetsView() {
-  const { api, run, setTab, theme, investigate, openCampaign, openIps } = useContext(Ctx);
+  const { api, run, setTab, theme, investigate, openCampaign, openIps, ctxGen } = useContext(Ctx);
   const can = !!run && api.can("assets");
   const res = useAsync(() => (can ? api.q("assets") : null), [run?.runId, can]);
   const m = res.data;
+  // Splunk context marks (design ctx 11.6): a separate query, so a late arrival fills them in place
+  const canEs = !!run && api.can("ctxAssetMarks");
+  const esRes = useAsync(() => (canEs ? api.q("ctxAssetMarks") : null), [run?.runId, canEs, ctxGen || 0]);
+  const esAll = esRes.data?.available ? esRes.data : null;
+  // the ES marks toggle the user chose (null: the 30 % rule decides); kept in the hash across tab switches
+  const [esPref, setEsPrefState] = useState(esMarksPref);
+  const setEsPref = (v) => {
+    setEsMarksPref(v); setEsPrefState(v);
+    try { history.replaceState(null, "", hashOf("assets")); } catch { /* sandboxed */ }
+  };
   const [metric, setMetric] = useState("requests");
   const [anomalousOnly, setAnomalousOnly] = useState(true);
   const [view, setView] = useState(() => (forcedColors() ? "table" : "chart"));
@@ -280,7 +307,11 @@ export function AssetsView() {
     for (const x of m.rows) if (!firstOf.has(x.layer)) firstOf.set(x.layer, x.index);
     return m.rows.filter((x) => !collapsible || !collapsed.has(x.layer) || firstOf.get(x.layer) === x.index).map((x) => x.index);
   }, [m, collapsed, collapsible]);
-  const labelH = useMemo(() => (m?.available ? labelHeight(shown.map((i) => m.cols[i].label)) : 90), [m, shown]);
+  const esDef = useMemo(() => (esAll && m?.available ? marksDefault((ip) => !!esAll.ips[ip], shown.filter((i) => m.cols[i].kind !== 1).map((i) => m.cols[i].key)) : null), [esAll, m, shown]);
+  const esOn = !!esAll && (esPref === null ? !!esDef?.defaultOn : esPref);
+  const marks = esOn ? esAll : null;
+  // the rotated labels carry the marks' glyphs too ("203.0.113.150 ●TI", "K0015 ×40 · 3●")
+  const labelH = useMemo(() => (m?.available ? labelHeight(shown.map((i) => { const k = colMark(marks, m.cols[i]); return `${m.cols[i].label}${k ? ` ${k.glyph}${k.ti ? "TI" : ""}` : ""}`; })) : 90), [m, shown, marks]);
   const pin = useCallback((p) => { setPinned(p); requestAnimationFrame(() => pinRef.current?.scrollIntoView?.({ block: "nearest" })); }, []);
 
   if (!run) return <NoRun setTab={setTab} what="The Assets view" />;
@@ -320,20 +351,22 @@ export function AssetsView() {
             <Seg value={view} label="View" options={VIEWS} onChange={(v) => setView(v)} />
             <input class="wp-input find" type="search" placeholder="Find column (IP or K0015)" aria-label="Find column" data-testid="asset-find" value={find}
               onInput={(e) => setFind(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); doFind(); } }} />
+            {esAll && <label class="chk" title="Splunk context on the address columns: display only, never an outcome or risk input"><input type="checkbox" checked={esOn} data-testid="asset-es-toggle" onChange={(e) => setEsPref(e.target.checked)} />ES context marks</label>}
             {view === "chart" && m.buckets > 0 && chartW >= 560 && <label class="chk" title="One scale for every sparkline"><input type="checkbox" checked={sparkShared} onChange={(e) => setSparkShared(e.target.checked)} />shared scale</label>}
             <span class="sp" />
             {view === "chart" && <button class="wp-skip" type="button" data-testid="asset-skip" onClick={() => { setView("table"); requestAnimationFrame(() => document.querySelector('[data-testid="asset-table"] td[tabindex="0"]')?.focus()); }}>Keyboard / screen reader: use Table</button>}
           </div>
           {findMsg && <div class="wp-small" role="status" data-testid="asset-find-msg" style={{ marginBottom: "6px" }}>{findMsg}</div>}
-          <Legend m={m} metric={metric} />
+          {esAll && !esOn && esPref === null && esDef?.note && <div class="wp-small wp-muted" data-testid="asset-es-note" style={{ marginBottom: "6px" }}>{esDef.note}</div>}
+          <Legend m={m} metric={metric} es={!!marks} />
           {view === "chart"
             ? <div class="wp-awrap" ref={wrap}>
               <div ref={strip}><AssetStrip m={m} rows={rows} labelH={labelH} compact={compact} collapsible={collapsible} collapsed={collapsed} onToggleLayer={toggleLayer} /></div>
               <EngagementChart m={m} shown={shown} rows={rows} other={other} metric={metric} sparkShared={sparkShared} width={chartW} labelH={labelH}
-                showOther={showOther} theme={theme} focusReq={focusReq} onPin={pin} />
+                showOther={showOther} theme={theme} focusReq={focusReq} onPin={pin} marks={marks} />
             </div>
-            : <div ref={wrap}><AssetTable m={m} shown={shown} rows={rows} other={other} showOther={showOther} pinned={pinned} onPin={pin} /></div>}
-          <div ref={pinRef}><AssetDetail m={m} pinned={pinned} other={other} onInvestigate={onInvestigate} onIps={onIps} onCampaign={openCampaign} onClose={() => setPinned(null)} /></div>
+            : <div ref={wrap}><AssetTable m={m} shown={shown} rows={rows} other={other} showOther={showOther} pinned={pinned} onPin={pin} marks={marks} /></div>}
+          <div ref={pinRef}><AssetDetail m={m} pinned={pinned} other={other} onInvestigate={onInvestigate} onIps={onIps} onCampaign={openCampaign} onClose={() => setPinned(null)} ctx={esAll} /></div>
         </>}
         {(notes.length > 0 || (o0 && showOther && !m.reason)) && <div class="wp-anote" data-testid="asset-notes">
           {o0 && showOther && !m.reason && <p>Other on {r0.display}: {o0.ips === null ? DASH : fmtNum(o0.ips)} addresses ({anomalousOnly ? `${m.data.cisa ? "neither anomalous nor CISA" : "non-anomalous"}, ` : ""}cut columns, and {fmtNum(r0.thin_ips)} thin-only addresses that appear in no column).</p>}

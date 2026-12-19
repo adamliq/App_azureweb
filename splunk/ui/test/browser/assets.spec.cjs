@@ -373,9 +373,19 @@ test("Assets: keyboard, find, Table equals the chart data, cell and other open I
     await page.press('[data-testid="asset-find"]', "Enter");
     assert.match(await page.textContent('[data-testid="asset-find-msg"]'), /is in other \(its column does not pass the filter\)/);
     // the Table view holds exactly the chart's cells (shown columns) and the exact other
+    const boxShown = Number(await page.getAttribute('[data-testid="asset-chart-box"]', "data-shown"));
+    const capN = (await page.textContent('[data-testid="asset-caption"]')).match(/ of ([\d,]+) shown/)[1];
     await page.click('[data-testid="asset-skip"]');
     await page.waitForSelector('[data-testid="asset-table"]');
     assert.equal(await page.getAttribute('[data-testid="asset-table"]', "role"), "grid");
+    // the footer counts the shown columns like the chart's caption ("other" is named, never
+    // counted: 54 shown, not "of 55"); the grid's aria-colcount still holds Asset + shown + other
+    const foot = await page.textContent('[data-testid="asset-table-foot-text"]');
+    assert.match(foot, new RegExp(`^Columns 1\u2013\\d+ of ${shown.length} shown \u00b7 other at the end$`), foot);
+    assert.equal(foot.match(/ of ([\d,]+) shown/)[1], capN, `${foot} | caption of ${capN}`);
+    assert.equal(boxShown, shown.length);
+    assert.equal(Number(await page.getAttribute('[data-testid="asset-table"]', "aria-colcount")), shown.length + 2);
+    assert.equal(await page.locator('[data-testid="asset-es-toggle"]').count(), 0, "no report.context: no ES marks toggle");
     const got = await page.$$eval('[data-testid="asset-table"] td[data-outcome]', (tds) => tds.map((t) => [+t.dataset.row, +t.dataset.col, +t.dataset.outcome, +t.dataset.requests]).sort((a, b) => a[0] - b[0] || a[1] - b[1]));
     const want = m.cells.filter((c) => shown.includes(c.col)).map((c) => [c.row, c.col, c.outcome, c.requests]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
     assert.deepEqual(got, want);

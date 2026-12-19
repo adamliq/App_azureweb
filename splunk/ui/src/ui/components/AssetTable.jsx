@@ -5,6 +5,30 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { fmtNum, DASH } from "../format.js";
 import { outcomeShort, cellText, LAYER_LABEL, F } from "../model/assets.js";
+import { assetMarkText, campMarkLabel, campMarkText } from "../model/context.js";
+
+/** The ES context mark of a column (design ctx 11.6): {glyph, ti, text} or null. `marks` is
+ * null when the report has no Splunk context or the marks are off. */
+export function colMark(marks, col) {
+  if (!marks || !col) return null;
+  if (col.kind === 1) {
+    const k = marks.camps?.[col.key];
+    const text = campMarkText(k);
+    return text ? { glyph: campMarkLabel(k).replace(/^ \u00b7 /, ""), ti: !k.open && !k.notable && !k.unknown && k.ti > 0, text } : null;
+  }
+  const e = marks.ips?.[col.key];
+  return e ? { glyph: e.glyph, ti: e.ti, text: assetMarkText(e) } : null;
+}
+
+/** The Table view's footer: the shown columns counted the way the chart's caption counts them
+ * ("other" is named, never counted). `edge.a`/`edge.b` are 1-based positions over the shown
+ * headers plus "other" (the sticky Asset header is not counted); 0 when nothing is measured. */
+export function footText(edge, ns, showOther) {
+  if (!edge.a) return `${fmtNum(ns)} columns${showOther ? " + other" : ""}`;
+  if (edge.a > ns) return `other in view \u00b7 ${fmtNum(ns)} columns shown`;
+  const b = Math.min(edge.b, ns);
+  return `Columns ${fmtNum(edge.a)}\u2013${fmtNum(b)} of ${fmtNum(ns)} shown${showOther ? ` \u00b7 other${edge.b > ns ? " in view" : " at the end"}` : ""}`;
+}
 
 /** The chart's glyphs as text: ▲ 2xx after a block, ◆ / ◇ CISA, "5xx" over 10%. */
 export const glyphs = (c, cisa) => {
@@ -15,7 +39,7 @@ export const glyphs = (c, cisa) => {
   return g.length ? ` ${g.join(" ")}` : "";
 };
 
-export function AssetTable({ m, shown, rows, other, showOther = true, pinned, onPin }) {
+export function AssetTable({ m, shown, rows, other, showOther = true, pinned, onPin, marks = null }) {
   const byKey = useMemo(() => {
     const mp = new Map();
     for (const c of m.cells) mp.set(`${c.row}|${c.col}`, c);
@@ -92,9 +116,11 @@ export function AssetTable({ m, shown, rows, other, showOther = true, pinned, on
         data-testid="asset-table" onKeyDown={onKey}>
         <thead><tr role="row">
           <th scope="col" role="columnheader">Asset</th>
-          {shown.map((ci) => { const col = m.cols[ci]; return (
-            <th key={ci} scope="col" role="columnheader" data-col={ci} title={col.kind === 1 ? `Campaign ${col.key}: ${fmtNum(col.members)} addresses` : col.key}>
-              {col.kind === 1 ? <b>{col.label}</b> : col.label}</th>); })}
+          {shown.map((ci) => { const col = m.cols[ci]; const mk = colMark(marks, col); return (
+            <th key={ci} scope="col" role="columnheader" data-col={ci} data-es={mk ? "1" : undefined}
+              title={`${col.kind === 1 ? `Campaign ${col.key}: ${fmtNum(col.members)} addresses` : col.key}${mk ? ` ${mk.glyph}${mk.ti ? "TI" : ""}${mk.text}` : ""}`.replace(/ ,/g, ",")}>
+              {col.kind === 1 ? <b>{col.label}</b> : col.label}
+              {mk && <> <span class="wp-amark" aria-hidden="true" data-testid="asset-es-mark">{mk.glyph}{mk.ti && <sup class="wp-amark-ti">TI</sup>}</span><span class="wp-sr">{mk.text}</span></>}</th>); })}
           {showOther && <th scope="col" role="columnheader" title="Engagement not in a shown column: non-anomalous addresses, cut columns, thin sessions">other</th>}
         </tr></thead>
         <tbody>{rows.map((ri, r) => {
@@ -104,11 +130,12 @@ export function AssetTable({ m, shown, rows, other, showOther = true, pinned, on
               <th scope="row" role="rowheader" title={`${LAYER_LABEL[row.layerName] || row.layerName}: ${row.display}${row.id && row.id !== row.display ? ` (${row.id})` : ""}`}>{LAYER_LABEL[row.layerName] || row.layerName}: {row.display}</th>
               {shown.map((ci, c) => {
                 const cell = byKey.get(`${ri}|${ci}`);
+                const es = colMark(marks, m.cols[ci])?.text || "";
                 const focus = pos.r === r && pos.c === c;
                 const sel = !!cell && pinned?.kind === "cell" && pinned.cell === cell.index;
                 if (!cell) return <td key={ci} role="gridcell" class="empty" tabIndex={focus ? 0 : -1} data-r={r} data-c={c} data-row={ri} data-col={ci}
-                  aria-label={`${row.display}, ${m.cols[ci].key}: no engagement`} onFocus={() => setPos({ r, c })}>{DASH}</td>;
-                const text = cellText(cell, { cisa });
+                  aria-label={`${row.display}, ${m.cols[ci].key}: no engagement${es}`} onFocus={() => setPos({ r, c })}>{DASH}</td>;
+                const text = `${cellText(cell, { cisa })}${es}`;
                 return (
                   <td key={ci} role="gridcell" tabIndex={focus ? 0 : -1} data-r={r} data-c={c} data-row={ri} data-col={ci} data-outcome={cell.outcome}
                     data-requests={cell.requests} aria-selected={sel ? "true" : "false"} aria-label={`${row.display}, ${m.cols[ci].key}: ${text}`} title={text}
@@ -133,7 +160,7 @@ export function AssetTable({ m, shown, rows, other, showOther = true, pinned, on
       {scrolls && <div class="wp-agrid-foot" data-testid="asset-table-foot">
         <button type="button" class="wp-btn" aria-label="Scroll the table left" disabled={!edge.l} onClick={() => page(-1)}>{"\u25c2"}</button>
         <button type="button" class="wp-btn" aria-label="Scroll the table right" disabled={!edge.r} onClick={() => page(1)}>{"\u25b8"}</button>
-        <span>{edge.a ? `Columns ${edge.a}\u2013${edge.b} of ${nc} in view` : `${nc} columns`} {"\u00b7"} scroll sideways (Shift + wheel, or the arrow keys in the grid) for the rest</span>
+        <span><span data-testid="asset-table-foot-text">{footText(edge, shown.length, showOther)}</span> {"\u00b7"} scroll sideways (Shift + wheel, or the arrow keys in the grid) for the rest</span>
       </div>}
     </div>
   );
