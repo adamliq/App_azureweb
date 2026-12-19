@@ -199,7 +199,9 @@ def test_session_counts_requests_and_blocks_per_resource():
             _afd(2, T0 + 2, FD, cat="waf", blocked=True),            # WAF-only: the profile
             _afd(3, T0 + 3, app, cat="app"), _afd(4, T0 + 4, "")]    # no id: not counted
     (s,) = [x.finish(cfg) for x in sessionize(reqs, cfg, acc_factory(cfg)) if x.kind == "ip"]
-    assert s.resource_ids == {"afd|" + FD_LOW: [3, 2], "app|" + app.lower(): [1, 0]}
+    # [requests, blocked] of the 17-slot rid vector (DESIGN.md 27.4)
+    assert {k: v[:2] for k, v in s.resource_ids.items()} == {"afd|" + FD_LOW: [3, 2],
+                                                              "app|" + app.lower(): [1, 0]}
 
 
 def test_backend_of_a_joined_front_request_is_credited():
@@ -228,8 +230,9 @@ def test_backend_of_a_joined_front_request_is_credited():
     assert front["afd|0"].origin_rid == "apim|" + apim.lower()
     sess = {x.entity: x.finish(cfg) for x in sessionize(out, cfg, acc_factory(cfg))}
     rids = sess["ip:" + A].resource_ids
+    rids = {k: v[:2] for k, v in rids.items()}         # [requests, blocked] (DESIGN.md 27.4)
     assert rids["afd|" + FD_LOW] == [4, 0]
-    assert rids["apim|" + apim.lower()] == [3, 0]
+    assert rids["apim|" + apim.lower()] == [3, 0]      # the front rows' origin_rid, not the APIM rows
     assert front["afd|9"].origin_rid == "app|" + app.lower()     # join 3 (heuristic)
     assert rids["app|" + app.lower()] == [1, 0]
 
@@ -239,7 +242,7 @@ def test_session_resource_cap():
     reqs = [_afd(i, T0 + i, f"/subscriptions/s/resourceGroups/g/providers/a/b/n{i:03d}")
             for i in range(RID_SESSION_CAP + 3)]
     (s,) = [x.finish(cfg) for x in sessionize(reqs, cfg, acc_factory(cfg)) if x.kind == "ip"]
-    assert len(s.resource_ids) == RID_SESSION_CAP + 1 and s.resource_ids["(other)"] == [3, 0]
+    assert len(s.resource_ids) == RID_SESSION_CAP + 1 and s.resource_ids["(other)"][:2] == [3, 0]
 
 
 def test_other_sessions_carry_no_resource_ids():
@@ -335,6 +338,10 @@ def _without_resources(rep: dict) -> dict:
     for r in rep["ips"]["rows"]:
         r.pop("resources")
         r.pop("resources_more")
+    for r in rep["assets"]["rows"]:                  # report.assets rows (DESIGN.md 27.6)
+        for k in ("by_category", "id", "key", "name", "provider", "resource_group",
+                  "subscription"):
+            r.pop(k)
     return rep
 
 

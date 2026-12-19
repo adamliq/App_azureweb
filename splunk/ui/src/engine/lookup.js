@@ -91,6 +91,7 @@ function sessionRows(report) {
       signals: (an?.signals || res?.signals || []).map((s) => (typeof s === "string" ? s : s?.kind)).filter(Boolean),
       related: Array.isArray(an?.related) ? an.related : [],
       neighbours: res?.neighbours?.other_entities || [],
+      hosts: [...new Set([...(res?.edges || []), ...(an?.edges || [])].map((e) => e?.host).filter((h) => typeof h === "string"))],
     });
   }
   return { rows, coverage: results.length ? "results" : "anomalies" };
@@ -133,7 +134,7 @@ function columnsOf(page) {
  *   ctx: {raw: true (false in the demo: no Splunk to open), netPrefix: {v4: 24, v6: 64},
  *         rows: precomputed sessionRows (ReportModel may cache them)}
  */
-export function lookupReport(report, { query = "", offset = 0, limit = 200, sort = { key: "start", dir: "asc" } } = {},
+export function lookupReport(report, { query = "", offset = 0, limit = 200, sort = { key: "start", dir: "asc" }, hosts = null } = {},
   { raw = true, netPrefix = null, rows = null } = {}) {
   if (!report || typeof report !== "object") throw new Error("lookup: no report");
   const q = parseQuery(query);
@@ -148,8 +149,11 @@ export function lookupReport(report, { query = "", offset = 0, limit = 200, sort
     netObj = parseNet(net);
   }
   const lowered = q.kind === "text" ? q.text.toLowerCase() : null;
+  // the Assets view's host filter (DESIGN.md 27): only sessions with an edge on a listed host
+  const hostSet = Array.isArray(hosts) && hosts.length ? new Set(hosts.map(String)) : null;
   const matched = [];
   for (const x of sr.rows) {
+    if (hostSet && !x.hosts.some((h) => hostSet.has(h))) continue;
     let scope = null;
     if (q.kind === "entity" && (x.entity === q.entity || x.entity.startsWith(q.entity + "|"))) scope = "entity";
     else if (q.kind === "text") {
@@ -232,7 +236,7 @@ export function lookupReport(report, { query = "", offset = 0, limit = 200, sort
     .map((e) => ({ scope: "entity", entity: e.entity }));
 
   return {
-    query, kind: q.kind, cidrs: q.cidrs, net, error: null, coverage: sr.coverage,
+    query, kind: q.kind, cidrs: q.cidrs, net, error: null, coverage: sr.coverage, hosts: hostSet ? [...hostSet].sort(cmpStr) : null,
     sessions: { total: all.length, offset: off, columns: columnsOf(page) },
     entities, verdicts, signals: counted(sig, "kind"), patterns: counted(pat, "id"), campaigns, neighbours,
     related: [...related].sort(cmpStr), window: win, raw: rawOut, graph, target: report.target || null,

@@ -119,6 +119,8 @@ _SIG_FIELDS = (F_CAT, F_HOST, F_RES, F_METHOD, F_STATUS, F_UA, F_JA4, F_IP, F_NE
 _SIG_ALWAYS = frozenset({F_CAT, F_HOST, F_METHOD, F_STATUS, F_UA})
 SIG_CAP = 4096                  # distinct request signatures per session before per-field counting
 RID_SESSION_CAP = 32            # distinct resource ids per ip: session (Threat IPs, DESIGN.md 25.5)
+RID_RULES_CAP = 256             # WAF rule labels per resource id of an ip: session (DESIGN.md 27.4)
+RULES_OVER = "\x00"             # rid_rules key of {"hits": n}, the rule hits beyond RID_RULES_CAP
 
 # ok_* lists (what successful requests used: only these become history)
 _OK = ("ok_routes", "ok_hosts", "ok_methods", "ok_ua_families", "ok_ja4s", "ok_nets",
@@ -296,12 +298,19 @@ class SessionAgg:
     first_block: float = 0.0        # smallest ts of a request the WAF blocked; 0.0 = none
     ok_after_block: int = 0         # 2xx/3xx unblocked requests added after a block was seen
     forwarded: int = 0              # ip: views only: requests whose address is not the peer
-    # ip: views only: "<cat>|<resourceId>" -> [requests, blocked], cat afd (WAF-only requests
-    # too), apim or app; <= RID_SESSION_CAP ids, the rest under "(other)" (DESIGN.md 25.5)
+    # ip: views only: "<cat>|<resourceId>" -> the 17-slot vector assets.R_* (DESIGN.md 27.4;
+    # [requests, blocked, ...] as in 25.5, older aggregates have the first 2), cat afd
+    # (WAF-only requests too), apim or app; <= RID_SESSION_CAP ids, the rest under "(other)"
     resource_ids: dict[str, list] = field(default_factory=dict)
     # CISA rule indicators (DESIGN.md 26.5): None, or cisa.SummaryAcc.to_dict() of the hit
     # requests ({"cats", "roles", "clause", "ids" <= 32, "req", "first", "last", "authorized"})
     cisa: dict | None = None
+    # asset engagement (DESIGN.md 27.4, ip: views): per sorted edge, a uint32 bit mask over the
+    # session's non-(other) rid keys in code point order; per rid key the WAF rule labels of
+    # its front requests (<= RID_RULES_CAP; the hits beyond it as {"\x00": {"hits": n}}).
+    # Absent in older aggregates (read as partial)
+    edge_rm: list = field(default_factory=list)
+    rid_rules: dict = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         """Equal to dataclasses.asdict (plus "v"), about 10x faster: the values are plain
@@ -505,13 +514,52 @@ def interval_timing(ivh: dict, gaps: int) -> tuple[float, float, float]:
 
 # ------------------------------------------------------------------------------ accumulators
 
+def _ek(e, k) -> None:
+    """Note on edge `e` that one of its requests credited rid key `k` (EdgeAcc.rks, first-seen
+    order; DESIGN.md 27.4)."""
+    ks = e.rks
+    if ks is None:
+        e.rks = [k]
+    elif k not in ks:
+        ks.append(k)
+
+
+def _cap_put(d: dict, k, n: int, cap: int) -> int:
+    """d[k] += n among the `cap` smallest keys (code point). Returns the count dropped: n when k
+    is beyond them, the evicted key's count when k displaces the largest, else 0. The kept keys
+    and their counts, and so the total dropped, do not depend on the arrival order."""
+    if k in d:
+        d[k] += n
+        return 0
+    if len(d) < cap:
+        d[k] = n
+        return 0
+    m = max(d)
+    if k > m:
+        return n
+    x = d.pop(m)
+    d[k] = n
+    return x
+
+
+def _ioc_rank(m, r) -> int:
+    """0..3: cisa.RANK of the strength of this one record's content categories, without
+    category "ip" (the roles @a/@c and text mentions of listed addresses: an address is a
+    column property, never a per-resource reason; DESIGN.md 27.4). Not Info.strength, which
+    includes them."""
+    inf = m.info(r.ioc, r.category)
+    cats = tuple(x for x in inf.cats if x[0] != "ip")
+    return cisa.RANK.get(cisa.strength_of(cats, inf.clause if cats else ""), 0)
+
+
 class EdgeAcc:
     """One (host, METHOD, route) of a session, accumulated (section 2.2)."""
     __slots__ = ("host", "method", "route", "category", "api", "operation", "static", "sensitive",
                  "secret", "login", "script", "idx", "req", "ok", "s2", "s3", "s4", "s5", "s0",
                  "s4013", "s404", "s429", "wm", "wb", "wt", "bin", "bout", "maxout", "lat_sum",
                  "lat_max", "first", "last", "k", "mean", "m2", "ids", "last_id", "mono_up",
-                 "mono_pairs", "qsets", "qkeys", "errors", "ivh", "ivh_over", "lfail", "lok")
+                 "mono_pairs", "qsets", "qkeys", "errors", "ivh", "ivh_over", "lfail", "lok",
+                 "rks")
 
     def __init__(self, r: WebRequest, idx: int, other: bool = False) -> None:
         if other:
@@ -544,6 +592,7 @@ class EdgeAcc:
         self.ivh = None
         self.ivh_over = 0
         self.lfail = self.lok = 0
+        self.rks = None
 
     def add(self, r: WebRequest, late: bool, small: int, through: bool) -> None:
         s = r.status
@@ -688,7 +737,8 @@ class SessionAcc:
                  "xff_n", "xff_ips", "xff_bogon", "dhosts", "threat", "waf_vars", "attack_seen",
                  "s5xx_aa", "waf_through", "waf_through_ok", "bytes_in", "bytes_out", "sni",
                  "old_tls", "http10", "static_n", "last_ok", "scanner", "agent", "mot", "probed",
-                 "sig", "oksig", "joined", "fb", "oab", "fwd", "addr", "nblk", "rids", "cx")
+                 "sig", "oksig", "joined", "fb", "oab", "fwd", "addr", "nblk", "rids", "cx",
+                 "rrules", "rrules_over")
 
     def __init__(self, view: View, start: float, cfg: Config | None = None) -> None:
         cfg = cfg if cfg is not None else _default_cfg()
@@ -701,6 +751,8 @@ class SessionAcc:
         self.oab = self.fwd = self.nblk = 0
         self.addr = view.entity[3:].split("|", 1)[0] if view.kind == "ip" else ""
         self.rids: dict = {}
+        self.rrules = {}
+        self.rrules_over = 0
         self.cx = None              # cisa.SummaryAcc of the requests with indicator hits
         self.n = self.truncated = self.late = 0
         self.c: dict = {}
@@ -791,19 +843,89 @@ class SessionAcc:
         """A request after cfg.window: counted, not analysed."""
         self.truncated += 1
 
-    def _rid(self, k: str, blocked: bool) -> None:
+    def _rid(self, k: str, ts: float, st: int, blocked: bool, ok: bool, oab: bool,
+             joined: bool, wdet: bool, iocr: int) -> str:
         """One request towards resource key "<cat>|<resourceId>" (RID_SESSION_CAP keys, the
-        rest under OTHER)."""
+        rest under OTHER); returns the key counted. The vector is assets.R_* (DESIGN.md
+        27.4): requests, blocked, ok, ok after block, joined, 2xx, 3xx, 401/403, 404, other
+        4xx, 5xx, none, WAF detect, first, last, CISA hits, qualifying CISA hits."""
         rc = self.rids.get(k)
         if rc is None:
             if len(self.rids) >= RID_SESSION_CAP:
                 k = OTHER
                 rc = self.rids.get(k)
             if rc is None:
-                rc = self.rids[k] = [0, 0]
+                rc = self.rids[k] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, ts, ts, 0, 0]
         rc[0] += 1
         if blocked:
             rc[1] += 1
+        if ok:
+            rc[2] += 1
+            if oab:
+                rc[3] += 1
+        if joined:
+            rc[4] += 1
+        if 200 <= st < 300:
+            rc[5] += 1
+        elif 300 <= st < 400:
+            rc[6] += 1
+        elif st == 401 or st == 403:
+            rc[7] += 1
+        elif st == 404:
+            rc[8] += 1
+        elif 400 <= st < 500:
+            rc[9] += 1
+        elif st >= 500:
+            rc[10] += 1
+        else:
+            rc[11] += 1
+        if wdet:
+            rc[12] += 1
+        if ts < rc[13]:
+            rc[13] = ts
+        if ts > rc[14]:
+            rc[14] = ts
+        if iocr:
+            rc[15] += 1
+            if iocr >= 2:
+                rc[16] += 1
+        return k
+
+    def _rids(self, r: WebRequest, e: "EdgeAcc", w, cat: str, s: int, ok: bool, ts: float,
+              ip: str) -> None:
+        """The resource ids of one request of an ip: session (DESIGN.md 25.5, 27.4)."""
+        p = self.p
+        blk = w is not None and w.blocked
+        fb = self.fb
+        # an APIM row with an exact Front Door join is credited through its front request
+        # (the two can share this session: count it once); its backend arrives as the front
+        # row's origin_rid2 (DESIGN.md 27.3)
+        if cat == "apim" and r.corr == "exact":
+            return
+        iocr = _ioc_rank(p.cisa, r) if r.ioc and p.cisa is not None else 0
+        if iocr >= 2 and (blk or (bool(p.auth) and p.auth(ip, r.user, r.ua, ts))):
+            # a WAF-blocked or cisa_authorized hit is never a "got through" reason (27.4)
+            iocr = 1
+        rid = r.resource_id
+        if rid:
+            k = self._rid(("afd|" if cat == "waf" else cat + "|") + rid, ts, s, blk, ok,
+                          ok and fb > 0 and ts >= fb, False,
+                          w is not None and w.matched and not blk, iocr)
+            _ek(e, k)
+            if w is not None and w.rules and k != OTHER:
+                rr = self.rrules.get(k)
+                if rr is None:
+                    rr = self.rrules[k] = {}
+                for lab in _rule_labels(w.rules, w.groups):
+                    self.rrules_over += _cap_put(rr, lab, 1, RID_RULES_CAP)
+        # the APIM service or App Service site a join tied this front request to: the backend
+        # the request reached also counts as targeted, with the origin's status
+        for orid in (r.origin_rid, r.origin_rid2):
+            if orid:
+                sb = r.origin_status or s
+                okb = 200 <= sb < 400 and not blk
+                _ek(e, self._rid(orid, ts, sb, False, okb, okb and fb > 0 and ts >= fb, True,
+                                 False, iocr))
 
     # -- the hot path
     def add(self, r: WebRequest, view: View) -> None:
@@ -956,16 +1078,7 @@ class SessionAcc:
             cat = r.category
             if self.addr != (r.socket_ip if cat == "afd" or cat == "waf" else r.client_ip):
                 self.fwd += 1
-            rid = r.resource_id
-            # an APIM row with an exact Front Door join is credited through its front
-            # request's origin_rid (the two can share this session: count it once)
-            if rid and not (cat == "apim" and r.corr == "exact"):
-                self._rid(("afd|" if cat == "waf" else cat + "|") + rid,
-                          w is not None and w.blocked)
-            if r.origin_rid:
-                # the APIM service or App Service site a join tied this front request to: the
-                # backend the request reached also counts as targeted (DESIGN.md 25.5)
-                self._rid(r.origin_rid, False)
+            self._rids(r, e, w, cat, s, ok, ts, ip)
         if ok:
             if ts > self.last_ok:
                 self.last_ok = ts
@@ -1072,6 +1185,27 @@ class SessionAcc:
             resource_ids={k: list(v) for k, v in sorted(self.rids.items())},
             cisa=self.cx.to_dict() if self.cx is not None else None,
             **d, **okl)
+        if self.addr and self.rids:
+            # DESIGN.md 27.4: edge_rm[i] is the bit mask of the rid keys the i-th (sorted) edge
+            # carried, bit j for the j-th non-(other) key in code point order (<= 32 keys)
+            ki = {k: i for i, k in enumerate(k for k in sorted(self.rids) if k != OTHER)}
+            order = sorted(range(len(edges)), key=lambda i: (-edges[i].requests, edges[i].host,
+                                                             edges[i].method, edges[i].route))
+            em = []
+            for i in order:
+                m = 0
+                for k in edge_accs[i].rks or ():
+                    j = ki.get(k)
+                    if j is not None:
+                        m |= 1 << j
+                em.append(m)
+            agg.edge_rm = em
+            rr = {k: dict(sorted(v.items())) for k, v in sorted(self.rrules.items())}
+            if self.rrules_over:
+                # the rule hits the label cap dropped, under the key "\x00" (no rid key; it
+                # sorts first): FPRINT adds them to dropped.rules_over (DESIGN.md 27.4)
+                rr = {RULES_OVER: {"hits": self.rrules_over}, **rr}
+            agg.rid_rules = rr
         # the session's timing from its best periodic edge (motifs.py refines this)
         best = None
         for e in edges:

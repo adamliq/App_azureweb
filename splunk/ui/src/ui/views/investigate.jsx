@@ -72,6 +72,21 @@ const countsText = (m) => {
   return e.length ? e.sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, n]) => `${k} (${fmtNum(n)})`).join(", ") : null;
 };
 
+/** The host filter's chip: "Resource shop-web (hosts a, b)" with a clear button. */
+export function hostChipText(name, hosts) {
+  const hs = (hosts || []).map(String);
+  return `${name ? `Resource ${name} ` : ""}(${hs.length === 1 ? "host" : "hosts"} ${hs.join(", ")})`;
+}
+function HostChip({ hosts, name, onClear }) {
+  if (!hosts) return null;
+  return (
+    <div class="wp-row" style={{ margin: "0 0 8px" }}>
+      <span class="wp-tag own wp-chip wp-break" data-testid="inv-hosts" title="Only the sessions with a request to one of these hosts (a session lists its 25 busiest edges: a host beyond them is not matched)">{hostChipText(name, hosts)}
+        <button class="wp-iconbtn x" type="button" aria-label="Clear the host filter" onClick={onClear}>{"\u2715"}</button></span>
+    </div>
+  );
+}
+
 function NoQuery({ onSearch, run }) {
   const t = run?.target;
   return (
@@ -85,15 +100,18 @@ function NoQuery({ onSearch, run }) {
 export function InvestigateView() {
   const { api, env, run, focus, toast, setTab, openCampaign, showGraph, investigate, analyseTarget } = useContext(Ctx);
   const query = focus.lookup || "";
+  // the Assets view's host filter (DESIGN.md 27): the query's sessions with an edge on these hosts
+  const hosts = Array.isArray(focus.lookupHosts) && focus.lookupHosts.length ? focus.lookupHosts : null;
+  const hostKey = hosts ? hosts.join(",") : "";
   const [sort, setSort] = useState({ key: "risk", dir: "desc" });
   const [selected, setSelected] = useState(null);
   const [detail, setDetail] = useState(null);
   const [loading, setLoading] = useState(false);
   const can = !!run && api.can("lookup");
-  useEffect(() => { setSelected(null); setSort({ key: "risk", dir: "desc" }); }, [query, run?.runId]);
+  useEffect(() => { setSelected(null); setSort({ key: "risk", dir: "desc" }); }, [query, run?.runId, hostKey]);
 
   // one large page for the summary (every own session up to 5000), then the table pages itself
-  const res = useAsync(() => (can && query ? api.q("lookup", { query, offset: 0, limit: SUMMARY_LIMIT, sort: { key: "risk", dir: "desc" }, raw: true }) : null), [query, run?.runId, can]);
+  const res = useAsync(() => (can && query ? api.q("lookup", { query, offset: 0, limit: SUMMARY_LIMIT, sort: { key: "risk", dir: "desc" }, raw: true, ...(hosts ? { hosts } : {}) }) : null), [query, run?.runId, can, hostKey]);
   const r = res.data;
   const sum = useMemo(() => (r && !r.error ? summarise(r.sessions.columns) : null), [r]);
   const topSid = useMemo(() => {
@@ -114,8 +132,8 @@ export function InvestigateView() {
     return () => { alive = false; };
   }, [selected, run?.runId]);
 
-  const queryKey = `${run?.runId}|${query}|${sort.key}:${sort.dir}`;
-  const fetchPage = useCallback((offset, limit) => api.q("lookup", { query, offset, limit, sort })
+  const queryKey = `${run?.runId}|${query}|${hostKey}|${sort.key}:${sort.dir}`;
+  const fetchPage = useCallback((offset, limit) => api.q("lookup", { query, offset, limit, sort, ...(hosts ? { hosts } : {}) })
     .then((x) => ({ total: x.sessions.total, columns: x.sessions.columns })), [queryKey]);
   // the run's sessions with a CISA rule hit (one anomalies query; few sessions have one)
   const cisaQ = useAsync(() => (run && api.can("anomalies") && run.cisa?.hits?.sessions
@@ -155,6 +173,7 @@ export function InvestigateView() {
     return (
       <div class="wp-grid">
         <Card title={<>Nothing found for <span class="wp-mono wp-break">{query}</span></>}>
+          <HostChip hosts={hosts} name={focus.lookupResourceName} onClear={() => investigate(query)} />
           <p data-testid="inv-notfound" class="wp-break">No session of this run{run.window ? ` (${fmtTime(Date.parse(run.window.start) / 1000)} \u2192 ${fmtTime(Date.parse(run.window.end) / 1000)})` : ""} matches {KIND_NOUN[r.kind] || "it"}{r.net ? ` or its network ${r.net}` : ""}. {coverageNote}</p>
           {tgt && <div class="wp-row"><button class="wp-btn primary" type="button" data-testid="inv-analyse" onClick={() => analyseLonger(tgt)}>{analyseLabel(tgt)}</button>
             <span class="wp-small wp-muted">A targeted analysis fetches only the target's web traffic, plus the window's extra sources whole (Estimate counts them).</span></div>}
@@ -192,6 +211,7 @@ export function InvestigateView() {
               onClick={() => analyseLonger(tgt)}>{analyseLabel(tgt)}</button>}
           </>}>
           {noTgt && <p class="wp-small wp-muted" data-testid="inv-notarget" style={{ margin: "0 0 8px" }}>{noTgt}</p>}
+          <HostChip hosts={hosts} name={focus.lookupResourceName} onClear={() => investigate(query)} />
           {sum.sessions === 0 && <p class="wp-warntext wp-break" data-testid="inv-notfound" style={{ margin: "0 0 8px" }}>No session of <span class="wp-mono">{query}</span> itself in this run; the sessions below are its network's.</p>}
           <dl class="wp-kv wp-inv-sum" data-testid="inv-summary">
             {r.kind === "ip" && <><dt>Network</dt><dd class="wp-mono">{r.net || "\u2013"}</dd></>}

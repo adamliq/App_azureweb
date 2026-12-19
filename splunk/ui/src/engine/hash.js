@@ -104,6 +104,18 @@ export function tokenHash(s) {
   return fmix32(h);
 }
 
+/** assets.path_hash: fmix32(zlib.crc32(UTF-8)) (= hash32(s, 0)) without any cache: one call
+ * per edge and session, the strings rarely repeat (DESIGN.md 27) */
+export function pathHash(s) {
+  let c = 0xffffffff;
+  for (let i = 0; i < s.length; i++) {
+    const u = s.charCodeAt(i);
+    if (u > 0x7f) return fmix32(crc32Bytes(utf8(s)));
+    c = CRC_TABLE[(c ^ u) & 0xff] ^ (c >>> 8);
+  }
+  return fmix32((c ^ 0xffffffff) >>> 0);
+}
+
 const H32 = new Map();
 /** sketch.hash32(s, seed) */
 export function hash32(s, seed = 0) {

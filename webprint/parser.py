@@ -134,6 +134,8 @@ class WebRequest(NamedTuple):
     ioc: str = ""               # CISA rule indicator ids: "<id>[@a|@c];..." sorted by id
                                 #   number (the record's slot merged with the engine's IP
                                 #   roles, cisa.merge; DESIGN.md 26.3)
+    origin_rid2: str = ""       # the App Service an exactly joined APIM row reached, on its
+                                #   Front Door row (correlate, DESIGN.md 27.3)
 
     @property
     def status_class(self) -> str:

@@ -10,6 +10,7 @@ import { AnomaliesView } from "./views/anomalies.jsx";
 import { PatternsView } from "./views/patterns.jsx";
 import { CampaignsView } from "./views/campaigns.jsx";
 import { IpsView } from "./views/ips.jsx";
+import { AssetsView } from "./views/assets.jsx";
 import { GraphView } from "./views/graph.jsx";
 import { DataView } from "./views/data.jsx";
 import { SettingsView } from "./views/settings.jsx";
@@ -22,11 +23,27 @@ export const Ctx = createContext(null);
 
 export const TABS = [
   ["overview", "Overview"], ["anomalies", "Anomalies"], ["patterns", "Patterns"], ["campaigns", "Campaigns"],
-  ["ips", "Threat IPs"], ["graph", "Graph"], ["investigate", "Investigate"], ["data", "Data"], ["settings", "Settings"],
+  ["ips", "Threat IPs"], ["assets", "Assets"], ["graph", "Graph"], ["investigate", "Investigate"], ["data", "Data"], ["settings", "Settings"],
 ];
 const SOURCE_LABEL = { splunk: "Splunk", demo: "demo", files: "files" };
 const LOOKUP_KEY = "webprint:lookup";
 const storedLookup = () => { try { return sessionStorage.getItem(LOOKUP_KEY) || null; } catch { return null; } };
+/** The hash: "#tab", or "#investigate?hosts=a,b&resource=<key>&name=<display>" for the Assets
+ * view's host filter (DESIGN.md 27), so a reload keeps it. */
+export function parseHash(h) {
+  const [tab, qs] = String(h || "").replace(/^#/, "").split("?", 2);
+  const out = { tab, hosts: null, resource: null, resourceName: null };
+  if (qs && tab === "investigate") {
+    const p = new URLSearchParams(qs);
+    const hs = (p.get("hosts") || "").split(",").map((x) => x.trim()).filter(Boolean).slice(0, 8);
+    // a shared link carries these: plain text only, the name capped (it is shown as typed)
+    const cap = (x, n) => { const cp = [...String(x || "")]; return cp.length ? cp.slice(0, n).join("") : null; };
+    if (hs.length) { out.hosts = hs.map((x) => cap(x, 253)); out.resource = cap(p.get("resource"), 1024); out.resourceName = cap(p.get("name"), 80); }
+  }
+  return out;
+}
+const hashOf = (tab, f) => (tab === "investigate" && f?.lookupHosts?.length
+  ? `#investigate?${new URLSearchParams({ hosts: f.lookupHosts.join(","), resource: f.lookupResource || "", name: f.lookupResourceName || "" })}` : `#${tab}`);
 
 export function App({ api, env, boot = null }) {
   const engine = api.engine;
@@ -36,12 +53,21 @@ export function App({ api, env, boot = null }) {
   const [caps] = useState(init.caps || null);
   const [gpuLost, setGpuLost] = useState(null);
   const [tab, setTabState] = useState(() => {
-    const h = location.hash.slice(1);
+    const h = parseHash(location.hash).tab;
     return TABS.some(([k]) => k === h) ? h : null;
   });
   const [op, setOp] = useState(null);
   const [toasts, setToasts] = useState([]);
-  const [focus, setFocus] = useState(() => ({ session: null, campaign: null, graph: null, pattern: null, lookup: storedLookup(), target: null }));
+  const [focus, setFocus] = useState(() => {
+    const ph = parseHash(location.hash);
+    const lookup = storedLookup();
+    // the hash's host filter only narrows a search this tab made (no query: nothing to narrow)
+    const hostsOk = !!lookup && !!ph.hosts;
+    return { session: null, campaign: null, graph: null, pattern: null, lookup, target: null, ips: null,
+      lookupHosts: hostsOk ? ph.hosts : null, lookupResource: hostsOk ? ph.resource : null, lookupResourceName: hostsOk ? ph.resourceName : null };
+  });
+  const focusRef = useRef(focus);
+  focusRef.current = focus;
   const [theme, setThemeState] = useState(() => {
     let t = null;
     try { t = localStorage.getItem("webprint:theme"); } catch { /* storage blocked */ }
@@ -64,6 +90,18 @@ export function App({ api, env, boot = null }) {
     return () => ro.disconnect();
   }, []);
   const [badge, setBadge] = useState(boot?.badge || null);
+  // the tab bar's scroll fade: on while more tabs are to the right
+  const tabsRef = useRef(null);
+  const [tabsMore, setTabsMore] = useState(false);
+  const tabsFade = useCallback(() => { const e = tabsRef.current; if (e) setTabsMore(e.scrollWidth - e.scrollLeft - e.clientWidth > 2); }, []);
+  useEffect(() => {
+    const e = tabsRef.current;
+    if (!e || typeof ResizeObserver === "undefined") return undefined;
+    const ro = new ResizeObserver(tabsFade);
+    ro.observe(e);
+    tabsFade();
+    return () => ro.disconnect();
+  }, []);
 
   // Toast timers pause while the pointer or keyboard focus is on the toast.
   const timers = useRef(new Map());   // id → { timer, left, at }
@@ -82,7 +120,7 @@ export function App({ api, env, boot = null }) {
     armToast(id, level === "error" ? 9000 : level === "warn" ? 6000 : 3000);
   }, [armToast]);
 
-  const setTab = useCallback((t) => { setTabState(t); try { history.replaceState(null, "", `#${t}`); } catch { /* sandboxed */ } }, []);
+  const setTab = useCallback((t, f = null) => { setTabState(t); try { history.replaceState(null, "", hashOf(t, f || focusRef.current)); } catch { /* sandboxed */ } }, []);
   useEffect(() => { try { localStorage.setItem("webprint:theme", theme); } catch { /* storage blocked */ } }, [theme]);
   useEffect(() => { if (!tab) setTab(run ? "overview" : "data"); }, []);
   // a new tab opens at its top (a long view's scroll position would otherwise carry over and
@@ -136,13 +174,21 @@ export function App({ api, env, boot = null }) {
   const showGraph = useCallback((g) => { setFocus((f) => ({ ...f, graph: g })); setTab("graph"); }, []);
   const openPattern = useCallback((id) => { setFocus((f) => ({ ...f, pattern: id })); setTab("anomalies"); }, []);
   /** Open the Investigate view on an IP, a range, an entity id or a text (22.8). */
-  const investigate = useCallback((q) => {
+  /** opts (the Assets view): {hosts, resource, resourceName} keeps only sessions with an edge on a
+   * listed host; a plain search clears it. */
+  const investigate = useCallback((q, opts = null) => {
     const query = String(q ?? "").trim();
     try { sessionStorage.setItem(LOOKUP_KEY, query); } catch { /* storage blocked */ }
-    setFocus((f) => ({ ...f, lookup: query, lookupAt: Date.now() }));
-    setTab("investigate");
+    const hosts = Array.isArray(opts?.hosts) && opts.hosts.length ? opts.hosts.map(String).slice(0, 8) : null;
+    const nf = { ...focusRef.current, lookup: query, lookupAt: Date.now(), lookupHosts: hosts,
+      lookupResource: hosts ? opts.resource || null : null, lookupResourceName: hosts ? opts.resourceName || null : null };
+    focusRef.current = nf;
+    setFocus(nf);
+    setTab("investigate", nf);
     requestAnimationFrame(() => document.getElementById("wp-panel")?.scrollIntoView?.({ block: "start" }));
   }, []);
+  /** Open Threat IPs filtered: {q, resource: id, blocked, name, filter, anomalousOnly} (from Assets). */
+  const openIps = useCallback((args) => { setFocus((f) => ({ ...f, ips: { ...args, at: Date.now() } })); setTab("ips"); }, []);
   /** Open Data's "Analyse one IP" card with the address (and a window) filled in. */
   const analyseTarget = useCallback((ips, window = null) => { setFocus((f) => ({ ...f, target: { ips: String(ips ?? ""), window, at: Date.now() } })); setTab("data"); }, []);
 
@@ -160,7 +206,7 @@ export function App({ api, env, boot = null }) {
   const notes = bannerNotes({ caps, storage: init.storage, ladder, jobs: init.jobs || [], wasDiscarded: !!document.wasDiscarded, gpuLost, readOnlyRun: !!run?.readOnly });
   if (boot?.engineError) notes.unshift({ id: "engine", level: "error", text: `The browser engine did not start (${boot.engineError}). Imported reports still open read-only.` });
   const ctx = { api, engine, env, run, setRun: openRunSummary, ladder, setLadder, caps, runOp, toast, openSession, openCampaign, openPattern,
-    showGraph, focus, setFocus, setTab, logs, theme, render, badge, setBadge, init, investigate, analyseTarget };
+    showGraph, focus, setFocus, setTab, logs, theme, render, badge, setBadge, init, investigate, analyseTarget, openIps };
 
   return (
     <Ctx.Provider value={ctx}>
@@ -179,7 +225,7 @@ export function App({ api, env, boot = null }) {
           {env.inSplunk && !globalThis.WEBPRINT_MANUAL && <a class="wp-iconbtn" href={`${env.root}/${env.locale}/app/${env.app}/search`} title="Splunk search in this app">Search</a>}
         </div>
       </header>
-      <nav class="wp-tabs" role="tablist" aria-label="Views" onKeyDown={onTabKey}>
+      <nav class={`wp-tabs${tabsMore ? " more" : ""}`} ref={tabsRef} onScroll={tabsFade} role="tablist" aria-label="Views" onKeyDown={onTabKey}>
         {TABS.map(([k, label]) => (
           <button key={k} class="wp-tab" role="tab" type="button" id={`tab-${k}`} aria-selected={tab === k ? "true" : "false"} aria-controls="wp-panel"
             tabIndex={tab === k ? 0 : -1} onClick={() => setTab(k)}>
@@ -195,6 +241,7 @@ export function App({ api, env, boot = null }) {
         {tab === "patterns" && <PatternsView />}
         {tab === "campaigns" && <CampaignsView />}
         {tab === "ips" && <IpsView />}
+        {tab === "assets" && <AssetsView />}
         {tab === "graph" && <GraphView />}
         {tab === "investigate" && <InvestigateView />}
         {tab === "data" && <DataView />}

@@ -20,8 +20,11 @@ otherwise.
 
 ## Latest result
 
-splunk-appinspect 4.4.1, package `webprint-0.1.0.spl` (2026-12-18, with the CISA ARTEX indicator
-table; the package installed and tested in `docker/RESULTS.md`):
+splunk-appinspect 4.4.1, package `webprint-0.1.0.spl` (2026-12-19, with the CISA ARTEX indicator
+table and the Assets tab; the package installed and tested in `docker/RESULTS.md`). The Assets
+tab adds no host, dependency or permission: its only links are Azure portal anchors built from
+strict resource ids (`https://portal.azure.com/#resource/subscriptions/...`, `rel="noopener
+noreferrer"`), opened by the user; nothing is fetched from them. The counts are unchanged:
 
 | Tag set          | error | failure | future_failure | warning | success | not_applicable | skipped |
 |------------------|------:|--------:|---------------:|--------:|--------:|---------------:|--------:|

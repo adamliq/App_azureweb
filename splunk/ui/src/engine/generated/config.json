@@ -1069,6 +1069,12 @@
    "type": "list"
   },
   {
+   "default": true,
+   "exec": false,
+   "name": "assets_enabled",
+   "type": "bool"
+  },
+  {
    "default": 0,
    "exec": true,
    "name": "workers",

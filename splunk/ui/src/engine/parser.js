@@ -36,11 +36,11 @@ export const WEB_FIELDS = ["id", "category", "ts", "resource", "host", "method",
   "tracking_ref", "ref", "corr", "origin_forwarded", "origin_status", "cache", "http_version",
   "tls", "ja4", "sni", "result", "pop", "referer_host", "api", "operation", "subscription",
   "product", "user", "backend_host", "backend_path", "computer", "waf", "flags", "sensitive",
-  "asn", "country", "threat", "resource_id", "origin_rid", "ioc"];
+  "asn", "country", "threat", "resource_id", "origin_rid", "ioc", "origin_rid2"];
 // Field defaults of the NamedTuple (WebRequest(...) with fewer positional values).
 const WEB_DEFAULTS = ["", "", 0, "", "", "", "", "", [], [], 0, "", "", "", null, 0, 0, 0.0, "",
   "none", "", "", "", "", "", "", false, null, "", "", "", "", "", "", "", "", "", "", "", "",
-  "", "", "", "", null, 0, "", 0, "", "", "", "", ""];
+  "", "", "", "", null, 0, "", 0, "", "", "", "", "", ""];
 
 /** A WebRequest from positional values (Python field order); missing ones take the defaults.
  * Written as one object literal (keys in WEB_FIELDS order, test/engine.test.mjs checks it): a
@@ -72,6 +72,9 @@ export function webRequest(...v) {
     sensitive: n > 46 ? v[46] : D[46], asn: n > 47 ? v[47] : D[47], country: n > 48 ? v[48] : D[48],
     threat: n > 49 ? v[49] : D[49], resource_id: n > 50 ? v[50] : D[50],
     origin_rid: n > 51 ? v[51] : D[51], ioc: n > 52 ? v[52] : D[52],
+    // assets 3.2 (DESIGN.md 27): the App Service an exact-joined APIM row reached, on its
+    // Front Door row
+    origin_rid2: n > 53 ? v[53] : D[53],
   };
 }
 

@@ -22,6 +22,7 @@ import { subnetOf } from "./net.js";
 import { KILL_CHAIN } from "./config.js";
 import { resourceEntry } from "./azres.js";
 import * as cisa from "./cisa.js";
+import * as assets from "./assets.js";
 
 export const IPS_VERSION = 2;               // 2: rows[].cisa, totals.cisa, caps.cisa, other.cisa_ips, data.cisa
 export const IPS_TOP = 500;                // non-anomalous IPs kept, by requests
@@ -143,7 +144,7 @@ export function thinAdd(map, acc) {
   const ip = acc.addr || addressOf(acc.entity);
   if (!ip) return;
   let t = map.get(ip);
-  if (t === undefined) map.set(ip, t = [0, 0, acc.start, acc.last, 0, 0, 0, 0, 0.0, null, null, null]);
+  if (t === undefined) map.set(ip, t = [0, 0, acc.start, acc.last, 0, 0, 0, 0, 0.0, null, null, null, null]);
   const n = acc.n - acc.joined;
   t[0] += 1;
   t[1] += n;
@@ -162,6 +163,9 @@ export function thinAdd(map, acc) {
     if (t[11] === null) t[11] = cisa.ipNew();
     cisa.ipAdd(t[11], acc.cx.toDict());
   }
+  // T_RID (DESIGN.md 27): {key: [requests, blocked]} of the 4 smallest rid keys, the rest under
+  // "(other)"; feeds the asset population only
+  if (acc.rids && acc.rids.size) t[12] = assets.thinRidPut(t[12], acc.rids);
 }
 
 /** The flat [key, count, ...] array as sorted [key, count] pairs, the `cap` smallest keys */
@@ -177,7 +181,8 @@ export function thinSorted(map) {
   const out = new Map();
   for (const ip of [...map.keys()].sort(cmpStr)) {
     const t = map.get(ip);
-    out.set(ip, [...t.slice(0, 9), pairsOf(t[9], THIN_HOURS_CAP), pairsOf(t[10], THIN_DAYS_CAP), t[11] ?? null]);
+    out.set(ip, [...t.slice(0, 9), pairsOf(t[9], THIN_HOURS_CAP), pairsOf(t[10], THIN_DAYS_CAP), t[11] ?? null,
+      assets.thinRidPairs(t[12])]);
   }
   return out;
 }
@@ -233,6 +238,7 @@ export class IpAcc {
     this.asns = EMPTY; this.countries = EMPTY;
     this.rids = EMPTY;                   // "<cat>|<resourceId>" -> [requests, blocked]
     this.cisa = null;                    // cisa.ipNew() tally of the sessions with hits
+    this.cells = EMPTY;                  // asset engagement cells (assets.cellAdd), made on first use
   }
 
   /** addSmall into the name set `k`, made on first use */
@@ -241,8 +247,10 @@ export class IpAcc {
     addSmall(this[k], v);
   }
 
-  /** one ip: session, in (start, entity) order; `att`: [id, score, confidence] or null */
-  add(a, att, known, W) {
+  /** one ip: session, in (start, entity) order; `att`: [id, score, confidence] or null;
+   * `cells`: keep the asset engagement cells (Config.assets_enabled) */
+  add(a, att, known, W, cells = true) {
+    const fbs0 = this.sfb;
     this.first = this.first === null ? a.start : Math.min(this.first, a.start);
     this.last = this.last === null ? a.end : Math.max(this.last, a.end);
     this.active += a.end - a.start;
@@ -323,6 +331,13 @@ export class IpAcc {
       if (this.cisa === null) this.cisa = cisa.ipNew();
       cisa.ipAdd(this.cisa, a.cisa);
     }
+    if (cells) {
+      const rv = a.resource_ids;
+      if (rv && (rv instanceof Map ? rv.size : Object.keys(rv).length)) {
+        if (this.cells === EMPTY) this.cells = new Map();
+        assets.cellAdd(this.cells, a, att ? att[0] : null, fbs0, W.buckets ? bucketOf(a.start, W) : -1);
+      }
+    }
   }
 }
 
@@ -398,13 +413,14 @@ class CisaTotals {
 
 /** The fold of one detect run's ip: sessions (IpPart of every partition at once) */
 export class IpFold {
-  constructor(W) { this.W = W; this.accs = new Map(); }
+  /** `cells`: keep the asset engagement cells (Config.assets_enabled, DESIGN.md 27) */
+  constructor(W, { cells = true } = {}) { this.W = W; this.accs = new Map(); this.cells = cells; }
   add(a, att, known) {
     if (a.kind !== "ip") return;
     const ip = addressOf(a.entity);
     let p = this.accs.get(ip);
     if (p === undefined) this.accs.set(ip, p = new IpAcc(ip));
-    p.add(a, att, known, this.W);
+    p.add(a, att, known, this.W, this.cells);
   }
 }
 
@@ -490,7 +506,7 @@ const topKey = (m) => {
  * report so far (sources, anomalies, campaigns, enrichment, anomalies_truncated).
  */
 export function build({ fold, lives, types, prun = null, run = null, state, report, window, targeted = false,
-  top = IPS_TOP, anomalousMax = IPS_ANOMALOUS_MAX, cisaMax = IPS_CISA_MAX, defs = null }) {
+  top = IPS_TOP, anomalousMax = IPS_ANOMALOUS_MAX, cisaMax = IPS_CISA_MAX, defs = null, assetsCase = null, log = null }) {
   const cfg = state.cfg;
   const W = fold ? fold.W : windowUnit(window);
   const accs = fold ? fold.accs : new Map();
@@ -554,6 +570,15 @@ export function build({ fold, lives, types, prun = null, run = null, state, repo
   };
   const cm = cisa.forCfg(cfg);
   const ct = cm !== null ? new CisaTotals() : null;
+  const pstats = report.parse_stats instanceof Map ? Object.fromEntries(report.parse_stats) : (report.parse_stats || {});
+  const rc0 = report.cisa;
+  const cst = cm !== null
+    ? ((rc0 && typeof rc0 === "object" && rc0.status) || cisa.status(cm, pstats)) : "off";
+  const cisaOn = cst === "on" || cst.startsWith("partial");
+  const dataWaf = (src.waf || 0) > 0 || mget(report.parse_stats, "waf") > 0;
+  // asset engagement (DESIGN.md 27): null when Config.assets_enabled is off
+  const assetsOn = cfg.assets_enabled !== false && (!fold || fold.cells !== false);
+  const apop = assetsOn ? new assets.AssetPop(W.buckets, cisaOn, dataWaf) : null;
   const ccand = [];             // [-strength rank, -requests, ip] of the qualifying regular addresses
   for (const ip of [...accs.keys()].sort(cmpStr)) {
     const p = accs.get(ip), t = thin.get(ip) || null;
@@ -725,10 +750,6 @@ export function build({ fold, lives, types, prun = null, run = null, state, repo
     resources: RES.totals(),
     cisa: null,
   };
-  const pstats = report.parse_stats instanceof Map ? Object.fromEntries(report.parse_stats) : (report.parse_stats || {});
-  const rc0 = report.cisa;
-  const cst = cm !== null
-    ? ((rc0 && typeof rc0 === "object" && rc0.status) || cisa.status(cm, pstats)) : "off";
   if (ct !== null) {
     totals.cisa = ct.totals(cm, cst);
     const rc = report.cisa;
@@ -745,8 +766,7 @@ export function build({ fold, lives, types, prun = null, run = null, state, repo
   }
   const out = {
     version: IPS_VERSION, unit: W.unit, t0: W.t0, buckets: W.buckets,
-    data: { waf: (src.waf || 0) > 0 || mget(report.parse_stats, "waf") > 0, signin: hasSignin,
-      defender: nMde > 0, cisa: cst === "on" || cst.startsWith("partial") },
+    data: { waf: dataWaf, signin: hasSignin, defender: nMde > 0, cisa: cisaOn },
     caps: { anomalous: anomalousMax, top, cisa: cisaMax },
     rows_total: nRegular, rows_kept: rows.length,
     totals,
@@ -761,7 +781,60 @@ export function build({ fold, lives, types, prun = null, run = null, state, repo
     const g = (m) => [...m].sort((x, y) => (y[1] - x[1]) || cmpStr(x[0], y[0])).slice(0, GEO_TOP).map(([k, n]) => [k, n, null]);
     out.geo = { asn: g(geoA), country: g(geoC) };
   }
+  report.assets = apop === null ? null : buildAssets({ apop, accs, thin, L, keep, prun, lives, defs, W, dataWaf,
+    cisaOn, targeted, cutAnom, nIps: T.ips, assetsCase, log });
   return out;
+}
+
+/** report.assets (DESIGN.md 27): the asset population over every address in code point order
+ * (Python's spill stream), then assets.build over the kept rows */
+function buildAssets({ apop, accs, thin, L, keep, prun, lives, defs, W, dataWaf, cisaOn, targeted, cutAnom, nIps,
+  assetsCase, log }) {
+  const regs = [...accs.keys()].sort(cmpStr);
+  const thins = [];
+  for (const ip of thin.keys()) if (!accs.has(ip)) thins.push(ip);
+  thins.sort(cmpStr);
+  const infoOf = (ip) => {
+    const l = L.get(ip);
+    return l && l.anomalies > 0 ? { anomalies: l.anomalies, flagged: l.fatt } : null;
+  };
+  const NOCELLS = new Map();
+  for (let i = 0, j = 0; i < regs.length || j < thins.length;) {
+    let ip, p;
+    if (j >= thins.length || (i < regs.length && cmpStr(regs[i], thins[j]) < 0)) { ip = regs[i++]; p = accs.get(ip); }
+    else { ip = thins[j++]; p = null; }
+    const t = thin.get(ip) || null;
+    apop.add(ip, p !== null && p.cells.size ? p.cells : NOCELLS, t, infoOf(ip), p !== null);
+  }
+  const kept = new Map(), an = new Map(), sev = new Map();
+  for (const ip of keep) {
+    const p = accs.get(ip), t = thin.get(ip) || null;
+    kept.set(ip, { cells: p.cells, rids: p.rids, req: p.requests, sab: p.sab, cx: cisaOn ? ipCisa(p, t) : null });
+    const l = L.get(ip);
+    sev.set(ip, l ? l.maxsev : 0);
+  }
+  for (const ip of L.keys()) { const x = infoOf(ip); if (x !== null) an.set(ip, x); }
+  let camps = new Map(), merged = new Map();
+  if (prun) {
+    if (prun.memberOf) {
+      for (const [j, cid] of prun.memberOf) {
+        const x = lives[j];
+        if (!x || x.kind !== "ip") continue;
+        const ip = addressOf(x.entity);
+        if (!kept.has(ip)) continue;
+        if (!camps.has(ip)) camps.set(ip, new Set());
+        camps.get(ip).add(cid);
+      }
+    }
+    const cs = prun.ps && prun.ps.campaigns;
+    if (cs) for (const [cid, c] of cs) if (c && c.merged_into) merged.set(cid, c.merged_into);
+  } else if (assetsCase && assetsCase.campaigns && Object.keys(assetsCase.campaigns).length) {
+    // run_case's campaigns / merged (the vectors)
+    camps = new Map(Object.entries(assetsCase.campaigns).filter(([ip]) => kept.has(ip)).map(([ip, v]) => [ip, new Set(v)]));
+    merged = new Map(Object.entries(assetsCase.merged || {}));
+  }
+  return assets.build(apop, { kept, an, sev, camps, merged, defs, unit: W.unit, t0: W.t0, nb: W.buckets, dataWaf,
+    dataCisa: cisaOn, targeted, rowsNotKept: cutAnom, nAddresses: nIps, log });
 }
 
 // ------------------------------------------------------------------------------ Azure resources

@@ -366,3 +366,37 @@ The correctness fixes touch hot paths: fallback ids hash more fields and the que
 | `JsonlSink.write_bodies` (`WEBPRINT_BENCH=1 pytest -s -k bench_sink tests/test_perf.py`, 5 runs) | 62.6k–65.2k rec/s | 59.0k–64.0k rec/s |
 
 Content-hashed ids cost about 1 µs per App Service record. `redact_match_value` is memoised for values up to 512 characters, and `_store_qdigest` reads three fields through a cached key plan, so the sink path stays within a few percent. Whole stages are unchanged within noise. The report digest changed because detection changed, not because of the worker count: `tests/test_parallel.py` checks that.
+
+## 13. Cost of asset engagement (`report.assets`, December 2026)
+
+`report.assets` (DESIGN.md 27) adds the `origin_rid2` JOIN patch, the 17-slot rid vector,
+`edge_rm` and `rid_rules` in REDUCE, per-cell accumulators in FPRINT (`ip:` sessions) and
+`AssetPop` / `build` in the parent. Measured 2026-12-19 on the same 4-core machine, one after the
+other, with nothing else running: the tree before the change (`git archive HEAD`) against the
+working tree, `webprint bench --records 200000 --workers 1 --json orjson --micro`:
+
+| Measure | Before | After |
+|---|---|---|
+| baseline rec/s (1 worker) | 6,346 | 6,467 |
+| detect s | 20.51 | 20.17 |
+| detect.map / detect.join s | 10.25 / 3.29 | 9.93 / 3.14 |
+| detect.reduce s (REDUCE stage) | 4.00 | 4.08 (+2%) |
+| detect.fingerprint s (FPRINT, cells included) | 1.57 | 1.59 |
+| `SessionAcc.add` | 1.17M/s | 1.19M/s |
+| `fingerprint_agg` | 14.2k/s | 14.0k/s |
+| `parse_record[frontdooraccesslog]` | 27.6k/s | 26.1k/s |
+| peak RSS (parent) | 295 MB | 314 MB |
+
+Every difference is within run-to-run noise except peak RSS (+19 MB, the per-address cells and
+the thin `T_RID` tallies). The REDUCE gate (+8%) holds; the prototype measured +5% for
+`add` + `_rid` + `finish` on the e2e estate (min of 5 runs) and +4.4% `SessionAgg` wire bytes
+(gate +5%). The bench digest changes (`c493e05c…` to `e98f25ac…`) because the report gains
+`assets` and the 25.5 correction, not because of the worker count (`tests/test_assets.py` checks
+workers 1 against 3 on the demo).
+
+Report size: on the docker e2e estate (seed 7, the live day) `report.assets` is 59 KB of a
+14.8 MB canonical report (+0.4%: 7 rows, 128 columns, 288 cells); the targeted 203.0.113.150 run
+carries 4.6 KB. On the demo it is 58 KB. The parent's `AssetPop` and `build` took under 10 ms in the prototype (DESIGN.md 27.8).
+The browser fold's memory per cell (567 B, above the 300 B design gate) and the lowered
+high-cardinality limit are in `splunk/PERFORMANCE.md` ("Asset engagement"); `assets_enabled =
+false` removes the cost.

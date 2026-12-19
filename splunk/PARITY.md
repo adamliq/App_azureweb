@@ -27,8 +27,8 @@ without it the parity tests skip. On the demo, the JS flow takes about 11 s and 
 about 23 s.
 
 The canonical report sha256 of the demo is
-`ce86b5be3d760634391e2466cd9f5d21f3db8eab7eac6cad2136a013fc342d86`, the value in the demo
-manifest.
+`abcefbe05786e4878bd49c5324ff413c4e0ce8beb7d14e749617140e20c64de9`, the value in the demo
+manifest (regenerated 2026-12-19 for `report.assets` and the `DESIGN.md` 25.5 correction).
 
 ## In Splunk, on every compute rung (integration, 2026-12-17)
 
@@ -222,6 +222,43 @@ only reads it).
   first-character groups; JS: the gate as a lookahead) and gives the same ids
   (`test_occurrence_scan_equals_the_per_needle_scan`, `cisa.test.mjs` F4); the vectors gained
   ten cases for F2/F3/F5 (69).
+
+## Asset engagement: `report.assets` (2026-12-19)
+
+`report.assets` (`DESIGN.md` 27, `splunk/DESIGN.md` 25) is ported to `src/engine/assets.js`
+with the hooks in `parser.js`, `correlate.js` (and the streaming correlator), `aggregate.js`,
+`ipstats.js`, `hash.js`, `plan.js`, `pipeline.js` and `index.js`. Python (`webprint/assets.py`)
+is the reference; the JS block is byte-identical after the canonical form.
+
+| Check | Where | Result |
+|---|---|---|
+| The 22 build vectors (`tests/fixtures/assets_vectors.json`: the design's 15 frozen cases, regenerated with `ip_rows` and the folded `oc`, plus the 7 review regressions of `DESIGN.md` 27.11): canonical block equal to Python's, and again with the fold's address order reversed | `splunk/ui/test/assets.test.mjs` | pass |
+| Review regressions (`DESIGN.md` 27.11), both engines: folded-row tiers per key and `oc` pairs (other never negative, the same whichever key sorts first), rule hits dropped by REDUCE's and the cell's label caps in `dropped.rules_over` (order-free), `hosts_more`, `ip_rows`, `resources_over` per key, thin-only blocks in `ips_blocked`; the JOIN vector's front row that a join-3 App Service patch re-joined carries no `origin_rid2` in any plan | `assets.test.mjs`, `tests/test_assets.py` | pass |
+| `vectors.json` `"assets"` `"join"`: every correlated row carries the same `[id, category, corr, origin_rid, origin_rid2]` through the reference correlator and the plan at 1 and 4 partitions | `assets.test.mjs` | pass |
+| `vectors.json` `"assets"` `"aggregate"`: the 17-slot rid vectors, `edge_rm` and `rid_rules` of the `ip:` aggregates (origin status, the exact-APIM skip, `aio` ids, blocked and authorized strong hits, 32 keys with bit 31, astral order, the rules cap) | `assets.test.mjs` | pass |
+| Demo IR: `report.assets` the same at partitions 1, 3 and 8, at most 100 KB, "other" never negative | `assets.test.mjs` | pass |
+| `assets_enabled = false` gives `report.assets = null` in both engines | `assets.test.mjs`, `tests/test_assets.py` | pass |
+| Targeted 203.0.113.150 on the demo: block equal to `report.target.py.json.gz`, and its cells equal the full run's | `assets.test.mjs`, `tests/test_assets.py` | pass |
+| Demo report (with `report.assets`) byte-identical; sha256 `abcefbe0...` in the manifest | `test_demo_report_identical`, `test_demo_digest_matches_manifest` | pass |
+| Targeted runs (cidr, ip, two IPs, IPv6) byte-identical | `test_targeted_identical[...]`, `test_targeted_ipv6_identical` | pass |
+| Second estate in 9 variants (whole reports, `report.assets` included) and IR 1 against IR 2 | `test_estate3_variant[...]`, `test_ir_v1_reads_the_same` | pass |
+| Docker e2e, rungs gpu and js: canonical and targeted reports equal Python's on the same SPL output; the Assets tab's strip, Table cells and exact "other" equal the run's `report.assets` | `splunk/docker/page_e2e.cjs` (`RESULTS.md`) | pass |
+
+* Worker counts: Python's `workers=1` and `workers=N` give the same report (`tests/test_assets.py`,
+  demo at 1 and 3). The JS fold has no merge between workers (the pool only scores), so its
+  determinism check is the partition and join-shard count (1, 3, 8).
+* `origin_rid2` is the last `WebRequest` field (Python index 53). The parallel plan routes the
+  second `Patch` (`[group, entity, ts, id]`, a list per REDUCE key); the streaming correlator
+  counts `assets_rid2_missed`, the only new stats counter. `assets.build` adds no stats keys.
+* JS-only representation (no output change): exact-size KMV, host and bucket arrays per cell, the
+  per-address counter entry created on its first non-zero count, a flat thin `T_RID`
+  (`thinRidPut`, `thinRidPairs`, checked against `thinRidAdd`).
+* Regenerated digests: the demo report (`docs/demo/data`, above), the generated `config.json` /
+  `tables.json` (`test_generated_files_current`), `tests/fixtures/ir/vectors.json` and the docker
+  e2e references `report_spl_py.json` / `report_target_py.json`. `report.ips` digests change only
+  where Front Door traffic reached an App Service site through an exactly joined APIM call: the
+  deliberate `DESIGN.md` 25.5 correction (on the demo, 203.0.113.88 now lists orders-api, and
+  `resources.total` goes from 4 to 5).
 
 ## Tolerances
 

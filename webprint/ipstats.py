@@ -27,6 +27,7 @@ from bisect import bisect_right
 from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
 
+from . import assets as _assets
 from . import cisa
 from .config import KILL_CHAIN, subnet_of
 from .parallel import read_run, write_run
@@ -66,12 +67,15 @@ _CHALLENGE = ("jschallengeblock", "jschallengeissued", "jschallenge", "redirect"
 _LOG = ("log", "anomalyscoring")
 _ALLOW = ("allow", "jschallengepass", "jschallengevalid")
 # a thin tally: [sessions, requests, first, last, bytes_in, bytes_out, blocked, forwarded,
-#                active, hours, days, cisa]; hours and days map an hour (day) number to the
+#                active, hours, days, cisa, rid]; hours and days map an hour (day) number to the
 #                requests of the thin sessions that started in it (0 for the ones a session
 #                only spans); cisa: None or the cisa.ip_new() tally of the thin sessions with
-#                indicator hits (weak only: qualifying ones are kept by the Sessionizer)
-T_SES, T_REQ, T_FIRST, T_LAST, T_BIN, T_BOUT, T_BLK, T_FWD, T_ACT, T_HOURS, T_DAYS, T_CISA = \
-    range(12)
+#                indicator hits (weak only: qualifying ones are kept by the Sessionizer);
+#                rid: {"<cat>|<resourceId>": [requests, blocked]} of the ASSETS_THIN_RIDS
+#                smallest keys, the rest under "(other)" (DESIGN.md 27.5; sorted pairs in
+#                the record; records written before T_CISA / T_RID are padded)
+T_SES, T_REQ, T_FIRST, T_LAST, T_BIN, T_BOUT, T_BLK, T_FWD, T_ACT, T_HOURS, T_DAYS, T_CISA, T_RID = \
+    range(13)
 _AZ_SITE = ".azurewebsites.net"
 
 
@@ -212,7 +216,7 @@ def thin_add(tally: dict, acc) -> None:
     start, last = acc.start, acc.last
     t = tally.get(addr)
     if t is None:
-        t = tally[addr] = [0, 0, start, last, 0, 0, 0, 0, 0.0, {}, {}, None]
+        t = tally[addr] = [0, 0, start, last, 0, 0, 0, 0, 0.0, {}, {}, None, {}]   # .. T_RID
     t[T_SES] += 1
     t[T_REQ] += acc.n
     if start < t[T_FIRST]:
@@ -228,6 +232,9 @@ def thin_add(tally: dict, acc) -> None:
               THIN_HOURS_CAP)
     _cap_span(t[T_DAYS], math.floor(start / 86400), math.floor(last / 86400), acc.n,
               THIN_DAYS_CAP)
+    rids = getattr(acc, "rids", None)
+    if rids:
+        _assets.thin_rid_add(t[T_RID], rids)
     cx = getattr(acc, "cx", None)
     if cx is not None:
         if t[T_CISA] is None:
@@ -243,7 +250,8 @@ def thin_records(tally: dict) -> list:
         t = tally[addr]
         out.append((addr, t[:T_HOURS] + [[[k, n] for k, n in sorted(t[T_HOURS].items())],
                                          [[k, n] for k, n in sorted(t[T_DAYS].items())],
-                                         t[T_CISA]]))
+                                         t[T_CISA],
+                                         [[k, list(v)] for k, v in sorted(t[T_RID].items())]]))
     return out
 
 
@@ -257,7 +265,7 @@ class IpAcc:
     __slots__ = ("first", "last", "act", "days", "bks", "breq", "req", "ses", "bin", "bout",
                  "st", "waf", "sab", "fbs", "mot", "maxsev", "att", "hosts", "nh", "afd", "apis",
                  "apps", "origins", "direct", "paths", "fwd", "spoof", "known", "asns", "ctry",
-                 "rids", "thin", "cisa")
+                 "rids", "thin", "cisa", "cells")
 
     def __init__(self) -> None:
         self.first = self.last = 0.0
@@ -288,9 +296,11 @@ class IpAcc:
         self.rids: dict = {}                # "<cat>|<resourceId>" -> [requests, blocked]
         self.thin = None
         self.cisa = None                    # cisa.ip_new() tally of the sessions with hits
+        self.cells: dict = {}               # rid key -> asset cell (assets.cell_add, DESIGN.md 27.5)
 
     def add(self, a, att: str | None, known: bool, maxsev: int, u: int, b0: int, nb: int,
-            geo: bool = False) -> None:
+            geo: bool = False, assets: bool = True) -> None:
+        fbs0 = self.fbs         # the success-after-block stream before this session (cells)
         s, e = a.start, a.end
         if self.ses == 0:
             self.first, self.last = s, e
@@ -411,6 +421,9 @@ class IpAcc:
             if self.cisa is None:
                 self.cisa = cisa.ip_new()
             cisa.ip_add(self.cisa, d)
+        if assets:
+            _assets.cell_add(self.cells, a, att, fbs0,
+                             min(max(math.floor(s / u) - b0, 0), nb - 1) if nb > 0 else -1)
 
     def merge(self, o: "IpAcc") -> None:
         """Another partial of the same address (only mixed log + aggregate-file input can split
@@ -462,6 +475,7 @@ class IpAcc:
             m[1] += c[1]
         if o.cisa is not None:
             self.cisa = cisa.ip_merge(self.cisa, o.cisa)
+        _assets.cells_merge(self.cells, o.cells)
         if o.thin is not None:
             self.add_thin(o.thin)
 
@@ -469,10 +483,15 @@ class IpAcc:
         t = list(t)
         if len(t) <= T_CISA:            # a thin record written before T_CISA
             t.append(None)
+        if len(t) <= T_RID:             # ... and before T_RID
+            t.append({})
+        if isinstance(t[T_RID], list):
+            t[T_RID] = {k: list(v) for k, v in t[T_RID]}
         if self.thin is None:
             self.thin = t
             return
         m = self.thin
+        _assets.thin_rid_merge(m[T_RID], t[T_RID])
         m[T_CISA] = cisa.ip_merge(m[T_CISA], t[T_CISA])
         for i in (T_SES, T_REQ, T_BIN, T_BOUT, T_BLK, T_FWD):
             m[i] += t[i]
@@ -490,7 +509,7 @@ class IpAcc:
                 self.ses, self.bin, self.bout, self.st, self.waf, self.sab, self.fbs, self.mot,
                 self.maxsev, self.att, self.hosts, self.nh, self.afd, self.apis, self.apps,
                 self.origins, self.direct, self.paths, self.fwd, self.spoof, self.known,
-                self.asns, self.ctry, self.rids, self.cisa)
+                self.asns, self.ctry, self.rids, self.cisa, self.cells)
 
     def to_json(self) -> dict:
         """The partial as plain JSON (sets sorted, the bucket map as [bucket, requests] pairs):
@@ -518,7 +537,7 @@ class IpAcc:
         (x.first, x.last, x.act, x.days, x.bks, x.breq, x.req, x.ses, x.bin, x.bout, x.st,
          x.waf, x.sab, x.fbs, x.mot, x.maxsev, x.att, x.hosts, x.nh, x.afd, x.apis, x.apps,
          x.origins, x.direct, x.paths, x.fwd, x.spoof, x.known, x.asns, x.ctry, x.rids,
-         x.cisa) = t
+         x.cisa, x.cells) = t if len(t) > 32 else (*t, {})     # spills before cells: {}
         x.st, x.waf = list(x.st), list(x.waf)
         x.thin = None
         return x
@@ -547,12 +566,14 @@ def ip_cisa(acc: IpAcc) -> dict | None:
 class IpPart:
     """The Threat IPs fold of one detect partition (FPRINT): one IpAcc per address."""
 
-    def __init__(self, window: Sequence[float] | None, geo: bool = False) -> None:
+    def __init__(self, window: Sequence[float] | None, geo: bool = False,
+                 assets: bool = True) -> None:
         unit, t0, nb = window_unit(window)
         self.u = 3600 if unit == "hour" else 86400
         self.b0 = math.floor(t0 / self.u) if nb else 0
         self.nb = nb
         self.geo = geo
+        self.assets = assets            # Config.assets_enabled: keep asset cells
         self.accs: dict[str, IpAcc] = {}
 
     def add(self, a, att: str | None, known: bool, maxsev: int = 0) -> None:
@@ -563,7 +584,7 @@ class IpPart:
         acc = self.accs.get(addr)
         if acc is None:
             acc = self.accs[addr] = IpAcc()
-        acc.add(a, att, known, maxsev, self.u, self.b0, self.nb, self.geo)
+        acc.add(a, att, known, maxsev, self.u, self.b0, self.nb, self.geo, self.assets)
 
     def close(self, spill: Path, compress: bool = False) -> int:
         """Write every partial, in address order, to `spill`; the number of addresses."""
@@ -634,9 +655,12 @@ def _first_bucket(bset) -> int:
 
 def build(*, lives, types, prun, spills: Sequence[Path], thins: Sequence[Path] = (),
           signins: dict | None = None, window, state, report: dict, stats=None,
-          targeted: bool = False, defs: Sequence | None = None) -> dict:
+          targeted: bool = False, defs: Sequence | None = None,
+          campaigns: dict | None = None, merged: dict | None = None) -> dict:
     """The report.ips block of a detect run (splunk/DESIGN.md 23.2-23.5); verdict-dependent
-    fields are None until `finish`."""
+    fields are None until `finish`. Also sets report["assets"] (DESIGN.md 27), None when
+    cfg.assets_enabled is off. `campaigns` ({address: [campaign ids]}) and `merged` ({id:
+    merged_into}) stand in for `prun` in run_case."""
     cfg = state.cfg
     unit, t0, nb = window_unit(window)
     u = 3600 if unit == "hour" else 86400
@@ -702,6 +726,14 @@ def build(*, lives, types, prun, spills: Sequence[Path], thins: Sequence[Path] =
     cm = cisa.for_cfg(cfg)
     ct = _CisaTotals() if cm is not None else None
     ccand: list = []               # (-strength rank, -requests, addr, acc) of qualifying rows
+    rc0 = report.get("cisa")
+    st = ((rc0.get("status") if isinstance(rc0, dict) else None) or cisa.status(cm, stats)
+          if cm is not None else "off")
+    data_cisa = st == "on" or st.startswith("partial")
+    data_waf = bool(int(stats.get("waf", 0) or 0) or int(sources.get("waf", 0) or 0))
+    # asset engagement (DESIGN.md 27.6): every address with a resource id, regular and thin
+    apop = _assets.AssetPop(nb, cisa_on=data_cisa, data_waf=data_waf) \
+        if cfg.assets_enabled else None
     for addr, acc in _stream(spills, thins):
         th = acc.thin
         reg = acc.ses > 0
@@ -740,6 +772,8 @@ def build(*, lives, types, prun, spills: Sequence[Path], thins: Sequence[Path] =
             for i, (lo, hi) in enumerate(sides):
                 if any(lo <= b < hi for b in bset):
                     side_ips[i] += 1
+        if apop is not None:
+            apop.add(addr, acc, an.get(addr), reg)
         if not reg:
             T["thin_ips"] += 1
             T["thin_requests"] += req
@@ -885,9 +919,6 @@ def build(*, lives, types, prun, spills: Sequence[Path], thins: Sequence[Path] =
         "resources": _resource_totals(res, res_sub, res_rg),
         "cisa": None,
     }
-    rc0 = report.get("cisa")
-    st = ((rc0.get("status") if isinstance(rc0, dict) else None) or cisa.status(cm, stats)
-          if cm is not None else "off")
     if ct is not None:
         totals["cisa"] = ct.totals(cm, st)
         rc = report.get("cisa")
@@ -921,9 +952,7 @@ def build(*, lives, types, prun, spills: Sequence[Path], thins: Sequence[Path] =
         mitre_names[tid] = min(cands, key=lambda n: (len(n), n)) if cands else ""
     out = {
         "version": IPS_VERSION, "unit": unit, "t0": t0, "buckets": nb,
-        "data": {"waf": bool(int(stats.get("waf", 0) or 0) or int(sources.get("waf", 0) or 0)),
-                 "signin": sig_on, "defender": n_mde > 0,
-                 "cisa": st == "on" or st.startswith("partial")},
+        "data": {"waf": data_waf, "signin": sig_on, "defender": n_mde > 0, "cisa": data_cisa},
         "caps": {"anomalous": IPS_ANOMALOUS_MAX, "top": IPS_TOP, "cisa": IPS_CISA_MAX},
         "rows_total": T["rows_total"], "rows_kept": len(rows),
         "totals": totals,
@@ -938,6 +967,18 @@ def build(*, lives, types, prun, spills: Sequence[Path], thins: Sequence[Path] =
     }
     if geo_on:
         out["geo"] = {"asn": _geo_list(geo_asn), "country": _geo_list(geo_ctry)}
+    report["assets"] = None
+    if apop is not None:
+        if prun is not None:
+            merged = {cid: c.merged_into for cid, c in prun.ps.campaigns.items()
+                      if c.merged_into}
+        else:
+            camps = {a: set(v) for a, v in (campaigns or {}).items() if a in kept}
+            merged = dict(merged or {})
+        report["assets"] = _assets.build(
+            apop, kept=kept, an=an, rank=rank, camps=camps, merged=merged, defs=defs, unit=unit,
+            t0=t0, nb=nb, data_waf=data_waf, data_cisa=data_cisa, targeted=targeted,
+            rows_not_kept=cut_an, n_addresses=T["ips"], cisa_of=ip_cisa)
     return out
 
 
@@ -1370,10 +1411,12 @@ def run_case(inp: dict) -> dict:
     * thin: {address: thin tally}; signins: {ip: [fail, ok]}; window: [first, last] | None;
     * report: the report fields build/finish read (sources, enrichment, anomalies with
       kind/entity/stages/analysis, anomalies_truncated); stats; targeted; cfg (Config
-      overrides); caps: [IPS_ANOMALOUS_MAX, IPS_TOP(, IPS_CISA_MAX)] overrides.
+      overrides); caps: [IPS_ANOMALOUS_MAX, IPS_TOP(, IPS_CISA_MAX)] overrides;
+    * campaigns: {address: [campaign ids]}, merged: {campaign id: merged_into}, assets_caps:
+      {"ASSETS_<CAP>": value} overrides (report.assets, DESIGN.md 27.11).
 
-    Returns {"partials": {address: IpAcc.to_json()}, "ips": the detect block, "finished": the
-    block after finish}."""
+    Returns {"partials": {address: IpAcc.to_json()}, "ips": the detect block, "assets":
+    report.assets, "finished": the block after finish}."""
     import copy
     import json
     import tempfile
@@ -1383,6 +1426,13 @@ def run_case(inp: dict) -> dict:
     from .config import Config
 
     g = globals()
+    acaps = inp.get("assets_caps") or {}
+    for k in acaps:
+        if not k.startswith("ASSETS_") or not hasattr(_assets, k):
+            raise ValueError(f"assets_caps: unknown cap {k!r}")
+    asaved = {k: getattr(_assets, k) for k in acaps}
+    for k, v in acaps.items():
+        setattr(_assets, k, int(v))
     saved = (g["IPS_ANOMALOUS_MAX"], g["IPS_TOP"], g["IPS_CISA_MAX"])
     if inp.get("caps"):
         c = list(inp["caps"]) + list(saved[len(inp["caps"]):])
@@ -1419,11 +1469,15 @@ def run_case(inp: dict) -> dict:
                         defs=load_library(cfg),
                         signins={k: list(v) for k, v in (inp.get("signins") or {}).items()},
                         window=window, state=state, report=report,
-                        stats=inp.get("stats") or {}, targeted=bool(inp.get("targeted")))
+                        stats=inp.get("stats") or {}, targeted=bool(inp.get("targeted")),
+                        campaigns=inp.get("campaigns"), merged=inp.get("merged"))
         built = json.loads(json.dumps(ips))
         report["ips"] = ips
         finish(report)
         return {"partials": partials, "ips": built,
+                "assets": json.loads(json.dumps(report["assets"])),
                 "finished": json.loads(json.dumps(report["ips"]))}
     finally:
         g["IPS_ANOMALOUS_MAX"], g["IPS_TOP"], g["IPS_CISA_MAX"] = saved
+        for k, v in asaved.items():
+            setattr(_assets, k, v)

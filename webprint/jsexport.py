@@ -49,7 +49,19 @@ def tables() -> dict:
     log1p = [float.hex(math.log1p((1 << j) - 1)) for j in range(64)]
     # aggregate._IV_EDGES (PERIOD_BASE * PERIOD_RATIO ** i): libm pow, so taken from Python
     from .aggregate import _IV_EDGES
-    return {"log1p_qn": log1p, "iv_edges": [float.hex(x) for x in _IV_EDGES]}
+    return {"log1p_qn": log1p, "iv_edges": [float.hex(x) for x in _IV_EDGES],
+            "assets": assets_constants()}
+
+
+def assets_constants() -> dict:
+    """report.assets constants (DESIGN.md 27.2): caps, slot and flag numbers, field lists."""
+    from . import aggregate, assets
+    out = {k: getattr(assets, k) for k in sorted(dir(assets))
+           if k.startswith(("ASSETS_", "R_", "C_", "F_")) and isinstance(getattr(assets, k), int)}
+    out.update(RV=assets.RV, T_RID=assets.T_RID, RID_RULES_CAP=aggregate.RID_RULES_CAP,
+               RID_SESSION_CAP=aggregate.RID_SESSION_CAP, LAYERS=list(assets.LAYERS),
+               CELL_FIELDS=list(assets.CELL_FIELDS), COL_FIELDS=list(assets.COL_FIELDS))
+    return out
 
 
 def library() -> list:

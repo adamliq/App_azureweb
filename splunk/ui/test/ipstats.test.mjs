@@ -94,7 +94,7 @@ test("ipstats: thin tallies of dropped ip: sessions (Sessionizer onDrop)", () =>
   sz.close();
   const t = IPS.thinSorted(thin).get("198.51.100.7");
   const h = Math.floor((D0 + 3590) / 3600), d = Math.floor(D0 / 86400);
-  assert.deepEqual(t, [1, 2, D0 + 3590, D0 + 3700, 10, 105, 1, 0, 110, [[h, 2], [h + 1, 0]], [[d, 2]], null]);
+  assert.deepEqual(t, [1, 2, D0 + 3590, D0 + 3700, 10, 105, 1, 0, 110, [[h, 2], [h + 1, 0]], [[d, 2]], null, []]);
   assert.equal(thin.size, 1);
 });
 
@@ -173,9 +173,10 @@ test("ipstats: the backend of a joined front request is credited (review resourc
   assert.equal(front.get("afd|0").origin_rid, "apim|" + APIM);
   assert.equal(front.get("afd|9").origin_rid, "app|" + APP);
   const s = sessionize(out, cfg, accFactory(cfg)).map((x) => x.finish(cfg)).find((x) => x.entity === `ip:${A}`);
-  assert.deepEqual(s.resource_ids.get("afd|" + FD), [4, 0]);
-  assert.deepEqual(s.resource_ids.get("apim|" + APIM), [3, 0]);      // once, though the APIM rows share the session
-  assert.deepEqual(s.resource_ids.get("app|" + APP), [1, 0]);
+  const rv = (k) => s.resource_ids.get(k).slice(0, 2);         // [requests, blocked] of the 17-slot vector
+  assert.deepEqual(rv("afd|" + FD), [4, 0]);
+  assert.deepEqual(rv("apim|" + APIM), [3, 0]);      // once, though the APIM rows share the session
+  assert.deepEqual(rv("app|" + APP), [1, 0]);
 });
 
 test("ipstats: sign-ins are capped by (-(fail+ok), ip)", () => {

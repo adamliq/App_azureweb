@@ -214,7 +214,9 @@ async function targetFlow(page, shoot = true) {
     const [canon, fetch] = await Promise.all([c.call("exportRun", { runId, format: "canonical" }), c.call("lastFetch")]);
     return { text: canon.text, target: runs[0].target, fetch: { slices: fetch?.slices?.length, rows: fetch?.rows, bytes: fetch?.bytes, target: fetch?.target } };
   });
-  return { ms, learnOff, missing, fullChain, invFullChain, invHasIp: invText.includes(TARGET), shots, banner: (await page.textContent('[data-testid="target-banner"]')).replace(/\s+/g, " ").trim(), ...out };
+  // the Assets tab on the targeted run: its table against the targeted report's assets block
+  const assets = await assetsFlow(page, JSON.parse(out.text));
+  return { ms, learnOff, missing, fullChain, invFullChain, invHasIp: invText.includes(TARGET), shots, assets, banner: (await page.textContent('[data-testid="target-banner"]')).replace(/\s+/g, " ").trim(), ...out };
 }
 
 async function screenshots(page, report) {
@@ -273,6 +275,110 @@ async function screenshots(page, report) {
   await page.waitForTimeout(800);
   files.push(await shot("settings-capabilities"));
   return files;
+}
+
+/**
+ * Asset engagement (DESIGN.md 27, splunk/DESIGN.md 25) on a run: the Assets tab against the
+ * run's report.assets through the UI's own model (splunk/ui/src/ui/model/assets.js): the caption
+ * counts, one strip row per report row, and the Table view's cells (outcome, requests) and exact
+ * "other" equal the report's. With `shots`, screenshots 19 (dark chart), 20 (light chart) and 21
+ * (dark Table with the 203.0.113.150 x contoso-fd detail pinned); the theme is restored after.
+ */
+async function assetsFlow(page, report, { shots = false } = {}) {
+  const { pathToFileURL } = require("node:url");
+  const A = await import(pathToFileURL(path.join(ROOT, "splunk/ui/src/ui/model/assets.js")).href);
+  const m = A.assetsModel(report);
+  const out = { available: m.available, shots: [], stripBad: [], stripVals: [] };
+  await page.click("#tab-assets");
+  await page.waitForSelector('[data-testid="assets-view"]', { timeout: 60000 });
+  if (!m.available || m.reason) {
+    out.reason = m.reason || m.why;
+    out.shown = 0;
+    return out;
+  }
+  const anomalousOnly = !m.targeted;
+  const shown = A.shownColumns(m, anomalousOnly);
+  const other = A.otherColumn(m, shown);
+  out.rows = m.rows.length; out.cols = m.cols.length; out.shown = shown.length; out.cells = m.cells.length;
+  out.names = m.rows.map((x) => x.display);
+  await page.waitForSelector('[data-testid="asset-chart"]', { timeout: 60000 });
+  await page.waitForTimeout(800);
+  out.caption = (await page.textContent('[data-testid="asset-caption"]')).replace(/\s+/g, " ").trim();
+  out.captionOk = new RegExp(`columns 1\\u2013\\d+ of ${shown.length} shown \\u00b7 ${m.cols.length} in report`).test(out.caption);
+  const strip = (await page.textContent('[data-testid="asset-strip"]')).replace(/\s+/g, " ");
+  out.stripRows = await page.$$eval('[data-testid="asset-strip"] tbody tr', (rs) => rs.length);
+  out.stripMissing = m.rows.filter((x) => !strip.includes(A.midEllipsis(x.display, 18))).map((x) => x.display);
+  // the strip's numbers (the per-asset tiles) against the report's rows, by header name
+  const F = await import(pathToFileURL(path.join(ROOT, "splunk/ui/src/ui/format.js")).href);
+  const st = await page.$eval('[data-testid="asset-strip"] table', (t) => ({
+    heads: [...t.querySelectorAll("thead th")].map((h) => h.textContent.trim()),
+    rows: [...t.querySelectorAll("tbody tr")].map((tr) => ({ row: +tr.dataset.row, cells: [...tr.children].map((td) => td.textContent.trim()) })),
+  }));
+  const fmt = (v) => (v === null || v === undefined ? F.DASH : F.fmtNum(v));
+  const colOf = (name) => st.heads.indexOf(name);
+  out.stripBad = [];
+  for (const r of st.rows) {
+    const x = m.rows[r.row];
+    const want = { IPs: fmt(x.ips), "Anomalous IPs": fmt(x.anomalous_ips), "Blocked\u21922xx IPs": fmt(x.sab_ips) };
+    for (const [h, v] of Object.entries(want)) if (colOf(h) < 0 || r.cells[colOf(h)] !== v) out.stripBad.push(`${x.display} ${h}: ${r.cells[colOf(h)]} != ${v}`);
+    if (colOf("Risk") < 0 || !r.cells[colOf("Risk")].startsWith(x.risk === null || x.risk === undefined ? F.DASH : String(x.risk))) out.stripBad.push(`${x.display} Risk: ${r.cells[colOf("Risk")]} != ${x.risk}`);
+  }
+  out.stripVals = st.rows.map((r) => `${m.rows[r.row].display} ${m.rows[r.row].ips}/${m.rows[r.row].anomalous_ips}/${m.rows[r.row].risk}`);
+  const clean = async () => {
+    await page.evaluate(() => { document.activeElement?.blur?.(); document.querySelectorAll(".wp-toast").forEach((el) => el.click()); window.scrollTo(0, 0); });
+    await page.waitForTimeout(400);
+  };
+  const theme = async (t) => {
+    const cur = await page.evaluate(() => document.querySelector(".wp-root")?.getAttribute("data-theme"));
+    if (cur !== t) await page.click(`.wp-header button:has-text("${t === "dark" ? "Dark" : "Light"}")`);
+    await page.waitForFunction((x) => document.querySelector(".wp-root")?.getAttribute("data-theme") === x, t, { timeout: 5000 });
+    await page.waitForTimeout(1200);
+  };
+  const theme0 = await page.evaluate(() => document.querySelector(".wp-root")?.getAttribute("data-theme"));
+  if (shots) {
+    await theme("dark"); await clean();
+    out.shots.push(path.join(SHOTS, "screenshot-asset-engagement.png"));
+    await page.screenshot({ path: out.shots[out.shots.length - 1] });
+    await theme("light"); await clean();
+    out.shots.push(path.join(SHOTS, "screenshot-asset-engagement-light.png"));
+    await page.screenshot({ path: out.shots[out.shots.length - 1] });
+  }
+  // the Table view: exactly the chart's cells (shown columns) and the exact other
+  await page.click('.wp-assets .wp-seg[aria-label="View"] button:has-text("Table")');
+  await page.waitForSelector('[data-testid="asset-table"]', { timeout: 60000 });
+  const got = await page.$$eval('[data-testid="asset-table"] td[data-outcome]', (tds) => tds.map((t) => [+t.dataset.row, +t.dataset.col, +t.dataset.outcome, +t.dataset.requests]).sort((a, b) => a[0] - b[0] || a[1] - b[1]));
+  const want = m.cells.filter((c) => shown.includes(c.col)).map((c) => [c.row, c.col, c.outcome, c.requests]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  out.tableCells = got.length; out.wantCells = want.length;
+  out.cellsOk = JSON.stringify(got) === JSON.stringify(want);
+  out.heads = await page.$$eval('[data-testid="asset-table"] thead th[data-col]', (ths) => ths.map((t) => +t.dataset.col));
+  out.headsOk = JSON.stringify(out.heads) === JSON.stringify(shown);
+  const oth = await page.$$eval('[data-testid="asset-table"] td[data-col="other"]', (tds) => tds.map((t) => [+t.dataset.row, +t.dataset.requests]));
+  const othWant = other.map((o, i) => [i, o.requests]).filter(() => oth.length > 0);
+  out.otherOk = JSON.stringify(oth) === JSON.stringify(othWant) && (m.targeted || oth.length === m.rows.length) && other.every((o) => o.requests >= 0);
+  out.otherReq = other.map((o) => o.requests);
+  out.rowHeads = await page.$$eval('[data-testid="asset-table"] th[scope="row"]', (x) => x.length);
+  // a pinned cell: 203.0.113.150 on the first Front Door row
+  const ip = "203.0.113.150";
+  const col = m.cols.find((c) => c.key === ip);
+  const fd = m.rows.find((x) => x.layerName === "frontdoor") || m.rows[0];
+  const cell = col && m.cells.find((c) => c.col === col.index && c.row === fd.index);
+  if (cell && shown.includes(col.index)) {
+    await page.locator(`[data-testid="asset-table"] td[data-row="${fd.index}"][data-col="${col.index}"]`).click();
+    await page.waitForSelector('[data-testid="asset-detail"]', { timeout: 30000 });
+    out.detail = (await page.textContent('[data-testid="asset-detail"]')).replace(/\s+/g, " ");
+    out.detailWant = `${ip} \u00d7 ${fd.display} \u2014 ${A.OUTCOME_LABEL[cell.outcome]}`;
+    const flat = out.detail.replace(/\s+/g, "");
+    out.detailOk = out.detail.includes(out.detailWant) && flat.includes(`Requests${Number(cell.requests).toLocaleString("en-US")}`);
+    out.portal = await page.$$eval('[data-testid="asset-portal"]', (as) => as.map((a) => [a.href, a.rel]));
+    if (shots) {
+      await theme("dark"); await clean();
+      out.shots.push(path.join(SHOTS, "screenshot-asset-detail.png"));
+      await page.screenshot({ path: out.shots[out.shots.length - 1] });
+    }
+  }
+  await page.click('.wp-assets .wp-seg[aria-label="View"] button:has-text("Chart")');
+  if (theme0) await theme(theme0);
+  return out;
 }
 
 /** The header search on the full run (22.8): "/" focuses the box, Enter opens Investigate. */
@@ -549,6 +655,18 @@ async function promptParity(page) {
           cx.anomWant > 0 && ["c261455:315", "c261455:320"].every((id) => cx.wantIds.includes(id) && cx.section.includes(id)), `${cx.anomWant} anomalies; ${cx.wantIds.join(", ")}`);
         ok &= check("CISA: indicator links go to github.com/cisagov", cx.links.length > 0 && cx.links.every((h) => h.startsWith("https://github.com/cisagov/")), `${cx.links.length} links`);
         ok &= check("CISA: the Settings rule card shows the rule-file sha256, TLP:CLEAR and status on", cx.sha === "96969c4fa87c60628847d2c47c1352b588de9ca61674187b0eff39a9bf7a0767" && /TLP:CLEAR/.test(cx.provenance) && /Open run: on/.test(cx.status) && cx.notObservable >= 5, cx.status.slice(0, 120));
+        // Asset engagement (DESIGN.md 27): the tab and its table against report.assets; screenshots 19-21
+        const ax = await assetsFlow(page, JSON.parse(f.text), { shots: true });
+        result.assets = { rows: ax.rows, cols: ax.cols, shown: ax.shown, cells: ax.tableCells, names: ax.names, other: ax.otherReq, caption: ax.caption, detail: ax.detailWant };
+        result.screenshots.push(...ax.shots);
+        ok &= check("Assets: report.assets is present and the tab shows it (no reason state)", ax.available && !ax.reason, ax.reason || `${ax.rows} rows, ${ax.cols} columns, ${ax.cells} cells`);
+        ok &= check("Assets: the caption counts equal the report (shown columns, columns in report)", ax.captionOk, ax.caption);
+        ok &= check("Assets: one strip row per report row, every resource name shown", ax.stripRows === ax.rows && ax.stripMissing.length === 0, `${ax.stripRows} rows; ${ax.names.join(", ")}${ax.stripMissing.length ? `; missing ${ax.stripMissing.join(", ")}` : ""}`);
+        ok &= check("Assets: the strip's per-asset numbers (IPs, anomalous IPs, blocked->2xx IPs, risk) equal report.assets rows", ax.stripBad.length === 0, ax.stripBad.slice(0, 4).join("; ") || ax.stripVals.join(", "));
+        ok &= check("Assets: the Table view's cells (outcome, requests) equal report.assets for the shown columns", ax.cellsOk && ax.headsOk && ax.rowHeads === ax.rows, `${ax.tableCells} cells against ${ax.wantCells}, ${ax.heads.length} columns`);
+        ok &= check("Assets: the Table's exact other equals the report's row sums less the shown cells (never negative)", ax.otherOk, ax.otherReq.join(", "));
+        ok &= check("Assets: a pinned cell shows its detail and an Azure portal link", ax.detailOk && (ax.portal || []).length === 1 && ax.portal[0][0].startsWith("https://portal.azure.com/#resource/subscriptions/") && /noopener/.test(ax.portal[0][1]), ax.detailWant);
+        ok &= check("Assets: screenshots 19-21 (dark, light, detail)", ax.shots.length === 3, ax.shots.map((x) => path.basename(x)).join(", "));
         if (FIXTURE_REPORT) {
           const fx = await cisaFixtureFlow(page, FIXTURE_REPORT);
           result.cisaFixture = { ids: fx.ids.length, anomalies: fx.anomWant, anomIds: fx.anomIds.length, tile: fx.tile, status: fx.status };
@@ -565,6 +683,8 @@ async function promptParity(page) {
         ok &= check(`${rung}: target ${TARGET}: FULL CHAIN on Campaigns`, tf.fullChain);
         ok &= check(`${rung}: target ${TARGET}: the run opens in Investigate on the IP with FULL CHAIN`, tf.invFullChain && tf.invHasIp);
         if (i === 0) result.screenshots.push(...tf.shots);
+        r.target.assets = { rows: tf.assets.rows, shown: tf.assets.shown, cells: tf.assets.tableCells, reason: tf.assets.reason || null };
+        ok &= check(`${rung}: target ${TARGET}: the Assets tab's table equals the targeted report.assets`, tf.assets.available && !tf.assets.reason && tf.assets.stripBad.length === 0 && tf.assets.cellsOk && tf.assets.headsOk && tf.assets.otherOk, `${tf.assets.tableCells} cells, ${tf.assets.shown} columns, ${tf.assets.rows} rows`);
         ok &= check(`${rung}: target ${TARGET}: the SPL fetched only the target's web rows`, (tf.fetch.rows || 0) > 0 && (tf.fetch.rows || 0) < (r.fetch.rows || Infinity), `${tf.fetch.rows} rows against ${r.fetch.rows}`);
         if (process.env.TARGET_IR) {
           const n = fs.readFileSync(process.env.TARGET_IR, "utf8").split("\n").filter((l) => l && !l.startsWith("#") && !l.startsWith("cat,")).length;
@@ -600,7 +720,7 @@ async function promptParity(page) {
       await page.waitForFunction(() => window.__webprintReady || window.__webprintError, null, { timeout: 180000 });
       const s = await page.evaluate(() => ({ err: window.__webprintError || null, tabs: document.querySelectorAll(".wp-tab").length }));
       result.classic = s;
-      ok &= check("the classic view boots", !s.err && s.tabs === 9, s.err || `${s.tabs} tabs`);
+      ok &= check("the classic view boots", !s.err && s.tabs === 10, s.err || `${s.tabs} tabs`);
       await page.screenshot({ path: path.join(OUT, "classic.png") });
     } catch (e) { ok &= check("the classic view boots", false, e.message); }
     ok &= check("classic: no page errors", errors.length === 0, errors.slice(0, 3).join(" | "));
@@ -638,6 +758,8 @@ function markdown(r) {
   if (r.threatIps) lines.push("", `Threat IPs on the full run: ${r.threatIps.row}; Azure resources ${r.threatIps.resources.join(", ")}; ${r.threatIps.links} portal links in the Metrics card.`);
   if (r.cisa) lines.push("", `CISA ARTEX on the full run: tile ${r.cisa.tile}, ${r.cisa.rows} Threat IPs row(s) (badge ${r.cisa.badge}), ${r.cisa.anomalies} anomalies with a CISA block, ids ${r.cisa.ids.join(", ")}; Settings: ${r.cisa.status.split(".")[0]}.`);
   if (r.cisaFixture) lines.push("", `CISA fixture report through the file input: ${r.cisaFixture.anomalies} anomalies with a CISA block, ${r.cisaFixture.anomIds} indicator ids in their session panels, ${r.cisaFixture.ids} ids in report.cisa, Threat IPs tile ${r.cisaFixture.tile}.`);
+  if (r.assets) lines.push("", `Asset engagement on the full run: ${r.assets.rows} rows (${r.assets.names.join(", ")}), ${r.assets.cols} columns in report.assets, ${r.assets.shown} shown (anomalous or CISA), ${r.assets.cells} table cells equal to the report; exact other ${r.assets.other.join(", ")}; caption "${r.assets.caption}"; pinned ${r.assets.detail}.`);
+  for (const [k, v] of Object.entries(r.rungs || {})) if (v.target?.assets) lines.push("", `Assets on the targeted run (${k}): ${v.target.assets.rows} rows, ${v.target.assets.shown} columns, ${v.target.assets.cells} cells equal to the targeted report.`);
   if (r.search) lines.push("", `Header search on the full run: ${r.search.ip} -> Investigate, ${r.search.rows} session rows.`);
   lines.push(`Classic view: ${r.classic && !r.classic.err ? "boots" : "FAILED"}. Screenshots: ${r.screenshots.map((x) => `\`${path.relative(path.join(ROOT, "splunk"), x)}\``).join(", ")}.`);
   const failed = r.checks.filter((c) => !c.ok);

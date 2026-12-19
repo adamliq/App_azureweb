@@ -64,7 +64,7 @@ Results are deterministic and do not depend on `--workers`.
 * [How to use](#how-to-use): [in Splunk Cloud](#a-in-splunk-cloud-the-browser-app),
   [from the command line](#b-from-the-command-line), [live from Event Hub](#c-live-from-event-hub),
   [investigate one IP](#d-investigate-one-ip), [Threat IPs](#e-threat-ips),
-  [CISA ARTEX indicators](#f-cisa-artex-indicators)
+  [Asset engagement](#f-asset-engagement), [CISA ARTEX indicators](#g-cisa-artex-indicators)
 * [Command-line quick start](#quick-start), [Connecting to Event Hub](#connecting-to-event-hub),
   [Splunk Cloud app](#splunk-cloud-app), [Command line](#command-line), [Tests](#tests),
   [Known gaps](#known-gaps)
@@ -96,6 +96,10 @@ engine's byte for byte. Click an image for full size. To try it yourself, open t
 | [![IP metrics](screenshots/15-ip-metrics.png)](screenshots/15-ip-metrics.png) | [![CISA Threat IPs](screenshots/16-cisa-threat-ips.png)](screenshots/16-cisa-threat-ips.png) |
 | **CISA indicators in a session**: the Anomalies CISA filter and the session panel's CISA block: strength, requests per category, the indicator ids with links to the CISA rule; only ids are stored, never the matched log text | **CISA rule card**: Settings shows the vendored rule file (sha256, TLP:CLEAR, dates, source), the compiled table digest, the indicator counts by kind, the on/off switch and where each kind can be seen per log source |
 | [![CISA session](screenshots/17-cisa-session.png)](screenshots/17-cisa-session.png) | [![CISA rules](screenshots/18-cisa-rules.png)](screenshots/18-cisa-rules.png) |
+| **Asset engagement** (dark): the Azure resources on the request path (Front Door, its WAF, APIM, App Service) against the riskiest addresses and campaigns of the run. Each cell shows how far an address got on that resource: *Seen*, *Denied* or *Got through* (hatched red). The strip gives each resource's addresses, blocks and risk; per-hour sparklines are on the right | **Asset engagement** (light): the same run in the light theme. The exact *other* column sums every address that has no column of its own |
+| [![Asset engagement](screenshots/19-asset-engagement.png)](screenshots/19-asset-engagement.png) | [![Asset engagement, light](screenshots/20-asset-engagement-light.png)](screenshots/20-asset-engagement-light.png) |
+| **Asset detail**: the Table view (the accessible primary view, one labelled cell per address and resource) with the cell `203.0.113.150 × contoso-fd` pinned: why it got through, status mix, WAF rules, ATT&CK, the CISA indicator, hosts, and *Investigate on these hosts*, *Threat IPs row* and *Open in Azure portal* | |
+| [![Asset detail](screenshots/21-asset-detail.png)](screenshots/21-asset-detail.png) | |
 
 ## Overview
 
@@ -117,6 +121,7 @@ engine's byte for byte. Click an image for full size. To try it yourself, open t
 | **Identify patterns** | A library of 29 known patterns, archetypes (emerging, vanished, drift), request motifs, **campaigns** across days and networks, and **kill chains** that follow an agentic attack from the web tier to the shell, Key Vault, Entra and Graph. |
 | **Triage** | A heuristic analyst scores risk 0–10 and gives a verdict (*likely malicious*, *suspicious*, *benign*) with reasons, ATT&CK techniques and recommended actions. Optionally Claude does the triage. |
 | **CISA indicators** | Every record is also matched, before redaction, against CISA's Sigma rule 261455 for the ARTEX framework (TLP:CLEAR; 454 indicators: addresses, domains, hashes, tool names, user agents, banners, command lines, accounts). Only the indicator ids travel with the request. A hit adds the signal `cisa_ioc`, the pattern `cisa_artex_ioc` and a CISA block to the anomaly, campaign and Threat IPs row; weak hits never make an anomaly on their own. |
+| **Asset engagement** | Each Azure resource on the request path (Front Door, its WAF, APIM, App Service) against the riskiest addresses and campaigns of the window: whether each one was only *seen*, *denied* (WAF block, 401/403, failed attack) or *got through* (a blocked route then a 2xx, an attack session answered 2xx/3xx, or a CISA indicator on that resource), with a per-resource strip, per-hour series and an exact *other* column. |
 | **Threat IPs** | Every client address of the window gets its metrics: first and last seen, days, new against the baseline, requests and bytes, status and WAF mix, successes after a block, sign-ins, attack types with ATT&CK ids, assets and Azure resources touched (subscription, resource group, Front Door, APIM, App Service), spray or focused, time to detect and time to block. The window totals include day-by-day (or hour-by-hour) series. All of it comes from the run's own data only: no history across runs and no threat feed. |
 
 Two ways to run the same engine, with the same results:
@@ -150,7 +155,9 @@ Two ways to run the same engine, with the same results:
    **Threat IPs** ranks the client addresses of the window (risk, requests, days, new or
    returning, assets, attack types with MITRE ATT&CK ids, time to block), with totals,
    per-day trends and the Azure resources targeted (filter by subscription and resource group);
-   a row opens **Investigate** with that address's metrics.
+   a row opens **Investigate** with that address's metrics. **Assets** shows, for each Azure
+   resource, which risky addresses and campaigns reached it and how far they got (see
+   [F](#f-asset-engagement)).
 8. **Configure** (optional): in **Settings**, or by dropping the config JSON on **Data**: your
    Front Door backends, APIM VIPs, trusted proxies, known scanners, sensitive routes and
    threat-intel ranges.
@@ -253,7 +260,7 @@ was not evaluated or is partial. In the app, a banner on every tab says the same
 
 ### E. Threat IPs
 
-The **Threat IPs** tab (between Campaigns and Graph) and the report's `ips` block describe every
+The **Threat IPs** tab (between Campaigns and Assets) and the report's `ips` block describe every
 client address of the analysed window. The address is the one the engine trusts (the Front Door
 socket address, the trusted X-Forwarded-For hop or the App Service client), as in Investigate.
 
@@ -296,7 +303,59 @@ Security or SOAR), and outbound traffic. Geo and ASN appear only when a MaxMind 
 configured. In a targeted run, the rows and totals cover the targeted addresses only and the
 population numbers are marked partial.
 
-### F. CISA ARTEX indicators
+### F. Asset engagement
+
+The **Assets** tab (between Threat IPs and Graph) and the report's `assets` block answer one
+question per Azure resource: *which risky clients reached it, and how far did they get?*
+
+[![The Assets tab on the docker estate](screenshots/19-asset-engagement.png)](screenshots/19-asset-engagement.png)
+
+**Rows** are the resources on the request path, in request order: Front Door profiles, a *WAF
+on <profile>* row per profile (derived from the Front Door WAF verdicts; a WAF policy row
+holds WAF records that no access log joined), APIM services, App Service sites, then other resources. Each row's
+strip shows its addresses (and *thin* ones, under 3 requests), anomalous addresses, % blocked,
+% 401/403, addresses blocked then answered 2xx, distinct paths (`~` when estimated) and a 0-100
+risk relative to the run. Rows link to the Azure portal when the resource id is well formed.
+
+**Columns** are the riskiest addresses and campaigns of the run (at most 128; a campaign with
+many members collapses into one column such as `K0015 ×40`), ordered by their highest risk.
+By default only *anomalous or CISA* columns are shown; the checkbox shows them all. Everything
+else is summed in an exact **other** column (its numbers are the row's totals minus the shown
+cells, so they never depend on scrolling).
+
+**Cells** have three outcomes:
+
+| Outcome | When |
+|---|---|
+| Seen (grey) | requests reached the resource, none blocked or failed |
+| Denied (amber) | a WAF block, 401/403, a WAF detection, a failed attack, or a 2xx after a block (▲) |
+| Got through (hatched red) | a route the WAF blocked then succeeded here, an attack session answered 2xx/3xx here, or a CISA indicator that qualified on this resource (◆; ◇ marks a weak, blocked or authorized hit that does not count). When the indicator is the only reason the cell reads **IOC reached (CISA)**: the indicator request was not blocked, whatever its status |
+
+The inner square is the metric (requests, distinct paths or WAF blocks) in five log steps; `−`
+marks more than 10% 5xx. Click a cell (or press Enter on it) to pin its **detail**: why it has
+that outcome, status classes, WAF rules, ATT&CK techniques, CISA hits, addresses by outcome,
+first and last time, hosts ("and more" past five; Investigate then opens on all hosts), and three actions: **Investigate** the address on these hosts only,
+its **Threat IPs row** (filtered to that address), **Open in Azure portal**. Clicking *other* opens Threat IPs filtered to
+that resource (WAF rows: to its Front Door profile with blocks).
+
+[![A pinned cell in the Table view](screenshots/21-asset-detail.png)](screenshots/21-asset-detail.png)
+
+**Keyboard and screen readers:** use **Table** (the link *Keyboard / screen reader: use Table*
+skips to it). It is a grid with one tab stop, arrow keys and a full label per cell. The chart
+also takes arrow keys, Home/End and Enter, and a polite live region reads the focused cell.
+Forced-colours mode opens the Table. **Find column** jumps to an address or campaign, or says
+that it is in *other*.
+
+**Notes and limits.** Per-layer sums are not additive: a request that reached App Service
+through Front Door counts on both rows. When APIM forwards a Front Door request to an App
+Service site, the site is credited to the client address of the Front Door request, also when
+the APIM call itself is in a subscription-key session. Report caps (12 rows per layer, 128 columns, 1,000 cells) are logged with how many
+were dropped and the tab names them. In a targeted run the columns are the target's addresses,
+the filter starts off and risk is relative to the targeted addresses. `assets_enabled: false`
+in the config gives `report.assets = null` and the tab says so (it saves memory on very
+high-cardinality windows: [splunk/PERFORMANCE.md](splunk/PERFORMANCE.md#asset-engagement-reportassets-memory-in-the-browser-fold)).
+
+### G. CISA ARTEX indicators
 
 webprint carries CISA's Sigma rule **261455 r1v1, "Detects ARTEX Framework IOCs and TTPs"**
 (TLP:CLEAR, published by CISA; vendored unmodified in `rules/sigma/cisa/261455/` with its

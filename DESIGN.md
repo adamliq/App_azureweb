@@ -1183,6 +1183,9 @@ class Config:
     extras_max_events: int = 100_000
     extras_hash_names: bool = False   # hash Key Vault object names before they are kept
 
+    # --- asset engagement (section 27) ---------------------------------------------------
+    assets_enabled: bool = True       # report.assets; False → null and no cells kept
+
     # --- execution (EXEC_FIELDS: never saved, never change a result) -------------------
     workers: int = 0                  # 0 → os.cpu_count(); 1 → in-process, no pool
     partitions: int = 64              # entity partitions (section 2.3.2)
@@ -5339,6 +5342,17 @@ service, the App Service site). Now the whole id is carried as well:
   attacker reaching an API or a site through Front Door listed only the Front Door profile
   (review resources-only-front-record). At most `RID_SESSION_CAP` (32) ids per session, the rest under
   `"(other)"`, which the report ignores. Aggregate files from before have none (empty tables).
+* **Correction (section 27.3).** As first built, the App Service backend of an exactly joined
+  APIM request was credited through the APIM row's own `origin_rid` (its join-5 patch), so it
+  reached the attacker's `ip:` session only when the APIM row sat in it (no subscription key);
+  with a key, the APIM row is in a `key:` session and the site never showed in the address's
+  resources (measured on the e2e estate: all 3,787 exactly joined APIM rows were in `key:`
+  sessions). The Front Door row now also carries that backend as `WebRequest.origin_rid2`
+  and credits it like `origin_rid`; the exactly joined APIM row is no longer credited at all.
+  `report.ips.rows[].resources` and `totals.resources` gain the site where such traffic
+  exists (the demo: 203.0.113.88 lists orders-api), so `report.ips` digests change. The rid
+  vector grew from `[requests, blocked]` to the 17 slots of 27.4 (the first two unchanged),
+  and backend credit counts with the backend's status (`origin_status`).
 * **Type.** By the provider when it is a known one (`microsoft.cdn/profiles` and
   `microsoft.network/frontdoors` -> `frontdoor`, `microsoft.network/
   frontdoorwebapplicationfirewallpolicies` -> `waf`, `microsoft.apimanagement/service` ->
@@ -5575,3 +5589,302 @@ then `IPS_TOP` by requests. `IpAcc.cisa` and the thin tally's `T_CISA` (index 11
 (validated by `config.check_cisa`), all in the config hash. `webprint rules ...` as 26.1.
 Tests: `tests/test_rules.py` (vendoring, compiler, CLI), `tests/test_cisa.py` (vectors,
 boundaries, random tokens, redaction, IR, roles, engine verdicts, report, prompt).
+
+## 27. Asset engagement (`assets.py`, `report.assets`)
+
+For each Azure resource on the request path (Front Door, its WAF, APIM, App Service), the
+Assets tab shows which risky addresses and campaigns engaged it, how far they got (Seen /
+Denied / Got through) and how that changed over the window. `report.assets` (version 1) is
+built by the same stages as `report.ips` (section 25); `report.ips` itself is unchanged apart
+from the 25.5 correction. The JS engine (`splunk/ui/src/engine/assets.js`) must give the same
+canonical bytes; workers=1 and workers=N give the same block.
+
+### 27.1 Placement
+
+| Stage | Change |
+|---|---|
+| JOIN (`correlate`, the streaming `Correlator`, the plan's T-JOIN/B-JOIN) | `WebRequest.origin_rid2` (27.3) |
+| REDUCE `SessionAcc.add` | the 17-slot rid vector, `EdgeAcc.rks`, per-rid WAF rule labels (27.4) |
+| `SessionAcc.finish` | `SessionAgg.edge_rm`, `SessionAgg.rid_rules` (last fields) |
+| REDUCE thin tally (`ipstats.thin_add`) | `T_RID = 12` (after `T_CISA = 11`) |
+| FPRINT `IpAcc.add` / `merge` / `to_tuple` | `IpAcc.cells` (27.5), index 32 of the spill tuple |
+| parent `ipstats.build` stream | `assets.AssetPop.add` per address, regular and thin (27.6) |
+| parent `ipstats.build` tail | `report["assets"] = assets.build(...)` (27.7) |
+
+`Config.assets_enabled` (default true): false gives `report.assets = null`, and `IpPart` keeps no
+cells (the thin `T_RID` pairs are still tallied; they are small).
+
+### 27.2 Constants (echoed in `caps`)
+
+`ASSETS_LAYER_ROWS 12`, `ASSETS_COLS 128`, `ASSETS_CELLS 1000`, `ASSETS_KMV 64`,
+`ASSETS_RULES 4`, `ASSETS_RULES_KEYS 256`, `ASSETS_MITRE 6`, `ASSETS_HOSTS 4`,
+`ASSETS_POP_MAX 10000`, `ASSETS_GROUP_SAMPLE 8`, `ASSETS_SERIES_MAX 400`,
+`ASSETS_THIN_RIDS 4`, `ASSETS_CAMP_ITERS 16`; `aggregate.RID_RULES_CAP 256`. Every cap is read
+at call time (`run_case`'s `assets_caps` overrides them for the vectors).
+
+### 27.3 `origin_rid2` (JOIN)
+
+`WebRequest.origin_rid2: str = ""` is the last field (after CISA's `ioc`; the JS row array has it
+at index 53). An exactly joined APIM row (join 2, `corr == "exact"`) gets its `origin_rid`
+("app|<id>") from a join-5 patch; the same value becomes `origin_rid2` of its Front Door row
+(the access row whose `tracking_ref` is the APIM row's `ref`, `origin_rid` starting with
+`"apim|"`, `correlate.rid2_target`). With several APIM rows for one reference, the first in
+(ts, id) order that has an `origin_rid` wins. In all three plans:
+
+* **Reference `correlate()`:** a post-pass after the patches.
+* **Streaming `Correlator`:** `fdref[tracking_ref] = [front id, (ts, id) of the APIM row that set
+  it]`, filled when the t: group closes; `_rid2` runs after the close (deferred patches) and
+  after each `_match_apps` patch, while the front row is still pending (`join_ttl >
+  B_HORIZON`). A front row already released is counted in `stats.assets_rid2_missed` (the
+  live pipeline only). `fdref` is pruned to pending rows when it grows past 4096 + 2 × pending.
+* **Parallel plan:** T-JOIN puts the Front Door row's primary view on the APIM row's fact,
+  `BFact.front = (group, entity, ts, id)`; `_match` copies it to the `Patch`. B-JOIN emits the
+  APIM patch as before (with `front` cleared) and, when the patch has an `origin_rid`, a second
+  `Patch(front..., origin_status=0, sub_status="", origin_rid, rid2_only=True)` to the Front
+  Door row's partition at rank 0 with seq `(1, APIM ts, APIM id)`, after that row's own patch
+  (seq `()`) and in APIM (ts, id) order. REDUCE now keeps a list of the patches waiting for one
+  request and applies them in order; `apply_patch` of a `rid2_only` patch sets only
+  `origin_rid2`, and only on a `rid2_target` row that has none yet. A `rid2_only` patch whose
+  target was not emitted (a targeted run) is dropped without counting `patch_orphans`.
+
+A front row can also take a join-3 App Service patch (an App Service row on the APIM gateway
+host and path) that replaces its `"apim|"` `origin_rid`. Then it is no longer a `rid2_target`
+and carries no `origin_rid2`, as in the reference: an ordinary `apply_patch` clears an
+`origin_rid2` the row no longer qualifies for (whatever order the two patches arrive in), and the
+streaming `_rid2` skips a front row that is not a `rid2_target`. The JOIN vector has this case.
+
+`report.ips` changes where such traffic exists (25.5 correction).
+
+### 27.4 REDUCE: the rid vector, `edge_rm`, `rid_rules`
+
+`SessionAgg.resource_ids` values (`ip:` views) are `assets.R_*`:
+
+```
+0 R_REQ  1 R_BLK  2 R_OK  3 R_OAB  4 R_JOIN  5 R_2XX  6 R_3XX  7 R_4013  8 R_404
+9 R_4XX (other 4xx)  10 R_5XX  11 R_0 (none or < 200)  12 R_WDET  13 R_FIRST  14 R_LAST
+15 R_IOC  16 R_IOCQ
+```
+
+* **Front credit** (`r.resource_id`, key `"<cat>|<id>"`, WAF-only rows under `afd`): status
+  `r.status`, blocked `w.blocked`, ok `200 <= s < 400 and not blocked`, `R_OAB` ok and the
+  session's first block (after this request updated it) is set and `ts >= fb`, `R_WDET`
+  `w.matched and not w.blocked`.
+* **Backend credit** (`r.origin_rid` and `r.origin_rid2`): status `sb = r.origin_status or
+  r.status`, ok `200 <= sb < 400 and not blocked`, `R_JOIN` +1, never blocked, no detect.
+* An APIM row with `corr == "exact"` gets no credit at all (its front row carries it).
+* **CISA** (`p.cisa` on and `r.ioc` set; `aggregate._ioc_rank`): `inf = m.info(r.ioc,
+  r.category)`, content categories `inf.cats` without `"ip"` (the roles `@a`/`@c` and text
+  mentions of listed addresses: an address is a column property, never a per-resource reason),
+  `iocr = RANK[strength_of(cats, inf.clause if cats else "")]`. `Info.strength` is not used (it
+  includes the IP categories). Then **a qualifying hit (`iocr >= 2`) that was WAF-blocked or
+  authorized (`cisa_authorized`, the test `SummaryAcc.add` gets) drops to `iocr = 1`**: it did
+  not get through, and authorized testing never raises severity (26.5). `R_IOC` +1 when
+  `iocr >= 1`, `R_IOCQ` +1 when `iocr >= 2`; both front and backend credit get it. The ids of
+  an exactly joined APIM row are already merged into its Front Door row (`aio`, join 2), so the
+  front row's `ioc` is the request's full set.
+* `R_FIRST`/`R_LAST` are min/max ts (a new key starts with both = ts). Cap and `"(other)"` as
+  25.5.
+* **`rid_rules`:** front credit with `w.rules`: `_rule_labels(w.rules, w.groups)` counted per
+  key (not `(other)`) among the `RID_RULES_CAP` smallest labels. The rule hits the cap drops
+  (a refused label's count, or an evicted label's count) travel as `rid_rules["\x00"] =
+  {"hits": n}` (`aggregate.RULES_OVER`, only when n > 0; it is no rid key and sorts first), and
+  FPRINT adds them to `dropped.rules_over`. Counting dropped hits rather than refusals makes the
+  number order-free: the kept labels and their counts do not depend on the arrival order, so
+  neither does the total less the kept.
+* **`edge_rm`:** `EdgeAcc.rks` lists the keys an edge's requests credited (first seen); at
+  finish `edge_rm[i]` (aligned with the sorted `edges`) is a uint32 mask, bit j for the j-th
+  key of `sorted(k for k in resource_ids if k != "(other)")` by code point (at most 32 keys,
+  so bit 31 is used: JS must keep it unsigned). Non-`ip:` views emit `[]` / `{}`.
+
+`SCHEMA_VERSION` is unchanged: `from_dict` of an aggregate without the fields gives `[]`/`{}`,
+and a 2-slot rid vector or an `edge_rm` not aligned with the edges makes the session
+**partial** in the cells (27.5).
+
+### 27.5 FPRINT cells and the thin tally
+
+`IpAcc.add` ends with `assets.cell_add(cells, agg, att, fbs0, start bucket)`: per non-`(other)`
+key one cell = the rid sums (`R_FIRST` min with 0 = unset, `R_LAST` max) plus `C_SAB` (the
+address-level success-after-block stream per rid, from the stream state before this session),
+`C_W2S` (COR-003 entries whose ok edge carries the rid), `C_PART` (sessions without detail),
+`C_KMV` (KMV(64) of `path_hash(host|METHOD route)` over non-static, non-`(other)` edges carrying
+the rid; `path_hash` = `fmix32(crc32(utf8))` without the cache), `C_BK` (requests by start
+bucket), `C_ATT` (`{first attack id: [requests, ok]}`), `C_RULES` (the session's `rid_rules`,
+256 smallest), `C_HOSTS` (the `ASSETS_HOSTS + 1` smallest hosts: the detail lists 4 and the
+fifth says the list is cut, `hosts_more`). `cells["\x00"] = [rid_other_requests, rules_over,
+partial_sessions]`, `rules_over` being rule hits dropped by a label cap (REDUCE's, carried in
+`rid_rules["\x00"]`, the cell's in `cell_add` and in a partial merge). Merges are order-free;
+`to_tuple` appends `cells` (index 32) and `from_tuple` pads `{}` for older spills.
+
+Thin tally `T_RID` (index 12): `{key: [requests, blocked]}` of the `ASSETS_THIN_RIDS` smallest
+keys; evicted keys and `(other)` go under `"(other)"`. `thin_records` writes sorted pairs;
+`add_thin` pads `None` at 11 and `{}` at 12 for older records. Thin pairs feed the population
+and "other" only, never cells.
+
+### 27.6 Rows and the population
+
+`AssetPop.add(addr, acc, an[addr], regular)` over every address of the parent stream: cells
+first, then thin pairs (a pair counts once in `ips` and the outcome pairs; thin requests and
+blocks add to the sums even when a cell exists, and an address whose cell has no block but
+whose thin sessions were blocked counts in `ips_blocked`). The population keeps the
+`ASSETS_POP_MAX` smallest keys; `dropped.resources_over` is the number of other keys (each
+counted once, refused or evicted), the same in any order. A thin-only address without a resource id
+counts in `dropped.thin_no_resource`. Layers: 0 frontdoor, 1 waf, 2 apim, 3 appservice, 4 other
+(by `ipstats.resource_entry(key)["type"]`; `by_category` when the provider is not one of the
+five known). Row kinds: `real`; `waf_only` (a WAF policy id from unjoined WAF records); `virtual`
+(`"waf@" + <frontdoor key>`, "WAF on <profile name, else its id>", one per Front Door key with
+WAF-judged traffic, only when `data.waf`: a virtual cell is derived from the Front Door cell
+when `blk + wdet > 0`, requests `blk + wdet`, 401/403 `blk`, tier capped at Denied); `folded`
+(`"(more):<layer>"`, beyond `ASSETS_LAYER_ROWS` per layer, ranked by (-anomalous IPs, -risk,
+-requests, key)). Row fields as the frozen contract: identity, `ips`, `thin_ips`,
+`anomalous_ips`, `requests`, `blocked`, `ok`, `joined`, `waf_detect`, `blocked_share` (null on
+apim/appservice and virtual rows), `denied_share` (% 401/403), `ips_blocked`, `sab`, `sab_ips`,
+`w2s_ips`, `through_not_anomalous`, `partial_ips`, `cisa_ips`, `paths`/`paths_exact` (KMV),
+`outcome_pairs` [seen, denied, through], `risk`, `band`, `join_partial`, `series` (anomalous
+addresses' requests by bucket, `series_step` buckets per point, at most 400 points).
+
+**Outcome per cell** (`assets.outcome_of`, flag bits): red (Got through, tier 3) W2S 1,
+ATT_OK 2 (a flagged attack session got 2xx/3xx here), CISA 4 (gate and `R_IOCQ > 0`); amber
+(Denied, tier 2) BLOCK 8, AUTH 16 (401/403), DETECT 32, ATT 64, SAB 128 (▲); CISA_WEAK 256
+(gate, `R_IOC > 0`, not CISA: ◇ "CISA indicator, not a through reason: weak, WAF-blocked or
+authorized"), JOINED 512, 5XX 1024 (`10 × 5xx > requests`), PARTIAL 2048 and VIRTUAL 8192
+(both cap tier 3 to 2), PATHS_EST 4096. Else tier 1 (Seen) when there are requests. The gate
+is `data.cisa` (`report.cisa.status` "on" or "partial..."; computed once before the stream).
+The words "breach"/"breached" are never used.
+
+**Risk** (integer): `min(100, 6·lv(through) + 3·lv(denied) + 2·lv(anomalous) + 30·through //
+ips + 10·(sab > 0) + 15·(cisa_ips > 0))`, `lv` = bit length; band high ≥ 60, medium ≥ 30, low
+> 0, none; null in targeted runs.
+
+### 27.7 Columns and cells
+
+Candidates are the kept `report.ips` addresses (anomalous, then CISA-qualifying, then top) with
+a cell on a kept row. Campaign collapse: campaign ids from `prun.member_of` with `merged_into`
+chains resolved; each address joins its campaign with the most candidate members (ties: id),
+iterated to a fixed point (16 rounds at most); groups of one dissolve. Columns are sorted by
+(-min(anomalous, 1), -worst tier, -CISA rank, -max severity, -anomalies, -requests, key) and
+taken while `len(cols) < ASSETS_COLS` and their cells fit in `ASSETS_CELLS` (whole columns;
+later columns are still tried). Column fields `kind, key, members, anomalous, max_severity,
+outcome, cisa, cisa_attr, requests, sab`, with `cisa = RANK[summary_strength(ip_cisa(acc)
+["sum"])]` and `cisa_attr = sum["roles"][0] > 0`. Cells `row, col, outcome, flags, requests,
+blocked, paths, ips` sorted by (row, col), with a sparse `detail` (non-zero sums, first/last,
+`oc`, top-4 rules by (-n, label) + `rules_more`, ATT&CK ids (6) + `mitre_more`, hosts (4) and
+`hosts_more: true` when the cell saw more; `ok`/`sab` null when `partial`).
+
+A cell can merge several keys: a campaign's members, and on a folded row every key of the row
+an address engaged (a virtual WAF key and a WAF policy key on `(more):waf`, too). Each key is
+judged alone, as `AssetPop` counted the row's `outcome_pairs`: the cell's tier is the worst of
+the keys' own tiers and its flags their union (so `VIRTUAL` and `PARTIAL` cap only their own
+key, and the result does not depend on which key sorts first), and `oc` counts the
+address-resource pairs by tier whenever more than one key merged (a group, or a folded row).
+So "other" = `outcome_pairs` - Σ `oc` is exact and never negative.
+
+`ip_rows` (`{address: [row index...]}`, sorted): for a kept `report.ips` address whose
+`rows[].resources` list is cut (more than `RES_ROW_CAP` = 16 resources), every kept, not folded
+row it engaged (a virtual row through its Front Door key with blocked > 0). The Threat IPs
+resource filter matches `rows[].resources` or this map, so "other → Threat IPs" misses nobody
+whose list was cut. Usually empty. The UI orders columns by `max_risk` and derives the
+exact "other" column; its default filter is "Anomalous or CISA" (`anomalous > 0`, `cisa >= 2`
+or `cisa_attr`, exactly `cisa.qualifies`).
+
+Block: `version, unit, t0, buckets, series_step, detail, targeted, partial, reason, data {waf,
+cisa}, defaults {anomalous_only}, caps, layers, totals, rows, cols, groups, cells, ip_rows,
+dropped`
+(`resources_folded, resources_over, cols_cut, cols_cut_ips, cells_cut, rows_not_kept,
+rid_other_requests, thin_no_resource, rules_over, partial_sessions`). `reason` is
+`"no_addresses"` / `"no_resource_ids"` with empty rows. Targeted runs: `targeted`, `partial =
+["campaign", "origin_join", "waf_then_success"]`, `band` null, `join_partial` on App Service
+rows, `defaults.anomalous_only` false. Log line (INFO `webprint.assets`): `assets: R rows of T
+resources (F folded), C of K columns (X cut, Y cells cut), O requests under (other) ids, P
+partial sessions`.
+
+### 27.8 Measured (demo IR, seed 7)
+
+workers=1 and workers=3/4 give the same report. The block is 58 KB (57 KB after 27.11): 6 rows, 128 of 554 column
+items kept, cells within the caps; the targeted run's cells of 203.0.113.150 equal the full
+run's. The only other report change is the 25.5 correction (203.0.113.88 lists orders-api).
+On the e2e estate (prototype, IR 3): REDUCE `add`+`_rid`+`finish` +5% (min of 5 runs; gate
++8%), `SessionAgg` wire +4.4%, FPRINT `cell_add` 23 µs per `ip:` session, parent `AssetPop` and
+`build` under 10 ms.
+On the docker e2e estate with the built engines (2026-12-19, `splunk/docker/RESULTS.md`): 7 rows
+(contoso-fd, shop-fd, WAF on contoso-fd, contoso-apim, shop-web, legacy-reports, orders-api),
+128 columns (54 anomalous or CISA), 288 cells, 59 KB; the Python, gpu and js reports are
+byte-identical, full and targeted. Python bench before/after (`docs/PERFORMANCE.md` 13): every
+stage within noise, REDUCE +2%, peak RSS +19 MB.
+
+### 27.9 Tests and vectors
+
+* `tests/fixtures/assets_vectors.json` (build vectors, 22 cases: `run_case` input plus
+  `campaigns`, `merged`, `assets_caps`; expected = canonical `report.assets`). The 15 frozen
+  design cases gained `ip_rows: {}`, and `cap_overflow` the `oc` of its folded cells; the
+  review added `folded_mixed_tiers`, `folded_virtual_policy_a`/`_b` (the same tiers whichever
+  key sorts first), `rules_over_and_hosts_more`, `ip_rows_cut_row`, `pop_over` and
+  `thin_blocked_with_cell` (27.11);
+  `tests/fixtures/ir/vectors.json` `"assets"`: `"join"` (synthetic records whose correlated rows
+  must carry the same `[id, category, corr, origin_rid, origin_rid2]` in every plan) and
+  `"aggregate"` (correlated requests as `parser.wire` tuples; the `ip:` aggregates' rid
+  vectors, `edge_rm`, `rid_rules`: origin status, the exact-APIM skip, `aio` ids on three keys,
+  blocked and authorized strong hits, 32 keys with bit 31, astral order, the rules cap).
+  `run_case` returns `assets`, so the `"ipstats"` vectors gained that key (their `aggs` carry
+  the two new `SessionAgg` fields).
+* `tests/test_assets.py`: the vectors, helpers, outcome tiers, risk, collapse, old spills and
+  thin records, the three JOIN plans, `assets_enabled`, the log line, the demo at workers 1
+  and 3, "other" never negative, targeted cells equal to the full run.
+* Changed expectations: `tests/test_ipstats.py` (a thin record ends with `T_RID`);
+  `tests/test_resources.py` (the rid vector is 17 slots, so the per-resource checks compare its
+  first two, `[requests, blocked]`, which keep their old values; the APIM service of the
+  joined-front test is now credited through the Front Door rows' `origin_rid`, not the exact
+  APIM rows, with the same count; the IR 1 versus IR 2 comparison also drops the identity
+  fields of `report.assets` rows (`id`, `key`, `name`, `provider`, `resource_group`,
+  `subscription`, `by_category`), which hold bare names in IR 1 like the `ips` resource
+  fields, and nothing else in the block differs; `tests/test_js_parity.py`
+  `test_ir_v1_reads_the_same` strips the same fields in both engines); the demo report and its digests
+  (`docs/demo/data`, regenerated: `report.ips` gains the 25.5 correction, and `report.assets`).
+
+### 27.10 The Assets tab (UI)
+
+The review fixes (27.11) in the UI: a cell red only by a CISA indicator reads "IOC reached
+(CISA)" (table, detail, tooltip, live text; the tier stays 3) with the reason "the indicator
+request was not blocked; its status need not be 2xx"; "Threat IPs row" filters one exact
+address (`ip`, chip "address: X"), not the text filter; the resource filter also takes the
+row index (`resource_row`, matched through `ip_rows`), and its note says "K match the filters"
+once other filters are on; Investigate drops the host filter when the cell's host list is cut
+(`hosts_more`); the chart's focus is dropped (and clamped) when the filter or a collapsed layer
+changes the grid, and the Table clamps its tab stop; the canvas is `role="application"` with
+`aria-roledescription="chart"` (no `aria-describedby` on the live region); both glyphs show
+from 16 px cells; light-theme Denied text uses `--cell-denied-text` (#8a5a12, 5.9:1); a
+virtual row keeps "WAF on " and its portal link says it opens the Front Door profile; a shared
+`#investigate?hosts=` link's name is capped at 80 code points and its hosts apply only to a
+search this tab made.
+
+`splunk/ui/src/ui/views/assets.jsx` with `model/assets.js` (pure: decode, UI column order by
+`max_risk`, the "Anomalous or CISA" filter, the exact "other", find, cell texts, click
+targets; served as the `assets` view query by the worker and the page model alike),
+`components/AssetStrip.jsx` (HTML strip, rows of `ASSET_ROW_H` = 26 px shared with the chart),
+`AssetTable.jsx` (`role="grid"`, roving tabindex), `AssetDetail.jsx` (pinned detail, text
+nodes) and `charts.jsx` `assetEngagementOption` (custom series: outline and fill from the
+`--cell-seen/denied/through` tokens of each theme, inner square in 5 log steps, hatch, glyph
+slots, focus rectangle, the "other" stacked bar, sparklines, a column window). Investigate
+takes `focus.lookupHosts/lookupResource` (kept in the hash `#investigate?hosts=...`) and
+`lookup` gains a `hosts` filter; Threat IPs' `ips` query gains `resource` and
+`resource_blocked` (virtual WAF rows map to their Front Door profile with blocked > 0) and the
+view says "Showing K of N addresses". Tests: `splunk/ui/test/ui.test.mjs` (model, links,
+option) and `test/browser/assets.spec.cjs` (light and dark at 1280-1920 and 125%, row
+alignment, 3:1 cell contrast, CVD screenshots, keyboard, Table equals chart, Investigate and
+Threat IPs click-through, an XSS fixture, forced colours, a targeted run).
+
+### 27.11 Review fixes (2026-12-19)
+
+An adversarial review of the first build found no parity or workers break; these were fixed in
+both engines with vectors: the Threat IPs resource filter missed addresses whose resource list
+was cut at 16 (`ip_rows`); REDUCE's rule-label drops were never reported and `rules_over`
+depended on arrival order (dropped hits, `rid_rules["\x00"]`); a folded row's cell recomputed
+its tier from merged sums (other could go negative, and `(more):waf` depended on key order);
+the streaming `Correlator` gave `origin_rid2` to a front row that an App Service patch had
+re-joined; `resources_over` counted events, not keys; `ips_blocked` missed thin-only blocks;
+Investigate's host filter could hide sessions on a fifth host (`hosts_more`). On the many-resources
+review fixture the "other" and row-level Threat IPs links now match 728 of 737 address cells
+(269 missed before); the 9 left are WAF detection-only cells on a virtual "WAF on" row, whose
+link is "addresses blocked on the profile" (the row's `ips_blocked`), so they are out by
+definition, and the cell's own "Threat IPs row" action still opens the address. The browser
+spec's dropped-focus step presses Home first: after a reset the first key only enters the grid.
+

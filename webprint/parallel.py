@@ -55,7 +55,7 @@ from .aggregate import (BlockIndex, NetGroupFilter, SessionAgg, acc_factory, agg
 from .baseline import FirstUse
 from .config import Config
 from .correlate import (BFact, Patch, apply_patch, b_fact, join_b_group, join_key,
-                        join_t_group, premark)
+                        join_t_group, premark, rid2_target)
 from .enrich import Enricher
 from .fingerprint import BatchStats, _BatchAcc
 from .parser import WebRequest, expand_paths, iter_chunk, parse_record, unwire, wire
@@ -365,10 +365,13 @@ def _emit_views(sp: Spiller, r: WebRequest, seq: tuple, cfg: Config, vs=None, ta
                     (w, v.kind, v.display, v.target, v.peers, n == 0)))
 
 
-def _emit_fact(sp: Spiller, r: WebRequest, cfg: Config, seq: tuple, vs=None) -> None:
+def _emit_fact(sp: Spiller, r: WebRequest, cfg: Config, seq: tuple, vs=None,
+               front: tuple = ()) -> None:
     v = (vs[0] if vs else None) if vs is not None else _primary(r, cfg)
     f = b_fact(r, cfg, v.group if v else "", v.entity if v else "")
     if f is not None:
+        if front:
+            f = f._replace(front=front)
         sp.add("b", crc(f.key) % cfg.join_shards, (f.key, f.ts, f.id, seq, 1, tuple(f)))
 
 
@@ -504,11 +507,21 @@ def t_join_task(args) -> Counter:
         for rec in recs:
             seqs.setdefault(rec[2], rec[3])
         first = recs[0][3]
-        for r in join_t_group(items, cfg, stats):
+        rows = join_t_group(items, cfg, stats)
+        # DESIGN.md 27.3: the Front Door row of an exact APIM join, whose primary view the
+        # APIM fact's origin_rid2 patch targets
+        fronts = {r.tracking_ref: r for r in rows if r.tracking_ref and rid2_target(r)}
+        for r in rows:
             seq = seqs.get(r.id) or first
             vs = views(r, cfg)
             _emit_views(sp, r, seq, cfg, vs, tgt, stats)
-            _emit_fact(sp, r, cfg, seq, vs)
+            front = ()
+            if fronts and r.category == "apim" and r.corr == "exact":
+                fr = fronts.get(r.ref)
+                fv = _primary(fr, cfg) if fr is not None else None
+                if fv is not None:
+                    front = (fv.group, fv.entity, fr.ts, fr.id)
+            _emit_fact(sp, r, cfg, seq, vs, front)
     sp.close()
     shutil.rmtree(d, ignore_errors=True)
     return stats
@@ -533,8 +546,19 @@ def b_join_task(args) -> Counter:
         seqs: dict[str, tuple] = {}
         for x in join_b_group(_b_items(grp, seqs), cfg, stats):
             if type(x) is Patch:
+                fr = x.front
+                if fr:
+                    x = x._replace(front=())
                 sp.add("p", crc(x.group) % nparts,
                        (x.group, x.entity, x.ts, x.id, 0, (), tuple(x)))
+                if fr and x.origin_rid:
+                    # DESIGN.md 27.3: the App Service an exactly joined APIM request reached,
+                    # onto its Front Door row; seq (1, APIM ts, APIM id) orders it after that
+                    # row's own patch and the APIM rows of one reference in (ts, id) order
+                    g, ent, fts, fid = fr
+                    sp.add("p", crc(g) % nparts,
+                           (g, ent, fts, fid, 0, (1, x.ts, x.id),
+                            tuple(Patch(g, ent, fts, fid, 0, "", x.origin_rid, True))))
             else:
                 _emit_views(sp, x, seqs.pop(x.id, ()), cfg, None, tgt, stats)
     sp.close()
@@ -599,15 +623,21 @@ def reduce_task(args) -> ReduceOut:
 
     d = root / "p" / f"{part:05d}"
     feed = sz.feed_one
-    patch = None
+    patches: list = []      # (entity, ts, id, Patch) just before their target, in seq order
     prev = None
     requests = 0
+
+    def orphans() -> None:
+        # an origin_rid2 patch whose front view was not emitted (targeted runs) is not counted
+        stats["patch_orphans"] += sum(1 for x in patches if not x[3].rid2_only)
+        patches.clear()
+
     for rec in merge_runs(d, cfg.merge_fanin, cfg.spill_compress):
         g, ent, ts, rid, rank = rec[0], rec[1], rec[2], rec[3], rec[4]
         if rank == 0:
-            if patch is not None:
-                stats["patch_orphans"] += 1
-            patch = (ent, ts, rid, Patch(*rec[6]))
+            if patches and patches[0][:3] != (ent, ts, rid):
+                orphans()
+            patches.append((ent, ts, rid, Patch(*rec[6])))
             continue
         if g != group:
             emit(sz.close())
@@ -621,20 +651,21 @@ def reduce_task(args) -> ReduceOut:
             continue
         prev = ident
         r = unwire(w)
-        if patch is not None:
-            if patch[:3] == ident:
-                r = apply_patch(r, patch[3])
+        if patches:
+            if patches[0][:3] == ident:
+                for x in patches:
+                    r = apply_patch(r, x[3])
+                patches.clear()
             else:
-                stats["patch_orphans"] += 1
-            patch = None
+                orphans()
         if primary:
             requests += 1
             sources[r.category] += 1
         closed = feed(View(kind, ent, display, target, g, tuple(peers)), r)
         if closed is not None:
             emit((closed,))
-    if patch is not None:
-        stats["patch_orphans"] += 1
+    if patches:
+        orphans()
     emit(sz.close())
     aggs.extend(flt.end_group())
     shutil.rmtree(d, ignore_errors=True)

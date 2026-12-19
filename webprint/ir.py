@@ -1246,7 +1246,8 @@ def vectors() -> dict:
             "target": target_vectors(),
             "ipstats": ipstats_vectors(),
             "resource_ids": resource_id_vectors(),
-            "cisa": cisa_vectors()}
+            "cisa": cisa_vectors(),
+            "assets": assets_vectors()}
 
 
 def cisa_vectors() -> dict:
@@ -1271,6 +1272,169 @@ def cisa_vectors() -> dict:
             "slices": [[x, k] for x, k in ((t, "on"), ("off", "off"), ("", "untagged"),
                                            ("c261455@000000000000", "stale"),
                                            ("junk", "untagged"))]}
+
+
+# ======================================================================= asset engagement
+
+def assets_join_records() -> tuple[list[dict], dict]:
+    """Raw records of the synthetic estate (synth.Estate) and the Config overlay for the
+    origin_rid2 JOIN vector (DESIGN.md 27.3): API calls through Front Door with an exact APIM
+    join and a join-5 App Service backend (an ip: APIM row, a key: APIM row), one without a
+    backend row, and a Front Door page with a join-3 App Service row."""
+    import random
+
+    from . import synth
+    w = synth.Writer(random.Random(5))
+    es = synth.Estate(w)
+    es.api(_T0 + 100, "198.51.100.21", "orders", "list-orders", ua="curl/8.4.0")
+    es.api(_T0 + 200, "198.51.100.22", "orders", "get-order", item=7, sub="partner-key",
+           ua="curl/8.4.0")
+    es.api(_T0 + 300, "198.51.100.23", "orders", "list-orders", backend_status=None,
+           ua="curl/8.4.0")
+    es.web(_T0 + 400, "198.51.100.24", synth.WWW, "/basket", ua="Mozilla/5.0")
+    # an API call whose Front Door row ALSO takes a join-3 App Service row (one on the APIM
+    # gateway host and path): that patch replaces its origin_rid, so it carries no
+    # origin_rid2 in any plan (the streaming Correlator once kept a stale one)
+    es.api(_T0 + 500, "198.51.100.25", "orders", "list-orders", ua="curl/8.4.0")
+    import copy
+    from collections import Counter
+
+    from .config import Config
+    from .parser import WebRequest, parse_record
+    cfg = Config.from_dict(synth.config_overlay())
+    st: Counter = Counter()
+    fd = next(x for x in (parse_record(r, cfg, st) for r in w.records)
+              if type(x) is WebRequest and x.category == "afd" and x.client_ip == "198.51.100.25")
+    app = next(r for r in w.records if r["category"] == "AppServiceHTTPLogs")
+    extra = copy.deepcopy(app)
+    extra["properties"]["CsHost"] = fd.backend_host
+    extra["properties"]["CsUriStem"] = fd.backend_path or fd.path
+    extra["resourceId"] = extra["resourceId"].rsplit("/", 1)[0] + "/other-site"
+    extra["time"] = synth._iso(fd.ts - 0.01)
+    extra["properties"]["CIp"] = synth._afd_ip(random.Random(1))
+    w.records.append(extra)
+    return sorted(w.records, key=lambda r: r["time"]), synth.config_overlay()
+
+
+def _assets_join_vector() -> dict:
+    from .config import Config
+    from .engine import requests_from_records
+    recs, overlay = assets_join_records()
+    cfg = Config.from_dict(overlay)
+    rows = [project_record(r) for r in recs]
+    out = [[r.id, r.category, r.corr, r.origin_rid, r.origin_rid2]
+           for r in requests_from_records(recs, cfg)]
+    return {"cfg": overlay, "records": recs, "rows": rows, "expected": out}
+
+
+def _wr(i: int, cat: str, ts: float, ip: str, **kw):
+    """A correlated WebRequest of the REDUCE vectors (the fields aggregate reads)."""
+    from .parser import WebRequest
+    d = {"host": "portal.contoso-shop.test", "method": "GET", "path": "/", "route": "/",
+         "status": 200, "resource": "contoso-fd"}
+    d.update(kw)
+    if cat in ("afd", "waf"):
+        d.setdefault("socket_ip", ip)
+        d.setdefault("client_ip", ip)
+    else:
+        d.setdefault("client_ip", ip)
+    return WebRequest(f"{cat}|r{i:04d}", cat, ts, **d)
+
+
+def _waf_v(rules, groups, blocked: bool):
+    from .waf import WafVerdict
+    return WafVerdict(tuple(sorted(rules)), tuple(sorted(groups)),
+                      ("block",) if blocked else ("log",), "block" if blocked else "log",
+                      "prevention" if blocked else "detection", blocked, True, "", "", (), ())
+
+
+def _assets_reduce_cases() -> list[dict]:
+    S1 = "11111111-2222-3333-4444-555555555555"
+    FD = f"/subscriptions/{S1}/resourcegroups/rg-edge/providers/microsoft.cdn/profiles/contoso-fd"
+    AM = f"/subscriptions/{S1}/resourcegroups/rg-api/providers/microsoft.apimanagement/service/contoso-apim"
+    WEB = f"/subscriptions/{S1}/resourcegroups/rg-web/providers/microsoft.web/sites/orders-api"
+    A, B, C = "198.51.100.10", "203.0.113.9", "192.0.2.77"
+    t = _T0 + 3600
+    sqli = _waf_v(["942100"], ["SQLI"], True)
+    xss = _waf_v(["941100"], ["XSS"], False)
+    cases = []
+    # origin_status as the backend's status, ok after block, WAF detect, rules per rid, the
+    # exact APIM row skipped (its backend arrives as origin_rid2), CISA ranks per record:
+    # strong unblocked (R_IOCQ), strong but WAF-blocked (R_IOC only), weak, a listed address
+    # (category "ip": no credit), the aio ids merged onto the Front Door row (credited to the
+    # front, origin_rid and origin_rid2 keys)
+    reqs = [
+        _wr(1, "afd", t, A, route="/login", path="/login", status=403, waf=sqli,
+            resource_id=FD, ioc="c261455:320"),
+        _wr(2, "afd", t + 10, A, route="/api/orders", path="/api/orders", host="api.contoso-shop.test",
+            resource_id=FD, origin_rid="apim|" + AM, origin_status=404, origin_rid2="app|" + WEB,
+            tracking_ref="ref-2", ioc="c261455:87@a;c261455:320"),
+        _wr(3, "apim", t + 10, A, host="contoso-apim.azure-api.net", route="/orders",
+            path="/orders", resource="contoso-apim", resource_id=AM, corr="exact", ref="ref-2",
+            origin_rid="app|" + WEB, origin_status=404, ioc="c261455:87@a;c261455:320"),
+        _wr(4, "afd", t + 20, A, route="/search", path="/search", waf=xss, resource_id=FD,
+            ioc="c261455:315"),
+        _wr(5, "afd", t + 30, A, route="/search", path="/search", status=502, resource_id=FD,
+            ioc="c261455:87"),
+        _wr(6, "afd", t + 40, A, route="/basket", path="/basket", status=0, resource_id=FD,
+            origin_rid="app|" + WEB, origin_status=302),
+        _wr(7, "afd", t + 50, A, route="/login", path="/login", status=401, resource_id=FD),
+        _wr(8, "afd", t + 60, A, route="/x", path="/x", status=418, resource_id=FD),
+        _wr(9, "afd", t + 70, A, route="/missing", path="/missing", status=404, resource_id=FD),
+    ]
+    cases.append({"name": "rid_vector", "cfg": {"min_events_ip": 1}, "requests": reqs})
+    # cisa_authorized: a strong hit of an authorized address counts in R_IOC only
+    cases.append({"name": "cisa_authorized",
+                  "cfg": {"min_events_ip": 1, "cisa_authorized": [{"cidr": "203.0.113.0/24"}]},
+                  "requests": [_wr(20, "afd", t, B, resource_id=FD, ioc="c261455:320"),
+                               _wr(21, "afd", t + 5, B, resource_id=FD, ioc="c261455:2",
+                                   waf=sqli, status=403)]})
+    # RID_SESSION_CAP keys (bit 31 of edge_rm, the rest under "(other)"), code point order
+    # of astral against BMP characters, RID_RULES_CAP rule labels on one key
+    reqs = []
+    for i in range(RULES_VECTOR_N):
+        reqs.append(_wr(200 + i, "afd", t - 600 + i, C, resource_id=FD,
+                        waf=_waf_v([f"9{i:05d}"], ["SQLI"], i % 2 == 0),
+                        status=403 if i % 2 == 0 else 200))
+    for i in range(34):
+        name = ("site-\U0001F600" if i == 0 else "site-\uFF21" if i == 1 else f"site-{i:02d}")
+        reqs.append(_wr(100 + i, "app", t + i, C, host=f"h{i % 5}.azurewebsites.net",
+                        route=f"/p{i % 7}", path=f"/p{i % 7}", resource=name,
+                        resource_id=f"/subscriptions/{S1}/resourcegroups/rg/providers/"
+                                    f"microsoft.web/sites/{name}"))
+    cases.append({"name": "caps_and_order", "cfg": {"min_events_ip": 1}, "requests": reqs})
+    return cases
+
+
+RULES_VECTOR_N = 260
+
+
+def _assets_reduce_vector(case: dict) -> dict:
+    """REDUCE vector: correlated requests (parser.wire tuples) through views and SessionAcc;
+    the ip: aggregates' asset fields."""
+    from .aggregate import acc_factory
+    from .config import Config
+    from .parser import wire
+    from .sessionize import sessionize
+    cfg = Config.from_dict(case["cfg"])
+    reqs = case["requests"]
+    aggs = [s.finish(cfg) for s in sessionize(reqs, cfg, acc_factory(cfg))]
+    exp = [{"entity": a.entity, "start": a.start, "resource_ids": a.resource_ids,
+            "edge_rm": a.edge_rm, "rid_rules": a.rid_rules,
+            "edges": [[e.host, e.method, e.route] for e in a.edges]}
+           for a in aggs if a.kind == "ip"]
+    return {"name": case["name"], "cfg": case["cfg"],
+            "requests": [json.loads(json.dumps(wire(r))) for r in reqs], "expected": exp}
+
+
+def assets_vectors() -> dict:
+    """Asset engagement vectors (DESIGN.md 27.11) beyond the frozen build vectors
+    (tests/fixtures/assets_vectors.json): "join", records whose correlated rows must carry the
+    same [id, category, corr, origin_rid, origin_rid2] in every plan; "aggregate", correlated
+    requests (wire tuples) whose ip: aggregates must carry the same 17-slot rid vectors,
+    edge_rm and rid_rules."""
+    return {"join": _assets_join_vector(),
+            "aggregate": [_assets_reduce_vector(c) for c in _assets_reduce_cases()]}
 
 
 # Azure resource ids (DESIGN.md 25.5): [raw resourceId, parser._resource_id (what the parser

@@ -126,7 +126,9 @@ test("azres: ip: sessions count requests and blocks per <cat>|<id>, capped with 
   const [s] = sessionize(rs, cfg, accFactory(cfg));
   const a = s.finish(cfg);
   assert.equal(a.kind, "ip");
-  assert.deepEqual([...a.resource_ids], [["afd|" + fd, [3, 2]], ["apim|" + api, [1, 0]]]);
+  // the first two slots of the rid vector (DESIGN.md 27: 17 slots) are [requests, blocked]
+  assert.deepEqual([...a.resource_ids].map(([k, v]) => [k, v.slice(0, 2)]), [["afd|" + fd, [3, 2]], ["apim|" + api, [1, 0]]]);
+  assert.equal(a.resource_ids.get("afd|" + fd).length, 17);
   // the JSON form round-trips; files without the field read as {}
   assert.deepEqual([...aggFromDict(aggToDict(a)).resource_ids], [...a.resource_ids]);
   const d = aggToDict(a);
@@ -138,7 +140,7 @@ test("azres: ip: sessions count requests and blocks per <cat>|<id>, capped with 
   const [m] = sessionize(many, cfg, accFactory(cfg));
   const ma = m.finish(cfg);
   assert.equal(ma.resource_ids.size, RID_SESSION_CAP + 1);
-  assert.deepEqual(ma.resource_ids.get(OTHER_RID), [5, 0]);
+  assert.deepEqual(ma.resource_ids.get(OTHER_RID).slice(0, 2), [5, 0]);
 });
 
 test("azres: report.ips rows list resources; totals give the table and the rollups; finish counts malicious", () => {

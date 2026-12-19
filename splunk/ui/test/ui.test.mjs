@@ -47,7 +47,13 @@ async function jsx() {
     `export { coverageRows, cisaStatusText } from ${src("ui/components/CisaRules.jsx")};`,
     `export { anomalyTable } from ${src("ui/views/anomalies.jsx")};`,
     `export { cisaOfSessions } from ${src("ui/views/investigate.jsx")};`,
-    `export { bucketLabel, ipSeriesOption, stackedBarsOption, outcomeBarsOption, categoryBarsOption } from ${src("ui/charts.jsx")};`,
+    `export { bucketLabel, ipSeriesOption, stackedBarsOption, outcomeBarsOption, categoryBarsOption, assetEngagementOption } from ${src("ui/charts.jsx")};`,
+    `export { stripName } from ${src("ui/components/AssetStrip.jsx")};`,
+    `export { glyphs } from ${src("ui/components/AssetTable.jsx")};`,
+    `export { assetTime, multiDayOf } from ${src("ui/components/AssetDetail.jsx")};`,
+    `export { hostChipText } from ${src("ui/views/investigate.jsx")};`,
+    `export { resourceNote } from ${src("ui/views/ips.jsx")};`,
+    `export { parseHash } from ${src("ui/app.jsx")};`,
   ].join("\n"));
   const out = join(dir, "out.mjs");
   await build({
@@ -496,7 +502,9 @@ test("ReportModel.ipsSummary and ipRow on the demo, an older report and a target
   assert.equal(s.malicious.aggressiveness.spray + s.malicious.aggressiveness.focused, s.totals.likely_malicious);
   assert.ok(!("rows" in s));
   assert.ok(s.subscriptions.length >= 1 && s.resourceGroups.some((x) => x.resource_group === "rg-shop-edge"));
-  assert.equal(s.resources.total, 4);          // contoso-fd, shop-web (behind it), contoso-apim, legacy-reports
+  // contoso-fd, shop-web (behind it), contoso-apim, orders-api (behind contoso-apim, via origin_rid2:
+  // the DESIGN.md 25.5 correction), legacy-reports
+  assert.equal(s.resources.total, 5);
   const row = m.ipRow({ ip: "203.0.113.150" });
   assert.equal(row.reason, "listed");
   assert.equal(row.row.requests, 801);
@@ -756,4 +764,221 @@ test("the views never write markup from data (no innerHTML)", () => {
   for (const f of walk(join(UI, "src", "ui")).filter((p) => /\.(jsx?|mjs)$/.test(p))) {
     assert.doesNotMatch(readFileSync(f, "utf8"), /innerHTML|dangerouslySetInnerHTML|insertAdjacentHTML/, f);
   }
+});
+
+// ---------------------------------------------------------------- Assets (DESIGN.md 27)
+test("Assets model: decode, UI column order, filter, exact other, find, texts, click targets", async () => {
+  const A = await import("../src/ui/model/assets.js");
+  const r = report();
+  const m = M().assets();
+  assert.equal(m.available, true);
+  assert.equal(m.rows.length, r.assets.rows.length);
+  assert.equal(m.cols.length, r.assets.cols.data.length);
+  assert.equal(m.cells.length, r.assets.cells.data.length);
+  // cells keep the report's fields and their detail
+  const c0 = m.cells[0];
+  assert.deepEqual([c0.row, c0.col, c0.outcome, c0.flags, c0.requests, c0.blocked, c0.paths, c0.ips], r.assets.cells.data[0]);
+  assert.equal(c0.ioc, r.assets.cells.detail[0].ioc);
+  // UI order: max_risk of the Threat IPs row / the campaign, descending, null last, then build index
+  const risk = (c) => c.max_risk;
+  for (let i = 1; i < m.order.length; i++) {
+    const a = m.cols[m.order[i - 1]], b = m.cols[m.order[i]];
+    if (risk(a) === null) assert.equal(risk(b), null);
+    else if (risk(b) !== null) assert.ok(risk(a) > risk(b) || (risk(a) === risk(b) && a.index < b.index), `${a.key} ${b.key}`);
+  }
+  assert.deepEqual([...m.order].sort((a, b) => a - b), m.cols.map((c) => c.index));
+  const ip150 = m.cols.find((c) => c.key === "203.0.113.150");
+  assert.equal(ip150.max_risk, r.ips.rows.find((x) => x.ip === "203.0.113.150").max_risk);
+  const k15 = m.cols.find((c) => c.key === "K0015");
+  assert.equal(k15.label, "K0015 \u00d740");
+  assert.equal(k15.max_risk, r.campaigns.find((c) => c.id === "K0015").max_risk);
+  assert.equal(k15.sample.length, 8);
+  // the filter: anomalous or CISA (cisa.qualifies)
+  const shown = A.shownColumns(m, true);
+  assert.equal(shown.length, r.assets.cols.data.filter((v) => v[3] > 0 || v[6] >= 2 || v[7] === 1).length);
+  assert.equal(A.shownColumns(m, false).length, m.cols.length);
+  // other = row less the shown cells, never negative, on both filter states
+  for (const S of [shown, A.shownColumns(m, false)]) {
+    const other = A.otherColumn(m, S);
+    other.forEach((o, i) => {
+      const row = m.rows[i];
+      const cs = m.cells.filter((c) => c.row === i && S.includes(c.col));
+      assert.equal(o.requests, row.requests - cs.reduce((s, c) => s + c.requests, 0));
+      assert.equal(o.blocked, row.blocked - cs.reduce((s, c) => s + c.blocked, 0));
+      assert.ok(o.requests >= 0 && o.blocked >= 0 && (o.ips === null || o.ips >= 0) && o.oc.every((v) => v >= 0), JSON.stringify(o));
+      const ocs = cs.reduce((acc, c) => A.cellOc(c).map((v, k) => acc[k] + v), [0, 0, 0]);
+      assert.deepEqual(o.oc, row.outcome_pairs.map((v, k) => v - ocs[k]));
+    });
+  }
+  assert.equal(A.otherColumn(m, shown)[0].ips, 973);
+  // find a column, a campaign member, a filtered column, an unknown address
+  assert.equal(m.cols[A.findColumn(m, shown, "203.0.113.150").col].key, "203.0.113.150");
+  assert.equal(A.findColumn(m, shown, k15.sample[0]).inGroup, "K0015");
+  const filtered = m.cols.find((c) => !c.passes);
+  assert.deepEqual(A.findColumn(m, shown, filtered.key), { inOther: true, filtered: true });
+  assert.deepEqual(A.findColumn(m, shown, "192.0.2.254"), { inOther: true });
+  assert.equal(A.findColumn(m, shown, "  "), null);
+  // texts
+  assert.match(A.cellText(c0, { cisa: true }), /^Got through, 741 requests, attack session got 2xx\/3xx here, CISA indicator on this resource, 2xx after a block, CISA indicator/);
+  const virt = m.cells.find((c) => c.flags & A.F.VIRTUAL);
+  assert.equal(virt.outcome, 2);
+  assert.match(A.cellReasons(virt).join(";"), /WAF cells stop at Denied/);
+  assert.deepEqual(A.statusClasses({ s2xx: 2, s404: 1, s5xx: 0 }), [["2xx", 2], ["404", 1]]);
+  assert.deepEqual([null, 0, 1, 9, 10, 99999].map(A.sizeStep), [null, 0, 0, 0, 1, 4]);
+  const backend = m.rows.find((x) => x.layer === 3);
+  assert.equal(A.metricOf({ blocked: 3 }, backend, "blocked"), null);
+  assert.equal(A.metricOf({ paths: null }, m.rows[0], "paths"), null);
+  // labels: rich-text markup stripped, IPv6 shortened, middle ellipsis on code points
+  assert.equal(A.plainLabel("{a|x}"), "ax");
+  assert.equal(A.colLabel({ kind: 0, key: "2001:db8:85a3:0:0:8a2e:370:7334" }), "2001:db8:\u2026:370:7334");
+  assert.equal(A.colLabel({ kind: 0, key: "2001:db8::1" }), "2001:db8::1");
+  assert.equal(A.midEllipsis("\u{1F600}".repeat(30), 5), "\u{1F600}\u{1F600}\u2026\u{1F600}\u{1F600}");
+  // click targets: IP literals and K ids only
+  for (const ok of ["203.0.113.150", "2001:db8::1", "K0015"]) assert.ok(A.safeQuery(ok), ok);
+  for (const bad of ["<img src=x onerror=alert(1)>", "203.0.113.150 OR 1=1", "K15x", "k0015", "", "1.2.3", "a\"b", "{a|x}"]) assert.ok(!A.safeQuery(bad), bad);
+  // the Threat IPs filter of a row (virtual: its Front Door with blocked > 0)
+  const vrow = m.rows.find((x) => x.virtual);
+  assert.deepEqual(A.ipsResourceOf(vrow), { resource: vrow.id, blocked: true, row: vrow.index, name: vrow.display, ips: vrow.ips_blocked });
+  assert.equal(A.ipsResourceOf({ folded: 3 }), null);
+  // notes and reasons
+  const notes = A.assetsNotes(m);
+  assert.ok(notes.some((n) => n.key === "virt") && notes.some((n) => n.key === "dropped" && /426 columns \(830 cells\)/.test(n.text)), JSON.stringify(notes));
+  assert.ok(!notes.some((n) => n.key === "target"));
+  assert.match(A.REASON_TEXT.no_resource_ids, /no Azure resource ids/);
+});
+
+test("Assets model: older reports, assets off, a targeted run and the empty reasons", async () => {
+  const A = await import("../src/ui/model/assets.js");
+  const r = report();
+  const { assets, ...old } = r;
+  assert.deepEqual(A.assetsModel(old), { available: false, why: "not_in_report", target: null });
+  assert.equal(A.assetsModel({ ...r, assets: null }).why, "off");
+  const t = JSON.parse(gunzipSync(readFileSync(join(DEMO, "report.target.py.json.gz"))).toString("utf8"));
+  const tm = new ReportModel(t, { runId: "t" }).assets();
+  assert.equal(tm.targeted, true);
+  assert.deepEqual(tm.partial, ["campaign", "origin_join", "waf_then_success"]);
+  assert.equal(tm.defaults.anomalous_only, false);
+  assert.ok(tm.rows.every((x) => x.band === null));
+  assert.ok(A.assetsNotes(tm).some((n) => n.key === "target"));
+  // the targeted cells equal the full run's (contract 7, observed on the demo)
+  const full = M().assets();
+  const key = (mm, c) => `${mm.rows[c.row].key}|${mm.cols[c.col].key}`;
+  const fullBy = new Map(full.cells.map((c) => [key(full, c), c]));
+  for (const c of tm.cells) {
+    const f = fullBy.get(key(tm, c));
+    assert.ok(f, key(tm, c));
+    assert.deepEqual([c.outcome, c.flags, c.requests, c.blocked, c.paths], [f.outcome, f.flags, f.requests, f.blocked, f.paths]);
+  }
+  const empty = A.assetsModel({ ...r, assets: { ...r.assets, rows: [], cols: { fields: r.assets.cols.fields, data: [] }, cells: { fields: r.assets.cells.fields, data: [], detail: [] }, reason: "no_resource_ids" } });
+  assert.equal(empty.reason, "no_resource_ids");
+  assert.deepEqual(A.otherColumn(empty, []), []);
+});
+
+test("Assets links: Threat IPs resource filter and Investigate's host filter", async () => {
+  const m = M();
+  const a = m.assets();
+  const fd = a.rows[0];
+  const all = m.ips({ limit: 5000 }).total;
+  const on = m.ips({ resource: fd.id, limit: 5000 });
+  const want = report().ips.rows.filter((x) => x.resources.some((y) => y.id === fd.id)).length;
+  assert.equal(on.total, want);
+  assert.ok(want > 0 && want < all);
+  const blk = m.ips({ resource: fd.id, resource_blocked: true, limit: 5000 });
+  assert.equal(blk.total, report().ips.rows.filter((x) => x.resources.some((y) => y.id === fd.id && y.blocked > 0)).length);
+  assert.ok(blk.total < on.total && blk.rows.every((x) => x.resources.some((y) => y.id === fd.id && y.blocked > 0)));
+  // the host filter keeps the query's sessions with an edge on a listed host
+  const base = m.lookup({ query: "203.0.113.150", limit: 5000 });
+  const api = m.lookup({ query: "203.0.113.150", limit: 5000, hosts: ["api.contoso-shop.test"] });
+  assert.equal(base.hosts, null);
+  assert.deepEqual(api.hosts, ["api.contoso-shop.test"]);
+  assert.ok(api.sessions.total >= 1 && api.sessions.total <= base.sessions.total);
+  const none = m.lookup({ query: "203.0.113.150", hosts: ["nowhere.test"] });
+  assert.equal(none.sessions.total, 0);
+  const { hostChipText, resourceNote } = await jsx();
+  assert.equal(hostChipText("contoso-apim", ["api.contoso-shop.test"]), "Resource contoso-apim (host api.contoso-shop.test)");
+  assert.equal(hostChipText(null, ["a", "b"]), "(hosts a, b)");
+  assert.equal(resourceNote(3, { name: "shop-web", ips: 991 }), "Showing 3 of 991 addresses that engaged shop-web; the others are not listed in Threat IPs (thin sessions only, or beyond the Threat IPs row caps).");
+  // with other filters on, the note says what matches them all (review A-9)
+  assert.equal(resourceNote(3, { name: "shop-web", ips: 991 }, true), "3 listed addresses that engaged shop-web match the filters.");
+  assert.match(resourceNote(2, { name: "WAF on x", blocked: true, ips: null }), /^Showing 2 listed addresses that were blocked on WAF on x\.$/);
+});
+
+test("Assets review fixes: cut resource lists, exact address, CISA-only wording, folded other, hash caps", async () => {
+  const A = await import("../src/ui/model/assets.js");
+  const { ipsPage } = await import("../src/ui/model/ips.js");
+  const r = report();
+  // C-1: an address whose Threat IPs resource list was cut at 16 still matches the resource
+  // filter through report.assets.ip_rows; without the row index it does not
+  const fd = r.assets.rows[0];
+  const ip = "198.51.100.250";
+  const cutRow = { ...r.ips.rows[0], ip, resources: [], resources_more: 20, max_risk: 1 };
+  const rr = { ...r, ips: { ...r.ips, rows: [...r.ips.rows, cutRow] }, assets: { ...r.assets, ip_rows: { [ip]: [0] } } };
+  const page = (args) => ipsPage(rr, { limit: 5000, ...args }).rows.map((x) => x.ip);
+  assert.ok(page({ resource: fd.id, resource_row: 0 }).includes(ip));
+  assert.ok(!page({ resource: fd.id }).includes(ip));
+  assert.ok(!page({ resource: fd.id, resource_row: 1 }).includes(ip));
+  // A-5: "Threat IPs row" keeps exactly one address (q is a substring filter)
+  const one = r.ips.rows[0].ip;
+  assert.deepEqual(ipsPage(r, { ip: one }).rows.map((x) => x.ip), [one]);
+  assert.ok(ipsPage(r, { q: "203.0.113.1", limit: 5000 }).total > ipsPage(r, { ip: "203.0.113.1" }).total);
+  // A-1: a cell red only by a CISA indicator reads "IOC reached", not "Got through"
+  const m = M().assets();
+  const apim = m.cells.find((c) => m.rows[c.row].name === "contoso-apim" && m.cols[c.col].key === "203.0.113.150");
+  assert.equal(apim.outcome, 3);
+  assert.equal(A.cisaOnly(apim), true);
+  assert.equal(A.outcomeLabel(apim), "IOC reached (CISA)");
+  assert.match(A.cellText(apim, { cisa: true }), /^IOC reached \(CISA\), 60 requests, CISA indicator on this resource, the indicator request was not blocked/);
+  const fd150 = m.cells.find((c) => c.row === 0 && m.cols[c.col].key === "203.0.113.150");
+  assert.equal(A.outcomeLabel(fd150), "Got through");
+  // C-3: the folded-row vectors' "other" is exact and never negative (oc counts pairs)
+  const V = JSON.parse(readFileSync(join(UI, "..", "..", "tests", "fixtures", "assets_vectors.json"), "utf8"));
+  for (const name of ["folded_mixed_tiers", "folded_virtual_policy_a", "cap_overflow"]) {
+    const vm = A.assetsModel({ assets: V.cases.find((c) => c.name === name).expected });
+    for (const S of [A.shownColumns(vm, true), A.shownColumns(vm, false)]) {
+      for (const o of A.otherColumn(vm, S)) assert.ok(o.requests >= 0 && o.blocked >= 0 && o.oc.every((v) => v >= 0), `${name} ${JSON.stringify(o)}`);
+    }
+  }
+  // A-10: a shared link's name is capped; hosts only narrow a search this tab made (app.jsx)
+  const { parseHash } = await jsx();
+  const h = parseHash(`#investigate?hosts=a.test,b.test&name=${"N".repeat(300)}&resource=x`);
+  assert.deepEqual(h.hosts, ["a.test", "b.test"]);
+  assert.equal([...h.resourceName].length, 80);
+  assert.equal(parseHash("#assets").hosts, null);
+});
+
+test("Assets components and chart option: names, glyphs, times, escaped tooltip, structural zeros", async () => {
+  const { stripName, glyphs, assetTime, multiDayOf, assetEngagementOption } = await jsx();
+  const A = await import("../src/ui/model/assets.js");
+  globalThis.document ??= { querySelector: () => null, body: { getAttribute: () => "light" } };
+  globalThis.getComputedStyle ??= () => ({ getPropertyValue: () => "#123456" });
+  const m = M().assets();
+  assert.deepEqual(stripName({ folded: 4, layerName: "appservice" }).text, "+4 more");
+  assert.equal(stripName({ display: "a-very-long-resource-name-here", id: "/x" }).text, "a-very-lo\u2026ame-here");
+  // A-13: a virtual row keeps "WAF on " whole
+  assert.equal(stripName({ virtual: true, display: "WAF on contoso-frontdoor-production", id: "/x" }).text, "WAF on conto\u2026ction");
+  assert.equal(glyphs({ flags: A.F.SAB | A.F.CISA | A.F.X5XX }, true), " \u25b2 \u25c6 5xx");
+  assert.equal(glyphs({ flags: A.F.CISA }, false), "");
+  assert.equal(assetTime(1797238800.13, false), "09:00:00 UTC");
+  assert.equal(assetTime(1797238800.13, true), "12-14 09:00:00 UTC");
+  assert.equal(multiDayOf(m), false);
+  const shown = A.shownColumns(m, true);
+  const rows = m.rows.map((x) => x.index);
+  const other = A.otherColumn(m, shown);
+  const layout = { top: 100, bottom: 42, x0: 8, gW: 400, fit: 20, xo: 420, otherW: 58, xs: 490, sparkW: 170 };
+  const xss = { ...m, cols: m.cols.map((c, i) => (i === shown[0] ? { ...c, label: A.plainLabel("<img src=x onerror=alert(1)>{a|x}") } : c)) };
+  let tipped = null;
+  const o = assetEngagementOption({ m: xss, shown, rows, other, layout, win: [0, 19], tip: (p) => { tipped = p; return "x"; } });
+  assert.deepEqual(o.series.map((s) => s.id), ["heat", "other", "spark"]);
+  assert.equal(o.series[0].data.length, m.cells.filter((c) => shown.includes(c.col)).length);
+  assert.equal(o.xAxis[0].data[0], "<img src=x onerror=alert(1)>ax");
+  assert.equal(o.xAxis[0].axisLabel.formatter("K0015 \u00d740", shown.indexOf(m.cols.findIndex((c) => c.key === "K0015"))), "{k|K0015 \u00d740}");
+  assert.equal(o.dataZoom.length, 1);
+  assert.equal(o.aria.enabled, false);
+  assert.equal(o.tooltip.renderMode, "html");
+  assert.equal(o.tooltip.confine, true);
+  o.tooltip.formatter({ seriesId: "heat" });
+  assert.equal(tipped.seriesId, "heat");
+  const few = assetEngagementOption({ m, shown: shown.slice(0, 3), rows, other, layout: { ...layout, fit: 20 }, win: [0, 2], showOther: false });
+  assert.deepEqual(few.dataZoom, []);
+  assert.ok(!few.series.some((s) => s.id === "other"));
 });

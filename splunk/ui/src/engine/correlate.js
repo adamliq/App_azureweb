@@ -22,14 +22,16 @@ export const LATENCY_CAP = 240.0, WINDOW_BEFORE = 5.0, WINDOW_AFTER = 2.0;
 export const B_HORIZON = LATENCY_CAP + WINDOW_BEFORE + WINDOW_AFTER;
 
 /** BFact: what the heuristic join needs from a forwarded front-tier request */
-export function bFactOf(key, ts, id, latency_ms, ua_family, side, group = "", entity = "") {
-  return { kind: "bfact", key, ts, id, latency_ms, ua_family, side, group, entity };
+export function bFactOf(key, ts, id, latency_ms, ua_family, side, group = "", entity = "", front = null) {
+  // front: [group, entity, ts, id] of the Front Door row's primary view of an exactly joined
+  // APIM request (the plan only, DESIGN.md 27.3), the target of the origin_rid2 patch
+  return { kind: "bfact", key, ts, id, latency_ms, ua_family, side, group, entity, front };
 }
 export const factRef = (f) => (f.side === "afd" && f.id.startsWith("afd|") ? f.id.slice(4) : f.id);
 
 /** Patch: a heuristic-join result for a front request that lives elsewhere */
-export function patchOf(group, entity, ts, id, origin_status, sub_status, origin_rid = "") {
-  return { kind: "patch", group, entity, ts, id, origin_status, sub_status, origin_rid };
+export function patchOf(group, entity, ts, id, origin_status, sub_status, origin_rid = "", rid2_only = false, front = null) {
+  return { kind: "patch", group, entity, ts, id, origin_status, sub_status, origin_rid, rid2_only, front };
 }
 
 /** One classifier per CIDR list (null when empty) */
@@ -357,7 +359,8 @@ function match(a, F) {
   used.add(best.id);
   const corr = side === "afd" && a.ua_family === best.ua_family ? "strong" : "weak";
   a = replace(a, { ref: factRef(best), corr });
-  return [a, patchOf(best.group, best.entity, best.ts, best.id, a.status, a.sub_status, a.resource_id ? "app|" + a.resource_id : "")];
+  return [a, patchOf(best.group, best.entity, best.ts, best.id, a.status, a.sub_status, a.resource_id ? "app|" + a.resource_id : "",
+    false, best.front || null)];
 }
 
 /** Joins 3 and 5 for one b: key; items (App Service requests and BFacts) in (ts, id) order. */
@@ -385,12 +388,25 @@ export function* joinBGroup(items, cfg, stats) {
   }
 }
 
+/** A Front Door row joined exactly to an APIM request (join 2), which can carry the backend
+ * that APIM request reached as origin_rid2 (DESIGN.md 27.3) */
+export const rid2Target = (r) => (r.category === "afd" || r.category === "waf") && r.origin_rid.startsWith("apim|");
+
 /** origin_status (and the joined row's resource id) always; sub_status only when the front
- * request has none */
+ * request has none. A rid2_only patch sets origin_rid2 of an exact-join Front Door row that has
+ * none yet (the first in (ts, id) order of its APIM rows wins, as in correlate()). */
 export function applyPatch(r, p) {
+  if (p.rid2_only) {
+    if (p.origin_rid && !r.origin_rid2 && rid2Target(r) && p.origin_rid !== r.origin_rid) return replace(r, { origin_rid2: p.origin_rid });
+    return r;
+  }
   const origin_rid = p.origin_rid || "";
-  if (r.sub_status || !p.sub_status) return replace(r, { origin_status: p.origin_status, origin_rid });
-  return replace(r, { origin_status: p.origin_status, sub_status: p.sub_status, origin_rid });
+  r = r.sub_status || !p.sub_status ? replace(r, { origin_status: p.origin_status, origin_rid })
+    : replace(r, { origin_status: p.origin_status, sub_status: p.sub_status, origin_rid });
+  // a front row that no longer joins an APIM request (an App Service patch replaced its
+  // origin_rid) drops an origin_rid2 an earlier patch gave it, as correlate() never sets it
+  if (r.origin_rid2 && (!rid2Target(r) || r.origin_rid2 === r.origin_rid)) r = replace(r, { origin_rid2: "" });
+  return r;
 }
 
 /** Small-input reference: all joins in memory, requests sorted by (ts, id). */
@@ -448,6 +464,19 @@ export function correlate(items, cfg, stats = {}) {
       }
     }
     inc(stats, "patch_orphans", patches.size);
+  }
+  // DESIGN.md 27.3: the backend an exactly joined APIM request reached, onto its Front Door
+  // row (origin_rid2); with several APIM rows per reference the first in (ts, id) order wins
+  const be = new Map();
+  for (const r of out.filter((x) => x.category === "apim" && x.corr === "exact" && x.origin_rid && x.ref).sort(cmpTsId)) {
+    if (!be.has(r.ref)) be.set(r.ref, r.origin_rid);
+  }
+  if (be.size) {
+    for (let i = 0; i < out.length; i++) {
+      const r = out[i];
+      const o2 = r.tracking_ref ? be.get(r.tracking_ref) : undefined;
+      if (o2 && rid2Target(r) && o2 !== r.origin_rid) out[i] = replace(r, { origin_rid2: o2 });
+    }
   }
   return out.sort(cmpTsId);
 }

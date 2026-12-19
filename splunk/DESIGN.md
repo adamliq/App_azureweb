@@ -3069,3 +3069,93 @@ and about 0.2 s to `webprint_ir_extras` (1 461 rows). The design's estimate was 
   accepted, keep set, `_CisaTotals`), `report.cisa` (`report_base`, `fill_indicators`).
 * Vectors: `tests/fixtures/ir/vectors.json` `cisa` (cells, drops, validation, slices) and the
   `ipstats` case `cisa` (caps `[anomalous, top, cisa]`).
+
+## 25. Asset engagement: `report.assets`, the Assets tab
+
+The browser engine builds `report.assets` (version 1) byte for byte like Python. `DESIGN.md`
+section 27 is the contract (JOIN `origin_rid2`, the 17-slot rid vector, `edge_rm`, `rid_rules`,
+FPRINT cells, the thin `T_RID`, rows, columns, cells, caps, targeted mode). This section covers
+the port, the tab, the tests and who owns which file.
+
+### 25.1 Port (`splunk/ui/src/engine/`)
+
+| File | Change |
+|---|---|
+| `assets.js` (new) | the port of `webprint/assets.py`: constants (`caps`), KMV, outcome tiers and flags, risk, campaign collapse, `AssetPop`, `build`, the thin-tally helpers (`thinRidAdd`, `thinRidPut`, `thinRidPairs`) |
+| `parser.js` | `origin_rid2` is the last field of the request row (index 53) |
+| `correlate.js` | the reference post-pass, the streaming correlator's `fdref` / `_rid2` and `assets_rid2_missed`, `BFact.front` = `[group, entity, ts, id]`, `Patch.rid2_only` |
+| `plan.js`, `pipeline.js` | the rid2 patch is routed to the Front Door row's partition at rank 0, after that row's own patch; REDUCE keeps a list of patches per request |
+| `aggregate.js` | the rid vector, `EdgeAcc.rks`, per-rid WAF rule labels, `edge_rm`, `rid_rules`; the exactly joined APIM row is not credited |
+| `ipstats.js` | `IpAcc.cells`, `T_RID = 12`, `AssetPop` in the parent stream, `report.assets = assets.build(...)` (null with `assets_enabled = false`) |
+| `hash.js` | a non-caching `pathHash` for the KMV |
+| `index.js` | exports; `assets` in the view-query list |
+
+The JS fold has no merge between workers (the worker pool only scores), so the determinism
+check is partitions and join shards 1, 3 and 8 against Python's workers 1 and 3. The memory gate
+(300 B per cell) is missed: 567 B per cell measured (`bench/assets_memory.mjs`), so the
+high-cardinality limit drops to about 1 million addresses per 4 GB worker, or 1.5 million with
+`assets_enabled = false` (`splunk/PERFORMANCE.md`).
+
+### 25.2 The tab (`splunk/ui/src/ui/`)
+
+**Assets** sits between Threat IPs and Graph. The files:
+
+* `model/assets.js`: pure decode of `report.assets`; columns in UI order (`max_risk` from the
+  Threat IPs row or the campaign, highest first, null last, then build order); the "Anomalous
+  or CISA" filter; the exact "other" (each row's sums less every column that passes the filter,
+  whatever the scroll); find; cell texts and reasons; click-target validation (an IP literal
+  or `^K\d+$`). `ReportModel.assets()` serves it as the `assets` view query.
+* `charts.jsx`: `assetEngagementOption` (an ECharts custom series).
+* `components/AssetStrip.jsx`, `AssetTable.jsx` (`role="grid"`, roving tabindex) and
+  `AssetDetail.jsx` (the pinned detail, built from text nodes).
+* `views/assets.jsx`: controls, legend, caption, canvas keyboard with a polite live region,
+  notes, reason and re-run states.
+* `app.jsx`: the tab; `investigate(q, {hosts, resource, resourceName})`, with the filter kept in
+  `#investigate?hosts=...`.
+* `engine/lookup.js`: an optional `hosts` filter.
+* `views/ips.jsx` and `model/ips.js`: `resource`, `resource_blocked` and `resource_row` (the
+  addresses whose resource list was cut at 16, through `report.assets.ip_rows`) filters, and
+  an exact `ip` filter for the Assets view's "Threat IPs row".
+* `style.css`: the `--cell-*` tokens for both themes.
+
+All log-derived text (resource names, rule labels, hosts, campaign samples) is rendered as text
+nodes or escaped tooltip HTML. Portal links are built only from strict resource ids
+(`https://portal.azure.com/#resource/subscriptions/...`, `rel="noopener noreferrer"`). No new
+host, dependency or permission is added, so `APPINSPECT.md` is unchanged.
+
+### 25.3 Tests
+
+* `splunk/ui/test/assets.test.mjs`:
+  * the 22 build vectors (15 frozen design cases and 7 review regressions), byte-equal to
+    Python;
+  * the `vectors.json` "assets" join and aggregate cases, through the reference correlator and
+    the plan at 1 and 4 partitions;
+  * the demo block at partitions 1, 3 and 8;
+  * "other" is never negative, and `assets_enabled` off gives null;
+  * a targeted run equals `report.target.py.json.gz`.
+* `test/ui.test.mjs`: the model, links and the chart option.
+* `test/browser/assets.spec.cjs`:
+  * light and dark at 1280-1920 px and at 125% zoom, with rows aligned and 3:1 cell contrast;
+  * CVD screenshots and the keyboard;
+  * the Table equals the chart;
+  * Investigate and Threat IPs click-through;
+  * an XSS fixture;
+  * forced colours and a targeted run.
+* `tests/test_js_parity.py`: the demo report (with `report.assets`), targeted runs and the
+  estate3 variants are byte-identical.
+* The docker e2e (`page_e2e.cjs`) opens **Assets** on the full run and on the targeted run. On
+  both, the Table cells, the column order and the exact "other" must equal the run's own
+  `report.assets` through `model/assets.js`, and so must the strip's per-resource numbers (IPs,
+  anomalous IPs, blocked->2xx IPs, risk). On the full run it also checks the caption counts,
+  one strip row per resource, a pinned cell's detail and its portal link; the classic view now
+  boots with 10 tabs. It takes screenshots
+  `screenshot-asset-engagement.png` (dark), `-light.png` and `screenshot-asset-detail.png`.
+  The canonical reports, which carry `report.assets`, must still equal Python's.
+
+### 25.4 Ownership
+
+* Python: `webprint/assets.py` and the JOIN / REDUCE / FPRINT hooks (`DESIGN.md` 27.1).
+* Engine port: `splunk/ui/src/engine/assets.js` and the hooks in 25.1.
+* UI: the files in 25.2.
+* Integration: `page_e2e.cjs`, the screenshots, `RESULTS.md`, `PARITY.md` and both
+  PERFORMANCE files.

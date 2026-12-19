@@ -270,12 +270,16 @@ def _ir_version(path: Path) -> int:
 
 
 def _strip_resources(report: dict) -> dict:
-    """The report without what only the whole resource ids give (DESIGN.md 25.5)."""
+    """The report without what only the whole resource ids give (DESIGN.md 25.5): the
+    `report.ips` resources and the identity fields of the `report.assets` rows."""
     ips = report.get("ips") or {}
     (ips.get("totals") or {}).pop("resources", None)
     for r in ips.get("rows") or ():
         r.pop("resources", None)
         r.pop("resources_more", None)
+    for r in (report.get("assets") or {}).get("rows") or ():   # report.assets (DESIGN.md 27.9)
+        for k in ("by_category", "id", "key", "name", "provider", "resource_group", "subscription"):
+            r.pop(k, None)
     return report
 
 

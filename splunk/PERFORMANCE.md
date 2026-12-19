@@ -490,6 +490,49 @@ fold is still O(addresses): at about 2.2 KB per address (regular plus thin), a w
 4 GB heap holds roughly 1.5 million distinct addresses. Larger inputs need the Python engine,
 which spills the per-address partials to disk (DESIGN.md 25.4).
 
+**With asset engagement (`report.assets`, the default since DESIGN.md 27)** the limit is lower:
+each regular address also keeps its asset cells (about 570 B per cell, two cells for a typical
+Front Door + backend address) and each thin-only address a small resource tally (+70 B); see
+"Asset engagement" below. At about 3.35 KB per address (regular plus thin), a 4 GB worker holds
+**roughly 1 million** distinct addresses. Setting `assets_enabled = false` (Settings) drops the
+cells and restores the 1.5 million figure (the thin tally is kept either way: 2.2 KB).
+
+## Asset engagement (`report.assets`): memory in the browser fold
+
+`bench/assets_memory.mjs` (node 22, `--expose-gc`, 2026-12-18) feeds N regular addresses, one
+ip: session each with two resource ids (Front Door and APIM), three edges with `edge_rm`, a WAF
+rule on a quarter of them, to an `IpFold` with and without cells (`assets_enabled`), and N
+thin-only addresses with and without the `T_RID` tally, then runs `build()` with the assets
+block. Retained heap:
+
+| | 200 000 + 200 000 | 1 000 000 + 1 000 000 |
+|---|---|---|
+| regular address, cells off / on | 1 803 / 2 938 B | 1 799 / 2 934 B |
+| per cell (2 per address) | 567 B | 567 B |
+| thin-only address, without / with `T_RID` | 349 / 421 B | 345 / 417 B |
+| heap before / after `build()` | 714 / 904 MB | 3 548 / 4 428 MB |
+| `build()` (ips + assets) | 3.7 s | 23.1 s |
+| `report.assets` | 57 KB, 3 rows, 128 columns, 384 cells | 57 KB |
+
+The design gate (DESIGN.md 27 / design section 9) was 300 B per cell; the fold is **above it at
+567 B**, so the high-cardinality limit above is lowered and `assets_enabled = false` is the
+documented way back to the old limit. The first version measured 936 B per cell and 597 B per
+thin address; what brought it down without changing a byte of output: the cell's KMV, host list
+and bucket counts are exact-size arrays (`splice` left 16+ slots of slack in each; the buckets
+were a `Map`), the per-address counter entry (`SPECIAL`) is made only when a count is non-zero,
+and the thin `T_RID` tally is a flat `[key, requests, blocked, ...]` array instead of a `Map`
+of pairs. What is left is the 25-slot cell itself (about 250 B with its two boxed timestamps),
+the per-address `Map` of cells, and the small arrays; getting under 300 B would need a packed
+numeric store per address. Python keeps about 1.2 KB per cell in a partition (spilled to disk).
+
+**Docker e2e** (2026-12-19, `run_e2e.sh` RUNGS=gpu,js, the live day, 56 185 rows): full Analyse
+22.3 s (gpu) and 21.9 s (js), targeted 203.0.113.150 1.7 / 1.8 s; the 2026-12-18 CISA run on the
+same estate took 19.0 / 19.1 s and 1.5 / 1.5 s. Baseline builds took 29.3 / 28.9 s against
+24.6 / 25.0 s with no engine change in the baseline path beyond the REDUCE hooks, so part of the
+difference is the shared machine (the Python bench in `docs/PERFORMANCE.md` 13 shows no stage
+slower than noise); the upper bound for the assets cost in the browser is about +15% of Analyse.
+The canonical report grows by 59 KB (`report.assets`, +0.4%).
+
 ## CISA ARTEX indicators (table `c261455@fceb8a6c854a`): overhead
 
 The indicator table (454 indicators) is matched once per record, before redaction, where the

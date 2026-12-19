@@ -75,6 +75,15 @@ from the engine and should not be edited.
      Azure portal link). It is computed only from the data of this run plus the baseline for
      "seen before": no history across runs, no threat intelligence, no response or ticket
      metrics, no outbound traffic.
+   * **Assets**: for each Azure resource on the request path (Front Door, the WAF on each
+     profile, API Management, App Service), which of the run's riskiest addresses and
+     campaigns reached it and how far they got: Seen, Denied (WAF block, 401/403, failed
+     attack) or Got through (a blocked route then a success, an attack answered 2xx/3xx, or a
+     CISA indicator on that resource, shown as "IOC reached (CISA)" when it is the only reason). Each resource has a strip with its addresses, blocks,
+     paths and risk and a link to the Azure portal; an exact "other" column sums the addresses
+     without a column. The Table view is a keyboard grid of the same cells. A pinned cell opens
+     Investigate on that address and the cell's hosts, its Threat IPs row or the Azure portal.
+     Set `assets_enabled` to false in the configuration to leave it out.
    * **Graph**: clients, sessions, routes, hosts, campaigns and clusters as a network.
    * **CISA ARTEX indicators**: the app also matches every record against the indicators of
      CISA's Sigma rule 261455 for the ARTEX framework (TLP:CLEAR: addresses, domains, hashes,

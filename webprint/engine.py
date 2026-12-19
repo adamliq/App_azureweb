@@ -759,7 +759,7 @@ def _detect_part(args) -> list:
     run, profiles, cfg, batch, emb = c["run"], c["profiles"], c["cfg"], c["batch"], c["emb"]
     pc: _PatternCtx | None = c.get("pat")
     ipw = c.get("ips")          # (window, geo) of the Threat IPs fold (section 25)
-    ipp = ipstats.IpPart(ipw[0], ipw[1]) if ipw is not None else None
+    ipp = ipstats.IpPart(*ipw) if ipw is not None else None
     it = run.iter_part(Path(path)) if run is not None else iter(c["aggs"][part])
     out = []
     fps = []
@@ -888,7 +888,7 @@ def _detect(run, aggs_by_part, parts, work, state, batch, stats, window, n_reque
     enr = Enricher(cfg)
     _CTX.update(run=run, aggs=aggs_by_part, profiles=state.profiles, cfg=cfg, batch=batch,
                 emb=state.embedder, pat=pctx,
-                ips=(window, enr.status in ("asn", "geo", "asn+geo")))
+                ips=(window, enr.status in ("asn", "geo", "asn+geo"), cfg.assets_enabled))
     prog.step("fingerprint", "fingerprinting live sessions", n_sessions)
     args = [(str(p) if p is not None else "", str(work / f"fp{i:05d}.run"), i)
             for i, p in enumerate(parts)]

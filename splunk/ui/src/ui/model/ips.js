@@ -51,18 +51,34 @@ const SORT_VAL = {
 /** Does a row touch the subscription / resource group filter? */
 const inScope = (row, sub, rg) => !sub && !rg ? true
   : (row.resources || []).some((r) => (!sub || r.subscription === sub) && (!rg || r.resource_group === rg));
+/** Does a row engage one resource (the Assets view's filter: a resource id, and for a virtual
+ * WAF row its Front Door profile with blocked requests)? */
+const onResource = (row, id, blocked) => (row.resources || []).some((r) => r.id === id && (!blocked || (r.blocked || 0) > 0));
+/** The addresses whose Threat IPs `resources` list was cut (resources_more > 0) that engaged the
+ * report.assets row `ri` (report.assets.ip_rows), or null. */
+function cutRowsOn(r, ri) {
+  const m = r?.assets?.ip_rows;
+  if (!Number.isInteger(ri) || !m || typeof m !== "object") return null;
+  const out = new Set();
+  for (const [a, rs] of Object.entries(m)) if (Array.isArray(rs) && rs.includes(ri)) out.add(a);
+  return out;
+}
 
 /**
  * The top-IP rows: {filter, cisa, q, attack, subscription, resource_group, sort: {key, dir}, offset, limit}
- * -> {available, total, offset, rows, rowsTotal, rowsKept, other}. `cisa` ("any" | "strong" |
+ * -> {available, total, offset, rows, rowsTotal, rowsKept, other}. `resource` (an Azure resource id,
+ * with `resource_blocked` for the Assets view's virtual WAF rows) keeps the rows that engaged it;
+ * `resource_row` (its report.assets row) also keeps the addresses whose `resources` list was cut
+ * at 16 but that engaged it (report.assets.ip_rows). `ip` keeps exactly one address. `cisa` ("any" | "strong" |
  * "medium" | "weak" | "attributed" | "shared_egress" | "claimed") narrows the rows to addresses
  * with a CISA rule hit (design 11.7); filter "cisa" is the same as cisa "any".
  */
 export function ipsPage(r, { filter = "all", cisa = null, q = "", attack = null, subscription = null, resource_group = null,
-  sort = { key: "risk", dir: "desc" }, offset = 0, limit = 200 } = {}) {
+  resource = null, resource_blocked = false, resource_row = null, ip = null, sort = { key: "risk", dir: "desc" }, offset = 0, limit = 200 } = {}) {
   const ips = ipsBlock(r);
   if (!ips) return { available: false, total: 0, offset: 0, rows: [], rowsTotal: 0, rowsKept: 0, other: null };
   const text = String(q || "").trim().toLowerCase();
+  const cut = resource ? cutRowsOn(r, resource_row) : null;
   const want = {
     all: () => true, anomalous: (x) => x.anomalies > 0, malicious: (x) => x.verdict === "likely_malicious",
     new: (x) => x.baseline === "new", sab: (x) => (x.success_after_block || 0) > 0, direct: (x) => !!x.direct_to_origin,
@@ -72,6 +88,8 @@ export function ipsPage(r, { filter = "all", cisa = null, q = "", attack = null,
     && (!cisa || cisaWant(x.cisa, cisa))
     && (!attack || (x.attacks || []).some((a) => a.id === attack))
     && inScope(x, subscription, resource_group)
+    && (!ip || x.ip === ip)
+    && (!resource || onResource(x, resource, !!resource_blocked) || (cut !== null && cut.has(x.ip)))
     && (!text || haystack(x).includes(text)));
   const key = Object.hasOwn(SORT_VAL, sort?.key) ? sort.key : "risk";
   const val = SORT_VAL[key];

@@ -488,7 +488,7 @@ def test_thin_tallies_from_the_sessionizer():
     assert addr == A
     h, d = math.floor(T0 / 3600), math.floor(T0 / 86400)
     assert t == [2, 3, T0 + 10, T0 + 9000, 5, 7, 1, 1, 1200.0, [[h, 2], [h + 2, 1]], [[d, 3]],
-                 None]                                         # no CISA hit
+                 None, []]                          # no CISA hit, no resource id (T_RID)
 
 
 # =============================================================================== sign-ins

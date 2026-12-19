@@ -674,6 +674,9 @@ class Config:
     # suppressed hits are counted (parse_stats.cisa_suppressed), never silently dropped
     cisa_suppress: list[dict] = field(default_factory=list)
 
+    # --- asset engagement (DESIGN.md section 27) -----------------------------------------
+    assets_enabled: bool = True       # report.assets (the Assets tab); False -> null, no cells kept
+
     # --- execution (EXEC_FIELDS: never saved, never change a result) -------------------
     workers: int = 0                  # 0 -> os.cpu_count(); 1 -> in-process, no pool
     partitions: int = 64              # entity partitions (section 2.3.2)

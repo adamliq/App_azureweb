@@ -4,7 +4,7 @@
 // with deltas, the per-bucket series, the top-IP table (a row opens Investigate), the attack
 // types with MITRE ids, the outcome per attack type, the targeted assets and Azure resources
 // (the resource filter narrows the table too) and the engagement mix.
-import { useCallback, useContext, useMemo, useRef, useState } from "preact/hooks";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { Ctx, NoRun } from "../app.jsx";
 import { Card, Tile, Seg, Verdict, Risk, EntityCell, Empty, ErrorNote, useAsync, MixBar, Delta } from "../components/basic.jsx";
 import { VirtualTable } from "../components/VirtualTable.jsx";
@@ -127,6 +127,16 @@ export function ipColumns(onInvestigate, data) {
       title: (r) => (r.time_to_detect_s !== null && r.time_to_detect_s !== undefined ? `looked normal for ${fmtDur(r.time_to_detect_s)}; ` : "") + (r.time_to_block_s !== null && r.time_to_block_s !== undefined ? `first WAF block ${fmtDur(r.time_to_block_s)} after its first malicious request` : "never blocked") },
     { key: "bytes", label: "Bytes out", width: 90, num: true, render: (r) => fmtBytes(r.bytes_out), title: (r) => `in ${fmtBytes(r.bytes_in)} \u00b7 out ${fmtBytes(r.bytes_out)}` },
   ];
+}
+
+/** The asset filter's note: "showing K of N addresses that engaged <name>". With other filters
+ * on (text, attack, subscription or resource group, a Show filter), K is what matches them all. */
+export function resourceNote(k, r, narrowed = false) {
+  const n = r?.ips;
+  const what = r?.blocked ? `were blocked on ${r.name}` : `engaged ${r?.name || "the resource"}`;
+  if (narrowed) return `${fmtNum(k)} listed addresses that ${what} match the filters.`;
+  return n === null || n === undefined ? `Showing ${fmtNum(k)} listed addresses that ${what}.`
+    : `Showing ${fmtNum(k)} of ${fmtNum(n)} addresses that ${what}; the others are not listed in Threat IPs (thin sessions only, or beyond the Threat IPs row caps).`;
 }
 
 /** "Show as table" for a chart: a plain table of the same numbers. */
@@ -315,7 +325,7 @@ function CisaTotals({ c }) {
 }
 
 export function IpsView() {
-  const { api, run, setTab, theme, investigate } = useContext(Ctx);
+  const { api, run, setTab, theme, investigate, focus, setFocus } = useContext(Ctx);
   const can = !!run && api.can("ipsSummary");
   const sum = useAsync(() => (can ? api.q("ipsSummary") : null), [run?.runId, can]);
   const [filter, setFilter] = useState("all");
@@ -324,13 +334,29 @@ export function IpsView() {
   const [attack, setAttack] = useState(null);
   const [sub, setSub] = useState("");
   const [rg, setRg] = useState("");
+  // the Assets view's resource filter (DESIGN.md 27): {resource: id, blocked, name, ips}
+  const [resF, setResF] = useState(null);
+  // the Assets view's "Threat IPs row": exactly one address (not the substring text filter)
+  const [ipF, setIpF] = useState(null);
+  const fi = focus?.ips;
+  useEffect(() => {
+    if (!fi) return;
+    setResF(fi.resource ? { resource: fi.resource, blocked: !!fi.blocked, row: Number.isInteger(fi.row) ? fi.row : null, name: fi.name || "", ips: fi.ips ?? null } : null);
+    setIpF(typeof fi.ip === "string" && fi.ip ? fi.ip : null);
+    setQ(fi.q || "");
+    setFilter(fi.filter || "all");
+    setAttack(null); setSub(""); setRg("");
+    setFocus((f) => ({ ...f, ips: null }));   // applied once: a later visit keeps the user's own filters
+    requestAnimationFrame(() => tableRef.current?.scrollIntoView?.({ block: "start" }));
+  }, [fi?.at]);
   const [sort, setSort] = useState({ key: "risk", dir: "desc" });
   const [total, setTotal] = useState(null);
   const tableRef = useRef(null);
   const s = sum.data;
   const onInvestigate = useCallback((ip) => investigate(ip), [investigate]);
   const columns = useMemo(() => ipColumns(onInvestigate, s?.data), [onInvestigate, s]);
-  const args = { filter, q: q.trim(), attack, subscription: sub || null, resource_group: rg || null, sort, ...(filter === "cisa" && cisaF !== "any" ? { cisa: cisaF } : {}) };
+  const args = { filter, q: q.trim(), attack, subscription: sub || null, resource_group: rg || null, sort,
+    ...(resF ? { resource: resF.resource, resource_blocked: resF.blocked, resource_row: resF.row } : {}), ...(ipF ? { ip: ipF } : {}), ...(filter === "cisa" && cisaF !== "any" ? { cisa: cisaF } : {}) };
   const queryKey = `${run?.runId}|${JSON.stringify(args)}`;
   const fetchPage = useCallback((offset, limit) => api.q("ips", { ...args, offset, limit }).then((x) => { setTotal(x.total); return { total: x.total, rows: x.rows }; }), [queryKey]);
   const t = useMemo(() => themeVars(), [theme]);
@@ -366,8 +392,11 @@ export function IpsView() {
           {filter === "cisa" && <Seg value={cisaF} label="CISA IOC" options={CISA_FILTERS} onChange={setCisaF} />}
           <input class="wp-input" type="search" placeholder="Filter address, pattern, MITRE id, host, campaign" value={q} onInput={(e) => setQ(e.target.value)} style={{ flex: "1 1 220px" }} aria-label="Filter IPs" data-testid="ips-filter" />
           {attack && <span class="wp-tag own wp-chip">attack: {patternLabel(attack)} <button class="wp-iconbtn x" type="button" aria-label="Clear the attack filter" onClick={() => setAttack(null)}>{"\u2715"}</button></span>}
+          {ipF && <span class="wp-tag own wp-chip" data-testid="ips-ip-chip">address: {ipF} <button class="wp-iconbtn x" type="button" aria-label="Clear the address filter" onClick={() => setIpF(null)}>{"\u2715"}</button></span>}
+          {resF && <span class="wp-tag own wp-chip" data-testid="ips-resource-chip" title={resF.resource}>{resF.blocked ? "blocked on" : "engaged"}: {capText(resF.name, 30)} <button class="wp-iconbtn x" type="button" aria-label="Clear the asset filter" onClick={() => setResF(null)}>{"\u2715"}</button></span>}
           {(sub || rg) && <span class="wp-tag own wp-chip" title={sub || ""}>resource: {rg ? capText(rg, 30) : `sub ${shortSub(sub)}`} <button class="wp-iconbtn x" type="button" aria-label="Clear the resource filter" onClick={() => { setSub(""); setRg(""); }}>{"\u2715"}</button></span>}
         </div>
+        {resF && total !== null && <p class="wp-small wp-muted" data-testid="ips-resource-note" style={{ margin: "0 0 8px" }}>{resourceNote(total, resF, !!(q.trim() || attack || sub || rg || ipF || filter !== "all"))}</p>}
         <VirtualTable columns={columns} fetchPage={fetchPage} queryKey={queryKey} sort={sort} onSort={setSort} height={520} freeze={2}
           rowKey={(r) => r.ip} onRowClick={(r) => investigate(r.ip)} label="Top IPs" />
         {s.cisa && <CisaTotals c={s.cisa} />}

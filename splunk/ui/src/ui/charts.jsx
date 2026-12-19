@@ -13,6 +13,8 @@ import { fnv32 } from "./model/report.js";
 echarts.use([BarChart, ScatterChart, HeatmapChart, CustomChart, GridComponent, TooltipComponent, LegendComponent,
   MarkLineComponent, MarkAreaComponent, DataZoomComponent, VisualMapComponent, CanvasRenderer]);
 
+export { echarts };
+
 export function themeVars() {
   const el = document.querySelector(".wp-root") || document.body;
   const cs = getComputedStyle(el);
@@ -339,5 +341,159 @@ export function categoryBarsOption({ labels, series, valueName = "IPs" }) {
     xAxis: { type: "category", data: labels, ...axisCommon(t), axisTick: { show: false } },
     yAxis: { type: "value", minInterval: 1, ...axisCommon(t) },
     series: series.map((s) => ({ type: "bar", name: s.name, data: s.values, barMaxWidth: 22, barGap: "10%", itemStyle: { color: s.color, borderRadius: [3, 3, 0, 0] } })),
+  };
+}
+
+// ---------------------------------------------------------------- Assets (DESIGN.md 27, contract 10)
+/** The per-theme cell colours (fixed lightness, at least 3:1 against --surface-1). */
+export function cellColors() {
+  const el = document.querySelector(".wp-root") || document.body;
+  const cs = getComputedStyle(el);
+  const v = (n) => cs.getPropertyValue(n).trim();
+  return { 1: v("--cell-seen"), 2: v("--cell-denied"), 3: v("--cell-through") };
+}
+export const ASSET_ROW_H = 26;
+const GLYPH_SAB = "\u25b2", GLYPH_CISA = "\u25c6", GLYPH_WEAK = "\u25c7";
+
+function assetCellShape(rect, c, ctx) {
+  const { t, oc, metric, row, cisaOn, focus } = ctx;
+  const col = oc[c.outcome] || t.axis;
+  const f = c.flags || 0;
+  const v = metric === "paths" ? (c.paths ?? null) : metric === "blocked" ? (row && (row.layer === 2 || row.layer === 3) ? null : c.blocked || 0) : c.requests || 0;
+  const ch = [{ type: "rect", shape: { x: rect.x + 1.5, y: rect.y + 1.5, width: rect.width - 3, height: rect.height - 3, r: 2 },
+    style: { fill: "rgba(0,0,0,0)", stroke: col, lineWidth: 1, lineDash: v === null ? [2, 2] : null } }];
+  if (v === null) {
+    ch.push({ type: "text", style: { text: "n/a", x: rect.x + rect.width / 2, y: rect.y + rect.height / 2, align: "center", verticalAlign: "middle", fill: t.text2, fontSize: 8 } });
+  } else if (v > 0) {
+    const s = [0.4, 0.55, 0.7, 0.85, 1][Math.min(4, Math.floor(Math.log10(v)))];
+    const iw = (rect.width - 6) * s, ih = (rect.height - 6) * s;
+    const ix = rect.x + (rect.width - iw) / 2, iy = rect.y + (rect.height - ih) / 2;
+    ch.push({ type: "rect", shape: { x: ix, y: iy, width: iw, height: ih, r: 1 }, style: { fill: col } });
+    if (c.outcome === 3) {
+      // diagonal hatch: 3.4 px fill bands between 1.6 px surface lines
+      for (let k = -ih; k < iw; k += 5) {
+        const xa = ix + Math.max(0, k), ya = iy + ih - Math.max(0, -k), len = Math.min(iw - Math.max(0, k), ih - Math.max(0, -k));
+        if (len > 0) ch.push({ type: "line", shape: { x1: xa, y1: ya, x2: xa + len, y2: ya - len }, style: { stroke: t.surface, lineWidth: 1.6 } });
+      }
+    }
+  }
+  const glyph = (text, x, y, align) => ch.push({ type: "text", style: { text, x, y, align, verticalAlign: "top", fill: t.text, fontSize: 8.5, stroke: t.surface, lineWidth: 2 } });
+  const cisa = cisaOn ? (f & 4 ? GLYPH_CISA : f & 256 ? GLYPH_WEAK : "") : "";
+  // both 8.5 px glyphs fit from 16 px (the usual fit is about 20 px); below, CISA wins (legend)
+  if (rect.width < 16) {
+    if (cisa) glyph(cisa, rect.x + rect.width - 2, rect.y + 3, "right");
+    else if (f & 128) glyph(GLYPH_SAB, rect.x + 2, rect.y + 3, "left");
+  } else {
+    if (f & 128) glyph(GLYPH_SAB, rect.x + 2, rect.y + 3, "left");
+    if (cisa) glyph(cisa, rect.x + rect.width - 2, rect.y + 3, "right");
+  }
+  if (f & 1024) ch.push({ type: "line", shape: { x1: rect.x + rect.width - 8, y1: rect.y + rect.height - 3, x2: rect.x + rect.width - 3, y2: rect.y + rect.height - 3 }, style: { stroke: t.text, lineWidth: 1.5 } });
+  if (focus) ch.push({ type: "rect", shape: { x: rect.x, y: rect.y, width: rect.width, height: rect.height, r: 2 }, style: { fill: "rgba(0,0,0,0)", stroke: t.accent, lineWidth: 2 } });
+  return { type: "group", children: ch };
+}
+
+/**
+ * The asset engagement heatmap (contract 10): a custom series of cells (outcome border and fill
+ * at fixed lightness, inner square by the metric's log step, hatch on "got through", glyph slots),
+ * the "other" column as a stacked outcome bar with its address count, per-row sparklines on one
+ * shared time axis, and a horizontal column window (dataZoom slider). Every string from the data
+ * reaches the canvas as plain text (labels stripped of rich-text markup) and the tooltip through
+ * esc(); the tooltip uses CSS classes only.
+ *   m: assetsModel(); shown: column indexes in order; rows: visible row indexes; other: otherColumn()
+ *   layout: {top, bottom, x0, gW, xo, otherW, xs, sparkW, fit}; win: [start, end] positions
+ */
+export function assetEngagementOption({ m, shown, rows, other, metric = "requests", layout, win, focus = null, sparkShared = false,
+  showOther = true, tip }) {
+  const t = { ...themeVars(), accent: getComputedStyle(document.querySelector(".wp-root") || document.body).getPropertyValue("--accent").trim() };
+  const oc = cellColors();
+  const rpos = new Map(rows.map((ri, i) => [ri, i]));
+  const cpos = new Map(shown.map((ci, i) => [ci, i]));
+  const data = [];
+  for (const c of m.cells) {
+    const x = cpos.get(c.col), y = rpos.get(c.row);
+    if (x === undefined || y === undefined) continue;
+    data.push([x, y, c.index]);
+  }
+  const yCats = rows.map((_, i) => i);
+  const labels = shown.map((ci) => m.cols[ci].label);
+  const series = [];
+  const maxB = Math.max(0, ...rows.map((ri) => m.rows[ri].series?.length || 0));
+  const sharedMax = Math.max(1, ...rows.flatMap((ri) => m.rows[ri].series || []));
+  const ctx = { t, oc, metric, cisaOn: !!m.data.cisa };
+  series.push({ id: "heat", type: "custom", xAxisIndex: 0, yAxisIndex: 0, data, clip: true,
+    renderItem: (params, api) => {
+      const p = api.coord([api.value(0), api.value(1)]), s = api.size([1, 1]);
+      const c = m.cells[api.value(2)];
+      return assetCellShape({ x: p[0] - s[0] / 2, y: p[1] - s[1] / 2, width: s[0], height: s[1] }, c,
+        { ...ctx, row: m.rows[c.row], focus: !!focus && focus.pos === api.value(0) && focus.rpos === api.value(1) });
+    } });
+  // the keyboard focus on an empty cell
+  if (focus && focus.pos >= 0) {
+    series.push({ id: "focus", type: "custom", xAxisIndex: 0, yAxisIndex: 0, data: [[focus.pos, focus.rpos]], clip: true, silent: true, z: 5,
+      renderItem: (params, api) => {
+        const p = api.coord([api.value(0), api.value(1)]), s = api.size([1, 1]);
+        return { type: "rect", shape: { x: p[0] - s[0] / 2, y: p[1] - s[1] / 2, width: s[0], height: s[1], r: 2 }, style: { fill: "rgba(0,0,0,0)", stroke: t.accent, lineWidth: 2 } };
+      } });
+  }
+  if (showOther) {
+    series.push({ id: "other", type: "custom", xAxisIndex: 1, yAxisIndex: 1, data: rows.map((ri, i) => [0, i, ri]),
+      renderItem: (params, api) => {
+        const p = api.coord([0, api.value(1)]), s = api.size([1, 1]);
+        const rect = { x: p[0] - s[0] / 2, y: p[1] - s[1] / 2, width: s[0], height: s[1] };
+        const o = other[api.value(2)];
+        const n = o.oc[0] + o.oc[1] + o.oc[2];
+        const isFocus = focus && focus.pos === -1 && focus.rpos === api.value(1);
+        const ch = [{ type: "rect", shape: { x: rect.x + 1.5, y: rect.y + 1.5, width: rect.width - 3, height: rect.height - 3, r: 2 }, style: { fill: "rgba(0,0,0,0)", stroke: isFocus ? t.accent : t.axis, lineWidth: isFocus ? 2 : 1 } }];
+        if (n > 0) {
+          let x = rect.x + 4;
+          const w = rect.width - 8, y = rect.y + rect.height - 8;
+          for (let k = 0; k < 3; k++) {
+            const ww = (w * Math.max(0, o.oc[k])) / n;
+            if (ww > 0) { ch.push({ type: "rect", shape: { x, y, width: ww, height: 4 }, style: { fill: oc[k + 1] } }); x += ww; }
+          }
+        }
+        ch.push({ type: "text", style: { text: o.ips === null ? "\u2013" : o.ips.toLocaleString("en-US"), x: rect.x + rect.width / 2, y: rect.y + 3, align: "center", verticalAlign: "top", fill: t.text2, fontSize: 9.5 } });
+        return { type: "group", children: ch };
+      } });
+  }
+  if (layout.sparkW > 0 && maxB > 0) {
+    series.push({ id: "spark", type: "custom", xAxisIndex: 2, yAxisIndex: 2, silent: true, data: rows.map((ri, i) => [0, i, ri]),
+      renderItem: (params, api) => {
+        const i = api.value(1), ser = m.rows[api.value(2)].series;
+        const cy = api.coord([0, i])[1];
+        if (!ser || !ser.length) return { type: "text", style: { text: "\u2013", x: params.coordSys.x, y: cy, fill: t.text2, verticalAlign: "middle", fontSize: 10 } };
+        const mx = sparkShared ? sharedMax : Math.max(1, ...ser);
+        const h = api.size([0, 1])[1] - 8, yb = cy + h / 2;
+        const pts = ser.map((v, b) => [api.coord([b, i])[0], yb - (h * v) / mx]);
+        return { type: "group", children: [
+          { type: "polygon", shape: { points: [[pts[0][0], yb], ...pts, [pts[pts.length - 1][0], yb]] }, style: { fill: t.s1, opacity: 0.18 } },
+          { type: "polyline", shape: { points: pts }, style: { stroke: t.s1, lineWidth: 1.3, fill: null } },
+          { type: "text", style: { text: Math.max(...ser).toLocaleString("en-US"), x: params.coordSys.x + params.coordSys.width + 4, y: cy, fill: t.text2, fontSize: 9.5, verticalAlign: "middle" } }] };
+      } });
+  }
+  const top = layout.top, bottom = layout.bottom;
+  return {
+    animation: false, aria: { enabled: false }, backgroundColor: "transparent",
+    tooltip: { trigger: "item", confine: true, renderMode: "html", backgroundColor: t.surface, borderColor: t.axis, borderWidth: 1,
+      textStyle: { color: t.text, fontSize: 12 }, extraCssText: "max-width:360px;white-space:normal;", className: "wp-atip-box",
+      formatter: (p) => (tip ? tip(p) : "") },
+    grid: [{ left: layout.x0, width: Math.max(1, layout.gW), top, bottom },
+      { left: layout.xo, width: layout.otherW, top, bottom },
+      { left: layout.xs, width: Math.max(1, layout.sparkW - 40), top, bottom }],
+    xAxis: [
+      { gridIndex: 0, type: "category", data: labels, position: "top", axisTick: { show: false }, axisLine: { show: false },
+        axisLabel: { rotate: 90, interval: 0, fontSize: 10.5, fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace", color: t.text2,
+          formatter: (v, i) => (m.cols[shown[i]]?.kind === 1 ? `{k|${v}}` : v),
+          rich: { k: { fontWeight: 700, color: t.text, fontSize: 10.5, fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" } } } },
+      { gridIndex: 1, type: "category", data: ["other"], position: "top", show: showOther, axisTick: { show: false }, axisLine: { show: false },
+        axisLabel: { rotate: 90, fontSize: 10.5, color: t.text2, fontStyle: "italic" } },
+      { gridIndex: 2, type: "value", min: 0, max: Math.max(1, maxB - 1), show: false },
+    ],
+    yAxis: [0, 1, 2].map((g) => ({ gridIndex: g, type: "category", data: yCats, inverse: true, show: false })),
+    dataZoom: shown.length > layout.fit ? [{ id: "cols", type: "slider", xAxisIndex: 0, startValue: win[0], endValue: win[1], height: 12, bottom: 20, left: layout.x0,
+      width: Math.max(1, layout.gW), showDetail: false, borderColor: t.grid, fillerColor: t.dark ? "rgba(81,156,237,0.22)" : "rgba(37,125,224,0.16)",
+      backgroundColor: t.surface, dataBackground: { lineStyle: { opacity: 0 }, areaStyle: { opacity: 0 } }, selectedDataBackground: { lineStyle: { opacity: 0 }, areaStyle: { opacity: 0 } },
+      handleStyle: { color: t.surface, borderColor: t.axis }, moveHandleSize: 0, brushSelect: false, zoomLock: true, minValueSpan: layout.fit - 1, maxValueSpan: layout.fit - 1 }] : [],
+    series,
   };
 }

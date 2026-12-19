@@ -153,9 +153,34 @@ Then read the results:
 | **Patterns** | the 29-pattern library with counts and explanations; the **archetype map** (PCA of every session vector, drawn with WebGL2 in a worker); emerging, vanished and drift; shared and novel request motifs |
 | **Campaigns** | the campaign timeline across days, networks and extra-source events; for a selected campaign, the **kill chain** stage by stage with the evidence and how each event was joined |
 | **Threat IPs** | one row per client address of the run (below): tiles with changes against the previous half day or day, per-hour or per-day series, the top-IP table, attack types with MITRE ATT&CK ids, the outcome per attack type, targeted assets and Azure resources, engagement |
+| **Assets** | for each Azure resource on the request path (Front Door, the WAF on each profile, API Management, App Service), which risky addresses and campaigns engaged it and how far they got: Seen, Denied or Got through (below) |
 | **Graph** | clients, sessions, routes, hosts, campaigns and clusters as a WebGL network (ForceAtlas2 layout in a worker); an adjacency table without WebGL2 |
 | **Investigate** | everything the open run knows about one IP, a range, an entity id or a text (below) |
 | **Settings** | the capability table and compute ladder with benchmark times, rung override, storage, memory ledger, the Edge JIT probe, and the engine configuration |
+
+### Assets
+
+**Assets** answers "which risky addresses reached which Azure resource, and how far did they
+get?" from `report.assets` (DESIGN.md 27). Rows are the resources in request-path order, with
+IPs, thin-only IPs, anomalous IPs, % blocked (a dash on backends and on the WAF row: blocking
+happens at Front Door / WAF), % 401/403, addresses answered 2xx after a block, distinct paths
+and a risk relative to the run's addresses; names link to the Azure portal for strict resource
+ids. Columns are the riskiest addresses and campaigns (Threat IPs risk first), filtered to
+**Anomalous or CISA** by default. A cell's outline and fill say the worst outcome at fixed
+lightness (grey Seen, amber Denied, red hatched Got through), its inner square the volume
+(requests, distinct paths or WAF blocks, log steps), and its glyphs 2xx after a block (▲), a
+CISA indicator (◆, or ◇ when it is not a through reason; a cell whose only reason is the indicator reads "IOC reached (CISA)") and over 10% 5xx (a bottom tick). Cells under 16 px show one glyph, in the legend's order.
+**Other** is exact: the row less every shown column. Sparklines show the anomalous addresses'
+requests per hour or day. The **Table** view (the default under forced colours) is a keyboard
+grid of the same cells. Click or Enter pins a cell: **Investigate** the address (or a
+campaign's sample addresses) on the cell's hosts only, the **Threat IPs row**, **Open in Azure
+portal**; "other" opens Threat IPs filtered to the resource. In a targeted run the bands are
+hidden and the notes say what can differ from a full run. A report from before this version
+says to re-run.
+
+![Assets on the full run of the docker estate (dark theme)](app/screenshot-asset-engagement.png)
+
+![Assets: the Table view with a pinned cell](app/screenshot-asset-detail.png)
 
 ### Threat IPs
 

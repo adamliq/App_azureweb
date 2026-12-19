@@ -8,7 +8,7 @@
 import { crc } from "./hash.js";
 import { parseRecord, inc } from "./parser.js";
 import { Enricher } from "./enrich.js";
-import { premark, joinKey, bFact, joinTGroup, joinBGroup, applyPatch } from "./correlate.js";
+import { premark, joinKey, bFact, joinTGroup, joinBGroup, applyPatch, patchOf, rid2Target } from "./correlate.js";
 import { views, viewOf, Sessionizer } from "./sessionize.js";
 import { accFactory, NetGroupFilter, projections, distributedMarks, BlockIndex, applyMarks }
   from "./aggregate.js";
@@ -25,10 +25,21 @@ function cmpJoin(a, b) {
   return cmpStr(a[0], b[0]) || num(a[1], b[1]) || cmpStr(a[2], b[2]) || num(a[3], b[3]) || num(a[4], b[4]);
 }
 
+/** seq of the p shuffle: a record's global index; a patch's -1 (Python's ()), an origin_rid2
+ * patch's [1, APIM ts, APIM id] (Python's (1, ts, id): after the row's own patch, APIM rows of
+ * one reference in (ts, id) order) */
+function cmpSeq(a, b) {
+  const x = typeof a === "number", y = typeof b === "number";
+  if (x && y) return num(a, b);
+  if (x) return -1;
+  if (y) return 1;
+  return num(a[0], b[0]) || num(a[1], b[1]) || cmpStr(a[2], b[2]);
+}
+
 /** (group, entity, ts, id, rank, seq, kind) order of the p shuffle */
 function cmpP(a, b) {
   return cmpStr(a[0], b[0]) || cmpStr(a[1], b[1]) || num(a[2], b[2]) || cmpStr(a[3], b[3]) ||
-    num(a[4], b[4]) || num(a[5], b[5]) || cmpStr(a[6] ? a[6][1] : "", b[6] ? b[6][1] : "");
+    num(a[4], b[4]) || cmpSeq(a[5], b[5]) || cmpStr(a[6] ? a[6][1] : "", b[6] ? b[6][1] : "");
 }
 
 /** (episode key, ts, id, seq) order of the x shuffle */
@@ -81,10 +92,13 @@ function emitViews(sp, r, seq, cfg, vs = null, target = null, stats = null) {
   }
 }
 
-function emitFact(sp, r, cfg, seq, vs) {
+function emitFact(sp, r, cfg, seq, vs, front = null) {
   const v = vs.length ? vs[0] : null;
   const f = bFact(r, cfg, v ? v.group : "", v ? v.entity : "");
-  if (f !== null) sp.add("b", crc(f.key) % cfg.join_shards, [f.key, f.ts, f.id, seq, 1, f]);
+  if (f !== null) {
+    if (front !== null) f.front = front;
+    sp.add("b", crc(f.key) % cfg.join_shards, [f.key, f.ts, f.id, seq, 1, f]);
+  }
 }
 
 function groupsOf(recs) {
@@ -145,11 +159,24 @@ function tJoin(sp, cfg, shard, stats, target = null) {
     const seqs = new Map();
     for (const x of grp) if (!seqs.has(x[2])) seqs.set(x[2], x[3]);
     const first = grp[0][3];
-    for (const r of joinTGroup(items, cfg, stats)) {
+    const rows = joinTGroup(items, cfg, stats);
+    // DESIGN.md 27.3: the Front Door row of an exact APIM join, whose primary view the APIM
+    // fact's origin_rid2 patch targets
+    const fronts = new Map();
+    for (const r of rows) if (r.tracking_ref && rid2Target(r)) fronts.set(r.tracking_ref, r);
+    for (const r of rows) {
       const seq = seqs.has(r.id) ? seqs.get(r.id) : first;
       const vs = views(r, cfg);
       emitViews(sp, r, seq, cfg, vs, target, stats);
-      emitFact(sp, r, cfg, seq, vs);
+      let front = null;
+      if (fronts.size && r.category === "apim" && r.corr === "exact") {
+        const fr = fronts.get(r.ref);
+        if (fr !== undefined) {
+          const fvs = views(fr, cfg);
+          if (fvs.length) front = [fvs[0].group, fvs[0].entity, fr.ts, fr.id];
+        }
+      }
+      emitFact(sp, r, cfg, seq, vs, front);
     }
   }
 }
@@ -167,7 +194,15 @@ function bJoin(sp, cfg, shard, stats, target = null) {
     });
     for (const x of joinBGroup(items, cfg, stats)) {
       if (x.kind === "patch") {
+        const fr = x.front;
+        if (fr) x.front = null;
         sp.add("p", crc(x.group) % n, [x.group, x.entity, x.ts, x.id, 0, -1, null, x]);
+        if (fr && x.origin_rid) {
+          // DESIGN.md 27.3: the App Service an exactly joined APIM request reached, onto its
+          // Front Door row
+          const [g, ent, fts, fid] = fr;
+          sp.add("p", crc(g) % n, [g, ent, fts, fid, 0, [1, x.ts, x.id], null, patchOf(g, ent, fts, fid, 0, "", x.origin_rid, true)]);
+        }
       } else {
         const seq = seqs.has(x.id) ? seqs.get(x.id) : -1;
         seqs.delete(x.id);
@@ -223,12 +258,19 @@ function reducePart(sp, cfg, part, purpose) {
     }
   };
   const recs = sp.take("p", part, cmpP) || [];
-  let group = null, patch = null, prev = null, requests = 0;
+  let group = null, prev = null, requests = 0;
+  const patches = [];        // [entity, ts, id, patch] just before their target, in seq order
+  const orphans = () => {
+    // an origin_rid2 patch whose front view was not emitted (targeted runs) is not counted
+    // (Python's Counter += 0 keeps the key: so does inc)
+    inc(stats, "patch_orphans", patches.filter((x) => !x[3].rid2_only).length);
+    patches.length = 0;
+  };
   for (const rec of recs) {
     const [g, ent, ts, rid, rank] = rec;
     if (rank === 0) {
-      if (patch !== null) inc(stats, "patch_orphans");
-      patch = [ent, ts, rid, rec[7]];
+      if (patches.length && !(patches[0][0] === ent && patches[0][1] === ts && patches[0][2] === rid)) orphans();
+      patches.push([ent, ts, rid, rec[7]]);
       continue;
     }
     if (g !== group) {
@@ -243,10 +285,11 @@ function reducePart(sp, cfg, part, purpose) {
     }
     prev = [ent, ts, rid];
     let r = w;
-    if (patch !== null) {
-      if (patch[0] === ent && patch[1] === ts && patch[2] === rid) r = applyPatch(r, patch[3]);
-      else inc(stats, "patch_orphans");
-      patch = null;
+    if (patches.length) {
+      if (patches[0][0] === ent && patches[0][1] === ts && patches[0][2] === rid) {
+        for (const x of patches) r = applyPatch(r, x[3]);
+        patches.length = 0;
+      } else orphans();
     }
     if (primary) {
       requests++;
@@ -255,7 +298,7 @@ function reducePart(sp, cfg, part, purpose) {
     const closed = sz.feedOne(viewOf(kind, ent, display, target, g, peers), r);
     if (closed !== null) emit([closed]);
   }
-  if (patch !== null) inc(stats, "patch_orphans");
+  if (patches.length) orphans();
   emit(sz.close());
   aggs.push(...flt.endGroup());
   aggs.sort((a, b) => num(a.start, b.start) || cmpStr(a.entity, b.entity));

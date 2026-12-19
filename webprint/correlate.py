@@ -82,6 +82,9 @@ class BFact(NamedTuple):
     side: str            # "afd" | "apim"
     group: str = ""      # partition group of the front request's primary view
     entity: str = ""     # its primary view entity (the patch target)
+    # an exactly joined APIM request (parallel plan only, DESIGN.md 27.3): (group, entity, ts,
+    # id) of its Front Door row's primary view, the target of the origin_rid2 patch
+    front: tuple = ()
 
     @property
     def ref(self) -> str:
@@ -99,6 +102,10 @@ class Patch(NamedTuple):
     origin_status: int
     sub_status: str
     origin_rid: str = ""     # "app|<resourceId>" of the joined App Service row (DESIGN.md 25.5)
+    # DESIGN.md 27.3: a patch for the Front Door row of an exactly joined APIM request, which
+    # sets only its origin_rid2 (to origin_rid); `front` is BFact.front of the APIM request
+    rid2_only: bool = False
+    front: tuple = ()
 
 
 Item = Union[WebRequest, WafHit]
@@ -525,7 +532,7 @@ def _match(a: WebRequest, F: Facts) -> tuple[WebRequest, Patch | None]:
     corr = "strong" if side == "afd" and a.ua_family == best.ua_family else "weak"
     a = a._replace(ref=best.ref, corr=corr)
     return a, Patch(best.group, best.entity, best.ts, best.id, a.status, a.sub_status,
-                    "app|" + a.resource_id if a.resource_id else "")
+                    "app|" + a.resource_id if a.resource_id else "", False, best.front)
 
 
 def join_b_group(items: Iterable[Union[WebRequest, BFact]], cfg: "Config", stats: Counter
@@ -623,17 +630,45 @@ def correlate(items: Iterable[Item], cfg: "Config", stats: Counter | None = None
             if p is not None:
                 out[i] = apply_patch(r, p)
         stats["patch_orphans"] += len(patches)
+    # DESIGN.md 27.3: the backend an exactly joined APIM request reached, onto its Front Door
+    # row (origin_rid2); with several APIM rows per reference the first in (ts, id) order wins
+    be: dict[str, str] = {}
+    for r in sorted((r for r in out if r.category == "apim" and r.corr == "exact"
+                     and r.origin_rid and r.ref), key=_sort_key):
+        be.setdefault(r.ref, r.origin_rid)
+    if be:
+        for i, r in enumerate(out):
+            o2 = be.get(r.tracking_ref) if r.tracking_ref else None
+            if o2 and rid2_target(r) and o2 != r.origin_rid:
+                out[i] = r._replace(origin_rid2=o2)
     out.sort(key=_sort_key)
     return out
 
 
+def rid2_target(r: WebRequest) -> bool:
+    """A Front Door row joined exactly to an APIM request (join 2), which can carry the
+    backend that APIM request reached as origin_rid2 (DESIGN.md 27.3)."""
+    return (r.category == "afd" or r.category == "waf") and r.origin_rid.startswith("apim|")
+
+
 def apply_patch(r: WebRequest, p: Patch) -> WebRequest:
     """origin_status (and the joined row's resource id) always; sub_status only when the front
-    request has none."""
+    request has none. A rid2_only patch sets origin_rid2 of an exact-join Front Door row that
+    has none yet (the first in (ts, id) order of its APIM rows wins, as in correlate())."""
+    if p.rid2_only:
+        if p.origin_rid and not r.origin_rid2 and rid2_target(r) and p.origin_rid != r.origin_rid:
+            return r._replace(origin_rid2=p.origin_rid)
+        return r
+    # a front row that no longer joins an APIM request (an App Service patch replaced its
+    # origin_rid) drops an origin_rid2 an earlier patch gave it, as correlate() never sets it
     if r.sub_status or not p.sub_status:
-        return r._replace(origin_status=p.origin_status, origin_rid=p.origin_rid)
-    return r._replace(origin_status=p.origin_status, sub_status=p.sub_status,
-                      origin_rid=p.origin_rid)
+        r = r._replace(origin_status=p.origin_status, origin_rid=p.origin_rid)
+    else:
+        r = r._replace(origin_status=p.origin_status, sub_status=p.sub_status,
+                       origin_rid=p.origin_rid)
+    if r.origin_rid2 and (not rid2_target(r) or r.origin_rid2 == r.origin_rid):
+        r = r._replace(origin_rid2="")
+    return r
 
 
 # --------------------------------------------------------------------------- streaming
@@ -680,6 +715,9 @@ class Correlator:
         self.n_items = 0                # items held in t: groups
         self.grouped: set[str] = set()  # ids of front requests with a fact, still in a t: group
         self.deferred: dict[str, Patch] = {}   # patches for those, applied when the group closes
+        # DESIGN.md 27.3: tracking ref -> [Front Door row id, (ts, id) of the APIM row that set
+        # its origin_rid2] for exact-join front rows still pending
+        self.fdref: dict[str, list] = {}
 
     def __len__(self) -> int:
         return len(self.pending) + self.n_items
@@ -742,6 +780,7 @@ class Correlator:
                 out.append(r)
         self.facts.clear()
         self.grouped.clear()
+        self.fdref.clear()
         self.stats["patch_orphans"] += len(self.deferred)
         self.deferred.clear()
         return out
@@ -751,7 +790,11 @@ class Correlator:
         g = self.tg.pop(k)
         self.n_items -= len(g.items)
         g.items.sort(key=_sort_key)
-        for r in join_t_group(g.items, self.cfg, self.stats):
+        rows = join_t_group(g.items, self.cfg, self.stats)
+        for r in rows:
+            if r.tracking_ref and rid2_target(r):
+                self.fdref[r.tracking_ref] = [r.id, None]
+        for r in rows:
             if r.id in self.pending:
                 self.stats["duplicates"] += 1
                 continue
@@ -762,6 +805,28 @@ class Correlator:
                     r = apply_patch(r, p)
             self.pending[r.id] = r
             heapq.heappush(self.out, (r.ts, r.id))
+        for r in rows:
+            if r.category == "apim" and r.corr == "exact":
+                x = self.pending.get(r.id)
+                if x is not None and x.origin_rid:
+                    self._rid2(x)
+
+    def _rid2(self, a: WebRequest) -> None:
+        """An exactly joined APIM row `a` got its origin_rid: its Front Door row (still pending,
+        join_ttl > B_HORIZON) takes it as origin_rid2 unless an earlier APIM row gave one."""
+        fr = self.fdref.get(a.ref)
+        f = self.pending.get(fr[0]) if fr is not None else None
+        if f is None:
+            self.stats["assets_rid2_missed"] += 1
+            return
+        if not rid2_target(f):
+            return              # an App Service patch made it a front row of another join
+        key = (a.ts, a.id)
+        if fr[1] is not None and fr[1] <= key:
+            return
+        if a.origin_rid != f.origin_rid:
+            fr[1] = key
+            self.pending[fr[0]] = f._replace(origin_rid2=a.origin_rid)
 
     def _match_apps(self, limit: float) -> None:
         """Match the App Service rows with ts <= limit, in (ts, id) order."""
@@ -780,7 +845,9 @@ class Correlator:
             if p is not None:
                 front = pending.get(p.id)
                 if front is not None:
-                    pending[p.id] = apply_patch(front, p)
+                    front = pending[p.id] = apply_patch(front, p)
+                    if front.category == "apim" and front.corr == "exact" and front.origin_rid:
+                        self._rid2(front)
                 elif p.id in self.grouped:
                     self.deferred[p.id] = p     # its join group has not closed yet
                 else:
@@ -816,6 +883,10 @@ class Correlator:
             horizon = wm - ttl - B_HORIZON
             for k in [k for k, F in self.facts.items() if F.last_ts() < horizon]:
                 del self.facts[k]
+        if len(self.fdref) > 4096 + 2 * len(self.pending):
+            # front rows already released can no longer take an origin_rid2
+            pending = self.pending
+            self.fdref = {k: v for k, v in self.fdref.items() if v[0] in pending}
         out: list[WebRequest] = []
         # 4. bound the buffers: close the oldest group or release the oldest request early
         while len(self) > self.cap:

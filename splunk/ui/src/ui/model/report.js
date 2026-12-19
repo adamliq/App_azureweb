@@ -10,6 +10,7 @@ import { TABLES, patternInfo } from "../labels.js";
 import { buildPrompt, primaryType, SYSTEM_PROMPT } from "../../engine/prompt.js";
 import { lookupReport, lookupRows } from "../../engine/lookup.js";
 import { ipsPage, ipsSummary, ipRow, ipRows } from "./ips.js";
+import { assetsModel } from "./assets.js";
 import { cisaRow, cisaWant, cisaRank, cisaSummary, cisaSession } from "./cisa.js";
 
 const cmpStr = (a, b) => (a < b ? -1 : a > b ? 1 : 0);   // code-point order, as Python sorts
@@ -127,10 +128,10 @@ export class ReportModel {
    * detail rows, else the anomalies. raw: also build the Splunk search of the address (the page
    * passes it; the SPL is plain text, the link is only offered inside Splunk).
    */
-  lookup({ query = "", offset = 0, limit = 200, sort = { key: "start", dir: "asc" }, raw = false } = {}) {
+  lookup({ query = "", offset = 0, limit = 200, sort = { key: "start", dir: "asc" }, raw = false, hosts = null } = {}) {
     if (!this._lookupRows) this._lookupRows = lookupRows(this.r);
     // the report carries no config: the /24 and /64 context uses the defaults (22.8)
-    return lookupReport(this.r, { query, offset, limit, sort }, { raw: !!raw, rows: this._lookupRows });
+    return lookupReport(this.r, { query, offset, limit, sort, hosts }, { raw: !!raw, rows: this._lookupRows });
   }
 
   overview({ bins = 40, topN = 15, heatKinds = 10 } = {}) {
@@ -323,6 +324,8 @@ export class ReportModel {
   ipRow(args = {}) { return ipRow(this.r, args); }
   /** The kept rows of several addresses. */
   ipRows(args = {}) { return ipRows(this.r, args); }
+  /** The Assets view model over report.assets (DESIGN.md 27): rows, ordered columns, cells. */
+  assets() { return assetsModel(this.r); }
 
   // ---------------------------------------------------------------- graph model (13.5)
   /** scope: "anomalies" | "entity" | "campaign" | "cluster"; nodes and edges as columns. */

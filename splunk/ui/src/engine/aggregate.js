@@ -104,6 +104,9 @@ const AGG_DEFAULTS = [
   ["resource_ids", map],
   // CISA rule indicators (DESIGN.md 26.5): null, or cisa.SummaryAcc.toDict() of the hit requests
   ["cisa", () => null],
+  // asset engagement (DESIGN.md 27): per sorted edge, a uint32 bit mask over the session's
+  // non-(other) rid keys in code point order; per rid key the WAF rule labels (front requests)
+  ["edge_rm", () => []], ["rid_rules", map],
 ];
 export const AGG_FIELDS = AGG_DEFAULTS.map(([n]) => n);
 
@@ -282,6 +285,7 @@ export class EdgeAcc {
     this.qsets = null; this.qkeys = null; this.errors = null; this.ivh = null;
     this.ivh_over = 0;
     this.lfail = this.lok = 0;
+    this.rks = null;               // rid keys of the requests on this edge, first-seen (assets)
   }
 
   add(r, late, small, through) {
@@ -401,6 +405,42 @@ export class EdgeAcc {
   }
 }
 
+/** RID_RULES_CAP rule labels per session and rid key (assets, DESIGN.md 27) */
+export const RID_RULES_CAP = 256;
+/** rid_rules key of {hits: n}, the rule hits beyond RID_RULES_CAP (aggregate.RULES_OVER) */
+export const RULES_OVER = "\u0000";
+
+/** EdgeAcc.rks: every rid key a request on the edge carried, first-seen order */
+function edgeKey(e, k) {
+  const ks = e.rks;
+  if (ks === null) e.rks = [k];
+  else if (!ks.includes(k)) ks.push(k);
+}
+
+/** aggregate._cap_put: d[k] += n, the `cap` smallest keys (code point). Returns the count
+ * dropped: n when k is beyond them, the evicted key's count when k displaces the largest, else
+ * 0 (the total dropped does not depend on the arrival order) */
+export function capPutStr(d, k, n, cap) {
+  const v = d.get(k);
+  if (v !== undefined) { d.set(k, v + n); return 0; }
+  if (d.size < cap) { d.set(k, n); return 0; }
+  let m = null;
+  for (const x of d.keys()) if (m === null || cmpStr(x, m) > 0) m = x;
+  if (cmpStr(k, m) > 0) return n;
+  const x = d.get(m);
+  d.delete(m);
+  d.set(k, n);
+  return x;
+}
+
+/** aggregate._ioc_rank: 0..3, the CISA strength of this one record's content categories (the
+ * IP roles and text mentions of listed addresses, category "ip", excluded; assets 15.1) */
+function iocRank(m, r) {
+  const inf = m.info(r.ioc, r.category);
+  const cats = inf.cats.filter((x) => x[0] !== "ip");
+  return cisa.RANK[cisa.strengthOf(cats, cats.length ? inf.clause : "")] || 0;
+}
+
 /** A FIFO with O(1) shift */
 class Deque {
   constructor() { this.a = []; this.h = 0; }
@@ -465,7 +505,39 @@ export class SessionAcc {
     this.fb = 0.0; this.oab = 0; this.fwd = 0; this.nblk = 0;
     this.addr = view.kind === "ip" ? view.entity.slice(3).split("|", 1)[0] : "";
     this.rids = this.addr ? new Map() : null;
+    this.rrules = null;            // rid key -> Map(WAF rule label -> front requests) (assets)
+    this.rrules_over = 0;
     this.cx = null;                // cisa.SummaryAcc of the requests with indicator hits
+  }
+
+  /** One request towards resource key "<cat>|<resourceId>" (RID_SESSION_CAP keys, the rest
+   * under OTHER_RID): the 17-slot rid vector of DESIGN.md 27 (assets.R_*); the key used */
+  rid(k, blocked, st, ok, oab, joined, wdet, ts, iocr) {
+    const rids = this.rids;
+    let c = rids.get(k);
+    if (c === undefined) {
+      if (rids.size >= RID_SESSION_CAP) { k = OTHER_RID; c = rids.get(k); }
+      if (c === undefined) {
+        rids.set(k, c = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        c[13] = c[14] = ts;
+      }
+    }
+    c[0]++;
+    if (blocked) c[1]++;
+    if (ok) { c[2]++; if (oab) c[3]++; }
+    if (joined) c[4]++;
+    if (st >= 200 && st < 300) c[5]++;
+    else if (st >= 300 && st < 400) c[6]++;
+    else if (st === 401 || st === 403) c[7]++;
+    else if (st === 404) c[8]++;
+    else if (st >= 400 && st < 500) c[9]++;
+    else if (st >= 500) c[10]++;
+    else c[11]++;
+    if (wdet) c[12]++;
+    if (ts < c[13]) c[13] = ts;
+    if (ts > c[14]) c[14] = ts;
+    if (iocr) { c[15]++; if (iocr >= 2) c[16]++; }
+    return k;
   }
 
   cnt(f, v, w = 1) {
@@ -584,28 +656,6 @@ export class SessionAcc {
       if (this.fb === 0.0 || ts < this.fb) this.fb = ts;
     } else if (this.fb && s >= 200 && s < 400 && ts >= this.fb) this.oab++;
     if (this.addr && this.addr !== (r.category === "afd" || r.category === "waf" ? r.socket_ip : r.client_ip)) this.fwd++;
-    if (this.rids !== null && r.resource_id && !(r.category === "apim" && r.corr === "exact")) {
-      // (an APIM row with an exact Front Door join is credited through its front request's origin_rid)
-      // "<cat>|<resourceId>" -> [requests, blocked] (DESIGN.md 25.5), WAF-only requests under afd
-      let k = ridKey(r.category, r.resource_id);
-      let c = this.rids.get(k);
-      if (c === undefined) {
-        if (this.rids.size >= RID_SESSION_CAP) { k = OTHER_RID; c = this.rids.get(k); }
-        if (c === undefined) this.rids.set(k, c = [0, 0]);
-      }
-      c[0]++;
-      if (blocked) c[1]++;
-    }
-    if (this.rids !== null && r.origin_rid) {
-      // the APIM service or App Service site a join tied this front request to (DESIGN.md 25.5)
-      let k = r.origin_rid;
-      let c = this.rids.get(k);
-      if (c === undefined) {
-        if (this.rids.size >= RID_SESSION_CAP) { k = OTHER_RID; c = this.rids.get(k); }
-        if (c === undefined) this.rids.set(k, c = [0, 0]);
-      }
-      c[0]++;
-    }
     if (f & PAYLOAD_MASK_) {
       this.attack_seen = true;
       for (const [bit, kind] of PAYLOADS) if (f & bit) this.cnt(F.payloads, kind);
@@ -647,6 +697,37 @@ export class SessionAcc {
     }
     e.add(r, late, p.small, through);
     const ok = s >= 200 && s < 400 && !(w && w.blocked);
+    if (this.rids !== null) {
+      // "<cat>|<resourceId>" -> the rid vector (DESIGN.md 25.5, 27), WAF-only requests under
+      // afd. An APIM row with an exact Front Door join is credited through its front request's
+      // origin_rid / origin_rid2 (the two can share this session: count it once).
+      const fbv = this.fb;
+      const xa = r.category === "apim" && r.corr === "exact";
+      let iocr = r.ioc && p.cisa !== null ? iocRank(p.cisa, r) : 0;
+      // a WAF-blocked or cisa_authorized hit is never a "got through" reason (assets 15.3)
+      if (iocr >= 2 && (blocked || (p.auth.size > 0 && p.auth.test(ip, r.user, r.ua, ts)))) iocr = 1;
+      if (r.resource_id && !xa) {
+        const k1 = this.rid(ridKey(r.category, r.resource_id), blocked, s, ok, ok && !!fbv && ts >= fbv, false,
+          !!(w && w.matched) && !blocked, ts, iocr);
+        edgeKey(e, k1);
+        if (w && w.rules.length && k1 !== OTHER_RID) {
+          let rr = this.rrules;
+          if (rr === null) rr = this.rrules = new Map();
+          let m = rr.get(k1);
+          if (m === undefined) rr.set(k1, m = new Map());
+          for (const lab of ruleLabels(w.rules, w.groups)) this.rrules_over += capPutStr(m, lab, 1, RID_RULES_CAP);
+        }
+      }
+      if (!xa) {
+        for (const orid of [r.origin_rid, r.origin_rid2]) {
+          if (orid) {
+            const os = r.origin_status || s;
+            const okb = os >= 200 && os < 400 && !blocked;
+            edgeKey(e, this.rid(orid, false, os, okb, okb && !!fbv && ts >= fbv, true, false, ts, iocr));
+          }
+        }
+      }
+    }
     if (ok) {
       if (ts > this.last_ok) this.last_ok = ts;
       if (!st) {
@@ -745,6 +826,26 @@ export class SessionAcc {
       cisa: this.cx !== null ? this.cx.toDict() : null,
       ...d, ...okl,
     });
+    if (this.addr && this.rids.size) {
+      // edge_rm: aligned with the sorted edges, bit j = the j-th non-(other) rid key
+      const ki = new Map();
+      for (const k of [...this.rids.keys()].sort(cmpStr)) if (k !== OTHER_RID) ki.set(k, ki.size);
+      const order = sortedBy([...edges.keys()], (i) => [-edges[i].requests, edges[i].host, edges[i].method, edges[i].route]);
+      agg.edge_rm = order.map((i) => {
+        let m = 0;
+        for (const k of edgeAccs[i].rks || []) {
+          const j = ki.get(k);
+          if (j !== undefined) m = (m | (1 << j)) >>> 0;
+        }
+        return m;
+      });
+      const rr = this.rrules || new Map();
+      const out = [...rr].sort((a, b) => cmpStr(a[0], b[0])).map(([k, v]) => [k, new Map([...v].sort((a, b) => cmpStr(a[0], b[0])))]);
+      // the rule hits the label cap dropped, under "\u0000" (it sorts first; FPRINT adds them to
+      // dropped.rules_over)
+      if (this.rrules_over) out.unshift([RULES_OVER, new Map([["hits", this.rrules_over]])]);
+      agg.rid_rules = new Map(out);
+    }
     let best = null;
     for (const e of edges) {
       if (e.requests >= p.beacon_min && e.periodic_share > 0) {

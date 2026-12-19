@@ -326,7 +326,7 @@ export async function detect(run, state, { learn = false, detail = false, patter
   const emb = state.embedder;
   const items = [];
   // the per-IP partials of report.ips (splunk/DESIGN.md 23.6), folded in the part loop
-  const ipFold = new IPS.IpFold(IPS.windowUnit(window));
+  const ipFold = new IPS.IpFold(IPS.windowUnit(window), { cells: cfg.assets_enabled !== false });
   run.parts.forEach((part, pno) => {
     const blk = [];
     for (const a of run.iterPart(part)) {
@@ -455,7 +455,9 @@ export async function detect(run, state, { learn = false, detail = false, patter
   if (trunc) report.anomalies_truncated = trunc;
   if (clTrunc) report.clusters_truncated = clTrunc;
   if (wafTrunc) report.waf_index_truncated = wafTrunc;
-  report.ips = IPS.build({ fold: ipFold, lives, types, prun, run, state, report, window, targeted: target !== null });
+  // report.assets (DESIGN.md 27) is set by ipstats.build; its summary line goes to the progress log
+  report.ips = IPS.build({ fold: ipFold, lives, types, prun, run, state, report, window, targeted: target !== null,
+    log: (line) => step({ stage: "assets", detail: line }) });
   cisa.reportFinal(report.cisa);
   if (detail) {
     const results = lives.map((x, j) => {
