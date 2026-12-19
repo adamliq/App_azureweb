@@ -65,13 +65,14 @@ export function AnomaliesView() {
   const queryKey = `${run?.runId}|${JSON.stringify(filter)}|${sort.key}:${sort.dir}`;
   const fetchPage = useCallback((offset, limit) => api.q("anomalies", { sort, filter, offset, limit }), [queryKey]);
   const [total, setTotal] = useState(null);
+  const [includeContext, setIncludeContext] = useState(false);
   useEffect(() => { if (run) api.q("anomalies", { sort, filter, offset: 0, limit: 0 }).then((r) => setTotal(r.total), () => setTotal(null)); }, [queryKey]);
 
   if (!run) return <NoRun setTab={setTab} what="The anomalies table" />;
 
   const exportRun = async (format) => {
     try {
-      const r = await api.q("exportRun", { format });
+      const r = await api.q("exportRun", { format, includeContext });
       download(r.name, r.text ?? new Uint8Array(r.data), r.mime);
     } catch (e) { toast(e.message, "error"); }
   };
@@ -85,6 +86,7 @@ export function AnomaliesView() {
           <button class="wp-btn sm" type="button" onClick={() => exportRun("csv")}>Export CSV</button>
           <button class="wp-btn sm" type="button" onClick={() => exportRun("json")}>Export JSON</button>
           <button class="wp-btn sm" type="button" onClick={() => exportRun("jsonl")}>Results JSONL</button>
+          {run.hasContext && <label class="wp-small" title="Context reflects the exporter's ES access; off by default"><input type="checkbox" checked={includeContext} onChange={(e) => setIncludeContext(e.target.checked)} data-testid="export-ctx" /> Include ES context</label>}
         </>}>
         <div class="wp-row" style={{ marginBottom: "10px" }}>
           <Seg value={scope} label="Scope" options={[["anomalies", "Anomalies"], ["all", "All sessions"]]} onChange={setScope} />

@@ -260,6 +260,34 @@ is the reference; the JS block is byte-identical after the canonical form.
   deliberate `DESIGN.md` 25.5 correction (on the demo, 203.0.113.88 now lists orders-api, and
   `resources.total` goes from 4 to 5).
 
+## Splunk context: `report.context` (2026-12-19)
+
+`report.context` and the rows' `ctx` (`DESIGN.md` 28, `splunk/DESIGN.md` 26) are ported to
+`src/engine/context.js` (settings, scope, sanitise, `tiParse`, `guard`, `threatList`, `build`,
+`annotateRows`, `attach`) and the SPL builders to `src/ingest/context_spl.js`. Python
+(`webprint/context.py`, `webprint/context_spl.py`) is the reference. The context vectors
+`tests/fixtures/context/vectors.json` (groups `address`, `range`, `sanitise`, `weight`,
+`settings` and 15 `cases`) are frozen: sha256
+`cf971f45a1214db75a46ff3fc006c09e1912a6169ec992dee2b405311711922f`. They are independent of
+the SPL text; the SPL vectors live in `tests/fixtures/ir/vectors.json` (regenerated).
+
+| Check | Where | Result |
+|---|---|---|
+| Every vector group and the 15 cases: canonical `report.context`, row `ctx` and the fed `threat_ips` list (with its sha256) equal in both engines | `tests/test_context.py`, `splunk/ui/test/context.test.mjs` | pass |
+| SPL builders byte-equal per plan (`prefix_search`, `prefix_pipe`, `single`, `noterm`, `raw`), per TI variant (A2, C), field lists of 1, 2 and 6, IPv4 and IPv6, targeted runs; `CTX_SPL_MAX` throws; injection corpus and fuzz: only validated addresses and CIDRs reach SPL | `test_spl_vectors_are_current`, `test_injection_corpus_raises`, `test_fuzz_only_validated_values_reach_spl`, `context_spl.test.mjs` | pass |
+| Hand-edited inputs: `validate_input` / `validateInput` rebuild the same input from the keys of design ctx 6.6 (unknown keys and nested row values dropped, non-object rows and non-boolean flags refused, integral floats read as ints, `NaN` refused); a mutation fuzz over the 15 cases (4,200 inputs, 2,375 built) gives byte-identical results; `pre-pass` guard caps equal | `test_validate_input_rebuilds_from_known_keys`, `test_validate_input_feed_flags_and_floats_agree_with_js`, `test_prepass_split_guard_cap_counts_guard_rows_only`, `context_spl.test.mjs` (`ir.vectors()["context"]["validate_input"]`) | pass |
+| The generated `webprint_ctx_web_ips` / `webprint_ctx_extra_ips` macros equal `default/macros.conf` | `test_macros_are_webprint_data_only_and_in_sync`, `python -m webprint.ir macros` | pass |
+| Only ip_intel feeds WEB-031; notables and risk never change a verdict; owner names never survive import or build; "no access" is never 0 | `test_only_ti_feeds_web031`, `test_owner_names_never_survive_import_or_build`, `test_no_access_is_never_zero`, `context.test.mjs` | pass |
+| `ir run --context-input` (Python) and `runIr({contextInput})` (JS, `tools/parity_dump.mjs --context-input`) on the docker estate's fetched input: canonical reports byte-identical (15.8 MB) | `splunk/docker/ctx_e2e.py` (`RESULTS.md`) | pass |
+| The browser page's canonical report with context, against Python's run on the page's exported context input | `splunk/docker/ctx_page_e2e.cjs`, `ctx_e2e.py page` (15 820 652 bytes, equal) | pass |
+| Notables, risk and threat matches change only `report.context` and the rows' `ctx` (`report.assets` byte-equal with and without them) | `ctx_e2e.py` (UX29) | pass |
+
+* `runIr` gains `contextInput` and `contextAttach` (default true). As in Python's CLI, the fed
+  list replaces `cfg.threat_ips` for detection only and the static list is restored before the
+  report's config is written; `contextAttach: false` returns the fed report without
+  `report.context` (the docker test uses it to compute the scope).
+* No new tolerances: the context block holds integers, strings and fixed-format times only.
+
 ## Tolerances
 
 None in use. `splunk/ui/test/parity_tolerances.json` keeps one reviewed, inactive T1 entry for

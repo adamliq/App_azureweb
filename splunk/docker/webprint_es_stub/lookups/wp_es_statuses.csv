@@ -1,0 +1,7 @@
+status,label,end
+0,Unassigned,false
+1,New,false
+2,In Progress,false
+3,Pending,false
+4,Resolved,true
+5,Closed,true

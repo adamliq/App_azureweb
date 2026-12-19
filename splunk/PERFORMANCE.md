@@ -579,6 +579,38 @@ difference is the `ir_web` search above (+about 4 s), which Analyse waits for.
 **Extra fixture** (`cisa_fixture.py`, 59 records against the estate baseline): `ir run` 16.1-17.3
 s (Python), `parity_dump.mjs` 6.0-6.6 s (JS), byte-identical reports.
 
+## Splunk context: ES searches and the context build (docker e2e, `ctx_e2e.py`)
+
+Measured on the docker stand-in (`splunk/docker/webprint_es_stub/`, one search head, live day
+of the seed-7 estate: 14 567 window addresses, 661 scope addresses) by `ctx_e2e.mjs` and
+`ctx_e2e.py check` (2026-12-19).
+
+| Step | Measure |
+|---|---|
+| ip_intel pre-pass, variant C (`CIDR(ip)`), 202 943 KV rows (200 157 bare) | 49-54 % of the IR web search of the same day (several runs) |
+| the same at the P7 cap, 250 000 bare rows | 10.72-11.52 s against 19.38-20.74 s for the IR web search (54-58 %, three runs; gate 60 %) |
+| the same with 1 000 159 bare rows, before the cap was lowered | 28.55 s against 26.36 s (108 %), and 28.97 s against 23.13 s (125 %) in the last run: over the gate, hence `CTX_TI_UNION_MAX = 250000` |
+| 1 001 000 bare rows with the cap | P7 counts 250 001, variant C is refused (`too_large`) and the exact variant A2 runs instead |
+| the noncanonical probe | 2.1-2.3 s against 1.6-1.8 s for one full ip_intel read (gate: at most 2 x the full read or 3 s) |
+| notable post-pass with the macro prefix (`get_notable_index` = `index=notable` or `search index=notable`) | scanCount 157 against 61 540 for the unprefixed macro search, the same 143 rows |
+| whole fetch in Node as admin (probes, pre-pass, the fed `runIr` analysis of the live day, scope, post-pass over notables, risk and threat matches) | 34.9 s |
+
+**Context build** (`context.build` in Node, median of 7, the e2e input: 661 scope addresses,
+14 165 guard rows, 2 788 ip_intel ranges, 152 exact hits):
+
+| Input | Before | After |
+|---|---|---|
+| e2e input (394 notable rows, 183 risk rows) | 1 082 ms | 193 ms |
+| the same with 20 000 notable and 20 000 risk rows | 1 525 ms | 581 ms |
+
+The guard tested every window address against every range (14 165 x 2 788, each parsing the
+address into a BigInt) three times per build (once directly and once in each `threat_list`).
+It now parses each address once and finds an IPv4 range's matches by binary search over the
+sorted guard rows (the same list in the same order; the context vectors and the e2e parity are
+unchanged). The design's budget (50 ms for 2 500 x 20 000 hits) is **not** met: the rest is
+address parsing in `tiParse`/`scope` and string sanitising (`clean`) of every row. Build runs
+once per run, after the analysis, in the engine worker.
+
 ## Other checks
 
 * **JIT probe** (16 passes over 64K):

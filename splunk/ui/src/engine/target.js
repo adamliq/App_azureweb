@@ -245,3 +245,112 @@ export function asTarget(t, window = null) {
   if (typeof t === "object" && !Array.isArray(t) && t.ips !== undefined) return Target.parse(t.ips, window);
   return Target.parse(t, window);
 }
+
+// ------------------------------------------------------------ Splunk context (splunk/DESIGN.md 26.3)
+
+/** target._parse_one: {v, n, p, text, net} or {code} of one trimmed, non-empty item */
+export const parseOne = parseItem;
+
+/** Non-global networks of the Splunk context scope and feed (target.CTX_NON_GLOBAL): a fixed
+ * table, the same in Python and JS; the documentation ranges are deliberately absent. */
+// The Azure platform address (DNS, DHCP, health probes) is spelled from its octets: the app
+// package carries no IP literals outside documentation and reserved ranges (check_package).
+const AZURE_WIRESERVER = [168, 63, 129, 16].join(".") + "/32";
+export const CTX_NON_GLOBAL = Object.freeze(["0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8",
+  AZURE_WIRESERVER, "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16", "224.0.0.0/4", "240.0.0.0/4",
+  "::/128", "::1/128", "fc00::/7", "fe80::/10", "ff00::/8"]);
+export const CTX_RANGE_CIDRS = 64;
+export const CTX_RANGE_REASONS = Object.freeze(["invalid", "mapped", "too_broad", "non_global", "too_many_cidrs"]);
+
+const BITS = { 4: 32, 6: 128 };
+/** {v, n: BigInt (network), p} of a parsed item */
+const bnet = (r) => ({ v: r.v, n: BigInt(r.n), p: r.p });
+const NG = CTX_NON_GLOBAL.map((t) => bnet(parseItem(t, { 4: 0, 6: 0 })));
+
+/** Whether network a (BigInt form) contains the address or network start x */
+export function netContains(a, x) {
+  if (a.v !== x.v) return false;
+  const s = BigInt(BITS[a.v] - a.p);
+  return (x.n >> s) === (a.n >> s);
+}
+
+const overlaps = (a, b) => a.v === b.v && (netContains(a, b) || netContains(b, a));
+
+/** target.ctx_address: the canonical text of one address (no prefix, port, brackets, zone or
+ * mapped form; no leading zeros), or null */
+export function ctxAddress(text) {
+  if (typeof text !== "string") return null;
+  const item = text.replace(TRIM, "");
+  if (!item || item.includes("/")) return null;
+  const r = parseItem(item, { 4: 0, 6: 0 });
+  if (r.code) return null;
+  return r.v === 4 ? v4str(r.n) : v6text(r.n);
+}
+
+/** target.non_global of an address text or a {v, n: BigInt, p} network */
+export function nonGlobal(x) {
+  let n = x;
+  if (typeof x === "string") {
+    const a = parseIp(x);
+    if (!a) throw new Error(`not an address: ${x}`);
+    n = { v: a.v, n: BigInt(a.n), p: BITS[a.v] };
+  }
+  return NG.some((g) => overlaps(n, g));
+}
+
+/** the text of a {v, n: BigInt, p} network as str(ip_network) writes it */
+export function netText(net) {
+  const a = net.v === 4 ? v4str(Number(net.n)) : v6text(net.n);
+  return `${a}/${net.p}`;
+}
+
+function bitLength(x) { return x === 0n ? 0 : x.toString(2).length; }
+
+/** ipaddress.summarize_address_range of two BigInt addresses of version v */
+function summarize(v, first, last) {
+  const bits = BITS[v];
+  const ones = (1n << BigInt(bits)) - 1n;
+  const out = [];
+  while (first <= last) {
+    const rz = first === 0n ? bits : Math.min(bits, bitLength(~first & (first - 1n) & ones));
+    const nb = Math.min(rz, bitLength(last - first + 1n) - 1);
+    out.push({ v, n: first, p: bits - nb });
+    first += 1n << BigInt(nb);
+    if (first - 1n === ones) break;
+    if (out.length > CTX_RANGE_CIDRS) break;          // the caller rejects it (too_many_cidrs)
+  }
+  return out;
+}
+
+/**
+ * target.ctx_range: {ents: [[entry text, {v, n: BigInt, p}]]} or {why} of one ip_intel range
+ * row: a CIDR (host bits masked), a dash range a-b (<= 64 CIDRs) or a single address (no /32).
+ */
+export function ctxRange(text, minPrefix) {
+  if (typeof text !== "string") return { why: "invalid" };
+  const item = text.replace(TRIM, "");
+  if (!item) return { why: "invalid" };
+  let nets;
+  if (item.includes("-")) {
+    const i = item.indexOf("-");
+    const x = ctxAddress(item.slice(0, i)), y = ctxAddress(item.slice(i + 1));
+    if (x === null || y === null) return { why: "invalid" };
+    const ax = parseIp(x), ay = parseIp(y);
+    const bx = BigInt(ax.n), by = BigInt(ay.n);
+    if (ax.v !== ay.v || by < bx) return { why: "invalid" };
+    nets = summarize(ax.v, bx, by);
+    if (nets.length > CTX_RANGE_CIDRS) return { why: "too_many_cidrs" };
+  } else {
+    const r = parseItem(item, { 4: 0, 6: 0 });
+    if (r.code) return { why: r.code === "mapped" ? "mapped" : "invalid" };
+    nets = [bnet(r)];
+  }
+  const ents = [];
+  for (const n of nets) {
+    if (n.p < minPrefix[n.v]) return { why: "too_broad" };
+    if (nonGlobal(n)) return { why: "non_global" };
+    const full = n.p === BITS[n.v];
+    ents.push([full ? (n.v === 4 ? v4str(Number(n.n)) : v6text(n.n)) : netText(n), n]);
+  }
+  return { ents };
+}

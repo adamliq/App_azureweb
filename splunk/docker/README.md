@@ -17,13 +17,21 @@ HEC (8088) is not published: `load.py --via-docker` posts from inside the contai
 | 2 | synth estate (seed 7) through HEC in the three Event Hub shapes: A one record per event, B `{"body": record, x-opt-...}`, C a whole body (`{"records": [...]}`) per event; plus one 12 KB WAF record | `load.py` |
 | 3 | install `splunk/dist/webprint-*.spl` when D's package exists; otherwise the searches run with the generated macros inlined | `run_e2e.sh` |
 | 4 | the IR searches over REST export, in one-day slices padded by 3600 s, against `ir.project_record` on the same synth files (multiset of rows, typed JSON cells canonicalised); search timings; skew | `test_e2e.py` |
+| 4e | Splunk context: install the test-only ES stand-in `webprint_es_stub/` (indexes `notable`, `risk`, `threat_activity`; a KV ip_intel lookup with `CIDR(ip)` match; a notable macro chain through a get-notable-index macro, a review lookup and status labels), the roles `wp_plain` (no imported roles) and `wp_time` (`srchTimeWin` 30 days), and seed it (Random(42)): notables for 500 live addresses and 203.0.113.150 with review states, adversarial spellings, IPv6 spellings, 60k noise and non-stash events; risk events; threat matches; about 200 000 bare ip_intel rows plus ranges, with the exact hits inserted last. Idempotent per index | `ctx_e2e.py seed` |
 | 5 | the Python engine (`ir.run`: baseline, tune --apply, detect --detail) on the SPL IR and on the projected IR: canonical reports and tune output byte-equal | `test_e2e.py` |
 | 5b | the browser ingest layer in Node: `SplunkSource` plan (census, skew), slices streamed by export and again by search jobs, records equal to the projection | `ingest_e2e.mjs` |
+| 5c | the browser's `ContextFetcher` in Node as admin: probes, the ip_intel pre-pass, the fed run (`runIr` with the context input), scope and post-pass; then variant A2 (exact match), plan `noterm`, IPv6, `prefix_search`, a WARN message, `wp_plain` and `wp_time` | `ctx_e2e.mjs` |
+| 5d | checks every 5c result against the seed (notables per address and rule with prior/in/after, risk, owner classes, the guard, A2 = C), the SPL semantics the builders rely on, the probe and pre-pass cost (variant C at the P7 cap within 60 % of the IR web search; `--big`: 1M bare rows read as too large), Python `ir.run(context_input)` = JS `runIr` byte for byte, WEB-031 only on fed addresses, and UX29 (notables, risk and threat matches change only `report.context` and rows' `ctx`) | `ctx_e2e.py check` |
 | 6 | the installed app in Chromium (WebGPU on SwiftShader, logged in): for each rung `gpu, wasm, js, single, main, auto`, the Data view drives config, Plan, Build, Tune, Apply, Analyse from Splunk; the canonical report must equal step 5's byte for byte; GPU really used; "Copy LLM prompt" = `analyst.build_prompt`; screenshots of every view into `splunk/app/` (deviceScaleFactor 2); the classic view boots | `page_e2e.cjs` |
+| 6b | Splunk context in the page (rung js): turn it on over RPC, analyse, check the tile, the ES column, the TI tags, the gap list, the Investigate panel (scored / context only, same-origin Incident Review link with `rel="noopener noreferrer"`, text only), the settings probe, no off-origin request; the page's canonical report equals Python's run on the page's exported context input; screenshots `context-threat-ips` (dark and light), `context-ip-panel`, `context-settings`, `context-unavailable` (`wp_plain`) | `ctx_page_e2e.cjs`, `ctx_e2e.py page` |
 | 7 | AppInspect gate (summary appended to `RESULTS.md`) | `splunk/ui/tools/appinspect.sh` |
 
 Results of the last run: `RESULTS.md` (steps 4-5 written by `test_e2e.py`; 5b, 6 and 7
 appended by `ingest_e2e.mjs`, `page_e2e.cjs` and `run_e2e.sh`).
+
+`CTX=0` skips steps 4e, 5c, 5d and 6b; `CTX_BIG=0` skips the 1M-row ip_intel pre-pass of 5d
+(about 10 minutes). `webprint_es_stub/` is a test fixture only: it is never packaged, and the
+app itself ships no ES names in `default/` (`check_package.mjs`).
 
 Notes:
 

@@ -205,6 +205,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--min-risk", type=int, default=0)
     p.add_argument("--detail", action="store_true")
     p.add_argument("--pattern-readonly", action="store_true")
+    p.add_argument("--context-input", metavar="FILE",
+                   help="a Splunk context input (ctx_input v1, DESIGN.md section 28): its "
+                        "guarded ip_intel entries feed WEB-031 for this run only, and the "
+                        "report gains report.context (ES notables and risk, display only)")
     p.add_argument("--target-ip", action="append", metavar="IP|CIDR",
                    help="analyse only this client address or range against the baseline "
                         "(repeatable, commas allowed; IPv4 /16 or longer, IPv6 /48 or longer; "
@@ -528,7 +532,25 @@ def cmd_detect(args) -> int:
     from .analyst import analyse_all
     from .engine import aggs_from_paths, detect
     target = target_from_args(getattr(args, "target_ip", None), args.learn)
+    ctx_in = None
+    if getattr(args, "context_input", None):
+        from . import context
+        if args.learn:
+            # as the JS engine (design ctx X3): the run-scoped feed would reach the learned
+            # profiles and vectors, not only cfg.threat_ips
+            raise UsageError("--learn cannot be used with --context-input: a run with Splunk "
+                             "context never learns (its ip_intel feed is for this run only)")
+        try:
+            ctx_in, warns = context.load_input(args.context_input)
+        except (OSError, ValueError) as e:
+            print(f"--context-input: {e}", file=sys.stderr)
+            return EXIT_USAGE
+        for w in warns:
+            print(f"warning: {w}", file=sys.stderr)
     st = _load_state(args)
+    static = list(st.cfg.threat_ips)
+    if ctx_in is not None:
+        st.cfg.threat_ips, _ = context.threat_list(ctx_in, static)   # this run only
     prog = _prog(args, "detect")
     detail_out = None
     if args.detail and args.report:
@@ -540,6 +562,13 @@ def cmd_detect(args) -> int:
         prog.step("triage", "analysing anomalies", len(report["anomalies"]))
     analyse_all(report, args.analyst, args.model,
                 campaign_min_keys=st.cfg.campaign_min_keys)
+    st.cfg.threat_ips = static                # the ip_intel feed is never saved in the state
+    if ctx_in is not None:
+        try:
+            context.attach(report, ctx_in, st.cfg.to_dict())
+        except ValueError as e:
+            print(f"--context-input: {e}", file=sys.stderr)
+            return EXIT_USAGE
     if target is None and (args.learn or (st.patterns_changed and not args.pattern_readonly)):
         st.save(Path(args.state))
     if prog:
@@ -637,7 +666,7 @@ def _print_report(report: dict, min_risk: int = 0, out=None) -> None:
         print(f"\nDrift (JSD {report['drift'].get('jsd')}): " + ", ".join(
             f"{d['id']} z={d['z']:+.1f} ({d['observed']} vs {d['expected']})" for d in top[:5]),
             file=out)
-    _print_threat_ips(report.get("ips"), out)
+    _print_threat_ips(report.get("ips"), out, context=report.get("context"))
 
 
 def _fmt_secs(v) -> str:
@@ -652,7 +681,23 @@ def _printable(v, cap: int = 80) -> str:
     return "".join(c if c.isprintable() else "?" for c in str(v)[:cap])
 
 
-def _print_threat_ips(ips, out, n: int = 10) -> None:
+def _es_cell(ctx) -> str:
+    """The ES count of a Threat IPs row (counts only, UX14): notables, open, TI weight, ES
+    risk; "-" for a value that was not looked up (never shown as 0)."""
+    if not isinstance(ctx, dict):
+        return "-"
+    nb, op = ctx.get("nb"), ctx.get("open")
+    parts = ["-" if nb is None else str(nb) + (f" ({op} open)" if op else "")]
+    ti = ctx.get("ti")
+    if isinstance(ti, dict) and ti.get("hit"):
+        parts.append(f"TI {'-' if ti.get('w') is None else ti['w']}"
+                     + (" fed" if ti.get("fed") else ""))
+    if ctx.get("risk"):
+        parts.append(f"risk {ctx['risk']:g}")
+    return ", ".join(parts)
+
+
+def _print_threat_ips(ips, out, n: int = 10, context=None) -> None:
     """The Threat IPs summary (DESIGN.md section 25): the totals line and the top rows."""
     if not isinstance(ips, dict) or not isinstance(ips.get("totals"), dict):
         return
@@ -676,6 +721,10 @@ def _print_threat_ips(ips, out, n: int = 10) -> None:
             + f") {e.get('requests', 0)} req from {e.get('ips', 0)} IPs"
             + (f", {e['malicious_ips']} malicious" if e.get("malicious_ips") else "")
             + f", {e.get('blocked', 0)} blocked" for e in res[:5]), file=out)
+    has_ctx = isinstance(context, dict)
+    if has_ctx:
+        from .context import summary_line
+        print("  " + summary_line({"context": context}), file=out)
     for r in [r for r in rows if r.get("anomalies")][:n]:
         att = r.get("attacks") or []
         what = ", ".join(a["id"] + (f" ({a['mitre'][0]})" if a.get("mitre") else "")
@@ -692,7 +741,8 @@ def _print_threat_ips(ips, out, n: int = 10) -> None:
               f"{r.get('days_seen', 0)}d  {what}; {', '.join(f for f in flags if f)}; "
               f"detect +{_fmt_secs(r.get('time_to_detect_s'))}, "
               f"block {'never' if ttb is None else '+' + _fmt_secs(ttb)}"
-              + (f"; campaigns {', '.join(r['campaigns'][:3])}" if r.get("campaigns") else ""),
+              + (f"; campaigns {', '.join(r['campaigns'][:3])}" if r.get("campaigns") else "")
+              + (f"; ES {_es_cell(r.get('ctx'))}" if has_ctx else ""),
               file=out)
 
 

@@ -5904,3 +5904,180 @@ link is "addresses blocked on the profile" (the row's `ips_blocked`), so they ar
 definition, and the cell's own "Threat IPs row" action still opens the address. The browser
 spec's dropped-focus step presses Home first: after a reset the first key only enters the grid.
 
+
+## 28. Splunk context: ES notables, ES threat intel (`ip_intel`) and the risk index per observed IP (`context.py`, `context_spl.py`)
+
+Inside Splunk Web the app can look up, for the addresses a run lists in Threat IPs, what
+Enterprise Security already knows about them: notables that mention them, the risk index, ES
+threat matches and the `ip_intel` threat-intelligence lookup. **Only `ip_intel` ever changes a
+verdict**, and only through `cfg.threat_ips` of the one detect run (WEB-031); notables, risk and
+`threat_activity` are context that is shown and never scored. The feature is off by default,
+needs no ES app dependency, and works the same from Python (`--context-input`) and the browser
+(the live fetch in the engine worker), byte for byte.
+
+### 28.1 Decisions
+
+| # | Decision | Why |
+|---|---|---|
+| X1 | TI is fed by a **pre-pass** before ingest, never by re-scoring afterwards | `threat` is set per request in MAP: a feed after the fact would disagree with the verdicts |
+| X2 | **Splunk does the exact join, the engine matches ranges** | with `match_type = CIDR(ip)` bare rows stop matching in Splunk (prototype P1); ranges can cover millions of addresses |
+| X3 | The feed is **run-scoped, detect-only and guarded** | never fed to baselines or saved state; guard below |
+| X4 | Notables, risk and `threat_activity` are **display-only** | they depend on wall-clock time and on ES workflow state |
+| X5 | The post-pass **scope** is the `report.ips.rows` that are canonical, global (unless `include_private`) and outside the AFD backend, trusted proxies and APIM VIPs, ordered by (anomalous, max_risk, requests, ip), at most `max_ips` (2,500; IPv6 at most 250) | deterministic and bounded |
+| X6 | Two layers: a raw, versioned **`ctx_input` v1** and a pure **`build`** | parity without ES; the CLI reads the file the page exports |
+| X7 | Use the `notable` macro when its resolved first segment is `index=notable`, else raw; status is never guessed | prototype P2, critique C1 |
+| X8 | "Open" means the last `status_end` is false | P10 |
+| X9 | Rule exclusions and TI-derived tagging happen in the engine, never in SPL; ASCII case-fold | injection surface |
+| X10 | Capability probes decide; searches run only in the `webprint` namespace | no ES dependency, no namespace switch |
+| X11 | Off by default; TI defaults to `feed` once turned on | pre-pass cost |
+| X12 | No silent cap: every cap has a counter and a UI note; missing or cut data never reads as 0 | |
+| X13 | **No owner names are stored** anywhere: the fetcher maps owners to `unassigned`, `you` or `assigned` | privacy |
+| X14 | No free link templates: the Incident Review link is built in code | link injection |
+
+### 28.2 Pipeline
+
+1. **Probes** (cached 10 minutes, "Check now"): P1 `apps/local/SplunkEnterpriseSecuritySuite`
+   (ES present and version); P2 the `notable` macro chain, at most 3 zero-argument macros deep
+   (names and `acl` only, definition text is matched and dropped; on 403 a **POST**
+   `search/parser`: a readable macro gives plan `single`, one that "cannot be found" gives `raw`);
+   P3 `data/transforms/lookups/ip_intel` (`match_type`, `time_field`, `max_matches`, `filter`,
+   `fields_list`, `acl`); P4 `eventcount` of `notable`, `risk`, `threat_activity` (unreadable
+   indexes are omitted); P5 `inputlookup ip_intel max=1`; P6 `tstats min(_time)` retention; P7
+   (variant C only) the bare-row count `inputlookup ip_intel where NOT ip="*/*" NOT ip="*-*"
+   max=<CTX_TI_UNION_MAX + 1>`.
+2. **Variant.** A2 (`lookup` + `mvexpand` + a second `lookup` on `ip, threat_key`) only when
+   the definition has no `match_type`, `time_field` or `filter` and `max_matches` is unset or
+   ≥ 2; otherwise C (the `inputlookup append=true` union, one `json_object` per feed row).
+3. **[1a] range pull** (CIDR, dash and IPv6 rows, separate caps, CIDR first), **[1b] pre-pass**
+   over webprint's own web data (`webprint_ctx_web_ips`: client, socket and X-Forwarded-For
+   addresses, XFF text capped at `parser.MAX_XFF`) with per-priority caps (client/socket hits
+   20,000, XFF-only 2,000, extras 2,000, guard rows 50,000), in sequence, 120 s each, on the
+   page's shared job semaphore (2 slots, shared with the IR slices).
+4. **[1c] `threat_list`**: the guarded entries are appended to the detect run's
+   `cfg.threat_ips` (static list first, duplicates skipped); the feed's sha256 is recorded.
+5. Ingest, MAP … analyst, as before; `report.context` and each row's `ctx` are attached.
+6. **Post-pass** after the run is shown: notables (chunks of 250 IPv4 plus one IPv6 search),
+   risk, `threat_activity` (default off) and, in `ti_mode = display`, one TI lookup job for the
+   whole scope. A generation counter per run discards a stale result; the context is rebuilt in
+   place (`ctxChanged`), nothing else in the report changes.
+
+### 28.3 The guard and the feed
+
+`threat_list(ctx_input, static)` keeps an entry only when it is a canonical address or CIDR,
+global (fixed `CTX_NON_GLOBAL` table in both engines, never `is_global`), at least /16 (IPv4)
+or /32 (IPv6), not disabled, not expired (`ti_max_age_days`), at least `ti_min_weight`, an exact
+pre-pass hit whose matched `ip` equals the address (never trust a lookup-returned row), and —
+for ranges — passes the **blast-radius guard**: one range may not cover more than `max(256, 1 %)`
+of the window's distinct addresses, all ranges together not ≥ 500 and > 5 %, and a cut guard
+row list feeds no range at all. The 50,000 guard rows are `wp_pri 3` rows only (the exact hits
+in the ranges' buckets are added on top), and a cut hit priority also marks the guard cut; job
+results are read in pages of 50,000 (the results endpoint's `maxresultrows`), so the 50,001st
+guard row, the cut sentinel, always arrives. Dash rows expand to at most 64 CIDRs. XFF-only hits are fed only
+when `ti_xff` is on and the hop is trusted; `attribution` in the panel says which.
+
+### 28.4 SPL safety
+
+Every search text comes from `context_spl.py` / `ingest/context_spl.js` (byte-equal builders,
+`ir.vectors()["context"]`). Only strictly validated addresses (`ctx_address`), /16 buckets,
+field names (`^[A-Za-z_][A-Za-z0-9_]{0,63}$`, not `wp_*`) and integers are interpolated;
+anything else, or a search over 131,072 bytes, raises. Rule names, notable titles, TI
+descriptions and owners come back as data and are sanitised (code-point caps, bidi and
+control characters stripped) before display; they are never instructions. All context searches
+are jobs (`exec_mode=normal`, `ttl=300`, `auto_cancel=300`), never export: export hides failures
+(P5). Job messages are classified: failures map to `no_macro` (retry raw once), `no_lookup`,
+`no_access`, `session_expired`; an ERROR or a non-benign WARN on a done job makes the source
+`partial` (`warnings`); a warning naming `incident_review` sets `status_unknown`; a job
+`earliestTime` or P6 retention later than requested gives `lookback_clamped` with the effective
+earliest.
+
+### 28.5 `ctx_input` v1 and `report.context`
+
+`ctx_input` (`format = "webprint.ctx_input"`, `version = 1`, at most 64 MB, row caps per list)
+holds the settings, ES presence and version, window and fetch window, target, `scope_ips` (must
+equal the report's scope, or `build` refuses it), and per source a status envelope (`ok`,
+`partial` with reasons, `not_available` / `error` with a reason, `off`) and its rows. Owners are
+already classes. `validate_input` rebuilds an input from the keys of design ctx 6.6 only: unknown
+keys (where a name could hide) are dropped and never exported again, rows must be objects,
+`true`/`false` flags must be booleans, nested values in row fields are dropped, integral
+floats read as ints (as `JSON.parse` gives them to the JS engine) and `NaN`/`Infinity` are
+refused, so both engines read a hand-edited file alike. Addresses still cut after the chunk
+split-retry are listed in `failed_ips` (partial `truncated`), never "looked up, 0".
+`build(report, ctx_input, cfg)` is pure (no clock): `report.context` (sources,
+coverage, totals as *pairs*, gap list, closed-but-malicious list, rule roll-up, notes) and each
+scoped row's `ctx` (`nb`, `open`, `prior`, `risk`, `tm`, `ti`, `near`, `shared`). A source that
+is not available gives `null` fields — never 0 — and the CLI and UI show a dash with the reason.
+
+### 28.6 Python
+
+* `python -m webprint.context build|threat-list|check|spl` (build a report's context, print the
+  feed, validate an input, print the searches of an input's settings and scope).
+* `webprint detect --context-input FILE` and `python -m webprint.ir run --context-input FILE`;
+  a bad input exits 64. The feed applies to that detect run only; `--learn` with
+  `--context-input` is refused (exit 64; `ir.run(learn=True, context_input=…)` raises), as the
+  JS engine refuses a learning run with Splunk context: the feed would reach the learned
+  profiles and vectors.
+* The Threat IPs CLI table has an `ES …` cell; an unavailable source shows `-`.
+* `ir.macros()` adds `webprint_ctx_web_ips` and `webprint_ctx_extra_ips` (webprint's own data
+  only, `export = none`).
+
+### 28.7 Settings (per Splunk user, never in `Config`)
+
+`enabled` (false), `ti_mode` (`feed` | `display` | `off`), `notables`, `risk`,
+`threat_activity` (false), `lookback_days` (90), `notable_fields`, `risk_fields`,
+`exclude_rules` (`webprint*`), `ti_derived_rules`, `notable_mode` (`auto` | `macro` | `raw`),
+`max_ips` (2,500), `chunk` (250), `concurrency` (2), `cache_ttl_s` (900, no cache for a window
+ending in the last hour), `include_private`, `ti_min_prefix_v4` (16), `ti_min_prefix_v6` (32),
+`ti_min_weight` (1), `ti_max_age_days` (0), `ti_guard`, `ti_xff`, `targeted`. Removed keys
+(`owners`, `ir_link`, `namespace`) give a warning. The browser stores them in OPFS
+(`settings/splunk_context.json`); saving bumps every run's generation.
+
+### 28.8 Docker gates (design 14.3; `splunk/docker/ctx_e2e.*`, `RESULTS.md`)
+
+The docker estate has no ES; `splunk/docker/webprint_es_stub/` stands in (indexes, `ip_intel`
+KV with `CIDR(ip)`, a `notable` macro that starts with `get_notable_index`). Results on Splunk
+10.6.2.5:
+
+* hits inserted after 200,000 bulk rows are all read (`inputlookup | stats count` = the KV
+  count, `max_rows_per_query` 50,000); variant C and A2 find the same exact listings;
+* non-stash notables (`src=a` unquoted, `src="b,c"`) flip the TERM canary to `noterm`, and are
+  then counted;
+* IPv6 end to end (three spellings, risk, the v6 TI single); `mvmap` over runtime-null fields
+  and with a cross-field reference, and `max()` over `json_object` text, behave as designed;
+* both `get_notable_index` forms (`index=notable` → `prefix_pipe`, `search index=notable` →
+  `prefix_search`) give rows equal to the unprefixed macro search, with scanCount 157 against
+  61,540;
+* `wp_plain` (no imported roles) gets every source `not_available` with its reason; `wp_time`
+  (`srchTimeWin` 30 days) gets `lookback_clamped`; a WARN stub gives `partial` and an
+  `incident_review` warning `status_unknown`;
+* Python `ir.run(context_input=…)` = JS `runIr({contextInput})` = the page, canonical bytes.
+
+Three things the gates changed (both engines, vectors regenerated):
+
+1. `stats` takes an eval expression only inside `eval(...)`, which the bundle may not contain;
+   `sum(if(...))` is a field name and gave null counts. The 0/1 flags are now `eval` fields
+   first (`wp_np`, `wp_ni`, `wp_na`, `wp_no`, `wp_nu`, `wp_rs`, `wp_rd`).
+2. P7 now uses the pre-pass's own filter (`NOT ip="*/*" NOT ip="*-*"`): with the design's
+   `NOT ip="*/*"` every feed with a dash row read as `read_truncated`.
+3. `CTX_TI_UNION_MAX` is 250,000, not 2,000,000: the variant C pre-pass costs about 50 % of the
+   IR web search at 200,000 bare rows and 108 % at 1,000,000 (gate 60 %). Above the cap P7
+   refuses C (`too_large`); A2 definitions are unaffected. At the cap (250,000 bare rows) the
+   pre-pass took 10.72-11.52 s against 19.38-20.74 s for the IR web search (54-58 %), and with 1,001,000 bare
+   rows P7 counted 250,001 and C was refused.
+
+With every gate passing, the SPL text is frozen: it is the `context` group of
+`tests/fixtures/ir/vectors.json` (both engines byte-equal, `test_spl_vectors_are_current`,
+`context_spl.test.mjs`) and the generated `webprint_ctx_*` macros in `default/macros.conf`.
+
+The context build missed its budget (design: 50 ms for 2,500 addresses × 20,000 hits). The
+guard tested every window address against every range three times per build; the JS engine now
+parses each address once and finds an IPv4 range's matches by binary search over the sorted
+guard rows (same list, same order). On the e2e input (661 scope addresses, 14,165 guard rows,
+2,788 ranges) a build takes 193 ms (was 1,082 ms); with 20,000 notable and 20,000 risk rows
+581 ms. The rest is address parsing and sanitising; it runs once per run, after the analysis.
+
+`search/parser` is POST-only on 10.6 (GET is 405), and its text is already expanded, so the 403
+fallback can tell a readable macro from a missing one but never the prefix form.
+
+The live ES checks of design 14.4 (the real `notable` and `get_notable_index` definitions, the
+real `ip_intel` attributes, TI-derived rule names, the ES 8 `event_id` parameter, Splunk Cloud
+quotas) need an ES 7 and an ES 8 site and are **not done**.

@@ -5,6 +5,7 @@ export const OP_LABEL = {
   buildBaseline: "Building baseline", detect: "Analysing", tune: "Tuning thresholds", embeddingMap: "Projecting sessions",
   graph: "Laying out graph", importFiles: "Importing files", importState: "Importing state", exportState: "Exporting state",
   exportRun: "Exporting run", bench: "Benchmarking the compute rungs", importReport: "Opening report", demo: "Running the demo",
+  ctxFetch: "Fetching Splunk context", ctxApply: "Applying Splunk context",
 };
 
 export function Progress({ op, onCancel }) {

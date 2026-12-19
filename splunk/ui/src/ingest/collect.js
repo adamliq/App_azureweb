@@ -44,7 +44,7 @@ export async function collect(source, plan, { purpose, signal, progress = () => 
   const bySlice = new Map();
   let done = 0, rows = 0, bytes = 0;
   const total = plan.slices.length;
-  const res = await runPlan(source, plan, { ...opts, concurrency, signal,
+  const res = await runPlan(source, plan, { ...opts, concurrency, signal, semaphore: source.semaphore || null,
     onChunk: (c, slice) => {
       if (!bySlice.has(slice.id)) bySlice.set(slice.id, []);
       bySlice.get(slice.id).push(dec.decode(c.bytes));

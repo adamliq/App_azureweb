@@ -87,6 +87,160 @@
   "R_WDET": 12,
   "T_RID": 12
  },
+ "context": {
+  "CTX_B16_MAX": 2000,
+  "CTX_CANARY_IPS": 16,
+  "CTX_CHUNK_V4": 250,
+  "CTX_DISPLAY_MIN_PREFIX": {
+   "4": 8,
+   "6": 32
+  },
+  "CTX_EXCLUDED_LIST": 8,
+  "CTX_GUARD_RANGE_MIN": 256,
+  "CTX_GUARD_ROWS": 50000,
+  "CTX_GUARD_TOTAL_MIN": 500,
+  "CTX_INPUT_FORMAT": "webprint.ctx_input",
+  "CTX_INPUT_MAX_BYTES": 67108864,
+  "CTX_INPUT_MAX_ROWS": 200000,
+  "CTX_INPUT_VERSION": 1,
+  "CTX_IPS_MAX": 2500,
+  "CTX_MACRO_DEPTH": 3,
+  "CTX_NAME": 128,
+  "CTX_NB_ROWS_MAX": 5000,
+  "CTX_NEAR_S": 3600,
+  "CTX_PREPASS_CAPS": [
+   20000,
+   2000,
+   2000,
+   50000
+  ],
+  "CTX_RECENT_S": 3600,
+  "CTX_RISK_RULES_PER_IP": 5,
+  "CTX_RULES_PER_IP": 8,
+  "CTX_RULES_TOP": 32,
+  "CTX_SHARED_SESSIONS": 20,
+  "CTX_SPL_MAX": 131072,
+  "CTX_SPL_RULES_PER_IP": 64,
+  "CTX_TEXT": 256,
+  "CTX_TI_CIDR_MAX": 10000,
+  "CTX_TI_DASH_CIDRS": 64,
+  "CTX_TI_DASH_MAX": 2000,
+  "CTX_TI_HITS_LIST": 2000,
+  "CTX_TI_HITS_MAX": 20000,
+  "CTX_TI_PER_IP": 4,
+  "CTX_TI_UNION_MAX": 250000,
+  "CTX_TI_V6_MAX": 10000,
+  "CTX_TI_XFF_MAX": 2000,
+  "CTX_V6_MAX": 250,
+  "CTX_VERSION": 1,
+  "DEFAULTS": {
+   "cache_ttl_s": 900,
+   "chunk": 250,
+   "concurrency": 2,
+   "enabled": false,
+   "exclude_rules": [
+    "webprint*"
+   ],
+   "include_private": false,
+   "lookback_days": 90,
+   "max_ips": 2500,
+   "notable_fields": [
+    "src",
+    "src_ip",
+    "dest",
+    "dest_ip",
+    "risk_object",
+    "threat_object"
+   ],
+   "notable_mode": "auto",
+   "notables": true,
+   "risk": true,
+   "risk_fields": [
+    "risk_object",
+    "threat_object"
+   ],
+   "targeted": true,
+   "threat_activity": false,
+   "ti_derived_rules": [
+    "Threat - Threat Activity Detected*",
+    "Threat Activity Detected*",
+    "Threat - Threat List Activity*",
+    "Threat - Threat Intelligence*"
+   ],
+   "ti_guard": true,
+   "ti_max_age_days": 0,
+   "ti_min_prefix_v4": 16,
+   "ti_min_prefix_v6": 32,
+   "ti_min_weight": 1,
+   "ti_mode": "feed",
+   "ti_xff": true
+  },
+  "PARTIAL_ORDER": [
+   "failed",
+   "truncated",
+   "warnings",
+   "lookback_clamped",
+   "too_broad_effect",
+   "guard_truncated",
+   "lookup_filter_ignored",
+   "read_truncated",
+   "noterm"
+  ],
+  "RANGES": {
+   "cache_ttl_s": [
+    0,
+    86400
+   ],
+   "chunk": [
+    50,
+    500
+   ],
+   "concurrency": [
+    1,
+    3
+   ],
+   "lookback_days": [
+    1,
+    365
+   ],
+   "max_ips": [
+    1,
+    2500
+   ],
+   "ti_max_age_days": [
+    0,
+    3650
+   ],
+   "ti_min_prefix_v4": [
+    8,
+    32
+   ],
+   "ti_min_prefix_v6": [
+    32,
+    128
+   ],
+   "ti_min_weight": [
+    0,
+    100
+   ]
+  },
+  "REASONS": [
+   "disabled",
+   "no_es",
+   "no_macro",
+   "no_lookup",
+   "not_shared",
+   "no_index",
+   "no_access",
+   "empty",
+   "session_expired",
+   "timeout",
+   "interrupted",
+   "too_large",
+   "error",
+   "not_splunk"
+  ]
+ },
  "iv_edges": [
   "0x1.47ae147ae147bp-7",
   "0x1.61e4f765fd8aep-7",

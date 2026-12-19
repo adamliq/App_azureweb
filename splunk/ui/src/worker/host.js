@@ -18,7 +18,8 @@ import { deviceState, loseDevice } from "../gpu/device.js";
 export const METHODS = ["init", "status", "caps", "bench", "getConfig", "setConfig", "resetConfig", "planIr", "buildBaseline",
   "tune", "detect", "cancel", "resume", "discard", "runs", "openRun", "deleteRun", "anomalies", "session", "neighbours",
   "queryByExample", "patterns", "explain", "campaigns", "embeddingMap", "graph", "storeStats", "irDiagnostics",
-  "exportState", "importState", "exportRun", "importFiles", "clear"];
+  "exportState", "importState", "exportRun", "importFiles", "clear",
+  "ctxStatus", "ctxProbe", "ctxSettings", "ctxSetSettings", "ctxFetch", "ctxApply", "ctxExportInput"];
 
 const EXTRA = new Map();
 /** Builder B (and tests) add or replace methods: fn(args, host, {signal, progress, transfer}). */
@@ -34,7 +35,7 @@ const BUILD = "0.1.0";
 // order: a build started after a cancelled one waits until the cancelled one has stopped, so
 // two runs never share the session state, the shards or the GPU uploads.
 export const EXCLUSIVE = new Set(["init", "bench", "buildBaseline", "tune", "detect", "resume", "discard", "deleteRun",
-  "importState", "importFiles", "clear", "setConfig", "resetConfig", "testJob"]);
+  "importState", "importFiles", "clear", "setConfig", "resetConfig", "testJob", "ctxSetSettings"]);
 
 const aborted = () => Object.assign(new Error("cancelled"), { name: "AbortError" });
 
@@ -140,6 +141,7 @@ export class EngineHost {
     const what = { runs: "runs", jobs: "jobs", baseline: a.baseline ? `baselines/${checkName(a.baseline)}` : "baselines", all: "" }[scope];
     if (what === undefined) throw new Error(`unknown scope ${scope}`);
     await this.ufs.remove(what);
+    if (scope === "all") this.wpCtxSettings = null;     // the Splunk context settings went with it
     return { cleared: scope };
   }
 

@@ -98,7 +98,7 @@ export async function runSlice(source, slice, { onChunk, onDiscard, signal, chun
  * come back in plan order (a split slice's halves in its place). `skip(slice)` → true leaves a
  * slice out (already cached or complete in a resumed job).
  */
-export async function runPlan(source, plan, { concurrency = 2, onSlice, skip, ...opts } = {}) {
+export async function runPlan(source, plan, { concurrency = 2, onSlice, skip, semaphore = null, ...opts } = {}) {
   const queue = plan.slices.map((s, i) => ({ s, key: [i] }));
   const done = [];
   let failed = null;
@@ -107,7 +107,10 @@ export async function runPlan(source, plan, { concurrency = 2, onSlice, skip, ..
       const { s, key } = queue.shift();
       if (skip?.(s)) { done.push({ key, r: { slice: s, skipped: true } }); continue; }
       try {
-        const r = await runSlice(source, s, opts);
+        // the page's shared search-job slots (design ctx 2, UX23): context jobs take them too
+        const rel = semaphore ? await semaphore.acquire(opts.signal) : null;
+        let r;
+        try { r = await runSlice(source, s, opts); } finally { rel?.(); }
         if (r.split) { r.split.forEach((p, k) => queue.unshift({ s: p, key: key.concat(k) })); continue; }
         done.push({ key, r });
         await onSlice?.(r);

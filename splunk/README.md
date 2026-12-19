@@ -310,6 +310,84 @@ fetches 3 253 of the day's 56 185 rows and takes about 1.1 s against 14 s for th
 
 ![Kill chain](app/screenshot-campaigns-kill-chain.png)
 
+### Splunk context (Enterprise Security)
+
+Inside Splunk Web the app can add what Enterprise Security already knows about the addresses a
+run lists in Threat IPs: the notables that mention them, the ES risk index, ES threat matches,
+and the ES threat-intel collection of IP indicators (the KV store lookup named ip_intel). It is
+**off by default**: turn it on in **Settings → Splunk context** (*Use Splunk context*), then
+**Check now** to see what your role can read. Nothing is installed and the app declares no
+dependency on ES; on a site without ES every source reads *not available* with its reason.
+
+* **Only threat intel is scored.** With the default *feed* mode the ip_intel entries that pass
+  the guard below are added to the run's `threat_ips` list for that run only, so WEB-031 fires
+  on them exactly as on the static list (verdict cells carry a small **TI** tag). Notables, risk
+  and threat matches are **display only**: they never change a score, a verdict or a baseline.
+  *Display* mode shows the TI entries without feeding them; *off* skips the lookup.
+* **What you see.** Threat IPs gains one *Splunk context* tile (in ES notables / open; likely
+  malicious with no ES notable in the look-back, with TI-only rows hidden by default; ES closed
+  but webprint disagrees), an *ES context (not scored)* column, an ES filter and a gap list. The
+  Investigate panel of an address lists its notables (rule, side, status class, link to
+  Incident Review on this Splunk site), risk and threat matches. A source the role cannot read
+  shows "–" with the reason (*not available*, *no access*, *lookup failed*): **never 0**.
+* **Searches it runs** (all as you, on this search head, in this browser):
+  * a few REST probes: the ES app, the notable macro (and its expansion through
+    `search/parser`), the ip_intel lookup definition and its sharing, index access, and a
+    count of the ip_intel rows;
+  * before the analysis (feed mode only), one pre-pass over ip_intel: the exact listings of the
+    run's addresses (read through the lookup's CIDR match when it has one) and every range
+    entry;
+  * after the analysis, chunked searches (250 addresses each, two at a time, sharing the IR
+    search limit) over the notable macro, the risk index and, when turned on, the
+    threat_activity index, for the scope addresses (at most 2 500; private addresses only when
+    *Look up private addresses* is on) over the look-back (default 90 days).
+
+  Only addresses that pass strict validation (one canonical IPv4 or IPv6 text, or a CIDR with
+  its host bits cleared) are written into SPL; anything else is dropped before a search is
+  built, and every search is checked against a fixed shape and a length limit.
+* **Minimum role.** The `search` and `rest_properties_get` capabilities; read access to the
+  notable, risk and threat_activity indexes; read on the globally exported notable macro and
+  on the ip_intel lookup definition and collection (KV store read). On Splunk Cloud the `user`
+  role often searches `*` already, so it may see more than you expect. A role whose search
+  window is shorter than the look-back gets a partial result marked *look-back clamped* with
+  the effective start date.
+* **Where the addresses appear.** The scope addresses are sent to your own Splunk as SPL text.
+  They appear in the `_audit` index and in your search history like any other search. No other
+  host is contacted; the data stays inside Splunk and this browser.
+* **What is stored.** The run keeps rule names and titles, status labels, the owner **class**
+  only (*unassigned*, *you* or *assigned*; never a name), dispositions, event ids, risk rule
+  names and the TI keys, descriptions and weights, all sanitised and capped. Splunk strings are
+  rendered as text only (never as HTML, never auto-linked) and are treated as data: nothing in a
+  notable title or a TI description is ever followed or executed. Redacted log fields are never
+  sent anywhere. Settings are stored per user and are included in *Export settings*; *Clear my
+  data* removes them and the context cache (15 minutes by default).
+* **Exports.** The report export has an *Include ES context* box, off by default: without it
+  the exported JSON has no `context` and no per-row context. Context reflects the exporter's ES
+  access. The status chip on Threat IPs can download the raw context input (*Download context
+  input*), which holds the scope addresses and rule names; `python -m webprint.ir run
+  --context-input FILE` reproduces the same report byte for byte (PARITY.md).
+* **The blast-radius guard** (on by default). An ip_intel range is fed only if its prefix is at
+  least /16 (IPv4) or /32 (IPv6), its weight is at least 1, it is not disabled or expired and it
+  is a global address range. A range that matches more than max(256, 1 %) of the window's
+  addresses is dropped; if the addresses matched only by ranges are 500 or more and over 5 % of
+  the window, no range is fed at all (the Settings card and the TI note list the offending
+  entries). Exact listings are always fed; addresses seen only in X-Forwarded-For are capped at
+  2 000. On the docker estate the 30 seeded /24 ranges cover 898 of 14 567 window addresses, so
+  the guard drops them all, as intended.
+* **Defaults.** Off; feed mode; notables and risk on, threat matches off; look-back 90 days;
+  notable fields `src, src_ip, dest, dest_ip, risk_object, threat_object`; rules named
+  `webprint*` excluded; 2 500 addresses; 250 per search; 2 searches at once; cache 900 s;
+  targeted runs search the target only.
+
+The context is fetched after the report is final, so turning it on never changes a report's
+assets, sessions or anomalies except through WEB-031 on fed TI entries.
+
+![Threat IPs with Splunk context](app/screenshot-context-threat-ips.png)
+
+![The ES context of one address in Investigate](app/screenshot-context-ip-panel.png)
+
+![Settings: the Splunk context card](app/screenshot-context-settings.png)
+
 ## 6. The capability ladder
 
 At start-up the engine worker detects the browser's capabilities and, unless a rung is forced,
@@ -385,6 +463,10 @@ OffscreenCanvas / WebGL2 in a render worker.
   scoring, leave-one-out and cluster linking. On the docker estate (111 556 baseline rows, 55 910
   live rows) a baseline takes about 18 s and an analysis about 14 s on every rung.
 * **UMAP** is offered only through the engine and not yet registered; the archetype map uses PCA.
+* **Splunk context.** The Assets view does not mark ES context yet; Incident Review links
+  target the ES 7 URL (the ES 8 parameter is unverified, so a *Copy event id* button sits
+  beside each link). The context has been tested against a stand-in ES app in docker
+  (section 13), not against a live Enterprise Security site.
 * **No checkpoint/resume for engine builds.** Jobs and checkpoints are implemented in the
   runtime and tested with synthetic jobs; the engine's build and analyse are not yet split into
   checkpointed steps.
@@ -516,7 +598,16 @@ HEC in all three Event Hub shapes, builds, packages and installs the app, and th
    the Threat IPs tile and badge (203.0.113.150 strong), the Anomalies filter and the session
    panel's indicator ids, the Settings rule card, and the fixture's report opened through the
    Data view's file input (screenshots `cisa-threat-ips`, `cisa-session`, `cisa-rules`);
-5. runs the AppInspect gate;
+5. installs a stand-in for Enterprise Security (`docker/webprint_es_stub/`, test only: the
+   notable, risk and threat_activity indexes, a KV ip_intel lookup with CIDR match and a
+   notable macro chain), seeds it with notables, risk events and about 200 000 ip_intel rows
+   (step 4e), runs the browser's context fetcher in Node against it as admin and as two
+   restricted roles and checks every count against the seed, the guard, the SPL shapes, the
+   pre-pass cost and Python = JS parity of the fed report (steps 5c and 5d, `ctx_e2e.mjs`,
+   `ctx_e2e.py`); in the browser it turns Splunk context on and checks the tile, column,
+   panel and settings card and that the page's report equals Python's (step 6b,
+   `ctx_page_e2e.cjs`). `CTX=0` skips these steps, `CTX_BIG=0` skips the 1M-row pre-pass;
+6. runs the AppInspect gate;
 
 and writes [`docker/RESULTS.md`](docker/RESULTS.md). Last run: every rung **identical** to the
 Python engine (1267 sessions, 462 anomalies, 13.7 MB canonical report).

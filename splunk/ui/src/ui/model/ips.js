@@ -6,12 +6,13 @@
 
 import { patternInfo, cisaCategory } from "../labels.js";
 import { cisaWant, cisaRank, cisaIpIndicators } from "./cisa.js";
+import { ctxWant, ctxSortKey, ctxOf, ctxSummary } from "./context.js";
 
 const cmpStr = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const num = (x) => (typeof x === "number" && Number.isFinite(x) ? x : null);
 const VERDICT_RANK = { likely_malicious: 3, suspicious: 2, benign: 1 };
 const BASELINE_RANK = { new: 3, new_in_known_net: 2, returning: 1 };
-export const IPS_SORT_KEYS = ["risk", "ip", "verdict", "requests", "days", "baseline", "assets", "types", "ttb", "bytes", "first_seen", "cisa"];
+export const IPS_SORT_KEYS = ["risk", "ip", "verdict", "requests", "days", "baseline", "assets", "types", "ttb", "bytes", "first_seen", "cisa", "es"];
 export const IPS_FILTERS = ["all", "anomalous", "malicious", "new", "sab", "direct", "cisa"];
 const MAX_PAGE = 5000;
 
@@ -46,6 +47,13 @@ const SORT_VAL = {
   // never blocked sorts after any time; no anomaly (no time at all) after that
   ttb: (x) => (num(x.time_to_block_s) ?? (x.anomalies ? 1e15 : 2e15)), bytes: (x) => x.bytes_out || 0,
   first_seen: (x) => x.first_seen || 0, cisa: (x) => cisaRank(x.cisa),
+  // the ES context key (open, notables, threat matches, risk): only when the user sorts by it (UX4)
+  es: (x) => ctxSortKey(x),
+};
+
+const cmpVal = (a, b) => {
+  if (Array.isArray(a)) { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] - b[i]; return 0; }
+  return typeof a === "string" ? cmpStr(a, b) : a - b;
 };
 
 /** Does a row touch the subscription / resource group filter? */
@@ -74,11 +82,14 @@ function cutRowsOn(r, ri) {
  * with a CISA rule hit (design 11.7); filter "cisa" is the same as cisa "any".
  */
 export function ipsPage(r, { filter = "all", cisa = null, q = "", attack = null, subscription = null, resource_group = null,
-  resource = null, resource_blocked = false, resource_row = null, ip = null, sort = { key: "risk", dir: "desc" }, offset = 0, limit = 200 } = {}) {
+  resource = null, resource_blocked = false, resource_row = null, ip = null, es = null, es_src = false, es_hide_ti_only = true,
+  sort = { key: "risk", dir: "desc" }, offset = 0, limit = 200 } = {}) {
   const ips = ipsBlock(r);
   if (!ips) return { available: false, total: 0, offset: 0, rows: [], rowsTotal: 0, rowsKept: 0, other: null };
   const text = String(q || "").trim().toLowerCase();
   const cut = resource ? cutRowsOn(r, resource_row) : null;
+  const context = es && es !== "any" ? ctxOf(r) : null;
+  const esOpt = { srcOnly: !!es_src, hideTiOnly: es_hide_ti_only !== false, context };
   const want = {
     all: () => true, anomalous: (x) => x.anomalies > 0, malicious: (x) => x.verdict === "likely_malicious",
     new: (x) => x.baseline === "new", sab: (x) => (x.success_after_block || 0) > 0, direct: (x) => !!x.direct_to_origin,
@@ -90,18 +101,23 @@ export function ipsPage(r, { filter = "all", cisa = null, q = "", attack = null,
     && inScope(x, subscription, resource_group)
     && (!ip || x.ip === ip)
     && (!resource || onResource(x, resource, !!resource_blocked) || (cut !== null && cut.has(x.ip)))
+    && (!context || ctxWant(x, es, esOpt))
     && (!text || haystack(x).includes(text)));
   const key = Object.hasOwn(SORT_VAL, sort?.key) ? sort.key : "risk";
   const val = SORT_VAL[key];
   const sign = sort?.dir === "asc" ? 1 : -1;
   rows = rows.map((x) => [val(x), x]).sort((a, b) => {
-    const c = typeof a[0] === "string" ? cmpStr(a[0], b[0]) : a[0] - b[0];
+    const c = cmpVal(a[0], b[0]);
     if (c) return sign * c;
     // ties: more requests first, then the address
     return (b[1].requests || 0) - (a[1].requests || 0) || cmpStr(a[1].ip, b[1].ip);
   }).map((p) => p[1]);
   const o = Math.max(0, offset | 0);
-  return { available: true, total: rows.length, offset: o, rows: rows.slice(o, o + Math.max(0, Math.min(limit, MAX_PAGE))),
+  let page = rows.slice(o, o + Math.max(0, Math.min(limit, MAX_PAGE)));
+  // the ES column's title lists the address's top rules: its report.context.ips entry rides along
+  const cx = ctxOf(r);
+  if (cx && cx.ips && typeof cx.ips === "object") page = page.map((x) => (x.ctx && cx.ips[x.ip] ? { ...x, ctx_ips: cx.ips[x.ip] } : x));
+  return { available: true, total: rows.length, offset: o, rows: page,
     rowsTotal: ips.rows_total ?? null, rowsKept: ips.rows_kept ?? ips.rows.length, other: ips.other || null };
 }
 
@@ -138,6 +154,8 @@ export function ipsSummary(r) {
     // CISA rule hits (11.6): null when the run did not evaluate them (CISA off, an older report)
     cisa: ips.totals?.cisa ?? null,
     cisaStatus: r.cisa && typeof r.cisa === "object" ? r.cisa.status ?? null : null,
+    // Splunk context (design ctx 11.1): null without report.context
+    context: ctxOf(r) ? ctxSummary(r) : null,
   };
 }
 

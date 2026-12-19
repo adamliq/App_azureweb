@@ -6,6 +6,8 @@ How webprint covers web attacks seen in Azure Front Door, its WAF, API Managemen
 
 Every finding in a report lists the catalogue ids of its signals (`catalogue` on each signal, on each matched pattern and in the analysis), so a webprint finding can be matched with a detection written elsewhere. The gaps are listed on purpose: webprint never keeps bodies, cookies or query values, and the logs carry no per-connection timing.
 
+WEB-031 (`threat_intel_ip`) matches the run's `threat_ips` list: the configured `cfg.threat_ips` and, when Splunk context is on in feed mode, the Enterprise Security ip_intel entries that pass its blast-radius guard, for that run only (DESIGN.md 28). ES notables, risk and threat matches are shown beside the findings but never scored.
+
 
 ## Front Door access log
 

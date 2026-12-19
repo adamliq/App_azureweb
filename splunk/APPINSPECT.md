@@ -24,7 +24,16 @@ splunk-appinspect 4.4.1, package `webprint-0.1.0.spl` (2026-12-19, with the CISA
 table and the Assets tab; the package installed and tested in `docker/RESULTS.md`). The Assets
 tab adds no host, dependency or permission: its only links are Azure portal anchors built from
 strict resource ids (`https://portal.azure.com/#resource/subscriptions/...`, `rel="noopener
-noreferrer"`), opened by the user; nothing is fetched from them. The counts are unchanged:
+noreferrer"`), opened by the user; nothing is fetched from them. Splunk context (2026-12-19,
+`docker/RESULTS.md` step 7 of the context run) adds no dependency either: no `app.manifest`
+dependency or `requires` on Enterprise Security, no saved search, lookup, collection or
+capability; `macros.conf` gains only the generated `webprint_ctx_web_ips` and
+`webprint_ctx_extra_ips` (webprint's own data, `export = none`). `tools/check_package.mjs` now
+fails if a `default/*.conf` names the notable macro, ip_intel, `index=notable`, `index=risk` or
+threat_activity, or if a `webprint_ctx_*` stanza in `default.meta` is exported; the ES searches
+are built at run time in the browser, against the user's own role. The warning list was
+grepped: still only the CISA indicator addresses under `check_hostnames_and_ips`. The counts are
+unchanged:
 
 | Tag set          | error | failure | future_failure | warning | success | not_applicable | skipped |
 |------------------|------:|--------:|---------------:|--------:|--------:|---------------:|--------:|

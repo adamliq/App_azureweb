@@ -332,7 +332,12 @@ def coverage_markdown(library: Sequence | None = None) -> str:
            "signal, on each matched pattern and in the analysis), so a webprint finding can be "
            "matched with a detection written elsewhere. The gaps are listed on purpose: webprint "
            "never keeps bodies, cookies or query values, and the logs carry no per-connection "
-           "timing.", ""]
+           "timing.", "",
+           "WEB-031 (`threat_intel_ip`) matches the run's `threat_ips` list: the configured "
+           "`cfg.threat_ips` and, when Splunk context is on in feed mode, the Enterprise Security "
+           "ip_intel entries that pass its blast-radius guard, for that run only (DESIGN.md 28). "
+           "ES notables, risk and threat matches are shown beside the findings but never scored.",
+           ""]
     last = None
     for r in sorted(_RULE_LIST, key=lambda r: (PREFIXES.index(r.id.split("-")[0]), r.id)):
         prefix = r.id.split("-")[0]

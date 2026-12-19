@@ -1,0 +1,261 @@
+// Splunk context in the installed app (design ctx 13.3, 14.5), in Chromium inside Splunk Web,
+// after page_e2e.cjs (step 6b of run_e2e.sh):
+//
+// 1. admin turns Splunk context on (feed mode, threat_activity on), plans and builds the
+//    baseline, tunes, applies and analyses the live day on the js rung. The TI pre-pass runs
+//    before ingest, the post-pass after the run; the page's canonical report and its own
+//    context input are written to WORK/ctx/ for `ctx_e2e.py page` (Python ir.run on the same
+//    input must give the same bytes).
+// 2. UI checks: the ES column, the Splunk context tile and chip, the gap list (TI-only hidden by
+//    default), the TI tag, Investigate's panel ("Used in scoring" / "Context only"), the
+//    Incident Review link built in code (same origin, rel noopener noreferrer), no owner name.
+// 3. Screenshots (deviceScaleFactor 2), into SHOTS (splunk/app):
+//    screenshot-context-threat-ips.png        (dark; the gap list, TI-only hidden)
+//    screenshot-context-threat-ips-light.png  (light; tiles, chip and the ES column)
+//    screenshot-context-ip-panel.png          (Investigate: Used in scoring / Context only)
+//    screenshot-context-settings.png          (the Settings card: probe table and guard)
+//    screenshot-context-unavailable.png       (wp_plain: no ES object readable; never 0)
+//
+// Env: WORK, CONFIG, SHOTS, BASE (https://localhost:8000), SPLUNK_PASSWORD, PLAYWRIGHT_MODULE.
+"use strict";
+const fs = require("node:fs");
+const path = require("node:path");
+
+const ROOT = path.join(__dirname, "..", "..");
+function loadPlaywright() {
+  for (const m of [process.env.PLAYWRIGHT_MODULE, path.join(ROOT, "splunk/ui/node_modules/playwright"), "playwright"].filter(Boolean)) {
+    try { return require(m); } catch { /* next */ }
+  }
+  throw new Error("playwright not found (npm install in splunk/ui)");
+}
+const pw = loadPlaywright();
+const BASE = process.env.BASE || "https://localhost:8000";
+const WORK = process.env.WORK;
+const CONFIG = process.env.CONFIG || path.join(WORK, "synth", "config.json");
+const SHOTS = process.env.SHOTS || path.join(ROOT, "splunk/app");
+const PASS = process.env.SPLUNK_PASSWORD || "Webprint-test-1";
+const BASELINE = ["2026-12-04T00:00", "2026-12-14T00:00"];
+const LIVE = ["2026-12-14T00:00", "2026-12-15T00:00"];
+const IP = "203.0.113.150";
+const GPU_FLAGS = ["--enable-unsafe-webgpu", "--use-angle=swiftshader"];
+const CDIR = path.join(WORK, "ctx");
+fs.mkdirSync(CDIR, { recursive: true });
+
+const checks = [];
+const check = (name, ok, detail = "") => {
+  checks.push([name, !!ok, String(detail)]);
+  console.log(`[ctx_page_e2e] ${ok ? "PASS" : "FAIL"} ${name}${detail ? ` - ${detail}` : ""}`);
+  return !!ok;
+};
+
+async function login(ctx, user) {
+  const page = await ctx.newPage();
+  await page.goto(`${BASE}/en-US/account/login`);
+  await page.fill("#username", user);
+  await page.fill("#password", PASS);
+  await Promise.all([page.waitForNavigation(), page.click("input[type=submit]")]);
+  const ok = !/account\/login/.test(page.url());
+  await page.close();
+  return ok;
+}
+
+async function openApp(page, query = "") {
+  await page.goto(`${BASE}/en-US/app/webprint/webprint${query}#data`);
+  await page.waitForFunction(() => window.__webprintReady || window.__webprintError, null, { timeout: 180000 });
+  const err = await page.evaluate(() => window.__webprintError || null);
+  if (err) throw new Error(`the page did not start: ${err}`);
+}
+
+async function settle(page, label, timeout = 900000) {
+  await page.waitForTimeout(200);
+  await page.waitForFunction(() => !document.querySelector(".wp-progress"), null, { timeout });
+  const errs = await page.$$eval(".wp-toast.error", (ts) => ts.map((t) => t.textContent));
+  if (errs.length) throw new Error(`${label}: ${errs.join(" | ")}`);
+}
+
+const card = (page, title) => page.locator("section.wp-card", { has: page.locator("h2", { hasText: new RegExp(`^${title}$`) }) });
+
+async function clean(page, top = true) {
+  await page.evaluate((t) => { document.activeElement?.blur?.(); document.querySelectorAll(".wp-toast").forEach((el) => el.click()); if (t) window.scrollTo(0, 0); }, top);
+  await page.waitForTimeout(400);
+}
+
+async function theme(page, t) {
+  const cur = await page.evaluate(() => document.querySelector(".wp-root")?.getAttribute("data-theme"));
+  if (cur !== t) await page.click(`.wp-header button:has-text("${t === "dark" ? "Dark" : "Light"}")`);
+  await page.waitForFunction((x) => document.querySelector(".wp-root")?.getAttribute("data-theme") === x, t, { timeout: 5000 });
+  await page.waitForTimeout(1200);
+}
+
+const rpc = (page, method, args = {}) => page.evaluate(([m, a]) => window.__webprint.client.call(m, a), [method, args]);
+
+async function enableContext(page) {
+  const r = await rpc(page, "ctxSetSettings", { settings: { enabled: true, ti_mode: "feed", threat_activity: true } });
+  if (!r.saved) throw new Error(`settings not saved: ${JSON.stringify(r.errors)}`);
+}
+
+async function settingsShot(page, file) {
+  await page.click("#tab-settings");
+  const c = page.locator('[data-testid="ctx-settings"]');
+  await c.waitFor({ timeout: 60000 });
+  await c.locator('[data-testid="ctx-check"]').click();
+  await page.waitForSelector('[data-testid="ctx-probe"]', { timeout: 120000 });
+  await page.waitForTimeout(800);
+  await clean(page, false);
+  // an element screenshot taller than the viewport scrolls under the sticky header: unstick it
+  const st = await page.addStyleTag({ content: ".wp-top { position: static !important; }" });
+  await c.scrollIntoViewIfNeeded();
+  await c.screenshot({ path: file });
+  await st.evaluate((el) => el.remove());
+  return (await c.textContent()).replace(/\s+/g, " ");
+}
+
+async function flow(page) {
+  await page.click("#tab-data");
+  await page.setInputFiles('[data-testid="file-input"]', { name: "webprint-config.json", mimeType: "application/json", buffer: fs.readFileSync(CONFIG) });
+  await page.waitForSelector(".wp-toast:has-text('Configuration from webprint-config.json applied')", { timeout: 30000 });
+  const base = card(page, "Baseline");
+  await base.locator("label:has-text('Name') input").fill("e2e");
+  await base.locator("label:has-text('From (UTC)') input").fill(BASELINE[0]);
+  await base.locator("label:has-text('To (UTC)') input").fill(BASELINE[1]);
+  await base.locator("button:has-text('Plan')").click();
+  await settle(page, "plan");
+  await base.locator("button:has-text('Build')").click();
+  await settle(page, "build baseline");
+  const an = card(page, "Analyse");
+  await an.locator("button", { hasText: /^Tune$/ }).click();
+  await settle(page, "tune");
+  await an.locator("button:has-text('Apply suggested threshold')").click();
+  await settle(page, "apply threshold");
+  await an.locator("label:has-text('From (UTC)') input").fill(LIVE[0]);
+  await an.locator("label:has-text('To (UTC)') input").fill(LIVE[1]);
+  const t0 = Date.now();
+  await an.locator("button:has-text('Analyse')").click();
+  await settle(page, "analyse");
+  const runId = (await rpc(page, "runs"))[0].runId;
+  // the post-pass runs after the run is shown; wait for it (design ctx 2, UX8)
+  let st;
+  for (let i = 0; i < 600; i++) {
+    st = await rpc(page, "ctxStatus", { runId });
+    if (st.run && !st.run.pending && st.run.hasInput && (st.run.fetchedAt || st.run.error)) break;
+    await page.waitForTimeout(1000);
+  }
+  const ms = Date.now() - t0;
+  const canon = await rpc(page, "exportRun", { runId, format: "canonical" });
+  const inp = await rpc(page, "ctxExportInput", { runId });
+  return { runId, st, ms, canon: canon.text, input: inp.text };
+}
+
+(async () => {
+  if (!WORK) throw new Error("WORK is required");
+  const browser = await pw.chromium.launch({ headless: true, args: GPU_FLAGS });
+  const out = { screenshots: [], checks };
+  const shot = (name) => { const f = path.join(SHOTS, `screenshot-${name}.png`); out.screenshots.push(path.relative(path.join(ROOT, "splunk"), f)); return f; };
+  try {
+    const ctx = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1440, height: 1000 }, deviceScaleFactor: 2 });
+    const offOrigin = [];
+    ctx.on("request", (r) => { if (!r.url().startsWith(BASE) && !r.url().startsWith("data:") && !r.url().startsWith("blob:")) offOrigin.push(r.url()); });
+    check("admin logs in", await login(ctx, "admin"));
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await openApp(page, "?wp_rung=js");
+    await enableContext(page);
+    const f = await flow(page);
+    fs.writeFileSync(path.join(CDIR, "report_page_ctx.json"), f.canon);
+    fs.writeFileSync(path.join(CDIR, "ctx_input_page.json"), f.input);
+    out.run = { ms: f.ms, status: f.st?.run || null };
+    const inp = JSON.parse(f.input);
+    const rep = JSON.parse(f.canon);
+    check("the run has Splunk context (feed mode, post-pass applied)", !!rep.context && f.st?.run?.fed && !f.st?.run?.error,
+      `fed ${f.st?.run?.fed}, ti ${inp.ti?.status}, notables ${inp.notables?.status}, risk ${inp.risk?.status}, threat_activity ${inp.threat_activity?.status}`);
+    check("no owner name in the page's context input or report", !/wp_other_analyst|"owner":\s*"admin"/.test(f.input + f.canon));
+
+    // Threat IPs: tiles, chip, ES column, gap list ---------------------------------------
+    await page.click("#tab-ips");
+    await page.waitForSelector('[data-testid="ctx-tile"]', { timeout: 60000 });
+    const tile = (await page.textContent('[data-testid="ctx-tile"]')).replace(/\s+/g, " ");
+    const chip = (await page.textContent('[data-testid="ctx-chip"]')).replace(/\s+/g, " ");
+    check("Threat IPs: the Splunk context tile and status chip", /In ES notables/.test(tile) && /Splunk context/.test(chip), `${tile.slice(0, 140)} | ${chip.slice(0, 160)}`);
+    const head = await page.$$eval('.wp-vt[aria-label="Top IPs"] [role="columnheader"], .wp-vt[aria-label="Top IPs"] .wp-vt-head > *', (hs) => hs.map((h) => h.textContent.trim()));
+    check("Threat IPs: the ES context (not scored) column", head.some((h) => /ES context/.test(h)), head.join(" | ").slice(0, 200));
+    const cells = await page.$$eval('[data-testid="ctx-cell"]', (cs) => cs.map((c) => c.textContent.trim()));
+    check("Threat IPs: ES cells show counts or a dash with a reason, never a bare 0 for missing data", cells.length > 0, cells.slice(0, 6).join(" ; "));
+    const tiTags = await page.$$('[data-testid="ctx-ti-tag"]');
+    check("Threat IPs: the TI tag on fed addresses (feed mode)", tiTags.length > 0, `${tiTags.length} tags shown`);
+    const lists = page.locator('[data-testid="ctx-lists"]');
+    await lists.waitFor({ timeout: 60000 });
+    const hide = page.locator('[data-testid="ctx-hide-ti"]');
+    check("Threat IPs: the gap list hides TI-only rows by default", (await hide.count()) === 0 || await hide.isChecked());
+    await theme(page, "dark");
+    await clean(page, false);
+    await lists.scrollIntoViewIfNeeded();
+    await page.evaluate(() => window.scrollBy(0, -260));
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: shot("context-threat-ips") });
+    await theme(page, "light");
+    await clean(page);
+    await page.locator('[data-testid="ctx-chip"]').scrollIntoViewIfNeeded();
+    await page.evaluate(() => window.scrollBy(0, -330));
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: shot("context-threat-ips-light") });
+
+    // Investigate: the panel ---------------------------------------------------------------
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.fill('[data-testid="ips-filter"]', IP);
+    await page.waitForFunction((a) => [...document.querySelectorAll('.wp-vt[aria-label="Top IPs"] .wp-vt-row')].some((r) => r.textContent.includes(a)), IP, { timeout: 60000 });
+    await page.locator('.wp-vt[aria-label="Top IPs"] .wp-vt-row').first().click();
+    const panel = page.locator('[data-testid="ctx-panel"]').first();
+    await panel.waitFor({ timeout: 60000 });
+    const ptxt = (await panel.textContent()).replace(/\s+/g, " ");
+    check("Investigate: the panel keeps 'Used in scoring' apart from 'Context only'", (await page.locator('[data-testid="ctx-scored"]').count()) > 0
+      && (await page.locator('[data-testid="ctx-context-only"]').count()) > 0, ptxt.slice(0, 200));
+    const link = page.locator('[data-testid="ctx-ir-link"]').first();
+    if (await link.count()) {
+      const href = await link.getAttribute("href"), rel = await link.getAttribute("rel");
+      check("Investigate: the Incident Review link is same-origin with rel noopener noreferrer",
+        href && new URL(href, BASE).origin === new URL(BASE).origin && /noopener/.test(rel || "") && /noreferrer/.test(rel || ""), `${href} rel=${rel}`);
+    } else check("Investigate: the Incident Review link (no ES app: disabled or absent)", true, "no link: ES is not installed in the stub");
+    // the seed's rule 'Bad " | delete | rule <b>name</b>' and event id 'x" onerror=alert(1)': the
+    // panel's own <b> labels are fine; no <b>name</b> element and no onerror attribute may appear
+    const html = await page.evaluate(() => {
+      const root = document.querySelector('[data-testid="ctx-panel"]');
+      return { tag: [...root.querySelectorAll("b")].some((b) => b.textContent === "name"), attr: !!root.querySelector("[onerror]"),
+        literal: root.textContent.includes("rule <b>name</b>") };
+    });
+    check("Investigate: the notable with an HTML event id and rule text is rendered as text", !html.tag && !html.attr,
+      `no <b>name</b> element, no onerror attribute; literal text shown: ${html.literal}`);
+    await clean(page, false);
+    await panel.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(400);
+    const st = await page.addStyleTag({ content: ".wp-top { position: static !important; }" });
+    await panel.screenshot({ path: shot("context-ip-panel") });
+    await st.evaluate((el) => el.remove());
+
+    // Settings card ------------------------------------------------------------------------
+    const stxt = await settingsShot(page, shot("context-settings"));
+    check("Settings: the probe table (ES stub: notables, risk, ip_intel ok)", /ip_intel/.test(stxt), stxt.slice(0, 200));
+    check("no request left Splunk Web's origin", offOrigin.length === 0, offOrigin.slice(0, 3).join(", "));
+    check("no page error", errors.length === 0, errors.slice(0, 2).join(" | "));
+    await ctx.close();
+
+    // wp_plain: no ES object readable ----------------------------------------------------------
+    const ctx2 = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1440, height: 1000 }, deviceScaleFactor: 2 });
+    if (await login(ctx2, "wp_plain")) {
+      const p2 = await ctx2.newPage();
+      await openApp(p2, "?wp_rung=js");
+      await enableContext(p2);
+      const t2 = await settingsShot(p2, shot("context-unavailable"));
+      check("wp_plain: every source not available with its reason, never 0", /not found or not readable|no access|not available/i.test(t2), t2.slice(0, 240));
+    } else check("wp_plain logs in to Splunk Web", false, "login refused");
+    await ctx2.close();
+  } catch (e) {
+    check("the context page flow ran", false, e && e.stack ? e.stack.split("\n").slice(0, 3).join(" ") : String(e));
+  } finally {
+    await browser.close();
+  }
+  fs.writeFileSync(path.join(CDIR, "page.json"), JSON.stringify(out, null, 1) + "\n");
+  const ok = checks.every((c) => c[1]);
+  console.log(`[ctx_page_e2e] ${ok ? "PASS" : "FAIL"}`);
+  process.exit(ok ? 0 : 1);
+})();

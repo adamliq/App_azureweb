@@ -9,14 +9,19 @@
 #   SKIP_BUILD=1 ...                    # install the existing splunk/dist package as it is
 #   RUNGS=gpu,js ...                    # the rungs step 6 drives (default: all, then auto)
 #   TARGET=203.0.113.150 ...            # the targeted run of steps 5a and 6 (none skips it)
+#   CTX=0 ...                           # skip the Splunk context steps 4e, 5c, 5d and 6b
+#   CTX_BIG=0 ...                       # skip the >= 1M-row ip_intel pre-pass measurement (5d)
 #
 # Steps: 1 container, 2 data (synth seed 7 through HEC in the three Event Hub shapes), 3 app
 # (installed from splunk/dist/webprint-*.spl when D's package exists), 4-5 SPL fidelity and the
 # Python engine on the SPL output (test_e2e.py, with the CISA indicator slot f29 row for row and
 # the search time with and without the CISA macros), 4c the CISA vectors through the SPL
 # projection (cisa_e2e.py, makeresults: nothing indexed), 4d the CISA extra fixture through the
-# file path, Python = JS (cisa_fixture.py), 5a the targeted reference (ir fetch/run
-# --target-ip), 5b the JS ingest layer (ingest_e2e.mjs), 6 the page in Chromium (page_e2e.cjs), 7 the
+# file path, Python = JS (cisa_fixture.py), 4e the Splunk context seed (ctx_e2e.py seed: the ES
+# stub app webprint_es_stub/, roles wp_plain and wp_time), 5a the targeted reference (ir fetch/run
+# --target-ip), 5b the JS ingest layer (ingest_e2e.mjs), 5c the ContextFetcher runs
+# (ctx_e2e.mjs), 5d the context gates and parity (ctx_e2e.py check), 6 the page in Chromium
+# (page_e2e.cjs), 6b Splunk context in the page (ctx_page_e2e.cjs, ctx_e2e.py page), 7 the
 # AppInspect gate (D's tools/appinspect.sh), 8 RESULTS.md. Exit 1 on any failed check.
 # Needs docker, python3 (with webprint importable) and, for step 6, node with playwright.
 set -euo pipefail
@@ -127,6 +132,12 @@ python3 splunk/docker/cisa_e2e.py --results splunk/docker/RESULTS.md || status=1
 python3 splunk/docker/cisa_fixture.py --work "$WORK" --baseline "$WORK"/ir/baseline/*.wpir.csv* \
   --config "$WORK/synth/config.json" --results splunk/docker/RESULTS.md || status=1
 
+# 4e. Splunk context (DESIGN.md 28): the ES stub app, roles wp_plain / wp_time, the seed -----
+CTX=${CTX:-1}
+if [ "$CTX" != 0 ]; then
+  python3 splunk/docker/ctx_e2e.py seed --work "$WORK" || status=1
+fi
+
 # 5a. the targeted reference (splunk/DESIGN.md 22.9): only TARGET's web rows from Splunk, then
 # baseline -> tune --apply -> targeted detect over the live day; step 6 compares the page with it
 TARGET=${TARGET:-203.0.113.150}
@@ -145,12 +156,27 @@ INGEST_ARGS=()
 [ -n "$PKG" ] || INGEST_ARGS=(--inline-macros)
 RESULTS=splunk/docker/RESULTS.md node splunk/docker/ingest_e2e.mjs --work "$WORK" "${INGEST_ARGS[@]}" | tee "$WORK/ingest.log" || status=1
 
+# 5c-5d. Splunk context: the browser's ContextFetcher (Node) against the stub, then the 14.3
+# gates over SPL, the seed's ground truth and Python = JS on the fetched input
+if [ "$CTX" != 0 ]; then
+  node splunk/docker/ctx_e2e.mjs --work "$WORK" | tee "$WORK/ctx_node.log" || status=1
+  python3 splunk/docker/ctx_e2e.py check --work "$WORK" --results splunk/docker/RESULTS.md \
+    $( [ "${CTX_BIG:-1}" = 0 ] && echo --no-big ) || status=1
+fi
+
 # 6. the page in Chromium ----------------------------------------------------------------
 if [ -z "${SKIP_BROWSER:-}" ] && [ -n "$PKG" ] && [ -f splunk/docker/page_e2e.cjs ] && (cd splunk/ui && node -e 'require("playwright")') 2>/dev/null; then
   REPORT_PY="$WORK/report_spl_py.json" CONFIG="$WORK/synth/config.json" OUT="$WORK/page" \
     FIXTURE_REPORT="$WORK/fixture/report_fixture_py.json" \
     SHOTS=splunk/app RESULTS=splunk/docker/RESULTS.md node splunk/docker/page_e2e.cjs \
     | tee "$WORK/page.log" || status=1
+  # 6b. Splunk context in the page: feed mode live in Splunk Web, screenshots 22-26, and
+  # Python ir.run on the page's own context input = the page's canonical report
+  if [ "$CTX" != 0 ]; then
+    WORK="$WORK" CONFIG="$WORK/synth/config.json" SHOTS=splunk/app node splunk/docker/ctx_page_e2e.cjs \
+      | tee "$WORK/ctx_page.log" || status=1
+    python3 splunk/docker/ctx_e2e.py page --work "$WORK" --results splunk/docker/RESULTS.md || status=1
+  fi
 else
   log "browser step skipped (no package, no page_e2e.cjs or no playwright)"
 fi

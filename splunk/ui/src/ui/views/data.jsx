@@ -19,6 +19,7 @@ export function classifyFile(name, head = "") {
   if (/\.wpir(\.csv)?(\.gz)?$|\.csv(\.gz)?$/.test(n)) return "ir";
   if (/\.tar(\.gz)?$|\.tgz$|state.*\.gz$/.test(n)) return "state";
   if (/config.*\.json$/.test(n)) return "config";
+  if (/ctx_input.*\.json$/.test(n)) return "ctx_input";
   if (/\.(json|jsonl)(\.gz)?$/.test(n)) return "report";
   if (head.startsWith("#wp") || head.startsWith("cat,")) return "ir";
   return "unknown";
@@ -141,7 +142,9 @@ function TargetCard({ hasBaseline, NO_BASELINE, refresh, openSummary }) {
 }
 
 export function DataView() {
-  const { api, env, runOp, toast, setRun, setBadge, init, logs } = useContext(Ctx);
+  const { api, env, runOp, toast, setRun, setBadge, init, logs, run, bumpCtx } = useContext(Ctx);
+  // Splunk context (design ctx 2): skip the ip_intel pre-pass for one run
+  const [skipTi, setSkipTi] = useState(false);
   const now = Date.now();
   const hour = 3600e3;
   const [bwin, setBwin] = useKept("bwin", { earliest: isoLocal(Math.floor(now / hour) * hour - 7 * 24 * hour), latest: isoLocal(Math.floor(now / hour) * hour - hour) });
@@ -173,7 +176,15 @@ export function DataView() {
       const head = new TextDecoder().decode(new Uint8Array(await f.slice(0, 16).arrayBuffer()));
       const kind = classifyFile(f.name, head);
       try {
-        if (kind === "report") {
+        if (kind === "ctx_input") {
+          // "Load context input": a Splunk context input onto the open run (design ctx 2, 6.6)
+          if (!run || run.readOnly || !api.has("ctxApply")) throw new Error(`${f.name}: a context input goes onto an open browser-engine run`);
+          const text = await f.text();
+          const r = await runOp("ctxApply", () => api.call("ctxApply", { runId: run.runId, input: text }));
+          for (const w of r?.warnings || []) toast(w, "warn");
+          bumpCtx?.();
+          toast(`Splunk context from ${f.name} applied to ${run.label || run.runId}`);
+        } else if (kind === "report") {
           await runOp("importReport", async () => openSummary(api.openReportText(await readMaybeGzip(f), { label: f.name })));
           toast(`Opened ${f.name} (read-only)`);
         } else if (kind === "state") {
@@ -204,7 +215,9 @@ export function DataView() {
   const doPlan = () => job("planIr", async () => setPlan(await api.call("planIr", { purpose: "baseline", earliest: toEpoch(bwin.earliest), latest: toEpoch(bwin.latest), budgetRows: budget, extras: true })));
   const build = (mode) => job("buildBaseline", (signal) => api.call("buildBaseline", { plan: plan && plan.window?.[0] === toEpoch(bwin.earliest) && plan.window?.[1] === toEpoch(bwin.latest) ? plan : { earliest: toEpoch(bwin.earliest), latest: toEpoch(bwin.latest), budgetRows: budget }, name, mode }, { signal }));
   const detect = () => job("detect", async (signal) => {
-    const r = await api.call("detect", { plan: { earliest: toEpoch(lwin.earliest), latest: toEpoch(lwin.latest) }, learn, detail: true, baseline: name }, { signal });
+    // inside Splunk the engine adds the Splunk context when Settings turned it on (a learning run never does)
+    const context = env.inSplunk && !learn ? { live: true, skipTi } : null;
+    const r = await api.call("detect", { plan: { earliest: toEpoch(lwin.earliest), latest: toEpoch(lwin.latest) }, learn, detail: true, baseline: name, ...(context ? { context } : {}) }, { signal });
     openSummary(await api.openRun(r.runId));
   });
   const doTune = (apply) => job("tune", async () => setTune(await api.call("tune", { apply })));
@@ -256,6 +269,7 @@ export function DataView() {
           <label class="wp-field">From (UTC)<input type="datetime-local" value={lwin.earliest} onInput={(e) => setLwin({ ...lwin, earliest: e.target.value })} /></label>
           <label class="wp-field">To (UTC)<input type="datetime-local" value={lwin.latest} onInput={(e) => setLwin({ ...lwin, latest: e.target.value })} /></label>
           <label class="wp-check"><input type="checkbox" checked={learn} onChange={(e) => setLearn(e.target.checked)} /> learn</label>
+          {env.inSplunk && <label class="wp-check" title="Run without the Splunk ip_intel pre-pass: WEB-031 uses the static threat_ips list only"><input type="checkbox" checked={skipTi} onChange={(e) => setSkipTi(e.target.checked)} data-testid="ctx-skip-ti" /> skip Splunk TI for this run</label>}
         </div>
         <div class="wp-row">
           <Btn api={api} method="detect" primary={hasBaseline} disabled={!hasBaseline} disabledTitle={NO_BASELINE} onClick={detect}>Analyse</Btn>

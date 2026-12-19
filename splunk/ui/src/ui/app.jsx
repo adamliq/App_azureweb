@@ -57,6 +57,8 @@ export function App({ api, env, boot = null }) {
     return TABS.some(([k]) => k === h) ? h : null;
   });
   const [op, setOp] = useState(null);
+  // Splunk context generation: bumps when a run's context changed (late arrival, refresh, load)
+  const [ctxGen, setCtxGen] = useState(0);
   const [toasts, setToasts] = useState([]);
   const [focus, setFocus] = useState(() => {
     const ph = parseHash(location.hash);
@@ -143,6 +145,10 @@ export function App({ api, env, boot = null }) {
         engine.call("status").then((s) => setLadder(s.ladder), () => {});
       } else if (ev.type === "stateChanged") toast("Another tab saved a baseline; reload to use it.", "info");
       else if (ev.type === "fatal") toast(`The engine stopped: ${ev.message}`, "error");
+      else if (ev.type === "ctxChanged") {
+        setCtxGen((g) => g + 1);
+        if (!ev.pending && !ev.error) toast("Splunk context loaded", "info");
+      }
     });
   }, [engine]);
 
@@ -206,7 +212,7 @@ export function App({ api, env, boot = null }) {
   const notes = bannerNotes({ caps, storage: init.storage, ladder, jobs: init.jobs || [], wasDiscarded: !!document.wasDiscarded, gpuLost, readOnlyRun: !!run?.readOnly });
   if (boot?.engineError) notes.unshift({ id: "engine", level: "error", text: `The browser engine did not start (${boot.engineError}). Imported reports still open read-only.` });
   const ctx = { api, engine, env, run, setRun: openRunSummary, ladder, setLadder, caps, runOp, toast, openSession, openCampaign, openPattern,
-    showGraph, focus, setFocus, setTab, logs, theme, render, badge, setBadge, init, investigate, analyseTarget, openIps };
+    showGraph, focus, setFocus, setTab, logs, theme, render, badge, setBadge, init, investigate, analyseTarget, openIps, ctxGen, bumpCtx: () => setCtxGen((g) => g + 1) };
 
   return (
     <Ctx.Provider value={ctx}>

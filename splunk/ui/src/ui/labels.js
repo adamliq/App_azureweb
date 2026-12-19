@@ -150,3 +150,44 @@ export const CISA_STATUS_NOTE = {
   on: "The rule tables were evaluated on every record of this run.",
   off: "CISA rule matching was off for this run (cisa_rules is empty or --no-cisa).",
 };
+
+// ------------------------------------------------------------------ Splunk context (design 11.4)
+/** Why a context source is unavailable or stopped: one fixed sentence each (never Splunk text). */
+export const CTX_REASON = {
+  disabled: "Turned off in Settings > Splunk context.",
+  no_es: "Splunk Enterprise Security is not installed or not visible to your role.",
+  no_macro: "The ES notable macro was not found; notables are read from index=notable without their workflow status.",
+  no_lookup: "The ES threat intel lookup ip_intel was not found or not readable.",
+  not_shared: "ip_intel is shared with its own app only; ask your Splunk admin to export it.",
+  no_index: "The index is not readable with your role, or does not exist.",
+  no_access: "Your Splunk role may not run this search.",
+  empty: "The lookup is empty for your role.",
+  too_large: "The lookup has too many single-address rows to read in one search.",
+  timeout: "The search did not finish within 120 s; the run went on without it.",
+  interrupted: "The search stopped (the tab slept or Splunk dropped the job); press Retry.",
+  session_expired: "Your Splunk session expired; log in again and reload this page.",
+  not_splunk: "Splunk context needs the app running inside Splunk Web.",
+  error: "The search failed.",
+};
+/** The partial reasons of report.context sources (6.5, fixed order). */
+export const CTX_PARTIAL = {
+  failed: "some address chunks failed twice: their cells show \u201clookup failed\u201d",
+  truncated: "some addresses hit the row cap and were cut: they show \u201clookup failed\u201d, never 0",
+  warnings: "Splunk returned warnings (a peer may be down): counts may be low",
+  lookback_clamped: "your role or retention starts later than the look-back",
+  too_broad_effect: "some threat intel ranges matched too many addresses and were not used for scoring",
+  guard_truncated: "too many addresses near the ranges to check them: no range was used for scoring",
+  lookup_filter_ignored: "the lookup's filter could not be applied by the union read",
+  read_truncated: "Splunk returned fewer lookup rows than the lookup holds",
+  noterm: "notables are not indexed by address here, so one slower search was used",
+};
+export const CTX_SOURCE_LABEL = { ti: "ip_intel", notables: "notables", risk: "risk", threat_activity: "threat matches" };
+export const CTX_SIDE_LABEL = { src: "as source", dest: "as destination", object: "as risk object", threat: "as threat object", other: "in another field" };
+export const CTX_OWNER_LABEL = { unassigned: "unassigned", assigned: "assigned", you: "assigned to you" };
+export const CTX_SEEN_LABEL = { client: "client", socket: "socket", xff: "X-Forwarded-For", signin: "sign-in", audit: "audit", kv: "Key Vault", graph: "Graph", display: "lookup" };
+/** The ES filter of Threat IPs (11.1): [key, label, the source that must be ok]. */
+export const CTX_FILTERS = [["any", "ES: any", null], ["notables", "In notables", "notables"], ["open", "Open", "notables"],
+  ["prior", "Before window", "notables"], ["gap", "Gap", "notables"], ["closed", "Closed but malicious", "notables"],
+  ["ti", "TI", "ti"], ["risk", "Risk > 0", "risk"], ["near", "Near activity", "notables"]];
+export const ctxReason = (k) => (Object.hasOwn(CTX_REASON, k) ? CTX_REASON[k] : k ? CTX_REASON.error : "");
+export const ctxPartial = (k) => (Object.hasOwn(CTX_PARTIAL, k) ? CTX_PARTIAL[k] : "Some results may be missing.");

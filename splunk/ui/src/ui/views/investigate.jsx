@@ -10,7 +10,8 @@ import { VirtualTable } from "../components/VirtualTable.jsx";
 import { SessionCard } from "../components/SessionPanel.jsx";
 import { KillChain } from "../components/KillChain.jsx";
 import { SearchBox } from "../components/SearchBox.jsx";
-import { IpMetrics } from "../components/IpMetrics.jsx";
+import { IpMetrics, addressOf } from "../components/IpMetrics.jsx";
+import { ContextPanel } from "../components/ContextPanel.jsx";
 import { fmtNum, fmtScore, fmtTime, plural } from "../format.js";
 import { VERDICT_LABEL, VERDICTS, KIND_LABEL, sigLabel, patternLabel, targetError } from "../labels.js";
 import { rawEventsSpl } from "../env.js";
@@ -237,6 +238,7 @@ export function InvestigateView() {
         </Card>
 
         <IpMetrics r={r} />
+        {addressOf(r) && <ContextPanel ip={addressOf(r)} />}
 
         <Card title={`Sessions (${fmtNum(r.sessions.total)})`} sub={`Every session of ${KIND_PHRASE[r.kind] || "the search"}${r.net ? ` and of its network ${r.net}` : ""}, anomalous or not. Click a row to open it.`}>
           <VirtualTable columns={columns} fetchPage={fetchPage} queryKey={queryKey} sort={sort} onSort={setSort} height={Math.min(420, 30 * (r.sessions.total + 1) + 2 + 16)} freeze={2}

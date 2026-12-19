@@ -50,7 +50,25 @@ def tables() -> dict:
     # aggregate._IV_EDGES (PERIOD_BASE * PERIOD_RATIO ** i): libm pow, so taken from Python
     from .aggregate import _IV_EDGES
     return {"log1p_qn": log1p, "iv_edges": [float.hex(x) for x in _IV_EDGES],
-            "assets": assets_constants()}
+            "assets": assets_constants(), "context": context_constants()}
+
+
+def context_constants() -> dict:
+    """Splunk context constants (DESIGN.md 28; engine/context.js and ingest/context_spl.js
+    must equal these): caps, the settings defaults and ranges. The non-global table is in
+    ir.vectors()["context"] instead: the bundled tables carry no non-reserved IP literal."""
+    from . import context, context_spl
+    out = {k: getattr(context, k) for k in sorted(dir(context))
+           if k.startswith("CTX_") and isinstance(getattr(context, k), (int, str))}
+    out.update({k: getattr(context_spl, k) for k in sorted(dir(context_spl))
+                if k.startswith("CTX_") and isinstance(getattr(context_spl, k), int)})
+    out["CTX_DISPLAY_MIN_PREFIX"] = {str(k): v for k, v in context.CTX_DISPLAY_MIN_PREFIX.items()}
+    out["CTX_PREPASS_CAPS"] = list(context_spl.CTX_PREPASS_CAPS)
+    out["DEFAULTS"] = context.DEFAULTS
+    out["RANGES"] = {k: list(v) for k, v in context._RANGES.items()}
+    out["PARTIAL_ORDER"] = list(context.PARTIAL_ORDER)
+    out["REASONS"] = list(context.REASONS)
+    return out
 
 
 def assets_constants() -> dict:

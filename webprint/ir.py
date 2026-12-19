@@ -1033,7 +1033,14 @@ def spl(table: dict | None = None) -> dict[str, str]:
         'json_extract(json_extract(wp_rec, "properties"), "time")) '
         '| eval lag=_time - strptime(substr(wp_t, 1, 19), "%Y-%m-%dT%H:%M:%S") '
         "| stats count p1(lag) as p01 p99(lag) as p99 max(lag) as max min(lag) as min")
+    # the Splunk context pre-pass address lists (DESIGN.md 28; webprint's own data only)
+    m.update(_ctx_macros())
     return m
+
+
+def _ctx_macros() -> dict[str, str]:
+    from . import context_spl
+    return context_spl.macros()
 
 
 # ===================================================================== targeted runs
@@ -1247,7 +1254,15 @@ def vectors() -> dict:
             "ipstats": ipstats_vectors(),
             "resource_ids": resource_id_vectors(),
             "cisa": cisa_vectors(),
-            "assets": assets_vectors()}
+            "assets": assets_vectors(),
+            "context": context_vectors()}
+
+
+def context_vectors() -> dict:
+    """Splunk context vectors (DESIGN.md 28): the SPL builders (byte-equal in
+    ingest/context_spl.js), the notable macro plans, job message classes and result rows."""
+    from . import context_spl
+    return context_spl.spl_vectors()
 
 
 def cisa_vectors() -> dict:
@@ -1913,7 +1928,7 @@ def run(*, cfg, baseline: Sequence[str | Path], live: Sequence[str | Path],
         live_window: tuple[float, float] | None = None, tune_apply: bool = True,
         learn: bool = False, detail: bool = True, state_dir: str | Path | None = None,
         workers: int = 1, results_out: str | Path | None = None, prog=None,
-        target=None) -> dict:
+        target=None, context_input: dict | None = None) -> dict:
     """The browser's default flow in Python, exactly as the CLI runs it: `webprint baseline`
     on the baseline IR, `webprint tune --apply` (or tune only), `webprint detect --detail`
     with the heuristic analyst on the live IR. Returns {"report", "tune", "ir": counters}.
@@ -1921,7 +1936,11 @@ def run(*, cfg, baseline: Sequence[str | Path], live: Sequence[str | Path],
 
     `target` (a string or list of addresses/CIDRs, or a target.Target): a targeted detect of the live
     input only (DESIGN.md section 24); the baseline is always built from the full baseline
-    IR, the window recorded is `live_window`, and the state is never saved after detect."""
+    IR, the window recorded is `live_window`, and the state is never saved after detect.
+
+    `context_input` (a validated ctx_input v1, DESIGN.md section 28): its guarded ip_intel
+    entries are appended to the detect run's threat_ips (never the baseline's, never saved),
+    and report.context and the rows' ctx are built from it after the analyst."""
     from .analyst import analyse_all
     from .config import Config
     from .engine import State, aggs_from_paths, build_baseline, detect, tune
@@ -1930,6 +1949,10 @@ def run(*, cfg, baseline: Sequence[str | Path], live: Sequence[str | Path],
         target = Target.parse(target if isinstance(target, str) else list(target), live_window)
     if target is not None and learn:
         raise ValueError("a targeted run never learns")
+    if context_input is not None and learn:
+        # as the JS engine: the run-scoped feed would reach the learned profiles and vectors
+        raise ValueError("a run with Splunk context never learns: its ip_intel feed is for "
+                         "this run only")
     cfg = _load_cfg(cfg)
     tmp = Path(tempfile.mkdtemp(prefix="webprint-ir-"))
     try:
@@ -1962,10 +1985,17 @@ def run(*, cfg, baseline: Sequence[str | Path], live: Sequence[str | Path],
         st.cfg = Config.from_dict(st.cfg.to_dict())
         st.cfg.workers = workers
         st.store.block_cells = st.cfg.score_block_cells
+        static = list(st.cfg.threat_ips)
+        if context_input is not None:
+            from . import context
+            st.cfg.threat_ips, _ = context.threat_list(context_input, static)
         dout = Path(results_out) if results_out else tmp / "report.results.jsonl"
         with aggs_from_paths([lfile], st.cfg, prog=prog, target=target) as r:
             report = detect(r, st, learn=learn, detail=detail, detail_out=dout, prog=prog)
         analyse_all(report, "heuristic", None, campaign_min_keys=st.cfg.campaign_min_keys)
+        st.cfg.threat_ips = static                # the feed is run-scoped: never saved
+        if context_input is not None:
+            context.attach(report, context_input, st.cfg.to_dict())
         if target is None and (learn or st.patterns_changed):
             st.save(sdir)
         results = None
@@ -2229,6 +2259,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--state")
     p.add_argument("--workers", type=int, default=1)
     p.add_argument("--canonical", action="store_true", help="write the canonical form")
+    p.add_argument("--context-input", metavar="FILE",
+                   help="a Splunk context input (ctx_input v1): feeds its guarded ip_intel "
+                        "entries to WEB-031 and adds report.context")
     p.add_argument("--target-ip", action="append", metavar="IP|CIDR",
                    help="targeted detect of the live input (repeatable, commas allowed)")
     p = sub.add_parser("canonical", help="a report (or any JSON) in canonical form")
@@ -2275,11 +2308,27 @@ def main(argv: Sequence[str] | None = None) -> int:
         if tgt is False:
             return 2
         cfg = json.loads(Path(a.config).read_text(encoding="utf-8")) if a.config else {}
-        res = run(cfg=cfg, baseline=a.baseline, live=a.live,
-                  baseline_window=_windows_arg(a.baseline_window),
-                  live_window=lw,
-                  tune_apply=not a.no_tune, learn=a.learn, state_dir=a.state,
-                  workers=a.workers, results_out=a.results, target=tgt)
+        ctx_in = None
+        if a.context_input:
+            from . import context
+            try:
+                ctx_in, warns = context.load_input(a.context_input)
+            except (OSError, ValueError) as e:
+                print(f"--context-input: {e}", file=sys.stderr)
+                return 2
+            for w in warns:
+                print(f"warning: {w}", file=sys.stderr)
+        try:
+            res = run(cfg=cfg, baseline=a.baseline, live=a.live, context_input=ctx_in,
+                      baseline_window=_windows_arg(a.baseline_window),
+                      live_window=lw,
+                      tune_apply=not a.no_tune, learn=a.learn, state_dir=a.state,
+                      workers=a.workers, results_out=a.results, target=tgt)
+        except ValueError as e:
+            if ctx_in is None:
+                raise
+            print(f"--context-input: {e}", file=sys.stderr)
+            return 2
         rep = res["report"]
         if a.canonical:
             Path(a.report).write_text(canonical(rep), encoding="utf-8")
@@ -2290,6 +2339,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                                         encoding="utf-8")
         print(f"{rep.get('sessions', 0)} sessions, {len(rep.get('anomalies') or [])} anomalies; "
               f"report {a.report}")
+        if ctx_in is not None:
+            from . import context
+            print(context.summary_line(rep))
         return 0
     if a.cmd == "canonical":
         sys.stdout.write(canonical(Path(a.file).read_text(encoding="utf-8")) + "\n")

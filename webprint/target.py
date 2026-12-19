@@ -167,6 +167,82 @@ def parse_targets(items: Iterable[str], min_prefix: Mapping[int, int] = MIN_PREF
     return cidrs, query, errors
 
 
+# ------------------------------------------------------------- Splunk context (DESIGN.md 28.3)
+
+# Non-global networks for the Splunk context scope and the ip_intel feed (splunk/DESIGN.md
+# 26.3): a fixed table rather than ipaddress.is_global, so the answer never changes with the
+# Python version (and JS has the same table). The documentation ranges are deliberately absent.
+CTX_NON_GLOBAL = tuple(ipaddress.ip_network(n) for n in (
+    "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "168.63.129.16/32",
+    "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16", "224.0.0.0/4", "240.0.0.0/4",
+    "::/128", "::1/128", "fc00::/7", "fe80::/10", "ff00::/8"))
+CTX_RANGE_CIDRS = 64              # a dash range summarises to at most this many CIDRs
+CTX_RANGE_REASONS = ("invalid", "mapped", "too_broad", "non_global", "too_many_cidrs")
+
+
+def ctx_address(text) -> str | None:
+    """The canonical text of one address (no prefix, port, brackets, zone or mapped form; no
+    leading zeros), or None. Only this output (and CTX_IP_RE) ever reaches context SPL."""
+    if not isinstance(text, str):
+        return None
+    item = text.strip(_WS)
+    if not item or "/" in item:
+        return None
+    net, code = _parse_one(item, {4: 0, 6: 0})
+    return None if code else str(net.network_address)
+
+
+def non_global(net_or_addr) -> bool:
+    """Whether an address or network overlaps CTX_NON_GLOBAL."""
+    n = (ipaddress.ip_network(net_or_addr, strict=False) if isinstance(net_or_addr, str)
+         else net_or_addr)
+    return any(n.version == g.version and n.overlaps(g) for g in CTX_NON_GLOBAL)
+
+
+def _dash_cidrs(text: str):
+    a, _, b = text.partition("-")
+    x, y = ctx_address(a), ctx_address(b)
+    if x is None or y is None:
+        return None, "invalid"
+    ax, ay = ipaddress.ip_address(x), ipaddress.ip_address(y)
+    if ax.version != ay.version or ay < ax:
+        return None, "invalid"
+    nets = list(ipaddress.summarize_address_range(ax, ay))
+    if len(nets) > CTX_RANGE_CIDRS:
+        return None, "too_many_cidrs"
+    return nets, None
+
+
+def ctx_range(text, min_prefix: Mapping[int, int]):
+    """([(entry text, network)], None) or (None, reason) of one ip_intel range row: a CIDR
+    (host bits masked), a dash range a-b (summarised to <= 64 CIDRs) or a single address
+    (entry text without /32). Any CIDR under `min_prefix` or overlapping a non-global network
+    rejects the whole row (reasons CTX_RANGE_REASONS)."""
+    if not isinstance(text, str):
+        return None, "invalid"
+    item = text.strip(_WS)
+    if not item:
+        return None, "invalid"
+    if "-" in item:
+        nets, why = _dash_cidrs(item)
+        if why:
+            return None, why
+    else:
+        net, code = _parse_one(item, {4: 0, 6: 0})
+        if code:
+            return None, "mapped" if code == "mapped" else "invalid"
+        nets = [net]
+    out = []
+    for n in nets:
+        if n.prefixlen < min_prefix[n.version]:
+            return None, "too_broad"
+        if non_global(n):
+            return None, "non_global"
+        full = n.prefixlen == n.max_prefixlen
+        out.append((str(n.network_address) if full else str(n), n))
+    return out, None
+
+
 def _net_of(text: str):
     """An ip_network of a canonical "addr/prefix" key, or None (ASN keys, anything else)."""
     if "/" not in text:

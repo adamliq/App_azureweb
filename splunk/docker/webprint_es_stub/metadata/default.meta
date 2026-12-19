@@ -1,0 +1,5 @@
+# ES exports these objects globally. Read is limited to admin, power and user so that the e2e's
+# wp_plain role (no imported roles, design ctx P8) sees no ES object at all.
+[]
+access = read : [ admin, power, user ], write : [ admin ]
+export = system

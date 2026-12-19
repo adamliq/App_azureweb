@@ -66,6 +66,7 @@ export function SessionPanel({ detail, onOpen, env, toast, api, onCampaign, onGr
         <dt>Entity</dt><dd><span class="wp-mono">{d.entity}</span> <span class="wp-muted">({d.kind})</span>{onInvestigate && <>{" "}<InvestigateButton entity={d.entity} onInvestigate={onInvestigate} /></>}</dd>
         <dt>Window</dt><dd>{fmtTime(d.start)} {"\u2192"} {fmtTime(d.end)} ({fmtDur((d.end || d.start) - d.start)})</dd>
         <dt>Result</dt><dd><TypeBadges types={d.types} />{d.cisaInfo && <>{" "}<CisaBadge c={d.cisaInfo} showStrength /></>}</dd>
+        {d.ctxLine && <><dt>Splunk</dt><dd class="wp-small" data-testid="ctx-compact">{d.ctxLine}</dd></>}
         <dt>NN similarity</dt><dd>{fmtScore(d.nn_score)} (own history {fmtScore(d.own_history_score)}){d.nn_session ? <> to <button class="wp-link wp-mono" type="button" onClick={() => onOpen?.(d.nn_session)}>{d.nn_session}</button></> : ""}</dd>
         {d.cluster && <><dt>Cluster</dt><dd>{d.cluster.id || d.cluster}{d.clusterInfo ? `: ${d.clusterInfo.size} sessions, similarity ${d.clusterInfo.min_similarity}\u2013${d.clusterInfo.max_similarity}` : ""}</dd></>}
         {d.campaign && <><dt>Campaign</dt><dd><button class="wp-link" type="button" onClick={() => onCampaign?.(d.campaign.id)}>{d.campaign.id}</button>

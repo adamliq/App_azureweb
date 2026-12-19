@@ -1272,6 +1272,10 @@ adjacency table instead and says why.
   check and reason when unavailable, the chosen rung and P, a rung override, Re-run benchmark,
   the GPU adapter description, storage backend with usage / quota / persisted (and a Persist
   button), the ESM probe result, the memory ledger, and the CSP status (WASM allowed or not).
+* **Splunk context** (section 26): the probe table (ES version, macro plan and TERM check,
+  `ip_intel` variant and attributes, readable indexes, the effective earliest per source) with
+  "Check now", the settings form (`DESIGN.md` 28.7) and the guard explanation. Outside Splunk
+  Web the card is read-only.
 
 ---
 
@@ -2352,6 +2356,7 @@ signatures, cost).
 | I4 | **Bounded rows, never a silent cap.** Rows: every anomalous IP (up to `IPS_ANOMALOUS_MAX` = 2 000) plus the top `IPS_TOP` = 500 other IPs by requests. Everything else is summed in `other`, and `rows_total`/`rows_kept` say so. | A botnet day can have a million addresses; the tab needs the hostile ones and the heavy hitters. |
 | I5 | **Population numbers cover every IP**, not only the kept rows: unique IPs, baseline classes, series, histograms, attribution and aggressiveness counts. They are summed per partition. Verdict-based numbers (likely malicious, malicious blocked, the medians) come from the rows. All anomalous IPs are rows unless I4's cap bites, and then `totals.verdicts_complete` is false. | Honest totals at any size. |
 | I6 | **Only strings already in the report, or Azure-generated names.** Hosts are listed only when they answered 2xx/3xx unblocked (`ok_hosts`, which are estate hosts). APIM API names, App Service resource names, origin names, Defender device names, pattern ids and MITRE ids are listed. Other Host values are only counted. There are no paths, user agents, queries or claimed addresses. | The redaction stance of section 20.1: no new attacker-controlled text. |
+| I6a | **Splunk context strings (section 26) are Splunk data, shown as text.** Notable titles and rule names, TI descriptions and threat keys come from ES, are sanitised by `build` (code-point caps, bidi and control characters stripped) and rendered only as text nodes; owners are never stored (`unassigned`, `you`, `assigned`); the event id reaches a link only after a strict regex. They live in `report.context`, never in a verdict. | ES content is data, not instructions; no new attacker-controlled markup. |
 | I7 | **Low-volume IPs are counted, not rowed.** `ip:` sessions under `min_events_ip` (3) are dropped by the sessionizer today. REDUCE now tallies them per address ("thin", 23.3). IPs seen only in thin sessions count in the totals and series but have no row. Their hostility shows on the `net:` anomalies and campaigns. | On the e2e day, 306 of 1 100 addresses (the distributed 77.8x/185.220 members) have only 1-2 requests each. Leaving them out would understate unique IPs by 28%. |
 | I8 | **The tab sits between Campaigns and Graph.** The row click opens Investigate, which gains a Metrics card. | It reads as "who" after "what" (Patterns, Campaigns) and before the drill-down views. |
 
@@ -3162,3 +3167,82 @@ host, dependency or permission is added, so `APPINSPECT.md` is unchanged.
 * UI: the files in 25.2.
 * Integration: `page_e2e.cjs`, the screenshots, `RESULTS.md`, `PARITY.md` and both
   PERFORMANCE files.
+
+---
+
+## 26. Splunk context: ES notables, `ip_intel` and the risk index (`ingest/context.js`, the UI)
+
+`DESIGN.md` section 28 is the contract (decisions, pipeline, guard, SPL safety, `ctx_input` v1,
+`report.context`, settings, the docker gates). This section covers the browser side.
+
+### 26.1 Files
+
+| File | What |
+|---|---|
+| `engine/context.js` | the port of `webprint/context.py` (settings, scope, `ti_parse`, guard, `threatList`, `build`/`attach`/`apply`, `validateInput`, cache key); byte-identical on the 15 frozen cases of `tests/fixtures/context/vectors.json` (sha256 `cf971f45…`) |
+| `ingest/context_spl.js` | the port of `webprint/context_spl.py`: every search text, the probes, the macro plan, job message classes, result rows → input rows; byte-equal on `ir.vectors()["context"]` |
+| `ingest/context.js` | `ContextFetcher`: probes P1-P7, the macro chain (403 → POST `search/parser`), the TERM canary (24 h), the range pull and pre-pass, the chunked post-pass with one split-retry (addresses still cut go to `failed_ips`), job results read in pages of 50,000 up to `resultCount` (the results endpoint stops at `maxresultrows` whatever `count` asks), the job lifecycle (`auto_cancel=300`, job-not-found retry once → `interrupted`), 401/403/404 mapping, owner classes; `Semaphore(2)` shared with the IR slices |
+| `engine/index.js`, `worker/host.js` | seven RPCs (`ctxStatus`, `ctxProbe`, `ctxSettings`, `ctxSetSettings`, `ctxFetch`, `ctxApply`, `ctxExportInput`) and three view queries (`ctxSummary`, `ctxLists`, `ctxPanel`); the live TI before ingest inside `detect`; the post-pass after it with a per-run generation counter (a settings change makes a running post-pass stale; it still clears `pending` when it ends, unless a newer fetch is running); `ctxChanged` events; a live input goes through `validateInput` like a loaded file, so `cr.input` and "Download context input" hold the keys of design ctx 6.6 only |
+| `engine/run.js`, `tools/parity_dump.mjs` | `runIr({contextInput})` and `--context-input`, as `ir.run(context_input=...)` |
+| `ui/model/context.js`, `ui/views/ips.jsx`, `ui/components/ContextPanel.jsx`, `ContextSettings.jsx`, `SessionPanel.jsx`, `views/settings.jsx`, `views/data.jsx`, `views/anomalies.jsx`, `labels.js`, `style.css` | the UI below |
+
+### 26.2 UI
+
+* **Threat IPs.** One 96 px column "ES context (not scored)": `5 · 2 open`, `5 · ?` (status
+  unknown), `0`, or `–` with the reason in the title; then `ES risk 140`, `ES threat match`, and
+  in display mode `TI (not scored) 80`. Missing, failed or cut data is a dash or "lookup failed",
+  never 0. Outside Splunk Web (the demo) the column is still there, every cell a dash whose title
+  says Splunk context needs the app inside Splunk Web. In feed mode the Verdict cell carries a
+  `TI` tag ("fed WEB-031 (scored)"). The ES filter (any, in notables, open, before window, gap,
+  closed-but-malicious, TI, risk > 0, near activity) combines with the Show filter and has a
+  "source side only" toggle; both are disabled while the post-pass runs. A "Splunk context" tile
+  (three lines, each opening its filter), a status chip ("as of", Refresh, Download / Copy the
+  context input), the notes, the gap list (TI-only rows hidden by default) and the "ES closed,
+  webprint disagrees" list. "Bytes out" is dropped while context is shown (no column chooser).
+* **Late arrival.** The post-pass result fills the rows already shown (`ctxChanged`); the table
+  re-sorts only when the ES column is the sort key; selection and scroll are kept.
+* **Investigate.** `ContextPanel`: "Used in scoring" (TI entries, seen in client / socket / XFF,
+  attribution) apart from "Context only" (notables table with sides, counts before/during/after,
+  open, ES urgency or severity, status, owner class, last time, the Incident Review link and
+  "Copy event id"; ES threat match; risk — "lookup failed … not 0" when the address's risk chunk
+  failed, never "ES risk score 0"). Status, owner and open are greyed after 24 h. The
+  Incident Review link is built in code: a validated event id, the locale from a fixed regex, a
+  same-origin assert, `rel="noopener noreferrer"`; "Show in Search" takes only a validated
+  address and validated field names. Imported reports never link.
+* **Session panel.** A compact "ES context: 5 notables (2 open) · ES risk 140 · TI 80 (scored)".
+* **Settings.** The card of 13.7.
+* **Data.** A `ctx_input*.json` file is applied to the open engine run (refused when its feed hash
+  differs from the run's: load it before Analyse, or refresh); "Skip Splunk TI for this run".
+* **Anomalies.** JSON export drops the context unless "Include ES context" is ticked.
+* **Forced colours.** The `TI` tag and the glyphs keep a `CanvasText` border; glyphs always come
+  with words.
+
+### 26.3 Not built
+
+* The optional Assets marks (design 11.6): the helpers (`assetMark`, `assetMarks` with the 30 %
+  rule, `assetMarkText`, which says "(scored)" only for a hit that fed WEB-031 and "(not
+  scored)" for display-mode or unfed hits) are unit-tested, but there is no toggle, legend or mark in the Assets
+  view. A campaign column only carries a member count, not its addresses, so the "×N · k●"
+  suffix cannot be computed.
+* ES 8: the link uses the classic `incident_review` path plus "Copy event id"; `siteEs` is not
+  probed, so imported reports never link.
+* The live ES checks (design 14.4) were not run: no ES site.
+
+### 26.4 Tests
+
+`test/context.test.mjs`, `context_spl.test.mjs`, `context_fetch.test.mjs` (fake client:
+macro depth, 403 → POST parser → single / raw, canary, split-retry and still-cut addresses in
+`failed_ips`, results paged past `maxresultrows` with the pre-pass guard sentinel kept, warnings,
+`earliestTime` clamp, generation, semaphore, owner classes), `context_ui.test.mjs` (also a risk
+lookup failed for one address, the Assets "(not) scored" text, a settings change during a
+post-pass); `context_spl.test.mjs` also checks `validateInput` on the Python-made hand-edited
+inputs of `ir.vectors()["context"]["validate_input"]` and the pre-pass guard caps;
+`test/browser/context.spec.cjs` (every status, the lists, the panel, the link, an XSS fixture,
+stale cells, late arrival, forced colours, no off-origin request); the docker steps 4e, 5c, 5d
+and 6b (`splunk/docker/README.md`, `RESULTS.md`).
+
+`context.build` on the e2e input (661 scope addresses, 14,165 guard rows, 2,788 ranges) took
+1,082 ms because the guard parsed every window address once per range, three times per build.
+`engine/context.js` now memoises the parsed addresses and finds an IPv4 range's matches by
+binary search over the sorted guard rows: 193 ms (581 ms with 20,000 notable and 20,000 risk
+rows); still above the design's 50 ms budget (PERFORMANCE.md, "Splunk context").

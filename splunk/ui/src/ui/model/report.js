@@ -11,6 +11,7 @@ import { buildPrompt, primaryType, SYSTEM_PROMPT } from "../../engine/prompt.js"
 import { lookupReport, lookupRows } from "../../engine/lookup.js";
 import { ipsPage, ipsSummary, ipRow, ipRows } from "./ips.js";
 import { assetsModel } from "./assets.js";
+import { ctxSummary, ctxPanel, gapList, closedList, compactLine, ctxOf } from "./context.js";
 import { cisaRow, cisaWant, cisaRank, cisaSummary, cisaSession } from "./cisa.js";
 
 const cmpStr = (a, b) => (a < b ? -1 : a > b ? 1 : 0);   // code-point order, as Python sorts
@@ -119,6 +120,7 @@ export class ReportModel {
       hasResults: Array.isArray(r.results) && r.results.length > 0,
       target: r.target && typeof r.target === "object" ? r.target : null,
       cisa: cisaSummary(r),
+      hasContext: !!ctxOf(r),
     };
   }
 
@@ -244,6 +246,9 @@ export class ReportModel {
       : typeof out.cluster === "string" ? (this.r.clusters || []).find((c) => c.id === out.cluster) || null : null;
     delete out.vector;
     out.cisaInfo = cisaSession(this.r, out.cisa);
+    // the Splunk context compact line of the session's client address (design ctx 11.2)
+    const ip = typeof out.entity === "string" && out.entity.startsWith("ip:") ? out.entity.slice(3).split("|", 1)[0] : null;
+    out.ctxLine = ip && ctxOf(this.r) ? compactLine(ctxPanel(this.r, ip)) : null;
     return out;
   }
 
@@ -327,6 +332,14 @@ export class ReportModel {
   /** The Assets view model over report.assets (DESIGN.md 27): rows, ordered columns, cells. */
   assets() { return assetsModel(this.r); }
 
+  // ---------------------------------------------------------------- Splunk context (design ctx 11)
+  /** report.context without the per-address map, with the tile, chip parts, notes and filters. */
+  ctxSummary() { return ctxSummary(this.r); }
+  /** The gap list ({hideTiOnly}) and the closed-but-malicious list. */
+  ctxLists({ hideTiOnly = true } = {}) { return { gap: gapList(this.r, { hideTiOnly }), closed: closedList(this.r) }; }
+  /** One address's context panel model ({ip, now}). */
+  ctxPanel({ ip = "", now = null } = {}) { return ctxPanel(this.r, ip, now); }
+
   // ---------------------------------------------------------------- graph model (13.5)
   /** scope: "anomalies" | "entity" | "campaign" | "cluster"; nodes and edges as columns. */
   graph({ scope = "anomalies", entity = null, campaign = null, cluster = null, maxNodes = 5000, routesPerSession = 6 } = {}) {
@@ -397,8 +410,12 @@ export class ReportModel {
   }
 
   // ---------------------------------------------------------------- export
-  exportRun({ format = "json" } = {}) {
-    if (format === "json") return { name: `${this.runId}.report.json`, mime: "application/json", text: JSON.stringify(this.r, null, 1) };
+  exportRun({ format = "json", includeContext = false } = {}) {
+    if (format === "json") {
+      // Splunk context leaves only when asked (design ctx 10, UX18): it reflects the exporter's ES access
+      const rep = ctxOf(this.r) && !includeContext ? withoutContext(this.r) : this.r;
+      return { name: `${this.runId}.report.json`, mime: "application/json", text: JSON.stringify(rep, null, 1) };
+    }
     if (format === "jsonl") {
       return { name: `${this.runId}.results.jsonl`, mime: "application/x-ndjson",
         text: (this.r.results || this.r.anomalies).map((x) => JSON.stringify(x)).join("\n") + "\n" };
@@ -414,6 +431,13 @@ export class ReportModel {
     }
     throw new Error(`unknown export format ${format}`);
   }
+}
+
+/** A shallow copy of a report without report.context and the rows' ctx keys. */
+export function withoutContext(r) {
+  const { context: _c, ...rest } = r;
+  if (rest.ips && Array.isArray(rest.ips.rows)) rest.ips = { ...rest.ips, rows: rest.ips.rows.map((x) => { if (!x || !("ctx" in x)) return x; const { ctx: _x, ...y } = x; return y; }) };
+  return rest;
 }
 
 /** A CSV cell, quoted when needed and formula-escaped (DESIGN.md 20.1). */

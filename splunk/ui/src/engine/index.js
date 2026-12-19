@@ -22,6 +22,9 @@ import { Target, TargetError } from "./target.js";
 import { lookupReport } from "./lookup.js";
 import { Ticker } from "../compute/sched.js";
 import { ReportModel } from "../ui/model/report.js";
+import * as CTX from "./context.js";
+import { ContextFetcher, Semaphore, makeInput } from "../ingest/context.js";
+import { PAD_DEFAULT } from "../ingest/spl.js";
 
 export { runIr } from "./run.js";
 export { Config } from "./config.js";
@@ -154,6 +157,7 @@ export class EngineSession {
     this.runs = new Map();
     this.current = null;
     this.seq = 0;
+    this.ctxRuns = new Map();     // runId -> {gen, pending, input, feedSha, error, window, fetchWindow, target}
   }
 
   getConfig() { return { config: this.cfg.toDict(), state: this.state ? this.state.cfg.toDict() : null }; }
@@ -284,7 +288,7 @@ export class EngineSession {
    * fetches only the target's web rows (and every extra-source row), the engine keeps only the
    * target's views, and the run never learns nor changes the state.
    */
-  async detect({ files = null, plan = null, learn = false, detail = true, target = null } = {}, { runtime = null, step = () => {}, source = null, signal = null } = {}) {
+  async detect({ files = null, plan = null, learn = false, detail = true, target = null, context = null } = {}, { runtime = null, step = () => {}, source = null, signal = null, ctx = null } = {}) {
     this.need();
     let tgt = null;
     if (target !== null && target !== undefined) {
@@ -305,14 +309,41 @@ export class EngineSession {
     } else if (plan && isPlanned(plan) && plan.target) throw new Error("a targeted plan needs the target");
     const st = this.state;
     st.cfg = Config.fromDict(st.cfg.toDict());
+    // Splunk context (design ctx 2): a loaded ctx_input, or the live TI range pull and pre-pass
+    // [1a] [1b]; threat_list [1c] feeds this run only (never baselines, never the saved state)
+    if (context && learn) throw new Error("a run with Splunk context never learns: its ip_intel feed is for this run only");
+    const static0 = [...(st.cfg.threat_ips || [])];
+    let ctxIn = null, ctxWarnings = [], live = null;
+    if (context?.input) {
+      const v = typeof context.input === "string" ? CTX.loadInputText(context.input) : CTX.validateInput(context.input);
+      ctxIn = v.input; ctxWarnings = v.warnings;
+    } else if (context && ctx?.live) {
+      live = await ctx.live({ plan, target: tgt ? [...tgt.cidrs] : null, skipTi: !!context.skipTi, signal, step });
+      // the fetcher's input goes through the same validation as a loaded file: cr.input (what
+      // "Download context input" writes) holds the keys of design ctx 6.6 only
+      ctxIn = live?.input ? CTX.validateInput(live.input).input : null;
+    }
+    let feed = null;
+    if (ctxIn) {
+      const { list, stats } = CTX.threatList(ctxIn, static0);
+      st.cfg.threat_ips = list;
+      feed = stats.fed ? stats.sha256 : null;
+    }
     const pb = new PlanBuilder(st.cfg, { purpose: "detect", target: tgt });
-    await this.ingest("detect", { files, plan }, pb, { source, step, signal });
-    step("aggregate");
-    const tick = new Ticker(16);
-    const run = await pb.finishAsync(() => tick.maybe());
-    const report = await detect(run, st, { learn, detail, runtime, progress: step });
-    analyseAll(report, { campaignMinKeys: st.cfg.campaign_min_keys });
+    let report;
+    try {
+      await this.ingest("detect", { files, plan }, pb, { source, step, signal });
+      step("aggregate");
+      const tick = new Ticker(16);
+      const run = await pb.finishAsync(() => tick.maybe());
+      report = await detect(run, st, { learn, detail, runtime, progress: step });
+      analyseAll(report, { campaignMinKeys: st.cfg.campaign_min_keys });
+    } finally { st.cfg.threat_ips = static0; }    // the feed is run-scoped: never saved
     if (report.results_file) { report.results = report._results; delete report._results; delete report.results_file; }
+    if (ctxIn) {
+      if (live) ctxIn.scope_ips = CTX.scope(report, st.cfg.toDict(), CTX.settingsFromDict(ctxIn.settings).settings).ips;
+      CTX.attach(report, ctxIn, st.cfg.toDict());
+    }
     if (!tgt && (learn || st.patterns_changed)) st.settle();      // a targeted run never settles
     const runId = `run-${++this.seq}`;
     const label = tgt ? `IP ${tgt.query.join(", ")}` : `detect ${this.seq}`;
@@ -322,8 +353,43 @@ export class EngineSession {
     const s = model.summary();
     const out = { runId, sessions: s.sessions, requests: s.requests, counts: s.counts, anomalies: s.anomalies };
     if (tgt) out.target = report.target;
+    if (ctxIn) {
+      this.ctxRuns.set(runId, { gen: 0, pending: !!live, input: ctxIn, feedSha: feed, error: null, window: ctxIn.window, fetchWindow: ctxIn.fetch_window,
+        target: ctxIn.target, probe: live?.probe || null });
+      out.context = { feed: feed !== null, warnings: ctxWarnings, pending: !!live };
+    } else this.ctxRuns.set(runId, { gen: 0, pending: false, input: null, feedSha: null, error: null });
     return out;
   }
+
+  // ------------------------------------------------------------------ Splunk context (design ctx 2, 7)
+
+  ctxRun(runId) {
+    const m = this.model(runId);
+    if (!this.ctxRuns.has(m.runId)) this.ctxRuns.set(m.runId, { gen: 0, pending: false, input: null, feedSha: null, error: null });
+    return [m, this.ctxRuns.get(m.runId)];
+  }
+
+  /**
+   * Put a context input on a run ([4], or "Load context input" of a file run): report.context
+   * and the rows' ctx are rebuilt in place. An input whose ip_intel feed differs from the one
+   * the run was scored with is refused: its TI entries would claim a score the run never had.
+   */
+  ctxApply(runId, input, { gen = null } = {}) {
+    const [m, cr] = this.ctxRun(runId);
+    if (gen !== null && gen !== cr.gen) return { applied: false, stale: true };
+    const v = typeof input === "string" ? CTX.loadInputText(input) : CTX.validateInput(input);
+    const cfg = this.state ? this.state.cfg.toDict() : new Config().toDict();
+    const { stats } = CTX.threatList(v.input, cfg.threat_ips || []);
+    const sha = stats.fed ? stats.sha256 : null;
+    if (sha !== cr.feedSha) {
+      throw new Error(sha ? "this context input feeds ip_intel entries to WEB-031: load it with the files before Analyse (Data), so the run is scored with them"
+        : "this run was scored with an ip_intel feed that this context input does not carry: refresh the context instead");
+    }
+    CTX.attach(m.r, v.input, cfg);
+    Object.assign(cr, { input: v.input, pending: false, error: null, window: v.input.window, fetchWindow: v.input.fetch_window, target: v.input.target });
+    return { applied: true, warnings: v.warnings };
+  }
+
 
   model(runId) {
     const m = this.runs.get(runId || this.current);
@@ -340,14 +406,27 @@ export class EngineSession {
     });
   }
 
-  exportRun({ runId = null, format = "json" } = {}) {
+  exportRun({ runId = null, format = "json", includeContext = false } = {}) {
     const m = this.model(runId);
     if (format === "canonical") return { name: `${m.runId}.report.canonical.json`, mime: "application/json", text: canonical(m.r) };
-    return m.exportRun({ format });
+    return m.exportRun({ format, includeContext });
   }
 }
 
-const VIEW_METHODS = ["overview", "anomalies", "facets", "session", "explain", "patterns", "campaigns", "graph", "vectors", "prompt", "lookup", "ips", "ipsSummary", "ipRow", "ipRows", "assets"];
+/** The context settings file of this Splunk user (design ctx 8). */
+const CTX_SETTINGS_PATH = "settings/splunk_context.json";
+
+async function loadCtxSettings(host) {
+  if (host.wpCtxSettings) return host.wpCtxSettings;
+  let raw = null;
+  try { const b = await host.ufs?.read(CTX_SETTINGS_PATH); raw = b ? JSON.parse(new TextDecoder().decode(b)) : null; } catch { raw = null; }
+  const { settings, errors, dropped } = CTX.settingsFromDict(raw || {});
+  // a stored file with a bad key falls back to the default for that key; dropped keys warn
+  host.wpCtxSettings = { settings, warnings: [...CTX.settingsWarnings(dropped), ...Object.keys(errors).sort().map((k) => `stored setting ${k} was invalid (${errors[k]}): the default is used`)] };
+  return host.wpCtxSettings;
+}
+
+const VIEW_METHODS = ["overview", "anomalies", "facets", "session", "explain", "patterns", "campaigns", "graph", "vectors", "prompt", "lookup", "ips", "ipsSummary", "ipRow", "ipRows", "assets", "ctxSummary", "ctxLists", "ctxPanel"];
 
 /** The engine-worker methods (worker/host.js registerMethods): fn(args, host, {signal}) */
 export function engineMethods() {
@@ -364,9 +443,119 @@ export function engineMethods() {
     // cisa_rules empty (Settings > Detection rules off): the `_nocisa` IR searches, so Splunk
     // skips the CISA macros (design 11.4; the slices' ~end tag "off" gives report.cisa off)
     if (host.wpSource && host.args?.cisa !== false) host.wpSource.cisa = ((sess(host).cfg || {}).cisa_rules || []).length > 0;
+    // the shared search-job slots of the page (IR slices and context jobs, design ctx UX23)
+    if (host.wpSource) host.wpSource.semaphore = (host.wpJobSem ||= new Semaphore(2));
     return host.wpSource;
   };
+  // ---------------------------------------------------------------- Splunk context (design ctx 7)
+  const jobSem = (host) => (host.wpJobSem ||= new Semaphore(2));
+  const fetcher = (host) => {
+    const src = source(host);
+    if (!src) return null;
+    if (host.wpCtxFor !== src) { host.wpCtx = new ContextFetcher({ client: src.client, user: host.args?.user || null, semaphore: jobSem(host) }); host.wpCtxFor = src; }
+    return host.wpCtx;
+  };
+  const winOf = (r) => {
+    const t = (x) => (typeof x === "number" ? x : Date.parse(x) / 1000);
+    const a = t(r?.window?.start), b = t(r?.window?.end);
+    return Number.isFinite(a) && Number.isFinite(b) ? [a, b] : null;
+  };
+  const changed = (host, runId, cr) => host.emit?.({ type: "ctxChanged", runId, pending: !!cr?.pending, error: cr?.error || null });
+  // [1a] [1b]: the live TI part before ingest; null when the feature is off or outside Splunk
+  const live = (host) => async ({ plan, target, skipTi, signal, step }) => {
+    const { settings } = await loadCtxSettings(host);
+    const f = settings.enabled ? fetcher(host) : null;
+    const w = plan ? [Number(plan.earliest ?? plan.window?.[0]), Number(plan.latest ?? plan.window?.[1])] : null;
+    if (!f || !w || !w.every(Number.isFinite)) return null;
+    step({ stage: "context", detail: "Splunk context probes" });
+    const probe = await f.probe({ settings, signal });
+    const fw = [w[0] - PAD_DEFAULT, w[1] + PAD_DEFAULT];
+    let ti = { status: "off", reason: "disabled", mode: settings.ti_mode };
+    if (!skipTi && settings.ti_mode !== "off") {
+      step({ stage: "context", detail: "ip_intel" });
+      ti = await f.ti({ settings, window: fw, target, probe, signal });
+    }
+    return { probe, input: makeInput({ settings, es: probe.es, window: w, fetchWindow: fw, fetchedAt: Math.floor(Date.now() / 1000), target, ti }) };
+  };
+  // [3] [4]: the post-pass of a run; its result applies only while its generation is current
+  const postpass = async (host, runId) => {
+    const s = sess(host);
+    const [m, cr] = s.ctxRun(runId);
+    const gen = ++cr.gen;
+    // `fetching` names the post-pass in flight: a settings change bumps gen (this result is then
+    // stale) but starts no fetch, so pending must still be cleared when this one ends
+    cr.fetching = gen;
+    cr.pending = true; cr.error = null;
+    changed(host, m.runId, cr);
+    try {
+      const { settings } = await loadCtxSettings(host);
+      if (!settings.enabled) throw Object.assign(new Error("Splunk context is turned off"), { reason: "disabled" });
+      const f = fetcher(host);
+      if (!f) throw Object.assign(new Error("Splunk context needs the app inside Splunk Web"), { reason: "not_splunk" });
+      const probe = cr.probe && Date.now() / 1000 - cr.probe.at < 600 ? cr.probe : await f.probe({ settings });
+      const window = cr.window || winOf(m.r);
+      if (!window) throw new Error("the run has no window");
+      const fw = cr.fetchWindow || [window[0] - PAD_DEFAULT, window[1] + PAD_DEFAULT];
+      const cfg = (s.state ? s.state.cfg : new Config()).toDict();
+      // a run scored without the feed shows TI as display-only (it never claims a score it did not have)
+      const set = cr.input?.ti || cr.feedSha ? settings : { ...settings, ti_mode: settings.ti_mode === "off" ? "off" : "display" };
+      const scopeIps = CTX.scope(m.r, cfg, set).ips;
+      let ti = cr.input?.ti || null;
+      if (!ti) ti = set.ti_mode === "off" ? { status: "off", reason: "disabled", mode: "off" } : await f.ti({ settings: set, window: fw, target: cr.target || null, probe });
+      const post = await f.postpass({ scopeIps, settings: set, window, probe, tiInput: ti });
+      const input = makeInput({ settings: set, es: probe.es, window, fetchWindow: fw, fetchedAt: Math.floor(Date.now() / 1000), target: cr.target || null, scopeIps, ti, post });
+      if (gen !== cr.gen) return { applied: false, stale: true };      // a newer fetch or settings change won
+      return s.ctxApply(m.runId, input, { gen });
+    } catch (e) {
+      // a reason code only: Splunk's own message text is never shown as the status (design 11.4)
+      if (gen === cr.gen) { cr.pending = false; cr.error = typeof e.reason === "string" ? e.reason : e.name === "AbortError" ? "interrupted" : "error"; }
+      throw e;
+    } finally { if (cr.fetching === gen) { cr.fetching = null; cr.pending = false; changed(host, m.runId, cr); } }
+  };
+  const ctx = {
+    ctxSettings: async (a, host) => ({ ...(await loadCtxSettings(host)), defaults: CTX.DEFAULTS, inSplunk: !!source(host) }),
+    ctxSetSettings: async (a, host) => {
+      const { settings, errors, dropped } = CTX.settingsFromDict(a?.settings || {});
+      if (Object.keys(errors).length) return { saved: false, errors, warnings: CTX.settingsWarnings(dropped) };
+      await host.ufs?.write(CTX_SETTINGS_PATH, new TextEncoder().encode(JSON.stringify(settings)));
+      host.wpCtxSettings = { settings, warnings: [] };
+      for (const cr of sess(host).ctxRuns.values()) cr.gen++;      // results of earlier settings are stale
+      return { saved: true, settings, errors: {}, warnings: CTX.settingsWarnings(dropped) };
+    },
+    ctxProbe: async (a, host, x = {}) => {
+      const { settings } = await loadCtxSettings(host);
+      if (!settings.enabled && !a?.force) return { enabled: false, probe: null };
+      const f = fetcher(host);
+      if (!f) return { enabled: settings.enabled, probe: null, reason: "not_splunk" };
+      return { enabled: settings.enabled, probe: await f.probe({ force: !!a?.force, settings, signal: x.signal }) };
+    },
+    ctxStatus: async (a, host) => {
+      const { settings, warnings } = await loadCtxSettings(host);
+      const s = sess(host);
+      let run = null;
+      if (s.runs.has(a?.runId || s.current)) {
+        const [m, cr] = s.ctxRun(a?.runId);
+        run = { runId: m.runId, pending: cr.pending, gen: cr.gen, error: cr.error, hasInput: !!cr.input, fed: cr.feedSha !== null,
+          fetchedAt: cr.input?.fetched_at ?? null, cacheable: cr.input ? CTX.cacheable(cr.input.fetch_window, Date.now() / 1000) : false };
+      }
+      return { enabled: settings.enabled, inSplunk: !!source(host), warnings, probe: host.wpCtx?.probed || null, run,
+        jobs: { slots: jobSem(host).n, free: jobSem(host).free } };
+    },
+    ctxFetch: async (a, host) => postpass(host, a?.runId),
+    ctxApply: async (a, host) => {
+      const s = sess(host);
+      const res = s.ctxApply(a?.runId, a?.input);
+      changed(host, s.model(a?.runId).runId, s.ctxRuns.get(s.model(a?.runId).runId));
+      return res;
+    },
+    ctxExportInput: async (a, host) => {
+      const [m, cr] = sess(host).ctxRun(a?.runId);
+      if (!cr.input) throw new Error("this run has no Splunk context input");
+      return { name: `${m.runId}.ctx_input.json`, mime: "application/json", text: JSON.stringify(cr.input, null, 1) };
+    },
+  };
   const m = {
+    ...ctx,
     getConfig: async (a, host) => sess(host).getConfig(a || {}),
     setConfig: async (a, host) => sess(host).setConfig(a || {}),
     resetConfig: async (a, host) => sess(host).resetConfig(),
@@ -403,7 +592,12 @@ export function engineMethods() {
     },
     buildBaseline: async (a, host, x = {}) => sess(host).buildBaseline(a || {}, { runtime: host.rt || null, step: progress(host, x.signal), source: source(host), signal: x.signal }),
     tune: async (a, host) => sess(host).tune(a || {}, { runtime: host.rt || null }),
-    detect: async (a, host, x = {}) => sess(host).detect(a || {}, { runtime: host.rt || null, step: progress(host, x.signal), source: source(host), signal: x.signal }),
+    detect: async (a, host, x = {}) => {
+      const out = await sess(host).detect(a || {}, { runtime: host.rt || null, step: progress(host, x.signal), source: source(host), signal: x.signal, ctx: { live: live(host) } });
+      // [3]: the post-pass runs after the report is shown (not awaited; the generation guards it)
+      if (out.context?.pending) postpass(host, out.runId).catch(() => {});
+      return out;
+    },
     runs: async (a, host) => sess(host).listRuns(),
     openRun: async (a, host) => {
       const s = sess(host);

@@ -9,6 +9,7 @@ import { fmtNum, fmtBytes, fmtMs, rungLabel, storageLabel } from "../format.js";
 import { download } from "../download.js";
 import { esmBanner } from "../../app/esm.js";
 import { CisaRulesCard } from "../components/CisaRules.jsx";
+import { ContextSettingsCard } from "../components/ContextSettings.jsx";
 
 const RUNGS = ["gpu", "wasm", "js", "single", "main"];
 const RUNG_NOTE = {
@@ -153,6 +154,7 @@ export function SettingsView() {
         <button class="wp-btn danger" type="button" disabled={!api.has("clear")} onClick={() => api.call("clear", { scope: "all" }).then(() => toast("Cleared this user's webprint data"), (e) => toast(e.message, "error"))}>Clear my data</button>
       </Card>
       <CisaRulesCard />
+      <ContextSettingsCard />
     </div>
   );
 }

@@ -42,3 +42,11 @@ export = none
 [macros/webprint_skew]
 access = read : [ * ], write : [ admin, sc_admin ]
 export = none
+
+[macros/webprint_ctx_web_ips]
+access = read : [ * ], write : [ admin, sc_admin ]
+export = none
+
+[macros/webprint_ctx_extra_ips]
+access = read : [ * ], write : [ admin, sc_admin ]
+export = none

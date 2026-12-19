@@ -10,10 +10,12 @@ import { Card, Tile, Seg, Verdict, Risk, EntityCell, Empty, ErrorNote, useAsync,
 import { VirtualTable } from "../components/VirtualTable.jsx";
 import { Chart, rankedBarsOption, ipSeriesOption, stackedBarsOption, outcomeBarsOption, categoryBarsOption, themeVars, bucketLabel } from "../charts.jsx";
 import { fmtNum, fmtPct, fmtDur, fmtBytes, fmtDelta, fmtTime, DASH } from "../format.js";
-import { patternLabel, BASELINE_LABEL, BASELINE_SHORT, BASELINE_NOTE, AGGR_NOTE, ASSET_KIND_LABEL, RES_TYPE_LABEL, IP_FILTERS, VERDICT_LABEL, CISA_FILTERS, cisaCategory } from "../labels.js";
+import { patternLabel, BASELINE_LABEL, BASELINE_SHORT, BASELINE_NOTE, AGGR_NOTE, ASSET_KIND_LABEL, RES_TYPE_LABEL, IP_FILTERS, VERDICT_LABEL, CISA_FILTERS, cisaCategory, ctxReason } from "../labels.js";
 import { CisaBadge, CisaLegend, cisaTitle } from "../components/CisaBadge.jsx";
 import { cisaPartial } from "../model/cisa.js";
 import { portalUrl } from "../../engine/azres.js";
+import { ctxCell, tiTag, asOf, ctxFilterOptions, chipParts } from "../model/context.js";
+import { download, copyText } from "../download.js";
 
 export const DURATION_LABELS = ["<1 m", "1\u201310 m", "10 m\u20131 h", "1\u20134 h", "4\u201324 h", "\u22651 d"];
 const NAME_CAP = 80;
@@ -109,11 +111,16 @@ export function hostsText(as) {
 }
 
 /** Top-IP table columns. */
-export function ipColumns(onInvestigate, data) {
-  return [
+/** The ES column outside Splunk Web (the demo, the engine without Splunk): one dash with the reason, never 0 (11.1, 11.4). */
+export const ES_UNAVAILABLE = { parts: [{ t: "\u2013", kind: "none" }], empty: true,
+  title: `ES context: not available here. ${ctxReason("not_splunk")} It is never shown as 0.` };
+
+export function ipColumns(onInvestigate, data, context = null, now = null, { unavailable = false } = {}) {
+  const cols = [
     { key: "risk", label: "Risk", width: 80, num: true, render: (r) => <Risk score={r.max_risk} />, title: (r) => (r.max_risk === null ? "no anomaly" : `max risk ${r.max_risk}`) },
     { key: "ip", label: "IP", width: 170, render: (r) => <EntityCell entity={r.ip} onInvestigate={onInvestigate} />, title: (r) => `${r.ip} (${r.net})` },
-    { key: "verdict", label: "Verdict", width: 132, render: (r) => (r.verdict ? <Verdict verdict={r.verdict} /> : <span class="wp-muted">{r.anomalies ? "not triaged" : "normal"}</span>), title: (r) => VERDICT_LABEL[r.verdict] || (r.anomalies ? "anomalous" : "no anomaly") },
+    { key: "verdict", label: "Verdict", width: context ? 156 : 132, render: (r) => { const tg = tiTag(r, context); return <span class="wp-ctx-verdict">{r.verdict ? <Verdict verdict={r.verdict} /> : <span class="wp-muted">{r.anomalies ? "not triaged" : "normal"}</span>}{tg && <span class="wp-ti-tag" data-testid="ctx-ti-tag" title={tg.title}>{tg.text}</span>}</span>; },
+      title: (r) => { const tg = tiTag(r, context); return `${VERDICT_LABEL[r.verdict] || (r.anomalies ? "anomalous" : "no anomaly")}${tg ? ` \u00b7 ${tg.title}` : ""}`; } },
     ...(data?.cisa ? [{ key: "cisa", label: "CISA", width: 108, render: (r) => (r.cisa ? <CisaBadge c={r.cisa} compact /> : ""),
       title: (r) => (r.cisa ? cisaTitle(r.cisa) : "no CISA rule indicator") }] : []),
     { key: "requests", label: "Reqs", width: 76, num: true, render: (r) => fmtNum(r.requests), title: (r) => `${fmtNum(r.requests)} requests in ${fmtNum(r.sessions)} sessions` },
@@ -127,6 +134,24 @@ export function ipColumns(onInvestigate, data) {
       title: (r) => (r.time_to_detect_s !== null && r.time_to_detect_s !== undefined ? `looked normal for ${fmtDur(r.time_to_detect_s)}; ` : "") + (r.time_to_block_s !== null && r.time_to_block_s !== undefined ? `first WAF block ${fmtDur(r.time_to_block_s)} after its first malicious request` : "never blocked") },
     { key: "bytes", label: "Bytes out", width: 90, num: true, render: (r) => fmtBytes(r.bytes_out), title: (r) => `in ${fmtBytes(r.bytes_in)} \u00b7 out ${fmtBytes(r.bytes_out)}` },
   ];
+  if (!context && unavailable) {
+    const na = { key: "es", label: "ES context (not scored)", width: 96, sortable: false, headTitle: ES_UNAVAILABLE.title,
+      render: () => <EsCell c={ES_UNAVAILABLE} />, title: () => ES_UNAVAILABLE.title };
+    const i = cols.findIndex((c) => c.key === "types");
+    return [...cols.slice(0, i), na, ...cols.slice(i)];
+  }
+  if (!context) return cols;
+  // Splunk context (design ctx 11.1): one 96 px column, never scored; Bytes out hidden by default
+  const es = { key: "es", label: "ES context (not scored)", width: 96, headTitle: "ES notables, ES risk and threat matches: context only, they never change a verdict",
+    render: (r) => <EsCell c={ctxCell(r, context, now)} />, title: (r) => ctxCell(r, context, now).title };
+  const at = cols.findIndex((c) => c.key === "types");
+  return [...cols.slice(0, at), es, ...cols.slice(at)].filter((c) => c.key !== "bytes");
+}
+
+/** The ES column's text: glyphs come with words (11.5). */
+export function EsCell({ c }) {
+  return <span class={`wp-ctx-cell${c.empty ? " wp-muted" : ""}`} data-testid="ctx-cell">{c.parts.map((p, i) => (
+    <span key={i} class={`k-${p.kind}`}>{i > 0 && p.kind !== "open" ? " \u00b7 " : ""}{p.glyph && <span class="wp-ctx-glyph" aria-hidden="true">{p.glyph} </span>}{p.t}</span>))}</span>;
 }
 
 /** The asset filter's note: "showing K of N addresses that engaged <name>". With other filters
@@ -161,7 +186,21 @@ export function PortalLink({ id }) {
   return <a class="wp-link wp-small" href={url} target="_blank" rel="noopener noreferrer" title={`Open ${capText(id, 200)} in the Azure portal`}>Open in Azure portal</a>;
 }
 
-function Tiles({ s, setFilter }) {
+/** The "Splunk context" tile (UX6): three sub-lines, each opening its ES filter. */
+export function CtxTile({ tile, pick, disabled }) {
+  const line = (key, text, testid) => <button type="button" class="wp-ctx-line" data-testid={testid} disabled={disabled} onClick={() => pick(key)}>{text}</button>;
+  return (
+    <div class="wp-tile wp-ctx-tile" data-testid="ctx-tile">
+      <div class="label">Splunk context <span class="wp-muted">(not scored)</span></div>
+      {tile.reason ? <div class="note" data-testid="ctx-tile-na">{DASH} {tile.reason}</div> : <>
+        {line("notables", `In ES notables ${fmtNum(tile.notables.n)}${tile.notables.open === null ? "" : ` (open ${fmtNum(tile.notables.open)})`}`, "ctx-tile-notables")}
+        {line("gap", `Likely malicious, no ES notable (look-back ${fmtNum(tile.lookback)} d): ${fmtNum(tile.gap.n)}${tile.gap.tiOnly ? ` \u00b7 TI-only hidden: ${fmtNum(tile.gap.tiOnly)}` : ""}`, "ctx-tile-gap")}
+        {tile.closed && line("closed", `ES closed, webprint disagrees: ${fmtNum(tile.closed.n)}`, "ctx-tile-closed")}</>}
+    </div>
+  );
+}
+
+function Tiles({ s, setFilter, pickEs, esPending }) {
   const t = s.totals || {}, c = s.compare, vs = compareText(s);
   const d = (k) => (vs ? fmtDelta(c.current?.[k], c.previous?.[k]) : null);
   const tg = s.target ? " (targeted addresses)" : "";
@@ -169,7 +208,7 @@ function Tiles({ s, setFilter }) {
   const lm = t.likely_malicious;
   const ttb = lm === null || lm === undefined ? DASH : t.median_time_to_block_s === null ? (lm && !waf ? "never" : DASH) : fmtDur(t.median_time_to_block_s);
   return (
-    <div class={`wp-tiles ips${s.cisa ? " n10" : ""}`} data-testid="ips-tiles">
+    <div class={`wp-tiles ips${s.cisa ? " n10" : ""}${s.context ? " ctx" : ""}`} data-testid="ips-tiles">
       <Tile label={`Unique IPs${tg}`} value={fmtNum(t.ips)} note={<><Delta d={d("ips")} vs={vs} />{t.thin_ips ? <div>{fmtNum(t.thin_ips)} with under 3 requests</div> : null}</>} />
       <Tile label="Likely malicious" value={fmtNum(lm)} onClick={() => setFilter("malicious")} note={<><Delta d={d("malicious")} vs={vs} /><div>{fmtNum(t.suspicious)} suspicious</div></>} />
       <Tile label="New vs baseline" value={fmtNum(t.baseline?.new)} onClick={() => setFilter("new")}
@@ -181,6 +220,7 @@ function Tiles({ s, setFilter }) {
       <Tile label="Median time to detect" value={t.median_time_to_detect_s === null || t.median_time_to_detect_s === undefined ? DASH : fmtDur(t.median_time_to_detect_s)} note="first seen to first malicious request" />
       <Tile label="Success after block" value={fmtNum(t.success_after_block)} onClick={() => setFilter("sab")} note={`requests from ${fmtNum(t.ips_success_after_block)} IPs answered 2xx/3xx after a block`} />
       {s.cisa && <Tile label="CISA ARTEX IOC" value={fmtNum(s.cisa.ips_matching)} onClick={() => setFilter("cisa")} note={cisaTileNote(s.cisa)} />}
+      {s.context?.tile && <CtxTile tile={s.context.tile} pick={pickEs} disabled={esPending} />}
     </div>
   );
 }
@@ -324,10 +364,66 @@ function CisaTotals({ c }) {
   );
 }
 
+/** The status chip (11.1) with its menu: Refresh, Download context input, Copy to clipboard. */
+function CtxChip({ c, now, pending, canFetch, onRefresh, onExport, onCopy, error }) {
+  const p = chipParts(c, now);
+  const a = asOf(c, now);
+  return (
+    <div class="wp-ctx-chip" data-testid="ctx-chip" role="group" aria-label="Splunk context status">
+      <span><b>Splunk context:</b> {p.es}</span>
+      {p.sources.map((x) => <span key={x.name} class={x.ok ? "ok" : "na"} title={x.title || undefined} data-testid={`ctx-chip-${x.name}`}>{x.text}</span>)}
+      <span class={a.stale ? "wp-stale" : ""} data-testid="ctx-asof">{pending ? "loading\u2026" : a.stale ? `${a.text.replace("ES as of", "as of")} (stale, refresh)` : a.text.replace("ES as of", "as of")}</span>
+      {error && <span class="na" data-testid="ctx-chip-error" title={ctxReason(error)}>last fetch: {ctxReason(error)}</span>}
+      <span class="wp-row" style={{ gap: "4px" }}>
+        {canFetch && <button class="wp-btn sm" type="button" disabled={pending} onClick={onRefresh} data-testid="ctx-refresh">Refresh</button>}
+        {onExport && <button class="wp-btn sm" type="button" onClick={onExport} data-testid="ctx-download">Download context input</button>}
+        {onCopy && <button class="wp-btn sm" type="button" onClick={onCopy} title="When downloads are blocked by policy">Copy to clipboard</button>}
+      </span>
+    </div>
+  );
+}
+
+/** The gap list and the closed-but-malicious list (UX5). */
+function CtxLists({ api, run, ctxGen, c, onInvestigate }) {
+  const [hide, setHide] = useState(true);
+  const l = useAsync(() => (api.can("ctxLists") ? api.q("ctxLists", { hideTiOnly: hide }) : null), [run?.runId, hide, ctxGen]);
+  const d = l.data;
+  if (!d || !d.gap.available) return null;
+  const day = (t) => (Number.isFinite(t) ? new Date(t * 1000).toISOString().slice(0, 10) : DASH);
+  const gw = d.gap.window;
+  const rows = (xs, extra = null) => (
+    <div class="wp-table-wrap" style={{ maxHeight: "300px" }}><table class="wp-table" aria-label={extra ? "ES closed, webprint disagrees" : "Likely malicious, no ES notable"}>
+      <thead><tr><th>IP</th><th class="num">Risk</th><th class="num">Reqs</th><th>Top driver</th>{extra && <th>ES</th>}</tr></thead>
+      <tbody>{xs.map((x) => <tr key={x.ip} class="clickable" tabIndex={0} onClick={() => onInvestigate(x.ip)} onKeyDown={(e) => { if (e.key === "Enter") onInvestigate(x.ip); }}>
+        <td class="wp-mono">{x.ip}</td><td class="num">{x.max_risk ?? DASH}</td><td class="num">{fmtNum(x.requests)}</td>
+        <td>{x.driverLabel ? <span title={x.driver}>{x.driverLabel}</span> : DASH}{x.tiOnly && <> <span class="wp-tag" title="The only severity 3+ reason is WEB-031 (threat intel)">TI only</span></>}</td>
+        {extra && <td class="wp-small">{fmtNum(x.nb)} notables, all closed{x.dispo ? " (benign disposition)" : ""}</td>}</tr>)}</tbody></table></div>);
+  return (
+    <div class="wp-grid cols-2" data-testid="ctx-lists">
+      <Card title={`Likely malicious, no ES notable (${fmtNum(d.gap.rows.length)})`} id="ctx-gap"
+        sub={`No notable mentions these IPs from ${day(gw?.[0])} to ${day(gw?.[1])} (notables created; notables raised later count as coverage).${d.gap.raw ? " Read without the ES notable macro: any notable counts as coverage." : ""} Sorted by risk, then requests.`}>
+        <label class="wp-small wp-row" style={{ gap: "6px", marginBottom: "6px" }}><input type="checkbox" checked={hide} onChange={(e) => setHide(e.target.checked)} data-testid="ctx-hide-ti" />
+          Hide TI-only rows{d.gap.hidden ? ` (${fmtNum(d.gap.hidden)} hidden)` : ""}</label>
+        <div data-testid="ctx-gap">{d.gap.rows.length ? rows(d.gap.rows) : <div class="wp-muted">None: every likely-malicious address has an ES notable.</div>}</div>
+      </Card>
+      <Card title={`ES closed it, webprint disagrees (${d.closed.available ? fmtNum(d.closed.rows.length) : DASH})`} id="ctx-closed"
+        sub="Likely malicious here, while every ES notable about the address is closed or has a benign disposition.">
+        <div data-testid="ctx-closed">{!d.closed.available ? <div class="wp-muted">Needs the ES notable macro (the workflow status).</div>
+          : d.closed.rows.length ? rows(d.closed.rows, true) : <div class="wp-muted">None.</div>}</div>
+      </Card>
+    </div>
+  );
+}
+
 export function IpsView() {
-  const { api, run, setTab, theme, investigate, focus, setFocus } = useContext(Ctx);
+  const { api, run, setTab, theme, investigate, focus, setFocus, ctxGen = 0, toast, runOp } = useContext(Ctx);
   const can = !!run && api.can("ipsSummary");
-  const sum = useAsync(() => (can ? api.q("ipsSummary") : null), [run?.runId, can]);
+  const sum = useAsync(() => (can ? api.q("ipsSummary") : null), [run?.runId, can, ctxGen]);
+  // Splunk context of the run: pending while the post-pass runs (the ES filter is disabled then)
+  const cst = useAsync(() => (run && !run.readOnly && api.has("ctxStatus") ? api.call("ctxStatus", { runId: run.runId }) : null), [run?.runId, ctxGen]);
+  const esPending = !!cst.data?.run?.pending;
+  const [esF, setEsF] = useState("any");
+  const [esSrc, setEsSrc] = useState(false);
   const [filter, setFilter] = useState("all");
   const [cisaF, setCisaF] = useState("any");
   const [q, setQ] = useState("");
@@ -354,10 +450,15 @@ export function IpsView() {
   const tableRef = useRef(null);
   const s = sum.data;
   const onInvestigate = useCallback((ip) => investigate(ip), [investigate]);
-  const columns = useMemo(() => ipColumns(onInvestigate, s?.data), [onInvestigate, s]);
-  const args = { filter, q: q.trim(), attack, subscription: sub || null, resource_group: rg || null, sort,
+  const nowS = Math.floor(Date.now() / 1000);
+  // outside Splunk Web (the demo) the ES column says why it is empty: a dash and the reason, never 0
+  const esOffline = !!cst.data && !cst.data.inSplunk;
+  const columns = useMemo(() => ipColumns(onInvestigate, s?.data, s?.context || null, nowS, { unavailable: esOffline }), [onInvestigate, s, esOffline]);
+  const esOn = !!s?.context && esF !== "any";
+  const args = { filter, q: q.trim(), attack, subscription: sub || null, resource_group: rg || null, sort, ...(esOn ? { es: esF, es_src: esSrc } : {}),
     ...(resF ? { resource: resF.resource, resource_blocked: resF.blocked, resource_row: resF.row } : {}), ...(ipF ? { ip: ipF } : {}), ...(filter === "cisa" && cisaF !== "any" ? { cisa: cisaF } : {}) };
-  const queryKey = `${run?.runId}|${JSON.stringify(args)}`;
+  // late context fills cells in place; it re-sorts only when the ES column is the sort key (UX8)
+  const queryKey = `${run?.runId}|${JSON.stringify(args)}${sort.key === "es" || esOn ? `|${ctxGen}` : ""}`;
   const fetchPage = useCallback((offset, limit) => api.q("ips", { ...args, offset, limit }).then((x) => { setTotal(x.total); return { total: x.total, rows: x.rows }; }), [queryKey]);
   const t = useMemo(() => themeVars(), [theme]);
   const att = useMemo(() => (s?.available ? s.attack_types.slice(0, 12) : []), [s]);
@@ -379,17 +480,39 @@ export function IpsView() {
   const pickFilter = (f) => { setFilter(f); toTable(); };
   const pickAttack = (id) => { setAttack(id); toTable(); };
   const notes = ipsNotes(s);
+  const cx = s.context;
+  const pickEs = (k) => { setEsF(k); toTable(); };
+  const esOpts = cx ? ctxFilterOptions(cx, { pending: esPending }) : [];
+  const ctxError = cst.data?.run?.error || null;
+  const exportInput = cst.data?.run?.hasInput ? async (copy) => {
+    try {
+      const f = await api.call("ctxExportInput", { runId: run.runId });
+      if (copy) { const ok = await copyText(f.text); toast(ok ? "Copied the context input" : "Copy failed", ok ? "info" : "warn"); } else download(f.name, f.text, f.mime);
+    } catch (e) { toast(e.message, "error"); }
+  } : null;
+  const refresh = () => runOp("ctxFetch", () => api.call("ctxFetch", { runId: run.runId }), { quiet: false }).catch(() => {});
   const shown = total ?? s.rowsKept;
   return (
     <div class="wp-grid wp-ips" data-testid="ips-view">
-      <Tiles s={s} setFilter={pickFilter} />
+      <Tiles s={s} setFilter={pickFilter} pickEs={pickEs} esPending={esPending} />
       {notes.length > 0 && <div class="wp-banners" style={{ padding: 0 }} data-testid="ips-notes">{notes.map((n) => <div key={n} class="wp-banner info">{n}</div>)}</div>}
+      {cx && <CtxChip c={cx} now={nowS} pending={esPending} error={ctxError} canFetch={!run.readOnly && !!cst.data?.inSplunk && !!cst.data?.enabled && api.has("ctxFetch")}
+        onRefresh={refresh} onExport={exportInput ? () => exportInput(false) : null} onCopy={exportInput ? () => exportInput(true) : null} />}
+      {cx && cx.notes?.length > 0 && <details class="wp-details" data-testid="ctx-notes"><summary>Splunk context notes ({fmtNum(cx.notes.length)})</summary>
+        <ul class="wp-small" style={{ margin: "4px 0 0 18px", padding: 0 }}>{cx.notes.map((n) => <li key={n}>{n}</li>)}</ul></details>}
       <SeriesCard s={s} theme={theme} />
       <Card id="ips-top" title={`Top IPs (${fmtNum(shown)})`}
         sub={`${fmtNum(shown)} of ${fmtNum(s.rowsKept)} listed IPs shown${s.other?.ips ? ` \u00b7 ${fmtNum(s.other.ips)} others summarised (${fmtNum(s.other.requests)} requests)` : ""}. Sorted by risk; click a column to sort. Click a row (or press Enter) to investigate the address.`}>
         <div ref={tableRef} class="wp-row" style={{ marginBottom: "10px", scrollMarginTop: "calc(var(--wp-top-h, 96px) + 8px)" }}>
           <Seg value={filter} label="Show" options={s.cisa ? IP_FILTERS : IP_FILTERS.filter(([k]) => k !== "cisa")} onChange={setFilter} />
           {filter === "cisa" && <Seg value={cisaF} label="CISA IOC" options={CISA_FILTERS} onChange={setCisaF} />}
+          {cx && <span class="wp-row wp-ctx-filter" style={{ gap: "6px" }}>
+            <select class="wp-input" aria-label="ES context filter" data-testid="ctx-filter" value={esF} disabled={esPending} title={esPending ? "the ES context is still loading" : "Combines with the Show filter"}
+              onChange={(e) => setEsF(e.target.value)}>
+              {esOpts.map(([k, label, why]) => <option key={k} value={k} disabled={!!why} title={why || undefined}>{label}{why && k !== "any" ? " (n/a)" : ""}</option>)}
+            </select>
+            <label class="wp-small" title="Only notables in which this address is the source (src, src_ip)"><input type="checkbox" checked={esSrc} disabled={esPending} onChange={(e) => setEsSrc(e.target.checked)} data-testid="ctx-src-only" /> source side only</label>
+          </span>}
           <input class="wp-input" type="search" placeholder="Filter address, pattern, MITRE id, host, campaign" value={q} onInput={(e) => setQ(e.target.value)} style={{ flex: "1 1 220px" }} aria-label="Filter IPs" data-testid="ips-filter" />
           {attack && <span class="wp-tag own wp-chip">attack: {patternLabel(attack)} <button class="wp-iconbtn x" type="button" aria-label="Clear the attack filter" onClick={() => setAttack(null)}>{"\u2715"}</button></span>}
           {ipF && <span class="wp-tag own wp-chip" data-testid="ips-ip-chip">address: {ipF} <button class="wp-iconbtn x" type="button" aria-label="Clear the address filter" onClick={() => setIpF(null)}>{"\u2715"}</button></span>}
@@ -397,10 +520,11 @@ export function IpsView() {
           {(sub || rg) && <span class="wp-tag own wp-chip" title={sub || ""}>resource: {rg ? capText(rg, 30) : `sub ${shortSub(sub)}`} <button class="wp-iconbtn x" type="button" aria-label="Clear the resource filter" onClick={() => { setSub(""); setRg(""); }}>{"\u2715"}</button></span>}
         </div>
         {resF && total !== null && <p class="wp-small wp-muted" data-testid="ips-resource-note" style={{ margin: "0 0 8px" }}>{resourceNote(total, resF, !!(q.trim() || attack || sub || rg || ipF || filter !== "all"))}</p>}
-        <VirtualTable columns={columns} fetchPage={fetchPage} queryKey={queryKey} sort={sort} onSort={setSort} height={520} freeze={2}
+        <VirtualTable columns={columns} fetchPage={fetchPage} queryKey={queryKey} refreshKey={ctxGen} sort={sort} onSort={setSort} height={520} freeze={2}
           rowKey={(r) => r.ip} onRowClick={(r) => investigate(r.ip)} label="Top IPs" />
         {s.cisa && <CisaTotals c={s.cisa} />}
       </Card>
+      {cx && <CtxLists api={api} run={run} ctxGen={ctxGen} c={cx} onInvestigate={onInvestigate} />}
       <div class="wp-grid cols-2">
         <Card title="Attack types (MITRE ATT&CK)" sub="IPs per matched pattern, labelled with its first MITRE technique. Click a bar to filter the table.">
           {opts.attacks ? <><Chart option={opts.attacks} height={Math.max(140, 24 * att.length + 40)} label={`IPs per attack type: ${att.map((a) => `${label(a)} ${a.ips}`).join(", ")}`} onClick={(p) => p.data?.id && pickAttack(p.data.id)} />

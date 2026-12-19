@@ -64,7 +64,8 @@ Results are deterministic and do not depend on `--workers`.
 * [How to use](#how-to-use): [in Splunk Cloud](#a-in-splunk-cloud-the-browser-app),
   [from the command line](#b-from-the-command-line), [live from Event Hub](#c-live-from-event-hub),
   [investigate one IP](#d-investigate-one-ip), [Threat IPs](#e-threat-ips),
-  [Asset engagement](#f-asset-engagement), [CISA ARTEX indicators](#g-cisa-artex-indicators)
+  [Asset engagement](#f-asset-engagement), [CISA ARTEX indicators](#g-cisa-artex-indicators),
+  [Splunk context](#h-splunk-context-enterprise-security)
 * [Command-line quick start](#quick-start), [Connecting to Event Hub](#connecting-to-event-hub),
   [Splunk Cloud app](#splunk-cloud-app), [Command line](#command-line), [Tests](#tests),
   [Known gaps](#known-gaps)
@@ -98,8 +99,12 @@ engine's byte for byte. Click an image for full size. To try it yourself, open t
 | [![CISA session](screenshots/17-cisa-session.png)](screenshots/17-cisa-session.png) | [![CISA rules](screenshots/18-cisa-rules.png)](screenshots/18-cisa-rules.png) |
 | **Asset engagement** (dark): the Azure resources on the request path (Front Door, its WAF, APIM, App Service) against the riskiest addresses and campaigns of the run. Each cell shows how far an address got on that resource: *Seen*, *Denied* or *Got through* (hatched red). The strip gives each resource's addresses, blocks and risk; per-hour sparklines are on the right | **Asset engagement** (light): the same run in the light theme. The exact *other* column sums every address that has no column of its own |
 | [![Asset engagement](screenshots/19-asset-engagement.png)](screenshots/19-asset-engagement.png) | [![Asset engagement, light](screenshots/20-asset-engagement-light.png)](screenshots/20-asset-engagement-light.png) |
-| **Asset detail**: the Table view (the accessible primary view, one labelled cell per address and resource) with the cell `203.0.113.150 × contoso-fd` pinned: why it got through, status mix, WAF rules, ATT&CK, the CISA indicator, hosts, and *Investigate on these hosts*, *Threat IPs row* and *Open in Azure portal* | |
-| [![Asset detail](screenshots/21-asset-detail.png)](screenshots/21-asset-detail.png) | |
+| **Asset detail**: the Table view (the accessible primary view, one labelled cell per address and resource) with the cell `203.0.113.150 × contoso-fd` pinned: why it got through, status mix, WAF rules, ATT&CK, the CISA indicator, hosts, and *Investigate on these hosts*, *Threat IPs row* and *Open in Azure portal* | **Splunk context in Threat IPs** (dark): the *ES context (not scored)* column (notables, open ones, ES risk), the **TI** tag on verdicts fed by ES threat intel, the gap list (likely malicious, no ES notable in the look-back; TI-only rows hidden) and "ES closed it, webprint disagrees" |
+| [![Asset detail](screenshots/21-asset-detail.png)](screenshots/21-asset-detail.png) | [![Splunk context in Threat IPs](screenshots/22-context-threat-ips.png)](screenshots/22-context-threat-ips.png) |
+| **Splunk context, light**: the top of the tab in the light theme: the Splunk context tile (in ES notables and open; likely malicious, no ES notable; ES closed, webprint disagrees) and the status chip (sources, fed entries, *Download context input*) | **ES context of one address**: the Investigate panel of `203.0.113.150` with its notables (rule, side, status class, Incident Review link), the ES risk events and the threat-intel entry that fed WEB-031, marked scored; notables and risk are marked context only |
+| [![Splunk context, light](screenshots/23-context-threat-ips-light.png)](screenshots/23-context-threat-ips-light.png) | [![ES context panel](screenshots/24-context-ip-panel.png)](screenshots/24-context-ip-panel.png) |
+| **Splunk context settings**: what the role can read (ES app, notable macro and its plan, ip_intel and its match type, the indexes), the guard, the look-back and the limits | **No access is not zero**: the same card for a role that cannot read ES: every source *not available* with its reason; the Threat IPs cells show "–", never 0 |
+| [![Splunk context settings](screenshots/25-context-settings.png)](screenshots/25-context-settings.png) | [![Splunk context unavailable](screenshots/26-context-unavailable.png)](screenshots/26-context-unavailable.png) |
 
 ## Overview
 
@@ -297,9 +302,10 @@ against those known only from a forwarded-for header).
 [![The Metrics card of 203.0.113.150 in Investigate](screenshots/15-ip-metrics.png)](screenshots/15-ip-metrics.png)
 
 Everything is computed only from the data submitted to the run, plus the baseline for "seen
-before". Not included: history across runs (each run stands alone), threat intelligence or
-reputation feeds, response and ticket metrics (time to acknowledge or close, Enterprise
-Security or SOAR), and outbound traffic. Geo and ASN appear only when a MaxMind database is
+before", plus, inside Splunk with Splunk context turned on, what Enterprise Security knows
+about the addresses (section H). Not included: history across runs (each run stands alone),
+reputation feeds other than ES threat intel, response and ticket metrics (time to acknowledge
+or close, SOAR), and outbound traffic. Geo and ASN appear only when a MaxMind database is
 configured. In a targeted run, the rows and totals cover the targeted addresses only and the
 population numbers are marked partial.
 
@@ -464,6 +470,43 @@ matching off.
 4. Rebuild and redeploy the app (`cd splunk/ui && npm run package`). Reports name the table by
    its digest (`c261455@<digest12>`); IR or redacted records written with another digest are
    re-evaluated or reported as `partial`.
+
+### H. Splunk context (Enterprise Security)
+
+Inside Splunk Web the app can show, for the addresses a run lists in Threat IPs, what
+Enterprise Security already knows: notables that mention them, the ES risk index, ES threat
+matches and the ES threat-intel collection of IP indicators (ip_intel). It is off by default;
+turn it on in **Settings → Splunk context** and press **Check now** to see what your role can
+read. The app installs nothing and declares no dependency on ES.
+
+1. **Only threat intel is scored.** In feed mode (the default) the ip_intel entries that pass
+   the blast-radius guard join the run's `threat_ips` list for that run only, so WEB-031 fires
+   on them as on the static list; their verdict cells carry a **TI** tag. Notables, risk and
+   threat matches are display only: they never change a score, a verdict or a baseline.
+2. **The guard.** Ranges must be global, at least /16 (IPv4) or /32 (IPv6), have a weight of
+   at least 1 and be neither disabled nor expired. A range that matches more than max(256, 1 %)
+   of the window's addresses is dropped, and if ranges alone would add 500 addresses and over
+   5 % of the window, none is fed. Exact listings are always fed.
+3. **What is searched.** A few REST probes, one ip_intel pre-pass before the analysis, and
+   after it chunked searches (250 addresses, two at a time) over the notable macro, the risk
+   index and optionally the threat_activity index for up to 2 500 scope addresses over the
+   look-back (90 days). Only strictly validated addresses and CIDRs are written into SPL. The
+   searches run as you: the addresses appear in `_audit` and in your search history. No other
+   host is contacted.
+4. **What is shown and kept.** The Threat IPs tile, an *ES context (not scored)* column, an ES
+   filter, a gap list and the Investigate panel. A source your role cannot read shows "–" with
+   its reason, never 0. Owners are stored only as *unassigned*, *you* or *assigned*, never as a
+   name. Splunk strings are shown as plain text and treated as data. The report export
+   includes the context only when *Include ES context* is ticked.
+5. **From the command line.** *Download context input* on the Threat IPs status chip saves the
+   raw input; `python -m webprint.ir run --context-input FILE` gives the same report as the
+   browser, byte for byte.
+
+[splunk/README.md](splunk/README.md#splunk-context-enterprise-security) lists the minimum role
+and every search; DESIGN.md section 28 has the design. It was tested against a stand-in ES app
+in the docker end-to-end test, not against a live Enterprise Security site.
+
+[![Splunk context in Threat IPs](screenshots/22-context-threat-ips.png)](screenshots/22-context-threat-ips.png)
 
 ## Quick start
 

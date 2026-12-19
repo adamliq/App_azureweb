@@ -25,10 +25,12 @@ export function pagesFor(top, bottom, pageSize) {
  * freeze: the first N columns stay in view while the table scrolls sideways.
  * fetchPage(offset, limit) → Promise<{total, columns | rows}>   (paged mode), or rows: [...] (local mode)
  * queryKey: changes when sort or filter changes (drops the page cache)
+ * refreshKey: changes when the rows' content changed but not their set (late Splunk context):
+ *   the loaded pages are fetched again and replaced in place; scroll and the active row stay
  * height is the most the box takes; a short result shrinks it.
  */
 export function VirtualTable({ columns, fetchPage = null, rows: localRows = null, queryKey = "", rowHeight = 30, height = 520,
-  pageSize = 200, overscan = 10, onRowClick, selectedKey = null, rowKey = (r) => r.session_id, sort = null, onSort = null, label = "table", freeze = 0 }) {
+  pageSize = 200, overscan = 10, onRowClick, selectedKey = null, rowKey = (r) => r.session_id, sort = null, onSort = null, label = "table", freeze = 0, refreshKey = null }) {
   const outer = useRef(null);
   const scroller = useRef(null);
   const [scrollTop, setScrollTop] = useState(0);
@@ -78,6 +80,23 @@ export function VirtualTable({ columns, fetchPage = null, rows: localRows = null
       force((x) => x + 1);
     }, () => { if (g === gen.current) cache.current.delete(p); });
   }, [fetchPage, localRows, pageSize]);
+
+  // In-place refresh: keep what is shown until the new pages arrive (no scroll reset, no "Loading")
+  const lastRefresh = useRef(refreshKey);
+  useEffect(() => {
+    if (localRows || lastRefresh.current === refreshKey) return;
+    lastRefresh.current = refreshKey;
+    const g = gen.current;
+    for (const [p, rows] of [...cache.current.entries()]) {
+      if (!Array.isArray(rows)) continue;
+      fetchPage(p * pageSize, pageSize).then((res) => {
+        if (g !== gen.current) return;
+        cache.current.set(p, res.rows || rowsFromColumns(res.columns));
+        setTotal(res.total);
+        force((x) => x + 1);
+      }, () => {});
+    }
+  }, [refreshKey]);
 
   // Column widths: fixed widths, plus the free width shared by the grow columns.
   const fixed = useMemo(() => columns.reduce((s, c) => s + (c.width || 120), 0), [columns]);
@@ -167,7 +186,7 @@ export function VirtualTable({ columns, fetchPage = null, rows: localRows = null
               const can = onSort && c.sortable !== false;
               const go = () => onSort({ key: c.key, dir: sort?.key === c.key && sort.dir === "desc" ? "asc" : "desc" });
               return (
-                <div class={`${cellClass(c, j)}${can ? " sortable" : ""}`} role="columnheader" key={c.key} style={cellStyle(c, j)} title={c.label}
+                <div class={`${cellClass(c, j)}${can ? " sortable" : ""}`} role="columnheader" key={c.key} style={cellStyle(c, j)} title={c.headTitle || c.label}
                   aria-sort={sort?.key === c.key ? (sort.dir === "asc" ? "ascending" : "descending") : "none"} tabIndex={can ? 0 : undefined}
                   onClick={can ? go : undefined} onKeyDown={can ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } } : undefined}>
                   {c.label}{sort?.key === c.key ? (sort.dir === "asc" ? " \u25b2" : " \u25bc") : ""}

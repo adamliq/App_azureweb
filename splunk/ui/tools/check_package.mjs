@@ -98,7 +98,13 @@ export function checkPackage(file, { bundlePackages = null } = {}) {
     const names = Object.keys(m);
     ok(names.every((n) => /^webprint_[a-z0-9_]+$/.test(n)), "macros are namespaced webprint_*", names.filter((n) => !/^webprint_/.test(n)).join(", "));
     ok(names.every((n) => m[n].definition !== undefined), "every macro has a definition");
+    ok(["webprint_ctx_web_ips", "webprint_ctx_extra_ips"].every((n) => names.includes(n)), "the Splunk context macros webprint_ctx_* are generated");
   } else fail("default/macros.conf exists");
+  // the Splunk context searches run from the page only: no shipped .conf names an ES object
+  // (splunk/DESIGN.md 26.12), so the app never depends on Enterprise Security
+  const ES_NAMES = [/`notable`/, /\bip_intel\b/, /index\s*=\s*"?notable\b/, /index\s*=\s*"?risk\b/, /\bthreat_activity\b/];
+  const esHits = confs.filter((c) => ES_NAMES.some((r) => r.test(c.data.toString("utf8")))).map(rel);
+  ok(!esHits.length, "no default/*.conf names notable, ip_intel, index=notable, index=risk or threat_activity", esHits.join(", "));
   const meta = text("metadata/default.meta");
   if (!meta) fail("metadata/default.meta exists");
   else {
