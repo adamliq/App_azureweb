@@ -271,3 +271,62 @@ export function sha256Hex(bytes) {
 
 /** sha256 of a str (UTF-8, lone surrogates as surrogatepass) as hex */
 export const sha256Str = (s) => sha256Hex(utf8(s));
+
+/** Incremental SHA-256 (the same digest as sha256Hex over the concatenated bytes): update(bytes)
+ * any number of times, then hex(). The streamed canonical export digests in the worker with it,
+ * so the report text is never one string (splunk/PERFORMANCE.md "Memory guard", O1). */
+export class Sha256 {
+  constructor() {
+    this.h = new Uint32Array([0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]);
+    this.w = new Uint32Array(64);
+    this.buf = new Uint8Array(64);
+    this.fill = 0;
+    this.len = 0;               // bytes hashed so far
+  }
+
+  _block(m, o) {
+    const h = this.h, w = this.w;
+    const r = (x, n) => (x >>> n) | (x << (32 - n));
+    for (let i = 0; i < 16; i++) { const j = o + 4 * i; w[i] = (m[j] << 24) | (m[j + 1] << 16) | (m[j + 2] << 8) | m[j + 3]; }
+    for (let i = 16; i < 64; i++) {
+      const s0 = r(w[i - 15], 7) ^ r(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+      const s1 = r(w[i - 2], 17) ^ r(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) | 0;
+    }
+    let a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], k = h[7];
+    for (let i = 0; i < 64; i++) {
+      const t1 = (k + (r(e, 6) ^ r(e, 11) ^ r(e, 25)) + ((e & f) ^ (~e & g)) + K256[i] + w[i]) | 0;
+      const t2 = ((r(a, 2) ^ r(a, 13) ^ r(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+      k = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
+    }
+    h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e; h[5] += f; h[6] += g; h[7] += k;
+  }
+
+  update(bytes) {
+    let i = 0;
+    const n = bytes.length;
+    this.len += n;
+    if (this.fill) {
+      const t = Math.min(64 - this.fill, n);
+      this.buf.set(bytes.subarray(0, t), this.fill);
+      this.fill += t; i = t;
+      if (this.fill < 64) return this;
+      this._block(this.buf, 0); this.fill = 0;
+    }
+    for (; i + 64 <= n; i += 64) this._block(bytes, i);
+    if (i < n) { this.buf.set(bytes.subarray(i), 0); this.fill = n - i; }
+    return this;
+  }
+
+  hex() {
+    const bits = this.len * 8, hi = Math.floor(bits / 4294967296);
+    const pad = new Uint8Array(((this.fill + 9 + 63) >> 6) << 6);
+    pad.set(this.buf.subarray(0, this.fill));
+    pad[this.fill] = 0x80;
+    const e = pad.length;
+    pad[e - 8] = hi >>> 24; pad[e - 7] = hi >>> 16; pad[e - 6] = hi >>> 8; pad[e - 5] = hi;
+    pad[e - 4] = bits >>> 24; pad[e - 3] = bits >>> 16; pad[e - 2] = bits >>> 8; pad[e - 1] = bits;
+    for (let o = 0; o < e; o += 64) this._block(pad, o);
+    return [...this.h].map((x) => x.toString(16).padStart(8, "0")).join("");
+  }
+}

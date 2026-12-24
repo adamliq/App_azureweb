@@ -9,6 +9,7 @@
 import { TABLES, patternInfo, execCell } from "../labels.js";
 import { buildPrompt, primaryType, SYSTEM_PROMPT } from "../../engine/prompt.js";
 import { lookupReport, lookupRows } from "../../engine/lookup.js";
+import { stringifyTo, jsonlTo } from "../../engine/jsonout.js";
 import { ipsPage, ipsSummary, ipRow, ipRows } from "./ips.js";
 import { assetsModel } from "./assets.js";
 import { ctxSummary, ctxPanel, gapList, closedList, compactLine, ctxOf, assetMarksOf } from "./context.js";
@@ -425,15 +426,23 @@ export class ReportModel {
   }
 
   // ---------------------------------------------------------------- export
-  exportRun({ format = "json", includeContext = false } = {}) {
+  /** as: "text" → {name, mime, text}; "blob" (json, jsonl) → {name, mime, blob, bytes}, the same
+   * bytes streamed into a Blob, never one string of the whole report (O-EXP, PERFORMANCE.md
+   * "Memory guard"). The Anomalies view asks for the Blob; csv is always text. */
+  exportRun({ format = "json", includeContext = false, as = "text" } = {}) {
+    if (as !== "text" && as !== "blob") throw new Error(`unknown export form ${as}`);
     if (format === "json") {
       // Splunk context leaves only when asked (design ctx 10, UX18): it reflects the exporter's ES access
       const rep = ctxOf(this.r) && !includeContext ? withoutContext(this.r) : this.r;
-      return { name: `${this.runId}.report.json`, mime: "application/json", text: JSON.stringify(rep, null, 1) };
+      const name = `${this.runId}.report.json`, mime = "application/json";
+      if (as === "blob") { const o = stringifyTo(rep, 1, { blob: true, type: mime }); return { name, mime, blob: o.blob, bytes: o.bytes }; }
+      return { name, mime, text: JSON.stringify(rep, null, 1) };
     }
     if (format === "jsonl") {
-      return { name: `${this.runId}.results.jsonl`, mime: "application/x-ndjson",
-        text: (this.r.results || this.r.anomalies).map((x) => JSON.stringify(x)).join("\n") + "\n" };
+      const name = `${this.runId}.results.jsonl`, mime = "application/x-ndjson";
+      const items = this.r.results || this.r.anomalies;
+      if (as === "blob") { const o = jsonlTo(items, { blob: true, type: mime }); return { name, mime, blob: o.blob, bytes: o.bytes }; }
+      return { name, mime, text: items.map((x) => JSON.stringify(x)).join("\n") + "\n" };
     }
     if (format === "csv") {
       const head = ["session_id", "entity", "kind", "start", "end", "requests", "nn_score", "risk", "verdict", "types", "pattern", "campaign", "cluster", "cisa"];

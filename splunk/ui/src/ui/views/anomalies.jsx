@@ -95,8 +95,9 @@ export function AnomaliesView() {
 
   const exportRun = async (format) => {
     try {
-      const r = await api.q("exportRun", { format, includeContext });
-      download(r.name, r.text ?? new Uint8Array(r.data), r.mime);
+      // json and jsonl come back as a Blob streamed in the worker (never one string of the report)
+      const r = await api.q("exportRun", { format, includeContext, as: format === "csv" ? "text" : "blob" });
+      download(r.name, r.blob ?? r.text ?? new Uint8Array(r.data), r.mime);
     } catch (e) { toast(e.message, "error"); }
   };
   const f = facets.data || {};

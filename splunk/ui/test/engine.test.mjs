@@ -150,6 +150,22 @@ test("end to end: the demo IR gives the Python engine's report and tune, byte fo
   assert.equal(r.anomalies, man.report.anomalies);
   const text = s.exportRun({ runId: r.runId, format: "canonical" }).text;
   assert.equal(sha(text), man.report.canonical_sha256);
+  // the streamed forms (O1, O-EXP): the digest made in the engine, the Blob, the user exports
+  const bytesOf = async (b) => Buffer.from(await b.arrayBuffer());
+  const dig = s.exportRun({ runId: r.runId, format: "canonical", as: "sha256" });
+  assert.equal(dig.sha256, man.report.canonical_sha256);
+  assert.equal(dig.text, undefined);
+  assert.equal(dig.bytes, Buffer.byteLength(text, "utf8"));
+  const cb = s.exportRun({ runId: r.runId, format: "canonical", as: "blob" });
+  assert.equal(sha(await bytesOf(cb.blob)), man.report.canonical_sha256);
+  for (const format of ["json", "jsonl"]) {
+    const t1 = s.exportRun({ runId: r.runId, format }), b1 = s.exportRun({ runId: r.runId, format, as: "blob" });
+    assert.equal(b1.name, t1.name);
+    assert.equal(b1.mime, t1.mime);
+    assert.equal(Buffer.compare(await bytesOf(b1.blob), Buffer.from(new TextEncoder().encode(t1.text))), 0, `${format} Blob = text`);
+    assert.equal(b1.bytes, b1.blob.size);
+  }
+  assert.throws(() => s.exportRun({ runId: r.runId, format: "json", as: "sha256" }), /canonical report only/);
   // the view queries answer over the run
   const page = s.model(r.runId).anomalies({ limit: 5 });
   assert.equal(page.total, man.report.anomalies);

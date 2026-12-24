@@ -280,6 +280,42 @@ canonical export on the 100 000-record bench IR in a Node main isolate with
 measured is 464 MB, before and after). It checks the golden sha, and that three Analyses keep
 the retained heap within 10% (Node: 200, 287, 287 MB after; 200, 286, 373 MB before).
 
+### Streamed exports (O-EXP, O1)
+
+An export used to be one string of the whole report (`JSON.stringify(rep, null, 1)` for "Export
+JSON", a joined JSONL for "Results JSONL", `pyjson.dumps` for the canonical report) plus its UTF-8
+copy for the download. Now `src/engine/jsonout.js` writes the same text in pieces of about 1 MB,
+each encoded at once into a Blob part (outside the JS heap) or into an incremental SHA-256
+(`hash.js` `Sha256`). `stringifyChunks` gives exactly `JSON.stringify(v, null, indent)` (walked
+down to small subtrees, which JSON.stringify writes and are re-indented; property-tested against
+JSON.stringify, Maps, typed arrays, `toJSON` keys, boxed values and surrogate pairs split between
+pieces included). `pyjson.dumpsChunks` / `canonicalChunks` are `dumps` / `canonical` as a stream,
+folded every 65 536 tokens; `dumps()` still returns a string for its other callers. `exportRun`
+takes an additive `as`: "text" (default, as before), "blob" (json, jsonl, canonical) or "sha256"
+(canonical: the digest is made in the worker, so the demo badge gets only the hex string). The
+Anomalies view asks for Blobs, the demo for the digest. The bytes and digests are unchanged
+(1M: json `a927bddd`, jsonl `65fac43e`, canonical `c519d289`; 1.5M: json `3dfa7a73`).
+
+Chromium, `pipeline_bench.cjs --rung js --export-format F --export-as A`, one Analyse after
+baseline and tune, then the views and the export (base = 01db58d). The export stage is the
+engine's last ("detect/undefined" in the bench's per-stage peaks):
+
+| Case | Export stage, worker heap before | after | Renderer RSS before | after | Export time before | after |
+|---|---|---|---|---|---|---|
+| 1M canonical (demo digest; before: text, digested in the page) | 1 764 MB | 1 477 MB (sha256) | 3 289 MB | 2 171 MB | 6.3 s | 5.5 s |
+| 1M canonical as a Blob | 1 764 MB | 1 501 MB | 3 289 MB | 2 327 MB | 6.3 s | 4.1 s |
+| 1M Export JSON | 1 934 MB | 1 472 MB | 2 922 MB | 2 380 MB | 2.5 s | 3.0 s |
+| 1M Results JSONL (whole-run peak) | 1 205 MB | 1 266 MB | 2 070 MB | 1 812 MB | 0.8 s | 0.9 s |
+| 1.5M canonical | **renderer crashed** in the export | 1 898 MB (sha256) | crashed at 3 853 MB | 2 693 MB | | 7.1 s |
+| 1.5M Export JSON | 2 653 MB | 2 031 MB | 3 833 MB | 3 357 MB | 3.2 s | 3.7 s |
+
+The JSONL text is small (one line per session, no indent), so its run is set by detect; the
+difference there is run-to-run noise. At 1.5M the canonical export no longer kills the tab, and every export now stays below the
+detect peak in the worker heap. T-MEM (Node, 100k, baseline + tune + Analyse + canonical export):
+the smallest old space that fits falls from 464 MB to **254 MB**, the same as without the
+export (259 MB at 01db58d), so the export is no longer the ceiling; the T-MEM ceiling is now
+320 MB.
+
 Findings not acted on yet: parsed field values are V8 sliced strings that pin their ~17 KB
 parent text (48.8 of 50.2 MB of the sliced strings at 100k live rows); splitting a window into
 partitions that spill to OPFS; opt-in sampling (`allow: "sample"` is rejected for now).

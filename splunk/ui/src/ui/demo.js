@@ -38,8 +38,9 @@ export async function runDemo(api, dataBase, { progress = () => {}, phase = () =
     phase("detect");
     const run = await api.call("detect", { files: live, learn: !!man.flow?.learn, detail: man.flow?.detail !== false }, { transfer: live.map((f) => f.data), signal });
     phase("verify");
-    const canon = await api.call("exportRun", { runId: run.runId, format: "canonical" });
-    const got = await sha256Hex(canon.text);
+    // digested in the worker (O1): only the hex string comes back; an older engine returns text
+    const canon = await api.call("exportRun", { runId: run.runId, format: "canonical", as: "sha256" });
+    const got = canon.sha256 ?? await sha256Hex(canon.text);
     const summary = await api.openRun(run.runId);
     return { summary, badge: got === want
       ? { ok: true, text: "identical to the Python engine", detail: `sha-256 ${got}` }
@@ -106,7 +107,8 @@ export async function runDemoTarget(api, dataBase, ips, { signal = null, baselin
   phase("verify");
   let badge = null;
   if (tr && JSON.stringify(run.target?.query || []) === JSON.stringify(tr.query || []) && api.has("exportRun")) {
-    const got = await sha256Hex((await api.call("exportRun", { runId: run.runId, format: "canonical" })).text);
+    const canon = await api.call("exportRun", { runId: run.runId, format: "canonical", as: "sha256" });
+    const got = canon.sha256 ?? await sha256Hex(canon.text);
     const what = cold ? "targeted run without a baseline" : "targeted run";
     badge = got === tr.canonical_sha256
       ? { ok: true, text: `${what} identical to the Python engine`, detail: `${(tr.query || []).join(", ")}: sha-256 ${got}` }

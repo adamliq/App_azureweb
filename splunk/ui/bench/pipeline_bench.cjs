@@ -7,11 +7,16 @@
 //
 //   node bench/pipeline_bench.cjs --data DIR [--rung auto|gpu|wasm|js|single|main]
 //        [--base dist-dir-url-path/] [--label x] [--json OUT] [--no-gpu] [--no-export] [--detects N] [--gc]
+//        [--export-format canonical|json|jsonl] [--export-as text|blob|sha256]
 //
 // --no-export skips the canonical export (bench and demo path only; Analyse alone is the user
 // path); --detects N runs Analyse N times in a row (earlier runs are released, PERFORMANCE.md
 // "Memory guard"); --gc collects garbage in every worker (CDP) before and after each Analyse and
 // reports the retained heap (retainedMB). The per-stage peaks name the engine's last stage.
+// --export-format picks the export (default canonical; json and jsonl are the Anomalies view's
+// user path) and --export-as how it comes back: text (one string, the default and the only form
+// before the streamed exports), blob (streamed into a Blob in the worker) or sha256 (canonical
+// only: digested in the worker, as the demo badge does). The digest is the same in every form.
 //
 // DIR holds baseline.wpir.csv.gz, baseline_extras.wpir.csv.gz, live.wpir.csv.gz,
 // live_extras.wpir.csv.gz and config.json (bench/gen_ir.sh --split). --base is the folder the
@@ -133,7 +138,7 @@ async function workerHeaps(browser) {
     if (argv.includes("--gc")) await page.exposeFunction("__wpBenchGc", async () => Math.round(await heaps.gc()));
     res.init = await page.evaluate(() => ({ ms: window.__webprint.init.ms, rung: window.__webprint.init.ladder.rung, P: window.__webprint.init.ladder.P,
       decision: window.__webprint.init.ladder.decision || null, mode: window.__webprintMode }));
-    const out = await page.evaluate(async ({ cfg, bfiles, lfiles, noExport, nDetect }) => {
+    const out = await page.evaluate(async ({ cfg, bfiles, lfiles, noExport, expFormat, expAs, nDetect }) => {
       const { client } = window.__webprint;
       const ev = window.__webprintEvents;
       const long = [];
@@ -180,16 +185,20 @@ async function workerHeaps(browser) {
       await timed("view patterns", () => client.call("patterns", {}));
       await timed("view campaigns", () => client.call("campaigns", {}));
       await timed("view graph", () => client.call("graph", {}));
-      const exp = noExport ? null : await timed("export canonical", () => client.call("exportRun", { format: "canonical" }));
+      const exp = noExport ? null : await timed(`export ${expFormat}${expAs === "text" ? "" : ` (${expAs})`}`, () => client.call("exportRun", { format: expFormat, as: expAs }));
       clearInterval(hb);
       const longs = long.slice();               // the bench's own digest below is not counted
-      const digest = exp ? Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(exp.text))), (x) => x.toString(16).padStart(2, "0")).join("") : null;
+      const hex = (d) => Array.from(new Uint8Array(d), (x) => x.toString(16).padStart(2, "0")).join("");
+      // an engine without the streamed exports ignores `as` and returns text
+      const digest = !exp ? null : exp.sha256 ? exp.sha256 : exp.blob ? hex(await crypto.subtle.digest("SHA-256", await exp.blob.arrayBuffer()))
+        : hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(exp.text)));
+      const expBytes = !exp ? null : exp.bytes ?? exp.blob?.size ?? new TextEncoder().encode(exp.text).length;
       const st = await client.call("status");
       return { stages, retainedMB: retained, baseline: base, tune: { queries: tune.queries, threshold: tune.suggested_outlier_threshold }, sessions: det.sessions,
-        anomalies: det.anomalies, report_sha256: digest, reportBytes: exp ? exp.text.length : null, ladder: st.ladder,
+        anomalies: det.anomalies, report_sha256: digest, reportBytes: expBytes, exportForm: exp ? (exp.sha256 ? "sha256" : exp.blob ? "blob" : "text") : null, ladder: st.ladder,
         page: { longTasks: longs.filter((x) => x.type === "longtask").length, longestTaskMs: Math.round(Math.max(0, ...longs.map((x) => x.d))),
           loaf: longs.filter((x) => x.type === "long-animation-frame").length, heartbeatWorstLateMs: Math.round(worst) } };
-    }, { cfg, bfiles: files("baseline"), lfiles: files("live"), noExport: argv.includes("--no-export"), nDetect: Math.max(1, Number(arg("detects", 1)) || 1) });
+    }, { cfg, bfiles: files("baseline"), lfiles: files("live"), noExport: argv.includes("--no-export"), expFormat: arg("export-format", "canonical"), expAs: arg("export-as", "text"), nDetect: Math.max(1, Number(arg("detects", 1)) || 1) });
     Object.assign(res, out);
     const cs = await page.context().newCDPSession(page);
     await cs.send("Performance.enable").catch(() => {});

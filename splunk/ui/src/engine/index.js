@@ -12,7 +12,8 @@ import { SLICE_CATEGORY, KEY as CISA_KEY, tables as cisaTables, matcherOfIds as 
 import { PlanBuilder } from "./plan.js";
 import { State, buildBaseline, detect, extendBaseline, tune } from "./pipeline.js";
 import { analyseAll } from "./analyst.js";
-import { canonical } from "./pyjson.js";
+import { canonical, canonicalChunks } from "./pyjson.js";
+import { TextSink } from "./jsonout.js";
 import "./extras.js";
 import "./patternrun.js";
 import { registerMethods } from "../worker/host.js";
@@ -564,10 +565,24 @@ export class EngineSession {
     }).concat(stubs);
   }
 
-  exportRun({ runId = null, format = "json", includeContext = false } = {}) {
+  /**
+   * as: "text" (default) → {name, mime, text}; "blob" → {name, mime, blob, bytes}, streamed
+   * (O-EXP, O1); "sha256" (canonical only) → {name, sha256, bytes}: the digest of the canonical
+   * UTF-8 bytes made here in the worker, so the demo badge never moves the text (O1).
+   */
+  exportRun({ runId = null, format = "json", includeContext = false, as = "text" } = {}) {
     const m = this.model(runId);
-    if (format === "canonical") return { name: `${m.runId}.report.canonical.json`, mime: "application/json", text: canonical(m.r) };
-    return m.exportRun({ format, includeContext });
+    if (format === "canonical") {
+      const name = `${m.runId}.report.canonical.json`, mime = "application/json";
+      if (as === "text") return { name, mime, text: canonical(m.r) };
+      if (as !== "blob" && as !== "sha256") throw new Error(`unknown export form ${as}`);
+      const sink = new TextSink({ blob: as === "blob", sha256: as === "sha256", type: mime });
+      canonicalChunks(m.r, (c) => sink.write(c));
+      const o = sink.finish();
+      return as === "blob" ? { name, mime, blob: o.blob, bytes: o.bytes } : { name, sha256: o.sha256, bytes: o.bytes };
+    }
+    if (as === "sha256") throw new Error("the sha256 export form is for the canonical report only");
+    return m.exportRun({ format, includeContext, as });
   }
 }
 

@@ -1,9 +1,9 @@
 {
- "about": "T-MEM (test/memory.test.mjs, splunk/PERFORMANCE.md \"Memory guard\"): node --max-old-space-size=ceilMB bench/mem_fit.mjs on bench/gen_ir.sh 100000 --split must finish with this canonical sha. Node has no pointer compression, so the ceiling is Node-relative; ratchet it down after each memory fix. Measured minimum at 7342317 and after S5/O3: 464 MB (fails at 436).",
+ "about": "T-MEM (test/memory.test.mjs, splunk/PERFORMANCE.md \"Memory guard\"): node --max-old-space-size=ceilMB bench/mem_fit.mjs on bench/gen_ir.sh 100000 --split must finish with this canonical sha. Node has no pointer compression, so the ceiling is Node-relative; ratchet it down after each memory fix. Measured minimum at 7342317 and after S5/O3: 464 MB (fails at 436); after O-EXP/O1 (export digested in the engine, streamed): 254 MB (fails at 236), the same as without the export.",
  "records": 100000,
- "ceilMB": 512,
+ "ceilMB": 320,
  "sha256": "c3e88c4cb1ca9099cfdf1941078239c33fb4538adb7f789cc3c360fea82ee676",
  "sessions": 2711,
  "detects": 3,
- "retainedGrowthMax": 0.10
+ "retainedGrowthMax": 0.1
 }

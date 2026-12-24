@@ -49,9 +49,32 @@ function num(v, canon) {
  * (or sorted); plain objects too. `canon`: the canonical number rule of 5.3 (integral floats
  * below 2^53 as ints, PyFloat ignored).
  */
-export function dumps(obj, { sortKeys = true, item = ",", key = ":", ensureAscii = false, canon = false } = {}) {
-  const parts = [];
+export function dumps(obj, opts = {}) {
+  const chunks = [];
+  encodeTo(obj, opts, (c) => chunks.push(c));
+  return chunks.length === 1 ? chunks[0] : chunks.join("");
+}
+
+/**
+ * dumps() as a stream (O1, splunk/PERFORMANCE.md "Memory guard"): write(chunk) is called with
+ * consecutive pieces of the same text (joined, they are dumps(obj, opts)), folded every 65 536
+ * tokens, so the text and its tens of millions of token strings never exist at once.
+ * dumps() itself still returns one string (cisa, patterns, prompt, vdb and the engine use it).
+ */
+export function dumpsChunks(obj, opts, write) { encodeTo(obj, opts || {}, write); }
+
+/** canonical() as a stream of chunks (the canonical export as a Blob, the demo digest). */
+export function canonicalChunks(obj, write) {
+  if (typeof obj === "string") obj = parseJson(obj);
+  encodeTo(obj, { sortKeys: true, canon: true }, write);
+}
+
+const FOLD_PARTS = 65536;
+
+function encodeTo(obj, { sortKeys = true, item = ",", key = ":", ensureAscii = false, canon = false } = {}, write) {
+  let parts = [];
   const enc = (v) => {
+    if (parts.length >= FOLD_PARTS) { write(parts.join("")); parts = []; }
     if (v === null || v === undefined) { parts.push("null"); return; }
     const t = typeof v;
     if (t === "string") { parts.push(jsonStr(v, ensureAscii)); return; }
@@ -76,7 +99,7 @@ export function dumps(obj, { sortKeys = true, item = ",", key = ":", ensureAscii
     parts.push("}");
   };
   enc(obj);
-  return parts.join("");
+  write(parts.join(""));
 }
 
 /** jsonio.dumps_compact */

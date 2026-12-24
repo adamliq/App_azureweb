@@ -1275,7 +1275,7 @@ Long operations run as **jobs** (one at a time per baseline); quick methods run 
 | `storeStats` | quick | rows, unique rows, nnz, postings top 10, segments, bytes |
 | `irDiagnostics` | quick | per category: rows, fill rate of every slot, rows rejected by reason |
 | `exportState` / `importState` | job | tar.gz stream ↔ OPFS |
-| `exportRun` | job | `{format: "json"|"csv"|"jsonl"}` (CSV formula-escaped) |
+| `exportRun` | job | `{format: "json"|"csv"|"jsonl"|"canonical", as?: "text"|"blob"|"sha256"}` (CSV formula-escaped; `as` additive: "blob" streams json, jsonl and canonical into a Blob, "sha256" digests the canonical report in the worker; the bytes are the same as "text", PERFORMANCE.md "Memory guard") |
 | `importFiles` | job | IR, raw logs, state tar, report |
 | `clear` | quick | `{scope: "runs"|"jobs"|"baseline"|"all"}` |
 
@@ -1942,7 +1942,9 @@ Order:
 * **Demo parity badge.**
   * When the engine registers `buildBaseline`, `tune`, `detect` and `exportRun`, the demo runs
     the real flow. It then compares the sha-256 of `exportRun({format: "canonical"})` with
-    `manifest.report.canonical_sha256`. B must provide that format.
+    `manifest.report.canonical_sha256`. B must provide that format. The digest is made in the
+    worker (`as: "sha256"`, over the streamed canonical text), so only the hex string comes back
+    to the page; an engine without it returns the text and the page digests it.
   * Until then, the demo opens `report.py.json.gz` after checking its digest, and the badge reads
     "Python engine report (verified)".
 * **Bundles.** `engine.host.mjs` is built from `src/render/entry.js`. That file registers the
