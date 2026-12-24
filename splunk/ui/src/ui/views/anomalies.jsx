@@ -34,7 +34,7 @@ export const anomalyTable = (onInvestigate, withCisa = true) => [
   { key: "cluster", label: "Cluster", width: 64, sortable: false, render: (r) => r.cluster || "" },
 ].filter((c) => withCisa || c.key !== "cisa");
 
-/** The attack-axis cell: tier, a basis mark (A: analyst verdict, S: session signals) and the outcome */
+/** The attack-axis cell: tier, a basis mark (A: the triage verdict, S: session signals) and the outcome */
 export function AttackCell({ a }) {
   if (!a) return <span class="wp-muted">{"\u2013"}</span>;
   return (

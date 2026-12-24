@@ -1176,8 +1176,18 @@ export function reportFinal(rc) {
 /** anomaly.cisa (4.6) of a session summary; `corroborated` is set by the engine */
 export function anomalyCisa(d) {
   const tables = [...new Set(d.ids.map((x) => x.split(":")[0]))].sort(cmpCp);
-  return { tables, ids: [...d.ids], categories: summaryCategories(d), strength: summaryStrength(d),
-           ip: summaryRole(d), clause: d.clause, corroborated: false, authorized: !!d.authorized };
+  const out = { tables, ids: [...d.ids], categories: summaryCategories(d), strength: summaryStrength(d),
+                ip: summaryRole(d), clause: d.clause, corroborated: false, authorized: !!d.authorized };
+  const ja4 = categoryConfidence(Object.hasOwn(d.cats, "ja4") ? d.cats.ja4 : null);
+  // the JA4 hits' own confidence (classification D.3 (d)); `strength` is session-wide
+  if (ja4) out.ja4_confidence = ja4;
+  return out;
+}
+
+/** cisa.category_confidence: of one category's [high, medium, low] hit counters */
+export function categoryConfidence(v) {
+  if (!v) return "";
+  return v[0] ? "high" : v[1] ? "medium" : v[2] ? "low" : "";
 }
 
 /** episode.cisa / campaign.cisa (4.5): the summary plus ids, categories, strength, IP role */

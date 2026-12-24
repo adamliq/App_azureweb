@@ -370,8 +370,8 @@ def _sig_tags(a: dict, kind: str) -> list:
 def attack_outcome(a: dict) -> dict:
     """The outcome of an anomaly's attack (DESIGN.md 13.14): `attempted` (attack requests seen),
     `indicated` (a response suggests success: status-inferred, never proof) or `confirmed`
-    (a post-exploitation backend episode joined to its campaign at strong confidence); `level`
-    is None when no attack request was seen. `because` lists the evidence, `missing` what would
+    (a post-exploitation backend episode joined to its campaign at strong confidence, for a
+    session that made attack requests); `level` is None when no attack request was seen. `because` lists the evidence, `missing` what would
     be needed for the next level."""
     kinds = {s.get("kind") for s in a.get("signals") or ()}
     feats = a.get("features") or {}
@@ -400,7 +400,9 @@ def attack_outcome(a: dict) -> dict:
     camp = a.get("campaign")
     chain = (camp.get("kill_chain") or {}) if isinstance(camp, dict) else {}
     conf = chain.get("confirmed_by") if isinstance(chain, dict) else None
-    if isinstance(conf, dict) and conf:
+    # host evidence joined to the campaign confirms this session's outcome only when the
+    # session itself made attack requests (a recon-only or benign member is not confirmed)
+    if isinstance(conf, dict) and conf and (indicated or attempted):
         src = conf.get("source") or ""
         return {"level": "confirmed",
                 "because": [f"{_SOURCE_NAME.get(src, src)} {conf.get('stage')} joined to campaign "

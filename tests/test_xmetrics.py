@@ -328,3 +328,19 @@ def test_demo_report_carries_metrics_completeness_and_telemetry(demo_report):
         # the execution metrics change no score: the heuristic risk reads none of them
         f = a["features"]
         assert "rca_matrix" in f and "gap_cv" in f
+
+
+def test_huge_or_non_finite_latency_never_holds_an_in_flight_slot():
+    """A latency above LAT_MAX_MS (or inf / nan) is not measured: one such request does not
+    make every later request overlap (conc_share, conc_max) and is not counted in lat_cov."""
+    from webprint.xvectors import req, run_stream, T0
+    from webprint.xmetrics import metrics, LAT_MAX_MS
+    out = []
+    for bad in (50.0, LAT_MAX_MS * 2, 1e12, float("inf"), float("nan")):
+        rows = [req(T0, "/a", lat=bad)] + [req(T0 + 10 * i, f"/p{i}", lat=50.0)
+                                            for i in range(1, 40)]
+        agg, cfg = run_stream({"cfg": {}, "view": ["ip", "ip:203.0.113.9", "203.0.113.9", []],
+                               "requests": rows})
+        m = metrics(agg, cfg)
+        out.append((m["conc_max"], m["conc_share"]))
+    assert out == [(1, 0.0)] * 5

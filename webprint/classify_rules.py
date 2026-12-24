@@ -76,6 +76,9 @@ ATTACK_SIGNALS = (
     "tls_downgrade", "token_abuse", "unusual_method", "waf_attack", "waf_bypass_success",
     "waf_rule_family_spread", "waf_then_success", "xff_mismatch",
 )
+# Client-written user-agent claims: attack indicators, but alone they give at most a low tier
+# (severity counted as 1); they are never the evidence for a high or medium attack tier.
+CLAIM_ATTACK_SIGNALS = ("agent_ua", "scanner_ua")
 ATTACK_FAMILIES = ("attack", "abuse")
 VERDICT_TIER = {"likely_malicious": "high", "suspicious": "medium", "benign": "low"}
 
@@ -276,11 +279,23 @@ PACK = {"conf": 0, "primary": 10, "tier": 13, "basis": 15, "outcome": 16, "ai": 
         "reason": 20, "tc": 23}
 TC_NULL = 127
 
+# The wording lint of H.5 (tests/test_wording.py reads it from here). Written with [ ] and
+# (?:) so this source line does not match itself.
+WORDING_LINT = (r"AI-agent(?:ic|[ ](?:tempo|user agent|attack|kill chain))|autonomous[ ]AI attack|"
+                r"behaviour of an[ ]AI attack agent|look[ ]agentic|"
+                r"[Aa]gentic[ ](?:tempo|attacks?|operations|\(machine)")
 # The phrases a model summary may not use to attribute AI when the classification has no AI
-# tier (D.5): checked case-insensitively; the summary is never rewritten.
-LLM_ATTRIBUTION = (r"\b(?:AI|LLM)[- ](?:agent|agents|agentic|driven|powered|generated|operated|"
-                   r"orchestrated|assisted|controlled)\b|\bautonomous (?:AI|agent|agents)\b|"
-                   r"\bagentic\b")
+# tier (D.5): the wording lint plus common attribution phrasing, matched case-insensitively
+# with ASCII-only word boundaries and case folding (re.ASCII in Python; no u flag in JS), so
+# both engines give the same answer on any text. The summary is never rewritten.
+_AI = r"(?:AI|LLMs?|GPT|ChatGPT|(?:large )?language models?)"
+LLM_ATTRIBUTION = (WORDING_LINT + "|"
+                   r"\b(?:AI|LLM)[- ](?:agent|agents|agentic|driven|powered|generated|operated|"
+                   r"orchestrated|assisted|controlled|attack|attacks|attacker|attackers|bot|bots)\b|"
+                   r"\bautonomous (?:AI|LLM|agent|agents)\b|\bagentic\b|"
+                   r"\b(?:use|uses|used|using) (?:an |a |the )?" + _AI + r"\b|"
+                   r"\b(?:generated|written|driven|operated|orchestrated|run|controlled|crafted|"
+                   r"produced|performed|conducted) (?:by|with|using) (?:an |a |the )?" + _AI + r"\b")
 LLM_NOTE = "model summary attributes AI; not supported by evidence"
 
 
@@ -294,7 +309,8 @@ def table() -> dict:
             "groups": list(GROUPS), "claim_groups": list(CLAIM_GROUPS),
             "coarse_groups": list(COARSE_GROUPS), "coarse_max_w": COARSE_MAX_W,
             "missing_reason": dict(MISSING_REASON), "missing_default": MISSING_DEFAULT,
-            "attack_signals": list(ATTACK_SIGNALS), "attack_families": list(ATTACK_FAMILIES),
+            "attack_signals": list(ATTACK_SIGNALS),
+            "claim_attack_signals": list(CLAIM_ATTACK_SIGNALS), "attack_families": list(ATTACK_FAMILIES),
             "verdict_tier": dict(VERDICT_TIER), "items": [dict(x) for x in ITEMS],
             "levels": {k: [list(x) for x in v] for k, v in LEVELS.items()},
             "adaptive_high": dict(ADAPTIVE_HIGH), "adaptive_groups": list(ADAPTIVE_GROUPS),

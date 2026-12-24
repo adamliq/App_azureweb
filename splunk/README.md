@@ -164,13 +164,13 @@ Then read the results:
 **Assets** answers "which risky addresses reached which Azure resource, and how far did they
 get?" from `report.assets` (DESIGN.md 27). Rows are the resources in request-path order, with
 IPs, thin-only IPs, anomalous IPs, % blocked (a dash on backends and on the WAF row: blocking
-happens at Front Door / WAF), % 401/403, addresses answered 2xx after a block, distinct paths
+happens at Front Door / WAF), % 401/403, addresses answered 2xx/3xx after a block, distinct paths
 and a risk relative to the run's addresses (below a window of about 1,630 px the strip drops
 thin-only IPs, % 401/403 and paths so the heatmap keeps room); names link to the Azure portal
 for strict resource ids. Columns are the riskiest addresses and campaigns (Threat IPs risk first), filtered to
 **Anomalous or CISA** by default. A cell's outline and fill say the worst outcome at fixed
 lightness (grey Seen, amber Denied, red hatched Got through), its inner square the volume
-(requests, distinct paths or WAF blocks, log steps), and its glyphs 2xx after a block (▲), a
+(requests, distinct paths or WAF blocks, log steps), and its glyphs 2xx/3xx after a block (▲), a
 CISA indicator (◆, or ◇ when it is not a through reason; a cell whose only reason is the indicator reads "IOC reached (CISA)") and over 10% 5xx (a bottom tick). Cells under 16 px show one glyph, in the legend's order. The legend is one line of short keys; **What do the colours mean?** opens the full
 explanations. The heatmap shows as many columns as its width fits (20 px at least) and follows
 a resize or a zoom; the scrollbar and "columns a–b of N shown" move the window.
@@ -209,17 +209,17 @@ X-Forwarded-For value never gets a row).
   previous day, as an arrow and a number; none in a targeted run), the WAF-blocked share,
   malicious IPs blocked (x/y), the median time to block (over the blocked likely-malicious
   addresses; the tile says how many were never blocked) and to detect, and the
-  requests that succeeded after the address was first blocked. Likely malicious, New and Success
-  after block filter the table.
+  requests answered 2xx/3xx after the address was first blocked (status-inferred, not proof
+  of success). Likely malicious, New and 2xx/3xx after a block filter the table.
 * **Over the window**: unique IPs, likely-malicious IPs and requests per hour (a window of up to
   two UTC days) or per day, with the compared ranges shaded.
 * **Top IPs**: every anomalous address (up to 2 000) and the top 500 others by requests; the rest
-  is summed and the page says how many. Filter by All, Anomalous, Likely malicious, New, Blocked
-  then succeeded, Direct to origin, or a text (address, pattern, MITRE id, host, campaign);
+  is summed and the page says how many. Filter by All, Anomalous, Likely malicious, New, 2xx/3xx
+  after a block, Direct to origin, or a text (address, pattern, MITRE id, host, campaign);
   click a column to sort. A row (click or Enter) opens **Investigate** on the address, which then
   shows a **Metrics** card with the address's row.
 * **Attack types (MITRE ATT&CK)** (a bar filters the table), **Outcome by attack type** (blocked,
-  failed, succeeded), **Targeted assets** (hosts, APIs, sites, origins, Defender devices) and
+  failed, answered 2xx/3xx: status-inferred), **Targeted assets** (hosts, APIs, sites, origins, Defender devices) and
   **Azure resources targeted**: per Front Door profile, API Management service and App Service
   site (a request through Front Door counts for the profile and for the API or site behind it;
   WAF records count under their Front Door profile; the IPs column counts every address with a

@@ -265,6 +265,15 @@ def _anomaly_cases(rnd: random.Random) -> list:
                              "full_chain_inferred": kc.get("full_chain_inferred", False),
                              "kill_chain": kc, "success": {}}
         out.append(a)
+    # a member of a confirmed campaign that made no attack request: not confirmed
+    out.append({"session_id": "s-recon", "entity": "ip:198.51.100.251",
+                "display": "198.51.100.251", "kind": "ip", "types": ["OUTLIER"],
+                "signals": [_sig("new_client", 1)], "features": {"waf_matched": 0, "stages": {}},
+                "nn_score": 0.4, "matched_patterns": [],
+                "campaign": {"id": "K9", "days": 1, "networks": 1, "entities": 2,
+                             "kill_chain": {"confirmed_by": {
+                                 "source": "mde_proc", "stage": "foothold", "join": "device",
+                                 "what": "w3wp.exe -> cmd.exe"}}}})
     return out
 
 

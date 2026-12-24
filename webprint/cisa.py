@@ -1290,9 +1290,22 @@ def anomaly_cisa(d: dict) -> dict:
     """anomaly.cisa (4.6) of a session summary; `corroborated` is set by the engine
     (analyst.cisa_corroborated) once patterns and campaigns are known."""
     tables = sorted({x.split(":", 1)[0] for x in d["ids"]})
-    return {"tables": tables, "ids": list(d["ids"]), "categories": summary_categories(d),
-            "strength": summary_strength(d), "ip": summary_role(d), "clause": d["clause"],
-            "corroborated": False, "authorized": bool(d["authorized"])}
+    out = {"tables": tables, "ids": list(d["ids"]), "categories": summary_categories(d),
+           "strength": summary_strength(d), "ip": summary_role(d), "clause": d["clause"],
+           "corroborated": False, "authorized": bool(d["authorized"])}
+    ja4 = category_confidence(d["cats"].get("ja4"))
+    if ja4:
+        # the JA4 hits' own confidence (classification D.3 (d)); `strength` is session-wide
+        # and can come from client-written hits
+        out["ja4_confidence"] = ja4
+    return out
+
+
+def category_confidence(v) -> str:
+    """'high' | 'medium' | 'low' | '' of one category's [high, medium, low] hit counters."""
+    if not v:
+        return ""
+    return "high" if v[0] else "medium" if v[1] else "low" if v[2] else ""
 
 
 def episode_cisa(d: dict | None) -> dict | None:

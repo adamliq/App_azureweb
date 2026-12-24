@@ -2776,7 +2776,7 @@ The baseline was built from the e2e baseline IR, the threshold was tuned, and th
   92 new in a known /24, 538 new. Requests per IP: 167 under 10, 592 at 10-99, 34 at 100-999,
   1 at 1 000 or more. Aggressiveness: 4 spray (203.0.113.150, 198.51.100.160, 198.51.100.23 and
   the known scanner 192.0.2.10) and 790 focused. The WAF blocked 4 778 requests (19%); 3 256
-  requests from 55 IPs succeeded after the IP's first block. Attribution: 24 981 direct, 120
+  requests from 55 IPs were answered 2xx/3xx after the IP's first block (status-inferred). Attribution: 24 981 direct, 120
   forwarded (two IPs), 30 spoofed claims.
 * **Blocking.** 28 of the 73 likely-malicious IPs were blocked. The median time to block is
   0.0 s: most were blocked on their first malicious request. The two ARTEX IPs were the slow
@@ -2826,7 +2826,7 @@ There are no new colours. Under 1 280 px wide every grid collapses to one column
    | Malicious blocked | x/y | |
    | Median time to block | `fmtDur`, or "never" | |
    | Median time to detect | `fmtDur` | |
-   | Success after block | requests | IPs |
+   | 2xx/3xx after a block | requests | IPs |
 
    Each delta is a `<span class="wp-delta up|down">` with an arrow and a text label, so it does
    not rely on colour alone. A tile filters the table where that makes sense (likely
@@ -2837,8 +2837,8 @@ There are no new colours. Under 1 280 px wide every grid collapses to one column
    (hour or day), with the compare ranges as a faint `markArea` and the tooltip delta against
    the previous bucket. They stay ECharts bars, not `Sparkline`, so they get axes and
    keyboard-reachable tooltips (`aria-label` summarises the series).
-3. **Top IPs** (Card): a `Seg` filter (All · Anomalous · Likely malicious · New · Blocked then
-   succeeded · Direct to origin), a text filter (address prefix, pattern id or name, MITRE id,
+3. **Top IPs** (Card): a `Seg` filter (All · Anomalous · Likely malicious · New · 2xx/3xx after
+   a block · Direct to origin), a text filter (address prefix, pattern id or name, MITRE id,
    host, campaign id), the count "N of M IPs shown · K others summarised" (from `rows_total`,
    `rows_kept`, `other`), and a `VirtualTable` (`rowKey = ip`, `fetchPage` from the model,
    sortable) with these columns:
@@ -2864,7 +2864,7 @@ There are no new colours. Under 1 280 px wide every grid collapses to one column
    against other anomalous IPs, with the kind as a prefix label (host, API, site, origin,
    device).
 6. **Outcome by attack type** (`outcomeBarsOption`, new): 100% stacked horizontal bars of
-   blocked, failed and succeeded requests per attack type, with the counts in the tooltip and a
+   blocked, failed and answered-2xx/3xx (status-inferred) requests per attack type, with the counts in the tooltip and a
    legend with text.
 7. **Engagement** (Card, `.wp-grid cols-2`):
    * a duration histogram (`categoryBarsOption`, new: the six labelled buckets `<1 m … ≥1 d`

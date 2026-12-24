@@ -13,7 +13,7 @@ import { build } from "esbuild";
 import { ReportModel, csvCell, parseReportText, netOf, SORT_KEYS } from "../src/ui/model/report.js";
 import { Api, NotAvailable } from "../src/ui/model/api.js";
 import { fmtNum, fmtScore, fmtPct, fmtTime, fmtDay, fmtBytes, fmtDur, fmtMs, rungLabel, storageLabel, DASH } from "../src/ui/format.js";
-import { SIGNAL_LABEL, STAGE_LABEL, TABLES, patternInfo, sigLabel, humanize, sourceLabel } from "../src/ui/labels.js";
+import { SIGNAL_LABEL, STAGE_LABEL, TABLES, patternInfo, sigLabel, humanize, sourceLabel, execMixCell, claimsText, accountsText, tcInputLabel, IP_FILTERS } from "../src/ui/labels.js";
 import { rawEventsSpl } from "../src/ui/env.js";
 import { sha256Hex } from "../src/ui/demo.js";
 import { pca, lasso, inPolygon, PointGrid, mulberry32, layoutGraph } from "../src/render/compute.js";
@@ -580,7 +580,7 @@ test("Threat IPs helpers: notes, cells, reasons, bucket labels, portal links", a
   assert.equal(ttbText({ ...r150, time_to_block_s: null }, { waf: false }), DASH);
   assert.equal(ttbText({ anomalies: 0, time_to_block_s: null }, s.data), DASH);
   assert.equal(capText("x".repeat(100)).length, 80);
-  assert.deepEqual(ipColumns(null, s.data).map((c) => c.label), ["Risk", "IP", "Verdict", "CISA", "Reqs", "Execution", "Accounts", "24 h peak", "Resumed", "Days", "Baseline", "Assets", "Types (MITRE)", "Time to block", "Bytes out"]);
+  assert.deepEqual(ipColumns(null, s.data).map((c) => c.label), ["Risk", "IP", "Verdict", "CISA", "Reqs", "Execution", "Keys/users", "24 h peak", "Resumed", "Days", "Baseline", "Assets", "Types (MITRE)", "Time to block", "Bytes out"]);
   // no CISA data in the run (CISA off, an older report): no CISA column
   assert.ok(!ipColumns(null, { ...s.data, cisa: false }).some((c) => c.key === "cisa"));
   assert.equal(addressOf({ cidrs: ["203.0.113.150/32"] }), "203.0.113.150");
@@ -822,7 +822,7 @@ test("Assets model: decode, UI column order, filter, exact other, find, texts, c
   assert.deepEqual(A.findColumn(m, shown, "192.0.2.254"), { inOther: true });
   assert.equal(A.findColumn(m, shown, "  "), null);
   // texts
-  assert.match(A.cellText(c0, { cisa: true }), /^Got through, 741 requests, attack session got 2xx\/3xx here, CISA indicator on this resource, 2xx after a block, CISA indicator/);
+  assert.match(A.cellText(c0, { cisa: true }), /^Got through, 741 requests, attack session got 2xx\/3xx here, CISA indicator on this resource, 2xx\/3xx after a block, CISA indicator/);
   const virt = m.cells.find((c) => c.flags & A.F.VIRTUAL);
   assert.equal(virt.outcome, 2);
   assert.match(A.cellReasons(virt).join(";"), /WAF cells stop at Denied/);
@@ -1096,7 +1096,7 @@ test("Assets chart layout: the column window fills the width, never overlaps oth
   for (const [, t] of [...A.RED_REASONS, ...A.AMBER_REASONS]) assert.ok(all(on).includes(t), t);
   assert.ok(!all(off).includes("CISA"), all(off));
   assert.ok(all(off).includes("distinct paths on a log scale"));
-  assert.deepEqual(on.filter((x) => x.short).map((x) => x.short), ["Seen", "Denied", "Got through", "IOC reached", "2xx after block", "CISA", "CISA, not a through reason", "5xx > 10%", "n/a"]);
+  assert.deepEqual(on.filter((x) => x.short).map((x) => x.short), ["Seen", "Denied", "Got through", "IOC reached", "2xx/3xx after block", "CISA", "CISA, not a through reason", "5xx > 10%", "n/a"]);
   assert.ok(on.every((x) => x.short.length <= 26), "short keys stay short");
   assert.equal(A.STRIP_COMPACT_BELOW > 1366, true, "the 1440 px layout uses the compact strip");
 });
@@ -1215,4 +1215,25 @@ test("two-axis classification in the views' models: anomalies, filters, lookup, 
   assert.equal(om.summary().classify, null);
   assert.ok(om.anomalies({ limit: 10 }).columns.attack.every((x) => x === null));
   assert.equal(om.facets().tiers.length, 0);
+});
+
+test("classification cells: address mix, claims, accounts and completeness inputs as text", () => {
+  // the primary with its share and the mix; unknown is never hidden
+  assert.equal(execMixCell({ primary: "adaptive", exec: { adaptive: 1, unknown: 99 }, unknown_sessions: 99, sessions: 100 }), "adaptive 1/100 \u00b7 unknown 99");
+  assert.equal(execMixCell({ primary: "ai_suspected", exec: { ai_suspected: 1, interactive: 40 }, sessions: 41 }), "AI suspected 1/41 \u00b7 interactive 40");
+  assert.equal(execMixCell({ primary: "scripted", exec: { scripted: 5, interactive: 9, adaptive: 0, mixed: 2, unknown: 1 }, sessions: 17 }),
+    "scripted 5/17 \u00b7 interactive 9 \u00b7 unknown 1 +1");
+  assert.equal(execMixCell({ primary: "unknown", exec: { unknown: 3 }, sessions: 3 }), "unknown 3/3");
+  // claims are labelled, never raw ids
+  const t = claimsText([{ kind: "payload_text", value: "cmd" }, { kind: "payload_text", value: "sqli" }, { kind: "ua_family", value: "headlesschrome" },
+    { kind: "ua_family", value: "python-requests" }, { kind: "cisa_ua", value: "ua" }, { kind: "agent_ua", value: "artex" }]);
+  assert.equal(t, "payload text: command injection, SQL injection; user agent: HeadlessChrome, python-requests; CISA user-agent indicator; agent-framework user agent: artex");
+  assert.doesNotMatch(t, /payload_text|ua_family|cisa_ua/);
+  // accounts: none seen is not zero accounts targeted
+  assert.equal(accountsText({ accounts_targeted: 0 }), "");
+  assert.equal(accountsText({ accounts_targeted: 64, accounts_capped: true }), "64+ API keys or users seen");
+  assert.equal(tcInputLabel("waf"), "WAF verdicts");
+  assert.equal(tcInputLabel("bot_manager"), "Bot Manager verdicts");
+  // the status-inferred wording of the outcome filter
+  assert.ok(IP_FILTERS.some(([k, l]) => k === "sab" && l === "2xx/3xx after a block"));
 });

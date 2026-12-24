@@ -29,8 +29,8 @@ export const outcomeLabel = (c) => (cisaOnly(c) ? "IOC reached (CISA)" : OUTCOME
 export const outcomeShort = (c) => (cisaOnly(c) ? "IOC reached" : OUTCOME_SHORT[c.outcome]);
 
 /** The reasons a cell has its tier, in words (tooltip, table, detail). */
-export const RED_REASONS = [[F.W2S, "WAF-blocked route then succeeded here"], [F.ATT_OK, "attack session got 2xx/3xx here"], [F.CISA, "CISA indicator on this resource"]];
-export const AMBER_REASONS = [[F.BLOCK, "WAF block"], [F.AUTH, "401/403"], [F.DETECT, "WAF detect"], [F.ATT, "failed attack"], [F.SAB, "2xx after a block"]];
+export const RED_REASONS = [[F.W2S, "WAF-blocked route then answered 2xx/3xx here (status-inferred)"], [F.ATT_OK, "attack session got 2xx/3xx here"], [F.CISA, "CISA indicator on this resource"]];
+export const AMBER_REASONS = [[F.BLOCK, "WAF block"], [F.AUTH, "401/403"], [F.DETECT, "WAF detect"], [F.ATT, "failed attack"], [F.SAB, "2xx/3xx after a block"]];
 
 /** The `assets` block of a report, or null (an older report, assets off, no ips block). */
 export const assetsBlock = (r) => (r && r.assets && typeof r.assets === "object" && Array.isArray(r.assets.rows) ? r.assets : null);
@@ -235,13 +235,13 @@ export function cellReasons(c) {
 }
 
 /** The cell's text for the Table view and the live region:
- * "Got through, 741 requests, 2xx after a block, CISA strong". */
+ * "Got through, 741 requests, 2xx/3xx after a block, CISA strong". */
 export function cellText(c, { cisa = false } = {}) {
   const f = c.flags || 0;
   const parts = [outcomeLabel(c), `${(c.requests || 0).toLocaleString("en-US")} requests`];
   const why = cellReasons(c);
   if (why.length) parts.push(why.join(", "));
-  if (c.outcome !== 2 && f & F.SAB) parts.push("2xx after a block");
+  if (c.outcome !== 2 && f & F.SAB) parts.push("2xx/3xx after a block");
   if (cisa && f & F.CISA) parts.push("CISA indicator");
   else if (cisa && f & F.CISA_WEAK) parts.push("CISA indicator (not counted: weak, blocked or authorized)");
   if (f & F.X5XX) parts.push("5xx over 10%");
@@ -297,7 +297,7 @@ export function assetsNotes(m, { anomalousOnly = true } = {}) {
   if (d.partial_sessions) dl.push(`${d.partial_sessions.toLocaleString("en-US")} sessions from an older aggregate without per-resource detail (their cells are partial)`);
   if (d.rows_not_kept) dl.push(`${d.rows_not_kept.toLocaleString("en-US")} anomalous addresses beyond the Threat IPs row cap (their engagement is in other)`);
   if (dl.length) out.push({ key: "dropped", text: `${dl.join("; ")}.` });
-  if (m.targeted) out.push({ key: "target", text: `Targeted run: the rows cover the targeted addresses only; risk is relative to the targeted addresses and bands are not shown. Campaign grouping, App Service backend credit and "blocked then succeeded" can differ from a full run (${m.partial.join(", ")}).` });
+  if (m.targeted) out.push({ key: "target", text: `Targeted run: the rows cover the targeted addresses only; risk is relative to the targeted addresses and bands are not shown. Campaign grouping, App Service backend credit and "2xx/3xx after a block" can differ from a full run (${m.partial.join(", ")}).` });
   return out;
 }
 
@@ -318,7 +318,7 @@ export function legendHelp({ cisa = false, metric = "requests", es = false } = {
   ];
   if (cisa) items.push({ key: "ioc", swatch: 3, short: "IOC reached", term: "IOC reached (CISA)",
     text: "the same red fill, when a CISA indicator is the only Got through reason: the indicator request was not blocked; its status need not be 2xx." });
-  items.push({ key: "sab", glyph: "\u25b2", short: "2xx after block", term: "\u25b2 2xx after a block",
+  items.push({ key: "sab", glyph: "\u25b2", short: "2xx/3xx after block", term: "\u25b2 2xx/3xx after a block",
     text: "the address got a 2xx/3xx answer here after a WAF block: a Denied reason (the Table and the detail count them)." });
   if (cisa) {
     items.push({ key: "cisa", glyph: "\u25c6", short: "CISA", term: "\u25c6 CISA",

@@ -321,7 +321,7 @@ def test_pattern_and_campaign_factors_and_kill_chain():
                            "events": [{"ts": 3.0, "stage": "foothold", "source": "mde_proc", "join": "device",
                                        "confidence": "strong", "what": "w3wp.exe -> cmd.exe (shell, imds)"}],
                            "missing_sources": ["kv"], "mitre": ["T1190"]}}
-    pat = {"id": "agentic_attack", "name": "Agentic attack", "family": "attack", "score": 0.9,
+    pat = {"id": "agentic_attack", "name": "Adaptive automated attack", "family": "attack", "score": 0.9,
            "confidence": "high", "mitre": ["T1059 Command and Scripting Interpreter", "T1190"],
            "catalogue": ["WEB-042"]}
     a = anomaly(fp(sigs), types=["OUTLIER", "PATTERN", "CAMPAIGN"], campaign=camp, matched_patterns=[pat])

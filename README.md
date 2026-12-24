@@ -315,7 +315,7 @@ What the tiles mean:
 | Malicious blocked | likely-malicious addresses the WAF blocked at least once, out of all likely-malicious ones |
 | Median time to block | over the blocked likely-malicious addresses: first malicious request to the first WAF block |
 | Median time to detect | first seen to the first request that carries a detection signal (a probe, exploit or post-exploitation step, or a block): how long the address looked normal |
-| Success after block | requests answered 2xx/3xx after the address's first WAF block, and from how many addresses |
+| 2xx/3xx after a block | requests answered 2xx/3xx (status-inferred) after the address's first WAF block, and from how many addresses |
 
 Each tile shows its change against the previous day, or for a window inside one UTC day the
 change between the window's first and second half (no change is shown in a targeted run). The series under the tiles are per hour
@@ -326,7 +326,7 @@ A row opens **Investigate** with a **Metrics** card for that address, including 
 resources it reached and an *Open in Azure portal* link for each well-formed resource id.
 *Spray* means at least 50 distinct paths and either 10 or more paths a minute or 3 or more hosts;
 anything else is *focused*. The charts show attack types, the outcome per attack type (blocked,
-failed, succeeded), the targeted assets, the Azure resources targeted (filter by subscription
+failed, answered 2xx/3xx: status-inferred, not proof of success), the targeted assets, the Azure resources targeted (filter by subscription
 and resource group; the filter applies to the table as well) and engagement (duration,
 baseline mix, spray against focused, attribution: requests from a trusted client address
 against those known only from a forwarded-for header).
@@ -366,8 +366,8 @@ cells, so they never depend on scrolling).
 | Outcome | When |
 |---|---|
 | Seen (grey) | requests reached the resource, none blocked or failed |
-| Denied (amber) | a WAF block, 401/403, a WAF detection, a failed attack, or a 2xx after a block (▲) |
-| Got through (hatched red) | a route the WAF blocked then succeeded here, an attack session answered 2xx/3xx here, or a CISA indicator that qualified on this resource (◆; ◇ marks a weak, blocked or authorized hit that does not count). When the indicator is the only reason the cell reads **IOC reached (CISA)**: the indicator request was not blocked, whatever its status |
+| Denied (amber) | a WAF block, 401/403, a WAF detection, a failed attack, or a 2xx/3xx after a block (▲) |
+| Got through (hatched red) | a route the WAF blocked that then answered 2xx/3xx here (status-inferred), an attack session answered 2xx/3xx here, or a CISA indicator that qualified on this resource (◆; ◇ marks a weak, blocked or authorized hit that does not count). When the indicator is the only reason the cell reads **IOC reached (CISA)**: the indicator request was not blocked, whatever its status |
 
 The inner square is the metric (requests, distinct paths or WAF blocks) in five log steps; `−`
 marks more than 10% 5xx. Click a cell (or press Enter on it) to pin its **detail**: why it has

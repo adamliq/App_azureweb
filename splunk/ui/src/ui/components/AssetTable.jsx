@@ -30,7 +30,7 @@ export function footText(edge, ns, showOther) {
   return `Columns ${fmtNum(edge.a)}\u2013${fmtNum(b)} of ${fmtNum(ns)} shown${showOther ? ` \u00b7 other${edge.b > ns ? " in view" : " at the end"}` : ""}`;
 }
 
-/** The chart's glyphs as text: ▲ 2xx after a block, ◆ / ◇ CISA, "5xx" over 10%. */
+/** The chart's glyphs as text: ▲ 2xx/3xx after a block, ◆ / ◇ CISA, "5xx" over 10%. */
 export const glyphs = (c, cisa) => {
   const f = c.flags || 0, g = [];
   if (f & F.SAB) g.push("\u25b2");

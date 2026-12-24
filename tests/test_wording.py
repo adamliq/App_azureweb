@@ -11,12 +11,12 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from webprint import classify_rules as CR
+
 ROOT = Path(__file__).resolve().parents[1]
 
-FORBIDDEN = re.compile(
-    r"AI-agentic|AI-agent (tempo|user agent|attack|kill chain)|autonomous AI attack"
-    r"|behaviour of an AI attack agent|look agentic"
-    r"|Agentic (tempo|attack|operations|\(machine)")
+# the H.5 regex; the LLM clamp (D.5) uses the same one (webprint.classify_rules)
+FORBIDDEN = re.compile(CR.WORDING_LINT)
 
 # where product text lives
 SCOPE = ("webprint", "splunk/ui/src", "splunk/app", "DESIGN.md", "docs")
@@ -61,7 +61,9 @@ def test_no_ai_attribution_wording():
 def test_lint_catches_examples():
     for s in ("AI-agentic attack (ARTEX-style)", "AI-agent tempo", "AI-agent user agent",
               "Also consider autonomous AI attack agents", "web sessions look agentic",
-              "Agentic tempo: hundreds", "Agentic operations reach", "Agentic (machine-speed)"):
+              "Agentic tempo: hundreds", "Agentic operations reach", "Agentic (machine-speed)",
+              "an agentic attack is one operation", "founded by an agentic attack",
+              "agentic (machine-speed) operations"):
         assert FORBIDDEN.search(s), s
     for s in ("agentic_attack", "agentic_tempo", "agent_ua", "camp.agentic", "agentic_window",
               "Adaptive automated attack (ARTEX-like behaviour; AI involvement unconfirmed)",

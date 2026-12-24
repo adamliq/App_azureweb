@@ -97,6 +97,10 @@ def test_outcome_levels():
     conf = analyst.attack_outcome(_anom([("payload_pattern", 2, ())], chain=chain))
     assert conf["level"] == "confirmed" and conf["missing"] == []
     assert conf["because"][0].startswith("Defender process foothold joined to campaign K0001 by ip")
+    # a member of the confirmed campaign that made no attack request is not confirmed
+    recon = analyst.attack_outcome(_anom([("new_client", 1, ())], chain=chain))
+    assert recon["level"] is None and recon["because"] == []
+    assert analyst.attack_outcome(_anom(stages={"recon": 1.0}, chain=chain))["level"] is None
     weak = CP.kill_chain({"probe": T0}, [ev("foothold", T0 + 120, "weak", "device")], {}, Config(), [])
     assert analyst.attack_outcome(_anom([("payload_pattern", 2, ())], chain=weak))["level"] == "attempted"
 

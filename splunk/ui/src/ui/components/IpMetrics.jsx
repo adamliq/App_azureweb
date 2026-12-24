@@ -5,7 +5,7 @@ import { useContext } from "preact/hooks";
 import { Ctx } from "../app.jsx";
 import { Card, Verdict, Risk, MixBar, useAsync } from "./basic.jsx";
 import { fmtNum, fmtTime, fmtDur, fmtBytes, fmtPct, DASH } from "../format.js";
-import { patternLabel, stageLabel, BASELINE_LABEL, BASELINE_NOTE, AGGR_LABEL, AGGR_NOTE, RES_TYPE_LABEL, fullChainLabel, EXEC_LABEL, AI_LABEL, IP_EXEC_NOTE } from "../labels.js";
+import { patternLabel, stageLabel, BASELINE_LABEL, BASELINE_NOTE, AGGR_LABEL, AGGR_NOTE, RES_TYPE_LABEL, fullChainLabel, EXEC_LABEL, AI_LABEL, IP_EXEC_NOTE, ACCOUNTS_NOTE, accountsText } from "../labels.js";
 import { themeVars } from "../charts.jsx";
 import { PortalLink, capText, ttbText, typesText, hostsText } from "../views/ips.jsx";
 import { CisaBadge, cisaCatsText, cisaTitle, cisaIdsText, cisaSourcesText } from "./CisaBadge.jsx";
@@ -61,16 +61,16 @@ function Row({ row, data, onCampaign }) {
         { key: "4xx", label: "4xx", value: st["4xx"] || 0, color: t.base }, { key: "5xx", label: "5xx", value: st["5xx"] || 0, color: t.s4 },
         ...(st.none ? [{ key: "none", label: "no status", value: st.none, color: t.grid }] : [])]} /></dd>
       <dt>WAF</dt><dd>{data?.waf === false ? <span class="wp-muted">no WAF logs</span>
-        : <>blocked {fmtNum(waf.block)}{waf.detect ? ` \u00b7 detection mode ${fmtNum(waf.detect)}` : ""} {"\u00b7"} logged {fmtNum(waf.log)} {"\u00b7"} allowed {fmtNum(waf.allow)}{waf.challenge ? ` \u00b7 challenged ${fmtNum(waf.challenge)}` : ""} {"\u00b7"} <b>{fmtNum(row.success_after_block)}</b> succeeded after a block</>}</dd>
+        : <>blocked {fmtNum(waf.block)}{waf.detect ? ` \u00b7 detection mode ${fmtNum(waf.detect)}` : ""} {"\u00b7"} logged {fmtNum(waf.log)} {"\u00b7"} allowed {fmtNum(waf.allow)}{waf.challenge ? ` \u00b7 challenged ${fmtNum(waf.challenge)}` : ""} {"\u00b7"} <b>{fmtNum(row.success_after_block)}</b> answered 2xx/3xx after a block (status-inferred)</>}</dd>
       <dt>Entra sign-ins</dt><dd>{row.signins ? `${fmtNum(row.signins.failed)} failed \u00b7 ${fmtNum(row.signins.ok)} succeeded` : <span class="wp-muted">{data?.signin === false ? "no sign-in logs" : "none"}</span>}</dd>
       <dt>Verdict</dt><dd data-testid="ip-metrics-verdict"><span class="wp-row" style={{ gap: "12px" }}>{row.verdict ? <Verdict verdict={row.verdict} /> : <span class="wp-muted">{row.anomalies ? "not triaged" : "no anomaly"}</span>}{row.max_risk !== null && <Risk score={row.max_risk} />}<span class="wp-muted">{fmtNum(row.anomalies)} {row.anomalies === 1 ? "anomaly" : "anomalies"}</span></span></dd>
       {row.classify && <><dt>Execution</dt><dd data-testid="ip-metrics-exec">{Object.entries(row.classify.exec || {}).map(([k, n]) => `${EXEC_LABEL[k] || k} ${fmtNum(n)}`).join(", ")}
-        {" \u00b7 "}{AI_LABEL[row.classify.ai] || ""}{" \u00b7 "}{fmtNum(row.classify.accounts_targeted)}{row.classify.accounts_capped ? "+" : ""} accounts targeted
+        {" \u00b7 "}{AI_LABEL[row.classify.ai] || ""}{accountsText(row.classify) ? <span title={ACCOUNTS_NOTE}>{` \u00b7 ${accountsText(row.classify)}`}</span> : ""}
         {" \u00b7 "}24 h peak {fmtNum(row.classify.r24h_max)} requests{row.classify.resumed ? ` \u00b7 ${fmtNum(row.classify.resumed)} resumed` : ""}
         {row.classify.sched_period_s ? ` \u00b7 every ${fmtDur(row.classify.sched_period_s)}` : ""}{row.classify.post_limit_mode ? ` \u00b7 after a limit: ${row.classify.post_limit_mode}` : ""}
         <div class="wp-small wp-muted">{IP_EXEC_NOTE} This address had {fmtNum(row.classify.sessions)} {row.classify.sessions === 1 ? "session" : "sessions"}.</div></dd></>}
       <dt>CISA ARTEX</dt><dd><CisaLine c={row.cisa} data={data} /></dd>
-      <dt>Attacks</dt><dd>{row.attacks?.length ? <span class="wp-ev">{row.attacks.map((a) => <span class="wp-tag" key={a.id} title={`${a.id}: ${fmtNum(a.requests)} requests, blocked ${fmtNum(a.blocked)}, failed ${fmtNum(a.failed)}, answered 2xx (status-inferred) ${fmtNum(a.succeeded)}${a.corroborated ? `, corroborated by host telemetry in ${fmtNum(a.corroborated)} campaign(s)` : ""}`}>{patternLabel(a.id)}{a.mitre?.length ? ` \u00b7 ${a.mitre.join(", ")}` : ""}</span>)}</span> : none}</dd>
+      <dt>Attacks</dt><dd>{row.attacks?.length ? <span class="wp-ev">{row.attacks.map((a) => <span class="wp-tag" key={a.id} title={`${a.id}: ${fmtNum(a.requests)} requests, blocked ${fmtNum(a.blocked)}, failed ${fmtNum(a.failed)}, answered 2xx/3xx (status-inferred) ${fmtNum(a.succeeded)}${a.corroborated ? `, corroborated by host telemetry in ${fmtNum(a.corroborated)} campaign(s)` : ""}`}>{patternLabel(a.id)}{a.mitre?.length ? ` \u00b7 ${a.mitre.join(", ")}` : ""}</span>)}</span> : none}</dd>
       <dt>Stages</dt><dd>{list(row.stages, stageLabel) || none}{row.mitre?.length ? <div class="wp-small wp-muted wp-mono">{row.mitre.join(", ")}</div> : null}</dd>
       <dt>Assets</dt><dd data-testid="ip-metrics-assets">{hostsText(as)}
         {as.apim_apis?.length ? <div>APIs: {as.apim_apis.map((h) => capText(h)).join(", ")}</div> : null}

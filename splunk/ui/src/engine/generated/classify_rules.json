@@ -71,6 +71,10 @@
   "tool",
   "ua"
  ],
+ "claim_attack_signals": [
+  "agent_ua",
+  "scanner_ua"
+ ],
  "claim_groups": [
   "client",
   "navigation"
@@ -842,7 +846,7 @@
    ]
   ]
  },
- "llm_attribution": "\\b(?:AI|LLM)[- ](?:agent|agents|agentic|driven|powered|generated|operated|orchestrated|assisted|controlled)\\b|\\bautonomous (?:AI|agent|agents)\\b|\\bagentic\\b",
+ "llm_attribution": "AI-agent(?:ic|[ ](?:tempo|user agent|attack|kill chain))|autonomous[ ]AI attack|behaviour of an[ ]AI attack agent|look[ ]agentic|[Aa]gentic[ ](?:tempo|attacks?|operations|\\(machine)|\\b(?:AI|LLM)[- ](?:agent|agents|agentic|driven|powered|generated|operated|orchestrated|assisted|controlled|attack|attacks|attacker|attackers|bot|bots)\\b|\\bautonomous (?:AI|LLM|agent|agents)\\b|\\bagentic\\b|\\b(?:use|uses|used|using) (?:an |a |the )?(?:AI|LLMs?|GPT|ChatGPT|(?:large )?language models?)\\b|\\b(?:generated|written|driven|operated|orchestrated|run|controlled|crafted|produced|performed|conducted) (?:by|with|using) (?:an |a |the )?(?:AI|LLMs?|GPT|ChatGPT|(?:large )?language models?)\\b",
  "llm_note": "model summary attributes AI; not supported by evidence",
  "matrix_cols": [
   "adaptive",

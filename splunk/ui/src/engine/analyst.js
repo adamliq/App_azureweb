@@ -205,7 +205,8 @@ export function attackOutcome(a) {
   const camp = a.campaign;
   const chain = isDict(camp) ? (get(camp, "kill_chain") || {}) : {};
   const conf = isDict(chain) ? get(chain, "confirmed_by") : null;
-  if (isDict(conf) && truthy(conf)) {
+  // only for a session that made attack requests (analyst.attack_outcome)
+  if (isDict(conf) && truthy(conf) && (indicated.length || attempted.length)) {
     const src = get(conf, "source") || "";
     return { level: "confirmed",
       because: [`${OUTCOME_SOURCE[src] || src} ${str(get(conf, "stage"))} joined to campaign ` +

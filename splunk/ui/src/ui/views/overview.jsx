@@ -39,19 +39,20 @@ function TelemetryTiles({ cl }) {
   const u = cl.unknown || {};
   const bands = cl.tc_bands || {};
   const tot = BAND_KEYS.reduce((a, [k]) => a + (bands[k] || 0), 0) + (bands.null || 0);
+  const topReason = Object.entries(u.by_reason || {}).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0] || null;
   const missing = Object.entries(cl.fields || {}).filter(([, v]) => typeof v === "number" && v < 0.95).sort((a, b) => a[1] - b[1] || (a[0] < b[0] ? -1 : 1));
   return (
     <div class="wp-cls-tiles" data-testid="cls-tiles">
       <div data-testid="cls-unknown-ge-medium"><span class="wp-small">Unknown execution (attack medium or high)</span>
         <b class="big">{u.attack_ge_medium ? `${fmtNum(u.attack_ge_medium.pct, 1)}%` : "\u2013"}</b>
-        <span class="wp-small wp-muted">{fmtNum(u.attack_ge_medium?.n)} sessions; shown, never hidden</span></div>
+        <span class="wp-small wp-muted">{fmtNum(u.attack_ge_medium?.n)} {u.attack_ge_medium?.n === 1 ? "session" : "sessions"}{topReason ? `; most often overall: ${UNKNOWN_REASON_LABEL[topReason[0]] || topReason[0]} (${fmtNum(topReason[1])})` : ""}</span></div>
       <div data-testid="cls-ai-tile"><span class="wp-small">AI tooling recorded (host telemetry)</span>
         <b class="big">{fmtNum(cl.counts.ai?.confirmed ?? 0)}</b>
         <span class="wp-small wp-muted">sessions; web logs alone never record it</span></div>
       <div data-testid="cls-tc"><span class="wp-small">Telemetry completeness (sessions)</span>
         <div class="wp-tcbar" role="img" aria-label={BAND_KEYS.map(([k, , l]) => `${fmtNum(bands[k] || 0)} ${l}`).join(", ")}>
           {tot > 0 && BAND_KEYS.map(([k, c]) => (bands[k] ? <i key={k} class={c} style={{ width: `${(100 * bands[k]) / tot}%` }} /> : null))}</div>
-        <span class="wp-small">{BAND_KEYS.map(([k, , l]) => `${fmtNum(bands[k] || 0)} ${l}`).join(" \u00b7 ")}</span>
+        <span class="wp-small wp-tclegend" data-testid="cls-tc-legend">{BAND_KEYS.map(([k, c, l], i) => <span key={k}>{i ? " \u00b7 " : ""}<i class={`wp-swatch ${c}`} aria-hidden="true" />{fmtNum(bands[k] || 0)} {l}</span>)}</span>
         {missing.length > 0 && <div class="wp-small wp-muted" data-testid="cls-missing">Least complete inputs: {missing.slice(0, 4).map(([k, v]) => `${FIELD_LABEL[k] || k} ${fmtNum(100 * v, 0)}%`).join(", ")}</div>}</div>
     </div>
   );

@@ -3479,7 +3479,7 @@ group that touches several existing campaigns merges them into the oldest (small
 others keep a `merged_into`. A new group becomes a campaign when it spans >= `campaign_min_keys`
 (2) cluster keys, or 2 or more days, or has a high-confidence attack match (a single actor's
 operation, so a kill chain can attach to it), or has a member whose `agentic_attack` match scores
->= `campaign_min_score` (an agentic attack is one operation however few sources it used). Ids are `K0001, K0002, ...`, given in order of the
+>= `campaign_min_score` (an adaptive automated attack is one operation however few sources it used). Ids are `K0001, K0002, ...`, given in order of the
 group's earliest `(start, entity)`. The `baseline` command links the baseline days the same way,
 so a campaign first seen on baseline day 8 is already in the state when its live sessions arrive.
 
@@ -3828,7 +3828,7 @@ list is what ships.
 * **Campaign state.** Campaign-wide HyperLogLogs (sessions, entities, networks, per pattern,
   success kind, host and category) plus the sorted `days` list; per-day campaign HLLs are not
   kept. `refresh()` recomputes the estimates.
-* **A campaign is also founded by an agentic attack**: a group with a member whose
+* **A campaign is also founded by an adaptive automated attack**: a group with a member whose
   `agentic_attack` match scores >= `campaign_min_score` qualifies on its own (see 13.7), and a
   campaign is `agentic` when any member has such a match (not only when it is the top attack
   match).
@@ -3923,7 +3923,7 @@ evidence. The statement follows the templates; the attack-high + adaptive cell u
 | `report.classify` | `version`, `config` (thresholds, `thresholds_basis: "floors"`), `labels`, `counts` (primaries, attack by basis, the 4 x 7 `matrix` over all sessions, outcome, AI), `unknown` (all, assessable, attack >= medium, by reason), `telemetry` (field shares from the `f_*` parse counters, `tc_bands`, `not_measurable`, `recommend`), `series` (60 s for the last 24 h, 900 s up to 14 days, 86400 s; rows `[idx, 4 x 7 cells, requests]`), `caveats` |
 | `campaigns[].classification` | execution mix, attack tiers and outcome, coordination (networks, entities, repeated sequences across networks, overlap, rotation after a limit within `rotate_s`), labels, `ai`, claims, `unknown_share`, statement; `campaigns[].tooling[]` (at most 8 host artefacts) |
 | `campaigns[].kill_chain` | `stage_basis {stage: attempt / inferred / corroborated}`, `full_chain_observed`, `full_chain_inferred`, `confirmed_by`; `full_chain` keeps its value (= observed or inferred; deprecated as a single flag) |
-| `ips.rows[].classify` (IPS v3) | execution mix, attack tier max, accounts targeted, 24 h peak, resumed sessions (`resume_gap`), schedule period, post-limit mode |
+| `ips.rows[].classify` (IPS v3) | execution mix, attack tier max, accounts targeted (API keys and users seen on the address's requests; the UI says "keys/users seen", never "0 accounts targeted"), 24 h peak, resumed sessions (`resume_gap`), schedule period, post-limit mode |
 | `ips.rows[].attacks[]` | `succeeded_basis: "status_2xx"`, `corroborated` |
 
 Version markers: `SessionAgg.SCHEMA_VERSION` 2, `IPS_VERSION` 3, `CLASSIFY_VERSION` 1;
@@ -4112,7 +4112,7 @@ CONTEXT: dict[str, str]   # "OUTLIER": determine WHY this client session is so u
                           #   reject the library match from the evidence, say what it leaves
                           #   unproven; "CAMPAIGN": one operation over days / networks / log
                           #   sources: judge the whole campaign and its kill chain, including
-                          #   agentic (machine-speed) operations
+                          #   fast, adaptive automated (machine-speed) operations
 RESPONSE_SCHEMA: dict     # entraprint's: summary, verdict (benign|suspicious|likely_malicious),
                           #   risk_factors[{score_modifier:int, explanation}], risk_score:int,
                           #   attack_techniques[], recommended_actions[]; additionalProperties false
@@ -4221,7 +4221,7 @@ and hosts from the evidence:
   internal folders at the WAF, remove debug handlers, patch the framework and IIS, rotate the
   `machineKey` (ViewState deserialization depends on it) and make sure ViewState MAC is on;
   treat a 500 after ViewState POSTs, or an `.aspx` upload, as possible compromise;
-* agentic attack (`agentic_attack`, `agentic_tempo`, `adaptive_mutation`, `stage_progression`):
+* adaptive automated attack (`agentic_attack`, `agentic_tempo`, `adaptive_mutation`, `stage_progression`):
   these operations move from first request to cloud control in under three hours, so act on
   the whole campaign at once: block its IPs and networks (WAF custom rule, rate limit),
   isolate the origin host, then, for every kill-chain stage present, rotate the site's
@@ -5993,7 +5993,7 @@ virtual row keeps "WAF on " and its portal link says it opens the Front Door pro
 search this tab made.
 
 Layout fixes (2026-12-19): the legend is one line of short keys (Seen, Denied, Got through,
-IOC reached, ▲ 2xx after block, ◆ CISA, ◇ CISA not a through reason, – 5xx > 10%, dashed n/a,
+IOC reached, ▲ 2xx/3xx after block, ◆ CISA, ◇ CISA not a through reason, – 5xx > 10%, dashed n/a,
 the volume steps) and a "What do the colours mean?" disclosure button (`aria-expanded`,
 keyboard reachable) whose panel holds the full explanations, built by `legendHelp()` in
 `model/assets.js` from the same reason lists as the cell texts. The heatmap's column window

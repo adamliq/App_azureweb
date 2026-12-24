@@ -10,7 +10,7 @@ import { Card, Tile, Seg, Verdict, Risk, EntityCell, Empty, ErrorNote, useAsync,
 import { VirtualTable } from "../components/VirtualTable.jsx";
 import { Chart, rankedBarsOption, ipSeriesOption, stackedBarsOption, outcomeBarsOption, categoryBarsOption, themeVars, bucketLabel } from "../charts.jsx";
 import { fmtNum, fmtPct, fmtDur, fmtBytes, fmtDelta, fmtTime, DASH } from "../format.js";
-import { patternLabel, BASELINE_LABEL, BASELINE_SHORT, BASELINE_NOTE, AGGR_NOTE, ASSET_KIND_LABEL, RES_TYPE_LABEL, IP_FILTERS, VERDICT_LABEL, CISA_FILTERS, cisaCategory, ctxReason, execCell, EXEC_LABEL, IP_EXEC_NOTE } from "../labels.js";
+import { patternLabel, BASELINE_LABEL, BASELINE_SHORT, BASELINE_NOTE, AGGR_NOTE, ASSET_KIND_LABEL, RES_TYPE_LABEL, IP_FILTERS, VERDICT_LABEL, CISA_FILTERS, cisaCategory, ctxReason, execMixCell, EXEC_LABEL, IP_EXEC_NOTE, ACCOUNTS_NOTE } from "../labels.js";
 import { CisaBadge, CisaLegend, cisaTitle } from "../components/CisaBadge.jsx";
 import { cisaPartial } from "../model/cisa.js";
 import { portalUrl } from "../../engine/azres.js";
@@ -124,10 +124,10 @@ export function ipColumns(onInvestigate, data, context = null, now = null, { una
     ...(data?.cisa ? [{ key: "cisa", label: "CISA", width: 108, render: (r) => (r.cisa ? <CisaBadge c={r.cisa} compact /> : ""),
       title: (r) => (r.cisa ? cisaTitle(r.cisa) : "no CISA rule indicator") }] : []),
     { key: "requests", label: "Reqs", width: 76, num: true, render: (r) => fmtNum(r.requests), title: (r) => `${fmtNum(r.requests)} requests in ${fmtNum(r.sessions)} sessions` },
-    { key: "exec", label: "Execution", width: 118, render: (r) => (r.classify ? execCell(r.classify) : <span class="wp-muted">{DASH}</span>),
+    { key: "exec", label: "Execution", width: 190, render: (r) => (r.classify ? execMixCell(r.classify) : <span class="wp-muted">{DASH}</span>),
       title: (r) => (r.classify ? `${Object.entries(r.classify.exec || {}).map(([k, n]) => `${EXEC_LABEL[k] || k} ${n}`).join(", ")} (${r.classify.sessions} sessions). ${IP_EXEC_NOTE}` : "") },
-    { key: "accounts", label: "Accounts", width: 80, num: true, render: (r) => (r.classify ? `${fmtNum(r.classify.accounts_targeted)}${r.classify.accounts_capped ? "+" : ""}` : DASH),
-      title: () => "API keys and users sharing a request address with this IP's sessions" },
+    { key: "accounts", label: "Keys/users", width: 84, num: true, render: (r) => (r.classify?.accounts_targeted ? `${fmtNum(r.classify.accounts_targeted)}${r.classify.accounts_capped ? "+" : ""}` : DASH),
+      title: () => ACCOUNTS_NOTE },
     { key: "r24h", label: "24 h peak", width: 84, num: true, render: (r) => (r.classify ? fmtNum(r.classify.r24h_max) : DASH),
       title: (r) => (r.classify ? `most requests started within any 24 hours; ${fmtNum(r.classify.resumed)} session(s) resumed earlier activity${r.classify.sched_period_s ? `; scheduled every ${fmtNum(r.classify.sched_period_s)} s` : ""}` : "") },
     { key: "resumed", label: "Resumed", width: 76, num: true, render: (r) => (r.classify ? fmtNum(r.classify.resumed) : DASH),
@@ -226,7 +226,7 @@ function Tiles({ s, setFilter, pickEs, esPending }) {
       <Tile label="Malicious blocked" value={lm === null || lm === undefined ? DASH : `${fmtNum(t.malicious_blocked)}/${fmtNum(lm)}`} note="likely-malicious IPs the WAF blocked at least once" />
       <Tile label="Median time to block" value={ttb} note={ttbNote(t)} />
       <Tile label="Median time to detect" value={t.median_time_to_detect_s === null || t.median_time_to_detect_s === undefined ? DASH : fmtDur(t.median_time_to_detect_s)} note="first seen to first malicious request" />
-      <Tile label="Success after block" value={fmtNum(t.success_after_block)} onClick={() => setFilter("sab")} note={`requests from ${fmtNum(t.ips_success_after_block)} IPs answered 2xx/3xx after a block`} />
+      <Tile label="2xx/3xx after a block" value={fmtNum(t.success_after_block)} onClick={() => setFilter("sab")} note={`requests from ${fmtNum(t.ips_success_after_block)} IPs answered 2xx/3xx after a block (status-inferred)`} />
       {s.cisa && <Tile label="CISA ARTEX indicator" value={fmtNum(s.cisa.ips_matching)} onClick={() => setFilter("cisa")} note={cisaTileNote(s.cisa)} />}
       {s.context?.tile && <CtxTile tile={s.context.tile} pick={pickEs} disabled={esPending} />}
     </div>
@@ -540,8 +540,8 @@ export function IpsView() {
             : <div class="wp-muted">No listed IP matched a pattern.</div>}
         </Card>
         <Card title="Outcome by attack type" sub={s.data?.waf === false ? "Share of each attack type's requests that failed or were answered 2xx/3xx (status-inferred; no WAF logs: nothing counts as blocked)." : "Share of each attack type's requests the WAF blocked, that failed (4xx/5xx) or that were answered 2xx/3xx (status-inferred, not proof of success)."}>
-          {opts.outcome ? <><Chart option={opts.outcome} height={Math.max(140, 24 * att.length + 50)} label={`Outcome per attack type: ${att.map((a) => `${label(a)} blocked ${a.blocked}, failed ${a.failed}, answered 2xx ${a.succeeded}`).join("; ")}`} onClick={(p) => p.data?.id && pickAttack(p.data.id)} />
-            <ChartTable label="Outcome by attack type" head={["Attack type", "Blocked", "Failed", "Answered 2xx (status-inferred)", "Corroborated (host telemetry)"]} rows={att.map((a) => [label(a), fmtNum(a.blocked), fmtNum(a.failed), fmtNum(a.succeeded), a.corroborated === undefined ? "\u2014" : fmtNum(a.corroborated)])} /></>
+          {opts.outcome ? <><Chart option={opts.outcome} height={Math.max(140, 24 * att.length + 50)} label={`Outcome per attack type: ${att.map((a) => `${label(a)} blocked ${a.blocked}, failed ${a.failed}, answered 2xx/3xx ${a.succeeded}`).join("; ")}`} onClick={(p) => p.data?.id && pickAttack(p.data.id)} />
+            <ChartTable label="Outcome by attack type" head={["Attack type", "Blocked", "Failed", "Answered 2xx/3xx (status-inferred)", "Corroborated (host telemetry)"]} rows={att.map((a) => [label(a), fmtNum(a.blocked), fmtNum(a.failed), fmtNum(a.succeeded), a.corroborated === undefined ? "\u2014" : fmtNum(a.corroborated)])} /></>
             : <div class="wp-muted">No attack types.</div>}
         </Card>
       </div>

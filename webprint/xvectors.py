@@ -54,6 +54,9 @@ def _hand() -> list[dict]:
     add("equal_second_1s", [req(t + i // 3, f"/p{i}") for i in range(12)])
     add("latency_zero", [req(t + i, "/a", lat=0.0) for i in range(12)])
     add("heap_end_equals_ts", [req(t + i, "/a", lat=1000.0) for i in range(12)])
+    # a latency above LAT_MAX_MS is not measured and never holds an in-flight slot
+    add("latency_above_max", [req(t, "/a", lat=1e12)]
+        + [req(t + 10 * i, f"/p{i}", lat=50.0) for i in range(1, 40)])
     add("heap_at_cap", [req(t + i * 0.01, f"/r{i}", lat=5000.0) for i in range(12)],
         cfg={"conc_cap": 4})
     add("deque_at_cap", [req(t + i * 0.1, f"/r{i}") for i in range(20)],

@@ -5,7 +5,7 @@ import { VirtualTable } from "./VirtualTable.jsx";
 import { PatternEvidence } from "./Explain.jsx";
 import { fmtNum, fmtScore, fmtTime, fmtBytes, fmtDur, plural } from "../format.js";
 import { sigLabel, stageLabel, fullChainLabel, OUTCOME_LABEL, AXIS_NOTE, EXEC_NOTE, EXEC_METRICS, TC_CAP_NOTE,
-  EXEC_LABEL, AI_LABEL, UNKNOWN_REASON_LABEL, TIER_LABEL, CLAIMS_NOTE, CLASSIFY_NOTE } from "../labels.js";
+  EXEC_LABEL, AI_LABEL, UNKNOWN_REASON_LABEL, TIER_LABEL, CLAIMS_NOTE, CLASSIFY_NOTE, claimsText, tcInputLabel } from "../labels.js";
 import { rawEventsSpl } from "../env.js";
 import { CisaBadge, CisaSection } from "./CisaBadge.jsx";
 
@@ -55,7 +55,7 @@ function Execution({ c }) {
       {comp && <div class="wp-small wp-muted" data-testid="session-tc">
         Telemetry completeness {fmtNum(comp.tc, 2)} ({comp.res === "ms" ? "millisecond" : "1-second"} timestamps)
         {comp.cap ? ` \u00b7 ${TC_CAP_NOTE[comp.cap] || comp.cap}` : ""}
-        {comp.missing?.length ? ` \u00b7 missing: ${comp.missing.join(", ")}` : ""}</div>}
+        {comp.missing?.length ? ` \u00b7 missing: ${comp.missing.map(tcInputLabel).join(", ")}` : ""}</div>}
     </>
   );
 }
@@ -73,7 +73,7 @@ function Classification({ c }) {
       <div class="wp-cls-boxes">
         <div class="wp-cls-box" data-testid="session-attack">
           <div class="wp-small wp-muted">Attack confidence</div>
-          <div><b>{TIER_LABEL[at.tier] || at.tier}</b> <span class="wp-small wp-muted">({at.basis === "analyst" ? "analyst verdict" : "signals"})</span></div>
+          <div><b>{TIER_LABEL[at.tier] || at.tier}</b> <span class="wp-small wp-muted">({at.basis === "analyst" ? "triage verdict" : "attack signals, not triaged"})</span></div>
           {at.outcome && <div class="wp-small">Outcome: {OUTCOME_LABEL[at.outcome] || at.outcome}</div>}
         </div>
         <div class="wp-cls-box" data-testid="session-execution">
@@ -91,7 +91,7 @@ function Classification({ c }) {
           <div class="wp-small wp-muted">{l.caveat}</div>
         </details>))}
       {ex.claims?.length > 0 && <div class="wp-claims wp-small" data-testid="session-claims" title={CLAIMS_NOTE}>
-        <span class="wp-muted">Client claims (not attribution evidence):</span> {ex.claims.map((x) => `${x.kind} ${x.value}`).join(", ")}</div>}
+        <span class="wp-muted">Client claims (not attribution evidence):</span> {claimsText(ex.claims)}</div>}
     </>
   );
 }

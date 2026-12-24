@@ -89,6 +89,9 @@ NOT_MEASURABLE = (
 NOT_MEASURABLE_YET = (
     ("objective_similarity", "route-set sketch not built (later stage)"),
 )
+# The largest latency counted (ms): a longer, infinite or NaN value is not a measured latency
+# (origin timeouts are at most a few minutes), so it never holds a slot in the in-flight heap.
+LAT_MAX_MS = 600000.0
 # Telemetry inputs of tc: (name, weight); "front" ones apply only to Front Door / WAF sessions
 TC_INPUTS = (("ms_ts", 2), ("status", 2), ("latency", 1), ("referer", 1), ("waf", 2),
              ("bot_manager", 1), ("ja4", 1), ("baseline", 1))
@@ -115,7 +118,7 @@ def count_fields(stats, r: "WebRequest") -> None:
     ts = r.ts
     if ts != int(ts):
         stats["f_ms_ts"] += 1
-    if r.latency_ms > 0:
+    if 0 < r.latency_ms <= LAT_MAX_MS:
         stats["f_latency"] += 1
     if r.referer_host:
         stats["f_referer"] += 1
@@ -330,7 +333,7 @@ class XAcc:
                 self.hn = h
         # concurrency: in-flight requests from start time + latency (half-open)
         lat = r.latency_ms
-        if lat > 0:
+        if 0 < lat <= LAT_MAX_MS:
             self.latn += 1
             if not late:
                 hp = self.heap
@@ -716,8 +719,10 @@ def is_front(features: dict) -> bool:
 
 def run_context(parse_stats: dict, sources: dict) -> dict:
     """The run-level availability completeness() reads: referer logged, WAF records, Bot
-    Manager rows."""
-    return {"referer": bool(parse_stats.get("f_referer")), "waf": bool(sources.get("waf")),
+    Manager rows. WAF records joined to Front Door requests are counted under `afd` in
+    `sources`, so the parsed WAF record counter (parse_stats `waf`) is read too."""
+    return {"referer": bool(parse_stats.get("f_referer")),
+            "waf": bool(parse_stats.get("waf") or sources.get("waf")),
             "bot": bool(parse_stats.get("f_bot"))}
 
 

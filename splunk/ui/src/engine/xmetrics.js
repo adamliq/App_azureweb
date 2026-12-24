@@ -48,6 +48,8 @@ export const NOT_MEASURABLE = [
   ["field_names", "bodies redacted"],
 ];
 export const NOT_MEASURABLE_YET = [["objective_similarity", "route-set sketch not built (later stage)"]];
+// xmetrics.LAT_MAX_MS: a longer, infinite or NaN latency is not a measured latency
+export const LAT_MAX_MS = 600000.0;
 export const TC_INPUTS = [["ms_ts", 2], ["status", 2], ["latency", 1], ["referer", 1], ["waf", 2],
   ["bot_manager", 1], ["ja4", 1], ["baseline", 1]];
 const TC_FRONT = new Set(["waf", "bot_manager", "ja4"]);
@@ -65,7 +67,7 @@ export function triggerOf(sym, r) {
 export function countFields(inc, stats, r) {
   inc(stats, "f_requests");
   if (r.ts !== Math.trunc(r.ts)) inc(stats, "f_ms_ts");
-  if (r.latency_ms > 0) inc(stats, "f_latency");
+  if (r.latency_ms > 0 && r.latency_ms <= LAT_MAX_MS) inc(stats, "f_latency");
   if (r.referer_host) inc(stats, "f_referer");
   if (r.ja4) inc(stats, "f_ja4");
   if (r.ua) inc(stats, "f_ua");
@@ -266,7 +268,7 @@ export class XAcc {
       }
     }
     const lat = r.latency_ms;
-    if (lat > 0) {
+    if (lat > 0 && lat <= LAT_MAX_MS) {
       this.latn++;
       if (!late) {
         if (this.heap === null) this.heap = new MinHeap();
@@ -577,7 +579,9 @@ export function isFront(features) {
 
 /** xmetrics.run_context (parseStats and sources: Maps or objects) */
 export function runContext(parseStats, sources) {
-  return { referer: !!get(parseStats, "f_referer"), waf: !!get(sources, "waf"), bot: !!get(parseStats, "f_bot") };
+  // WAF records joined to Front Door requests count under afd in sources: read the parse counter too
+  return { referer: !!get(parseStats, "f_referer"), waf: !!(get(parseStats, "waf") || get(sources, "waf")),
+           bot: !!get(parseStats, "f_bot") };
 }
 
 /** xmetrics.classification_block */

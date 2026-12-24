@@ -502,7 +502,7 @@ async function threatIpsFlow(page, report) {
   const t = report.ips?.totals || {};
   const n = (x) => (x === null || x === undefined ? "\u2014" : Number(x).toLocaleString("en-US"));
   const tileWant = { "Unique IPs": n(t.ips), "Likely malicious": n(t.likely_malicious), "New vs baseline": n(t.baseline?.new), "Requests": n(t.requests),
-    "Malicious blocked": `${n(t.malicious_blocked)}/${n(t.likely_malicious)}`, "Success after block": n(t.success_after_block) };
+    "Malicious blocked": `${n(t.malicious_blocked)}/${n(t.likely_malicious)}`, "2xx/3xx after a block": n(t.success_after_block) };
   const tileBad = Object.entries(tileWant).filter(([k, v]) => tiles[k] !== v).map(([k, v]) => `${k}: shown ${tiles[k]}, report ${v}`);
   await page.fill('[data-testid="ips-filter"]', ip);
   await page.waitForFunction((a) => [...document.querySelectorAll('.wp-vt[aria-label="Top IPs"] .wp-vt-row')].some((r) => r.textContent.includes(a)), ip, { timeout: 60000 });

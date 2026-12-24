@@ -79,12 +79,41 @@ export const UNKNOWN_REASON_LABEL = {
   older_aggregate: "aggregate from an older engine", no_label: "no label reached low confidence",
 };
 export const TIER_LABEL = { high: "High", medium: "Medium", low: "Low", none: "None" };
-export const ATTACK_BASIS_LABEL = { analyst: "basis: the triage verdict (analyst)", signals: "basis: the session's attack signals (not triaged)" };
+export const ATTACK_BASIS_LABEL = { analyst: "basis: the triage verdict (the heuristic triage, or Claude when it ran)", signals: "basis: the session's attack signals (not triaged)" };
 /** The tooltip of an attack cell {tier, basis, outcome} */
 export function attackTitle(a) {
   if (!a) return "not classified in this report";
   const o = a.outcome ? `; outcome: ${OUTCOME_LABEL[a.outcome] || a.outcome}` : "; no attack outcome";
   return `Attack confidence ${a.tier} (${ATTACK_BASIS_LABEL[a.basis] || "basis unknown"})${o}. A WAF match, 403, 500 or 2xx is an indication, not proof of exploitation.`;
+}
+// Telemetry inputs of the completeness tc (xmetrics.TC_INPUTS)
+export const TC_INPUT_LABEL = { ms_ts: "millisecond timestamps", status: "response status", latency: "latency",
+  referer: "referer", waf: "WAF verdicts", bot_manager: "Bot Manager verdicts", ja4: "JA4 fingerprint", baseline: "baseline" };
+export const tcInputLabel = (k) => TC_INPUT_LABEL[k] || humanize(k);
+// Client claims (classification.execution.claims): kind and value as text, never the raw ids
+export const CLAIM_KIND_LABEL = { agent_ua: "agent-framework user agent", ua_family: "user agent", payload_text: "payload text",
+  cisa_ua: "CISA user-agent indicator", cisa_string: "CISA string indicator", cisa_tool: "CISA tool-name indicator",
+  cisa_clause: "CISA keyword clause" };
+const CLAIM_VALUE_LABEL = { traversal: "path traversal", sqli: "SQL injection", xss: "cross-site scripting", jndi: "JNDI lookup",
+  cmd: "command injection", ssrf: "server-side request forgery", headlesschrome: "HeadlessChrome", headless: "headless browser" };
+/** "user agent: HeadlessChrome, python-requests; payload text: command injection, SQL injection" */
+export function claimsText(claims) {
+  const by = new Map();
+  for (const x of claims || []) {
+    const k = CLAIM_KIND_LABEL[x.kind] || humanize(x.kind).toLowerCase();
+    if (!by.has(k)) by.set(k, []);
+    // a CISA category claim's value is the category itself: the kind says it
+    if (!(x.kind.startsWith("cisa_") && x.kind !== "cisa_clause")) by.get(k).push(CLAIM_VALUE_LABEL[x.value] || String(x.value));
+  }
+  return [...by].map(([k, vs]) => (vs.length ? `${k}: ${vs.join(", ")}` : k)).join("; ");
+}
+// ips.rows[].classify.accounts_targeted: API keys and users on the address's own requests, not the accounts a
+// credential attack aimed at (failed sign-ins name no account in these logs), so 0 is shown as a dash
+export const ACCOUNTS_NOTE = "API keys and signed-in users seen on this address's requests. The accounts a credential attack aimed at (failed sign-ins) are not in these logs, so none seen is not zero accounts targeted.";
+/** "3 API keys or users seen", "64+ API keys or users seen", or "" when none was seen */
+export function accountsText(c) {
+  if (!c?.accounts_targeted) return "";
+  return `${c.accounts_targeted}${c.accounts_capped ? "+" : ""} API keys or users seen`;
 }
 export const CLAIMS_NOTE = "Client claims (not attribution evidence): user agents, referers and payload text are written by the client.";
 export const CLASSIFY_NOTE = "Two separate assessments: attack confidence (is it malicious?) and execution (how was it run?). Neither changes the other, the score or the verdict. Labels are per session.";
@@ -96,6 +125,23 @@ export function execCell(ex) {
   const conf = lab ? lab.confidence : (ex.l || []).find((x) => x.startsWith(`${p}:`))?.split(":")[1];
   const c = conf ? ({ l: "low", m: "medium", h: "high" }[conf] || conf) : "";
   return `${EXEC_SHORT[p] || p}${c ? ` · ${c}` : ""}`;
+}
+/** An address or campaign mix {primary, exec: {label: sessions}, sessions}: the primary with its share,
+ * then the largest other labels; unknown is always shown when any session is unknown (never hidden).
+ * "adaptive 1/100 · unknown 99" */
+export function execMixCell(c, max = 2) {
+  if (!c) return "";
+  const exec = c.exec || {};
+  const p = c.primary || c.p;
+  const n = c.sessions ?? Object.values(exec).reduce((a, b) => a + b, 0);
+  const keys = Object.keys(exec);
+  const rest = keys.filter((k) => k !== p && exec[k] > 0)
+    .sort((a, b) => exec[b] - exec[a] || keys.indexOf(a) - keys.indexOf(b));
+  let shown = rest.slice(0, max);
+  if (rest.includes("unknown") && !shown.includes("unknown")) shown = [...shown.slice(0, max - 1), "unknown"];
+  const more = rest.length - shown.length;
+  return [`${EXEC_SHORT[p] || p} ${exec[p] || 0}/${n}`, ...shown.map((k) => `${EXEC_SHORT[k] || k} ${exec[k]}`)].join(" \u00b7 ")
+    + (more > 0 ? ` +${more}` : "");
 }
 export const TC_CAP_NOTE = { low: "telemetry too sparse: execution findings capped at low", medium: "partial telemetry: execution findings capped at medium" };
 /** "FULL CHAIN (observed)", "FULL CHAIN (web-inferred)", or "FULL CHAIN" for a report without the basis */
@@ -199,7 +245,7 @@ export const WAF_LABEL = { block: "Blocked", detect: "Block rule in detection mo
 export const ASSET_KIND_LABEL = { host: "host", api: "API", app: "site", origin: "origin", device: "device" };
 export const RES_TYPE_LABEL = { frontdoor: "Front Door", waf: "WAF policy", apim: "API Management", appservice: "App Service" };
 export const IP_FILTERS = [["all", "All"], ["anomalous", "Anomalous"], ["malicious", "Likely malicious"], ["new", "New"],
-  ["sab", "Blocked then succeeded"], ["direct", "Direct to origin"], ["cisa", "CISA IOC"]];
+  ["sab", "2xx/3xx after a block"], ["direct", "Direct to origin"], ["cisa", "CISA IOC"]];
 
 // CISA rule indicators (splunk/DESIGN.md 24, design 11.5-11.7). The badge reads strength first
 // (strong red, medium amber, weak grey), then how the address relates to a listed IP: "@" when

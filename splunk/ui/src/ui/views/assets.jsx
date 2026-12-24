@@ -402,7 +402,7 @@ export function AssetsView() {
         </>}
         {(notes.length > 0 || (o0 && showOther && !m.reason)) && <div class="wp-anote" data-testid="asset-notes">
           {o0 && showOther && !m.reason && <p>Other on {r0.display}: {o0.ips === null ? DASH : fmtNum(o0.ips)} addresses ({anomalousOnly ? `${m.data.cisa ? "neither anomalous nor CISA" : "non-anomalous"}, ` : ""}cut columns, and {fmtNum(r0.thin_ips)} thin-only addresses that appear in no column).</p>}
-          {notes.map((x) => <p key={x.key}>{x.text}{x.link === "sab" && <> <button class="wp-link" type="button" data-testid="asset-sab-link" onClick={() => openIps({ filter: "sab" })}>Threat IPs: blocked then succeeded</button></>}</p>)}
+          {notes.map((x) => <p key={x.key}>{x.text}{x.link === "sab" && <> <button class="wp-link" type="button" data-testid="asset-sab-link" onClick={() => openIps({ filter: "sab" })}>Threat IPs: 2xx/3xx after a block</button></>}</p>)}
         </div>}
       </Card>
       <HostClassCard hc={m.hostCls} />

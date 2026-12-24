@@ -22,6 +22,7 @@ arithmetic), so both engines give the same bytes.
 from __future__ import annotations
 
 import copy
+import math
 import re
 
 from . import classify_rules as CR
@@ -29,7 +30,8 @@ from . import classify_rules as CR
 R = CR.table()
 CONF_RANK = {None: 0, "low": 1, "medium": 2, "high": 3}
 RANK_CONF = (None, "low", "medium", "high")
-_LLM_RE = re.compile(CR.LLM_ATTRIBUTION, re.IGNORECASE)
+# ASCII word boundaries and case folding: the JS twin uses the "i" flag without "u"
+_LLM_RE = re.compile(CR.LLM_ATTRIBUTION, re.IGNORECASE | re.ASCII)
 _PH = re.compile(r"\{(=?)([a-z0-9_]+)\}")
 _ITEMS_BY_LABEL = {lab: [it for it in R["items"] if it["label"] == lab] for lab in CR.BEHAVIOUR}
 
@@ -41,9 +43,17 @@ def num(x) -> str:
     if isinstance(x, bool):
         return "true" if x else "false"
     if isinstance(x, (int, float)):
-        if isinstance(x, int) or x == int(x):
-            return str(int(x))
-        return repr(float(x))
+        # integral values below 1e16 without a fraction; anything else (large, inf, nan) as
+        # the Python float repr, which the JS twin gives with pyfmt.reprFloat
+        if isinstance(x, int) and abs(x) < 10 ** 16:
+            return str(x)
+        try:
+            f = float(x)
+        except OverflowError:
+            return "inf" if x > 0 else "-inf"
+        if math.isfinite(f) and abs(f) < 1e16 and f == int(f):
+            return str(int(f))
+        return repr(f)
     return str(x)
 
 
@@ -278,9 +288,10 @@ def corroborators(cx: dict | None, ja4_common, campaign_ai: str | None,
         out.append("campaign")
     if analyst == "ai_tooling_suspected":
         out.append("analyst")
+    # the JA4 hits' own confidence, never the session strength (client-written hits raise it)
     if (out and isinstance(cx, dict) and not cx.get("authorized")
             and "ja4" in (cx.get("categories") or {})
-            and cx.get("strength") in ("strong", "medium") and ja4_common is False):
+            and cx.get("ja4_confidence") in ("high", "medium") and ja4_common is False):
         out.append("ja4")
     return out
 
@@ -398,11 +409,14 @@ def execution(features: dict, signals, cfg, *, completeness: dict | None = None,
 # --- attack axis ----------------------------------------------------------------------------
 
 def _attack_sig(signals) -> int:
-    """The highest severity of an attack-axis signal (0 for none)."""
+    """The highest severity of an attack-axis signal (0 for none); a client-written
+    user-agent claim counts as severity 1 at most."""
     best = 0
     for s in signals or ():
-        if s["kind"] in R["attack_signals"] and s["severity"] > best:
-            best = s["severity"]
+        if s["kind"] in R["attack_signals"]:
+            v = min(s["severity"], 1) if s["kind"] in R["claim_attack_signals"] else s["severity"]
+            if v > best:
+                best = v
     return best
 
 

@@ -8,7 +8,7 @@ import { VirtualTable } from "../components/VirtualTable.jsx";
 import { KillChain } from "../components/KillChain.jsx";
 import { Chart, campaignTimelineOption, SESSIONS } from "../charts.jsx";
 import { fmtNum, fmtTime, plural } from "../format.js";
-import { SIG_KEY, patternLabel, fullChainLabel, FULL_CHAIN_NOTE, execCell, AI_LABEL, AI_SHORT, EXEC_LABEL, CAMPAIGN_EXEC_NOTE, CLAIMS_NOTE } from "../labels.js";
+import { SIG_KEY, patternLabel, fullChainLabel, FULL_CHAIN_NOTE, execCell, AI_LABEL, AI_SHORT, EXEC_LABEL, CAMPAIGN_EXEC_NOTE, CLAIMS_NOTE, claimsText } from "../labels.js";
 import { CisaBadge, CisaSection, cisaTitle } from "../components/CisaBadge.jsx";
 
 const yes = (b) => (b ? "yes" : "");
@@ -28,7 +28,7 @@ const COLUMNS = [
   { key: "sessions", label: "Sessions", width: 80, num: true, render: (r) => fmtNum(r.sessions) },
   { key: "entities", label: "Entities", width: 72, num: true, render: (r) => fmtNum(r.entities) },
   { key: "networks", label: "Networks", width: 82, num: true, render: (r) => fmtNum(r.networks) },
-  { key: "success", label: "Success", width: 200, grow: true, render: (r) => Object.entries(r.success || {}).map(([k, v]) => `${k} ${v}`).join(", ") },
+  { key: "success", label: "Web success (status-inferred)", width: 200, grow: true, render: (r) => Object.entries(r.success || {}).map(([k, v]) => `${k} ${v}`).join(", ") },
   { key: "max_risk", label: "Max risk", width: 76, num: true },
   { key: "first_seen", label: "First seen", width: 160, render: (r) => fmtTime(r.first_seen) },
 ];
@@ -53,7 +53,7 @@ function CampaignClassification({ cl }) {
         <dt>AI tooling</dt><dd>{cl.tooling?.length ? cl.tooling.map((t, i) => <div key={i} class="wp-mono">{fmtTime(t.ts)} {t.source} on {t.host || "?"}: {t.ids.join(", ")}</div>)
           : <span class="wp-muted">{AI_LABEL[cl.ai] || "AI involvement unconfirmed"}</span>}</dd>
       </dl>
-      {cl.claims?.length > 0 && <div class="wp-small wp-muted" data-testid="camp-claims">{CLAIMS_NOTE} {cl.claims.map((x) => `${x.kind} ${x.value}`).join(", ")}</div>}
+      {cl.claims?.length > 0 && <div class="wp-small wp-muted" data-testid="camp-claims">{CLAIMS_NOTE} {claimsText(cl.claims)}</div>}
     </div>
   );
 }

@@ -195,6 +195,11 @@ test("classify rule vectors: labels, confidence, evidence, claims, statement and
     CL.llmClamp(c, x.summary);
     assert.equal(c.llm_note ?? null, x.note, x.summary);
   }
+  for (const [x, want] of R.num) assert.equal(CL.num(x), want, String(x));
+  // not in JSON: the Python twin gives the same (tests/test_classify.py)
+  assert.equal(CL.num(Infinity), "inf");
+  assert.equal(CL.num(-Infinity), "-inf");
+  assert.equal(CL.num(NaN), "nan");
 });
 
 test("classify rule vectors: every primary, reason and confidence is covered; the hard rules hold", () => {

@@ -11,6 +11,7 @@ export const RULES = R;
 const CONF_RANK = { low: 1, medium: 2, high: 3 };
 const rank = (c) => (c ? CONF_RANK[c] : 0);
 const RANK_CONF = [null, "low", "medium", "high"];
+// no "u" flag: ASCII word boundaries and case folding, as Python's re.ASCII
 const LLM_RE = new RegExp(R.llm_attribution, "i");
 const PH = /\{(=?)([a-z0-9_]+)\}/g;
 const ITEMS_BY_LABEL = Object.fromEntries(R.behaviour.map((l) => [l, R.items.filter((it) => it.label === l)]));
@@ -21,7 +22,8 @@ const plain = (m) => (m instanceof Map ? Object.fromEntries(m) : { ...(m || {}) 
 export function num(x) {
   if (x === null || x === undefined) return "n/a";
   if (typeof x === "boolean") return x ? "true" : "false";
-  if (typeof x === "number") return Number.isInteger(x) ? String(x) : reprFloat(x);
+  // integral values below 1e16 without a fraction; anything else as the Python float repr
+  if (typeof x === "number") return Number.isInteger(x) && Math.abs(x) < 1e16 ? String(x) : reprFloat(x);
   return String(x);
 }
 
@@ -203,7 +205,7 @@ export function corroborators(cx, ja4Common, campaignAi, analyst, directTooling)
   if (campaignAi === "confirmed" && !directTooling) out.push("campaign");
   if (analyst === "ai_tooling_suspected") out.push("analyst");
   if (out.length && ok && Object.hasOwn(plain(cx.categories), "ja4")
-      && (cx.strength === "strong" || cx.strength === "medium") && ja4Common === false) out.push("ja4");
+      && (cx.ja4_confidence === "high" || cx.ja4_confidence === "medium") && ja4Common === false) out.push("ja4");
   return out;
 }
 
@@ -291,7 +293,12 @@ export function execution(features, signals, cfg, { completeness = null, cx = nu
 
 function attackSig(signals) {
   let best = 0;
-  for (const s of signals || []) if (R.attack_signals.includes(s.kind) && s.severity > best) best = s.severity;
+  for (const s of signals || []) {
+    if (!R.attack_signals.includes(s.kind)) continue;
+    // a client-written user-agent claim counts as severity 1 at most
+    const v = R.claim_attack_signals.includes(s.kind) ? Math.min(s.severity, 1) : s.severity;
+    if (v > best) best = v;
+  }
   return best;
 }
 
