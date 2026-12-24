@@ -6,8 +6,8 @@ Splunk 10.6.2.5 (splunk/splunk:latest, HTTPS), webprint 0.1.0, macros: inline (g
 
 | window | slices (complete) | rows | expected | equal | missing | extra | bytes/row | fetch s |
 |---|---|---|---|---|---|---|---|---|
-| baseline 2026-12-04..2026-12-14 | 20 (20) | 111556 | 111556 | yes | 0 | 0 | 518 | 57.7 |
-| live 2026-12-14..2026-12-15 | 2 (2) | 55910 | 55910 | yes | 0 | 0 | 547 | 21.0 |
+| baseline 2026-12-04..2026-12-14 | 20 (20) | 111556 | 111556 | yes | 0 | 0 | 518 | 54.4 |
+| live 2026-12-14..2026-12-15 | 2 (2) | 55910 | 55910 | yes | 0 | 0 | 547 | 19.5 |
 
 Rows per code (baseline): aad_signin 50, afd 43891, apim 11932, app 38101, graph 4814, kv 4331, mde_proc 30, waf 8397, ~drop 10
 
@@ -24,40 +24,40 @@ Rows per code (live): aad_audit 1, aad_signin 45, afd 24449, apim 2089, app 1602
 
 | search | seconds | lines | bytes |
 |---|---|---|---|
-| select_web_events | 0.97 | 2 | 12 |
-| records | 3.65 | 2 | 12 |
-| ir_web | 19.36 | 54453 | 30026845 |
-| ir_web_nocisa | 13.72 | 54453 | 30012980 |
-| ir_extras | 1.0 | 1461 | 569022 |
-| ir_extras_nocisa | 0.73 | 1461 | 569003 |
+| select_web_events | 0.95 | 2 | 12 |
+| records | 3.24 | 2 | 12 |
+| ir_web | 16.97 | 54453 | 30026845 |
+| ir_web_nocisa | 12.54 | 54453 | 30012980 |
+| ir_extras | 1.04 | 1461 | 569022 |
+| ir_extras_nocisa | 0.54 | 1461 | 569003 |
 
 Skew (lag between `_time` and the record time, seconds; pad = clamp(ceil(max |lag|) + 60, 300, 3600)):
 
 * macro: count=5000, max=0.999500, min=-1069.319390, p01=-126.447528, p99=0.990000, pad=1130
-* all_events: count=167466, max=0.999993, min=-3541.641442, p01=-389.510027, p99=0.990000, pad=3600
+* all_events: count=167466, max=0.999993, min=-3541.641442, p01=-389.867672, p99=0.990000, pad=3600
 
 ## Step 5: the Python engine on the SPL output
 
-`ir.run` (baseline, tune --apply, detect --detail, heuristic analyst) on the fetched IR: 1267 sessions, 462 anomalies, 30.3 s.
+`ir.run` (baseline, tune --apply, detect --detail, heuristic analyst) on the fetched IR: 1267 sessions, 462 anomalies, 30.1 s.
 
 * report equal to the report on the projected IR (canonical bytes): **yes**
 * tune output equal: **yes**
 
-parse_stats: `{"aad_audit": 1, "aad_signin": 45, "afd": 24161, "allow_rejected": 288, "apim": 2089, "apim_no_ip": 261, "app": 15594, "cisa_records": 301, "cisa_records_afd": 140, "cisa_records_apim": 21, "cisa_records_waf": 140, "duplicates": 53, "episodes_aad_audit": 1, "episodes_aad_signin": 6, "episodes_graph": 2, "episodes_kv": 5, "episodes_mde_proc": 1, "extras_aad_audit": 1, "extras_aad_signin": 45, "extras_duplicates": 32, "extras_graph": 798, "extras_kv": 586, "extras_mde_proc": 25, "extras_rejected_audit_op": 1, "extras_rejected_child": 3, "graph": 798, "health_probe": 432, "kv": 586, "mde_proc": 25, "records": 55910, "waf": 11887, "waf_only": 1}`
+parse_stats: `{"aad_audit": 1, "aad_signin": 45, "afd": 24161, "allow_rejected": 288, "apim": 2089, "apim_no_ip": 261, "app": 15594, "cisa_records": 301, "cisa_records_afd": 140, "cisa_records_apim": 21, "cisa_records_waf": 140, "duplicates": 53, "episodes_aad_audit": 1, "episodes_aad_signin": 6, "episodes_graph": 2, "episodes_kv": 5, "episodes_mde_proc": 1, "extras_aad_audit": 1, "extras_aad_signin": 45, "extras_duplicates": 32, "extras_graph": 798, "extras_kv": 586, "extras_mde_proc": 25, "extras_rejected_audit_op": 1, "extras_rejected_child": 3, "f_bot": 6340, "f_ja4": 19024, "f_latency": 41804, "f_ms_ts": 41785, "f_referer": 8738, "f_requests": 41805, "f_ua": 41804, "graph": 798, "health_probe": 432, "kv": 586, "mde_proc": 25, "records": 55910, "waf": 11887, "waf_only": 1}`
 
 
 ## Step 4c: CISA ARTEX vectors through the SPL projection (`cisa_e2e.py`)
 
 The 69 frozen vectors (`tests/fixtures/cisa/vectors.json`, table `c261455@fceb8a6c854a`) fed to the generated macros as `| makeresults | eval _raw=<record>` (nothing indexed; index=azure is unchanged): the row Splunk returns equals `ir.project_record` on the same record (every cell), f29 equals the vector's expected slot under the table tag, and the `~end` row carries `c261455@fceb8a6c854a`.
 
-Result: **69/69 equal**, 47 records with an indicator cell, 48.4 s for 69 searches.
+Result: **69/69 equal**, 47 records with an indicator cell, 35.8 s for 69 searches.
 
 
 ## Step 4d: the CISA ARTEX extra fixture through the file path (`cisa_fixture.py`)
 
 `tests/fixtures/cisa/artex_fixture.json` (59 records on 2026-12-20, not indexed) projected with `ir project`, analysed against the estate's baseline IR by `ir run` (Python) and `parity_dump.mjs` (the browser engine).
 
-* canonical reports byte-identical: **yes** (Python 23.3 s, JS 9.4 s)
+* canonical reports byte-identical: **yes** (Python 20.1 s, JS 7.0 s)
 * report.cisa.status `on`; 46 records with an indicator (aad_audit 2, aad_signin 1, afd 24, apim 2, app 6, graph 1, kv 3, mde_proc 6, waf 1); 8 sessions, 8 addresses (attributed 4, shared egress 1, claimed 1); by strength {'medium': 1, 'strong': 5, 'weak': 2}; extras events 13
 * indicator ids in the report: 108; every id the fixture's records match (106) is listed: **yes**
 * anomalies with a CISA block: 9
@@ -70,8 +70,8 @@ streamed every slice through the row splitter, and `readIr` read the chunks back
 
 | path | slices (complete) | rows streamed | outside window | records | expected | equal | rows/s | fetch s |
 |---|---|---|---|---|---|---|---|---|
-| export (`search/v2/jobs/export`) | 5 (5) | 89202 | 33292 | 55910 | 55910 | yes | 4124 | 21.63 |
-| search jobs (CSV pages of 50 000) | 5 (5) | 89202 | 33292 | 55910 | 55910 | yes | 4088 | 21.82 |
+| export (`search/v2/jobs/export`) | 5 (5) | 89202 | 33292 | 55910 | 55910 | yes | 5160 | 17.29 |
+| search jobs (CSV pages of 50 000) | 5 (5) | 89202 | 33292 | 55910 | 55910 | yes | 4974 | 17.93 |
 
 
 ## Step 5c-5d: Splunk context (design ctx 13.3, gates 14.3)
@@ -82,31 +82,31 @@ Enterprise Security is not installed: `splunk/docker/webprint_es_stub/` stands i
 
 | run (`ctx_e2e.mjs`) | result |
 |---|---|
-| admin, report scope (661 addresses), `CIDR(ip)` | ti ok (variant C, 152 exact, 2788 ranges, read_rows 200157), notables ok (plan prefix_pipe, term check ok, 3 chunks, 394 rows), risk ok (183 rows), threat_activity ok; 30.5 s |
+| admin, report scope (661 addresses), `CIDR(ip)` | ti ok (variant C, 152 exact, 2788 ranges, read_rows 200157), notables ok (plan prefix_pipe, term check ok, 3 chunks, 394 rows), risk ok (183 rows), threat_activity ok; 26.2 s |
 | exact definition (no `match_type`) | variant A2, 152 exact addresses |
 | non-stash notables in the canary | plan noterm, term check failed, partial noterm |
 | IPv6 scope | notables {'Access - Brute Force Access Behavior Detected - Rule': {'n': 3, 'prior': 0, 'in': 3, 'after': 0}}, risk {'n': 1, 'score': 30} |
 | `get_notable_index` = `search index=notable` | plan prefix_search, rows equal True |
 | WARN stub / `incident_review` warning | partial warnings / status_unknown True |
 | `wp_plain` | ti no_lookup, notables no_index, risk no_index (not available, never 0) |
-| `wp_time` (srchTimeWin 30 d) | lookback_clamped, effective earliest 1795132542 |
+| `wp_time` (srchTimeWin 30 d) | lookback_clamped, effective earliest 1795516409 |
 
 ### Gates 14.3
 
 * ip_intel rows: `inputlookup | stats count` 202943, KV store collection count 202943; `limits.conf [kvstore] max_rows_per_query` = 50000. The hits were inserted after the bulk rows.
 * `mvappend`/`mvmap` null behaviour and the cross-field `mvmap`: as designed (`{"wp_cx": ["1|1.2.3.4", "1|5.6.7.8"], "m": "1", "zc": "null"}`).
 * `max()` over `json_object` text: string semantics, latest zero-padded time wins: yes (`{"k":"001797206400|e3","t":"x"}`).
-* Range pull: 2788 rows in 0.59 s. `noncanonical_bare` probe: n = 2 in 1.89 s (a full `inputlookup ip_intel | stats count`: 1.89 s).
+* Range pull: 2788 rows in 0.24 s. `noncanonical_bare` probe: n = 2 in 1.46 s (a full `inputlookup ip_intel | stats count`: 1.16 s).
 
 | `get_notable_index` | plan | rows | scanCount | prefix scanCount vs `single` | optimizedSearch (head) |
 |---|---|---|---|---|---|
 | `index=notable` | prefix_pipe | 143 | 157 | 61540 | `\| search (index=notable index=notable (TERM(2.154.235.64*) OR TERM(2.204.223.66*) OR TERM(2.243.118.134*) OR T…` |
 | `search index=notable` | prefix_search | 143 | 157 | 61540 | `\| search (index=notable index=notable (TERM(2.154.235.64*) OR TERM(2.204.223.66*) OR TERM(2.243.118.134*) OR T…` |
 
-* Variant C pre-pass at the P7 cap (250,000 bare `ip_intel` rows): 9.74 s against `webprint_ir_web | stats count` 19.27 s (51 %, gate 60 %); `read_rows` 250000 = P7.
-* `--big`, 1,001,000 bare rows: P7 stops at 250,001 (> cap: variant C refused, ti `too_large`). Measured anyway: the C pre-pass 22.21 s against 18.63 s (119 %), `read_rows` 1001000. That cost is why `CTX_TI_UNION_MAX` is 250,000, not the design's 2,000,000.
+* Variant C pre-pass at the P7 cap (250,000 bare `ip_intel` rows): 7.78 s against `webprint_ir_web | stats count` 14.26 s (55 %, gate 60 %); `read_rows` 250000 = P7.
+* `--big`, 1,001,000 bare rows: P7 stops at 250,001 (> cap: variant C refused, ti `too_large`). Measured anyway: the C pre-pass 19.07 s against 14.80 s (129 %), `read_rows` 1001000. That cost is why `CTX_TI_UNION_MAX` is 250,000, not the design's 2,000,000.
 
-Engine parity on the Node input: Python `ir.run(context_input=...)` and JS `runIr({contextInput})` canonical reports byte-identical (15,820,652 bytes); WEB-031 on 48 fed addresses; notables, risk and threat_activity change only `report.context` and the rows' `ctx` (`report.assets` unchanged).
+Engine parity on the Node input: Python `ir.run(context_input=...)` and JS `runIr({contextInput})` canonical reports byte-identical (17,639,282 bytes); WEB-031 on 48 fed addresses; notables, risk and threat_activity change only `report.context` and the rows' `ctx` (`report.assets` unchanged).
 
 
 ## Step 6: the app in Splunk Web (`page_e2e.cjs`, Chromium, WebGPU on SwiftShader)
@@ -117,28 +117,28 @@ The run's canonical report is compared byte for byte with the Python engine's re
 
 | rung | P | kernel | storage | slices (live) | plan s | baseline s | tune s | analyse s | GPU queries (CPU re-run) | report = Python |
 |---|---|---|---|---|---|---|---|---|---|---|
-| gpu | 3 | wasm | opfs-sync | 2 | 0.9 | 33.3 | 4.1 | 25.2 | 9549 (0) | **yes** |
-| wasm | 3 | wasm | opfs-sync | 2 | 0.8 | 32.3 | 0.5 | 23.0 | - | **yes** |
-| js | 3 | js | opfs-sync | 2 | 0.9 | 34.0 | 0.5 | 26.1 | - | **yes** |
-| single | 0 | wasm | opfs-sync | 2 | 0.8 | 30.1 | 0.5 | 27.1 | - | **yes** |
-| main | 0 | wasm | opfs | 2 | 0.8 | 37.1 | 0.8 | 23.7 | - | **yes** |
-| auto (wasm) | 3 | wasm | opfs-sync | 2 | 0.7 | 29.3 | 0.5 | 22.3 | - | **yes** |
+| gpu | 3 | wasm | opfs-sync | 2 | 0.8 | 28.0 | 3.5 | 19.3 | 9549 (0) | **yes** |
+| wasm | 3 | wasm | opfs-sync | 2 | 0.6 | 28.5 | 0.5 | 22.1 | - | **yes** |
+| js | 3 | js | opfs-sync | 2 | 0.6 | 30.4 | 0.5 | 19.7 | - | **yes** |
+| single | 0 | wasm | opfs-sync | 2 | 0.6 | 27.9 | 0.5 | 20.9 | - | **yes** |
+| main | 0 | wasm | opfs | 2 | 0.8 | 31.0 | 0.8 | 21.6 | - | **yes** |
+| auto (wasm) | 3 | wasm | opfs-sync | 2 | 0.7 | 30.4 | 0.5 | 21.6 | - | **yes** |
 
-Start-up benchmark (auto pass): wasm 26.8 ms, js 37.3 ms, single 53.0 ms, gpu 749.1 ms; chose wasm.
+Start-up benchmark (auto pass): wasm 27.8 ms, js 33.5 ms, single 42.2 ms, gpu 815.3 ms; chose wasm.
 
-Targeted run on gpu (203.0.113.150, the live day, from the Data view's "Analyse one IP"): 3253 rows in 2 slices against 56185 for the full window; analyse 2.1 s against 25.2 s; report = Python: **yes**.
+Targeted run on gpu (203.0.113.150, the live day, from the Data view's "Analyse one IP"): 3253 rows in 2 slices against 56185 for the full window; analyse 1.6 s against 19.3 s; report = Python: **yes**.
 
-Targeted run on wasm (203.0.113.150, the live day, from the Data view's "Analyse one IP"): 3253 rows in 2 slices against 56185 for the full window; analyse 1.9 s against 23.0 s; report = Python: **yes**.
+Targeted run on wasm (203.0.113.150, the live day, from the Data view's "Analyse one IP"): 3253 rows in 2 slices against 56185 for the full window; analyse 1.6 s against 22.1 s; report = Python: **yes**.
 
-Targeted run on js (203.0.113.150, the live day, from the Data view's "Analyse one IP"): 3253 rows in 2 slices against 56185 for the full window; analyse 2.3 s against 26.1 s; report = Python: **yes**.
+Targeted run on js (203.0.113.150, the live day, from the Data view's "Analyse one IP"): 3253 rows in 2 slices against 56185 for the full window; analyse 1.7 s against 19.7 s; report = Python: **yes**.
 
-Targeted run on single (203.0.113.150, the live day, from the Data view's "Analyse one IP"): 3253 rows in 2 slices against 56185 for the full window; analyse 1.8 s against 27.1 s; report = Python: **yes**.
+Targeted run on single (203.0.113.150, the live day, from the Data view's "Analyse one IP"): 3253 rows in 2 slices against 56185 for the full window; analyse 1.7 s against 20.9 s; report = Python: **yes**.
 
-Targeted run on main (203.0.113.150, the live day, from the Data view's "Analyse one IP"): 3253 rows in 2 slices against 56185 for the full window; analyse 1.9 s against 23.7 s; report = Python: **yes**.
+Targeted run on main (203.0.113.150, the live day, from the Data view's "Analyse one IP"): 3253 rows in 2 slices against 56185 for the full window; analyse 1.6 s against 21.6 s; report = Python: **yes**.
 
-Targeted run on auto (wasm) (203.0.113.150, the live day, from the Data view's "Analyse one IP"): 3253 rows in 2 slices against 56185 for the full window; analyse 1.7 s against 22.3 s; report = Python: **yes**.
+Targeted run on auto (wasm) (203.0.113.150, the live day, from the Data view's "Analyse one IP"): 3253 rows in 2 slices against 56185 for the full window; analyse 2.0 s against 21.6 s; report = Python: **yes**.
 
-Threat IPs on the full run: 10203.0.113.150Likely maliciousCISA8011new 3AI-agentic attack (ARTEX-style) · T10596m1.9 MB; Azure resources contoso-fd, shop-web, contoso-apim, orders-api, legacy-reports; 2 portal links in the Metrics card.
+Threat IPs on the full run: 10203.0.113.150Likely maliciousCISA801adaptive080101new 3Adaptive automated attack · T10596m1.9 MB; Azure resources contoso-fd, shop-web, contoso-apim, orders-api, legacy-reports; 2 portal links in the Metrics card.
 
 CISA ARTEX on the full run: tile 1, 1 Threat IPs row(s) (badge strong), 2 anomalies with a CISA block, ids c261455:315, c261455:320; Settings: Open run: on.
 
@@ -158,9 +158,11 @@ Assets on the targeted run (main): 3 rows, 1 columns, 3 cells equal to the targe
 
 Assets on the targeted run (auto): 3 rows, 1 columns, 3 cells equal to the targeted report.
 
+Classification on the full run: the Overview matrix equals the report; matrix cell high x adaptive = 4 filters Anomalies; Unknown execution (attack medium or high)73.4%347 sessions; shown, never hidden; Investigate statement "Highest-risk session: High-confidence automated attack with adaptive behaviour; AI involvement unconfirmed."; 8 hosts on Assets.
+
 Header search on the full run: 198.51.100.160 -> Investigate, 21 session rows.
-Classic view: boots. Screenshots: `app/screenshot-overview.png`, `app/screenshot-anomalies.png`, `app/screenshot-patterns.png`, `app/screenshot-patterns-archetype-map.png`, `app/screenshot-patterns-emerging.png`, `app/screenshot-campaigns.png`, `app/screenshot-campaigns-kill-chain.png`, `app/screenshot-graph.png`, `app/screenshot-data.png`, `app/screenshot-settings-capabilities.png`, `app/screenshot-search.png`, `app/screenshot-threat-ips.png`, `app/screenshot-ip-metrics.png`, `app/screenshot-cisa-threat-ips.png`, `app/screenshot-cisa-session.png`, `app/screenshot-cisa-rules.png`, `app/screenshot-asset-engagement.png`, `app/screenshot-asset-engagement-light.png`, `app/screenshot-asset-detail.png`, `app/screenshot-data-target.png`, `app/screenshot-investigate-target.png`.
-Checks: 93 passed, 0 failed.
+Classic view: boots. Screenshots: `app/screenshot-overview.png`, `app/screenshot-anomalies.png`, `app/screenshot-patterns.png`, `app/screenshot-patterns-archetype-map.png`, `app/screenshot-patterns-emerging.png`, `app/screenshot-campaigns.png`, `app/screenshot-campaigns-kill-chain.png`, `app/screenshot-graph.png`, `app/screenshot-data.png`, `app/screenshot-settings-capabilities.png`, `app/screenshot-search.png`, `app/screenshot-threat-ips.png`, `app/screenshot-ip-metrics.png`, `app/screenshot-cisa-threat-ips.png`, `app/screenshot-cisa-session.png`, `app/screenshot-cisa-rules.png`, `app/screenshot-asset-engagement.png`, `app/screenshot-asset-engagement-light.png`, `app/screenshot-asset-detail.png`, `app/screenshot-classification-overview.png`, `app/screenshot-classification-anomalies.png`, `app/screenshot-classification-investigate.png`, `app/screenshot-classification-assets.png`, `app/screenshot-data-target.png`, `app/screenshot-investigate-target.png`.
+Checks: 102 passed, 0 failed.
 
 ## Step 6b: Splunk context in the page (`ctx_page_e2e.cjs`)
 Result: **PASS** (21/21 checks).
@@ -172,7 +174,7 @@ The page ran Analyse with Splunk context on (feed mode), as admin; the post-pass
 * the run has Splunk context (feed mode, post-pass applied): PASS - fed true, ti ok, notables ok, risk ok, threat_activity ok
 * no owner name in the page's context input or report: PASS
 * Threat IPs: the Splunk context tile and status chip: PASS - Splunk context (not scored)In ES notables 146 (open 137)Likely malicious, no ES notable (look-back 90 d): 58 · TI-only hidden: 34ES closed,  | Splunk context: ES not foundnotables ✓risk ✓threat matches ✓ip_intel ✓ (partial) 152 fedas of just nowRefreshDownload context inputCopy to clipboard
-* Threat IPs: the ES context (not scored) column: PASS - Risk ▼ | IP | Verdict | CISA | Reqs | Days | Baseline | Assets | ES context (not scored) | Types (MITRE) | Time to block
+* Threat IPs: the ES context (not scored) column: PASS - Risk ▼ | IP | Verdict | CISA | Reqs | Execution | Accounts | 24 h peak | Resumed | Days | Baseline | Assets | ES context (not scored) | Types (MITRE) | Time to block
 * Threat IPs: ES cells show counts or a dash with a reason, never a bare 0 for missing data: PASS - 8 · ● 7 open · ES risk 27 · ES threat match ; 4 · ● 4 open ; 3 · ● 3 open · ES risk 190 ; 0 ; 0 ; 0 · ES risk 20
 * Threat IPs: the TI tag on fed addresses (feed mode): PASS - 3 tags shown
 * Threat IPs: the gap list hides TI-only rows by default: PASS
@@ -184,10 +186,10 @@ The page ran Analyse with Splunk context on (feed mode), as admin; the post-pass
 * Assets: ES marks on the address columns with context (Table header text): PASS - 203.0.113.150 ●TI, open ES notable, ES risk 27, threat intel 80 (scored) | Campaign K0015: 40 addresses 4●, 4 members with an open ES notable, 1 with threat intel | Campaign K0027: 25 addresses 7●, 7 members with an open ES notable, 3 with threat intel
 * Assets: no ES mark reads 0: PASS - 0 cells
 * Assets: the pinned detail's ES compact line: PASS - 8 notables (7 open) · ES risk 27 · TI 80 (scored)
-* Settings: the probe table (ES stub: notables, risk, ip_intel ok): PASS - StatusChecked2026-12-20 00:08:09ZEnterprise Securitynot found or not visibleNotable macroplan prefix_pipe (index notable), chain notable → get_notable_indexip_intelvariant C · match_type CIDR(ip) · ti
+* Settings: the probe table (ES stub: notables, risk, ip_intel ok): PASS - StatusChecked2026-12-24 10:44:24ZEnterprise Securitynot found or not visibleNotable macroplan prefix_pipe (index notable), chain notable → get_notable_indexip_intelvariant C · match_type CIDR(ip) · ti
 * no request left Splunk Web's origin: PASS
 * no page error: PASS
-* wp_plain: every source not available with its reason, never 0: PASS - StatusChecked2026-12-20 00:09:10ZEnterprise Securitynot found or not visibleNotable macroplan raw (missing)ip_intelnot found or not readableip_intel rows– The ES threat intel lookup ip_intel was not found or not readable.index=notable– The 
+* wp_plain: every source not available with its reason, never 0: PASS - StatusChecked2026-12-24 10:45:22ZEnterprise Securitynot found or not visibleNotable macroplan raw (missing)ip_intelnot found or not readableip_intel rows– The ES threat intel lookup ip_intel was not found or not readable.index=notable– The 
 
 Screenshots: `app/screenshot-context-threat-ips.png`, `app/screenshot-context-threat-ips-light.png`, `app/screenshot-context-ip-panel.png`, `app/screenshot-context-asset-marks.png`, `app/screenshot-context-settings.png`, `app/screenshot-context-unavailable.png`
 
@@ -196,7 +198,7 @@ Screenshots: `app/screenshot-context-threat-ips.png`, `app/screenshot-context-th
 
 ```
 cloud: error 0, failure 0, future_failure 0, warning 1, success 96, not_applicable 150, manual_check 0, skipped 1
-  WARNING check_hostnames_and_ips (justified in APPINSPECT.md): PUBLIC IP 38.244.50.120 is found in appserver/static/pages/engine.host.mjs:459 File: appserver/static/pages/engine.host.mjs Line Number: 459 | PUBLIC IP 101.53.80.20 is found in appserver/static/pages/engine.host.mjs:459 File: appserver/static/pages/engine.host.mjs Line Number: 459 | PUBLIC IP 205.2
+  WARNING check_hostnames_and_ips (justified in APPINSPECT.md): PUBLIC IP 38.244.50.120 is found in appserver/static/pages/engine.host.mjs:461 File: appserver/static/pages/engine.host.mjs Line Number: 461 | PUBLIC IP 101.53.80.20 is found in appserver/static/pages/engine.host.mjs:461 File: appserver/static/pages/engine.host.mjs Line Number: 461 | PUBLIC IP 205.2
 private_victoria: error 0, failure 0, future_failure 0, warning 1, success 94, not_applicable 148, manual_check 0, skipped 1
-  WARNING check_hostnames_and_ips (justified in APPINSPECT.md): PUBLIC IP 38.244.50.120 is found in appserver/static/pages/engine.host.mjs:459 File: appserver/static/pages/engine.host.mjs Line Number: 459 | PUBLIC IP 101.53.80.20 is found in appserver/static/pages/engine.host.mjs:459 File: appserver/static/pages/engine.host.mjs Line Number: 459 | PUBLIC IP 205.2
+  WARNING check_hostnames_and_ips (justified in APPINSPECT.md): PUBLIC IP 38.244.50.120 is found in appserver/static/pages/engine.host.mjs:461 File: appserver/static/pages/engine.host.mjs Line Number: 461 | PUBLIC IP 101.53.80.20 is found in appserver/static/pages/engine.host.mjs:461 File: appserver/static/pages/engine.host.mjs Line Number: 461 | PUBLIC IP 205.2
 ```
