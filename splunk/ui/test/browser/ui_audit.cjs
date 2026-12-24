@@ -75,7 +75,7 @@ async function setTheme(page, theme) {
 
 async function quiet(page, ms = 900) {
   await page.waitForFunction(() => !document.querySelector("main")?.textContent.includes("Loading\u2026"), null, { timeout: 120000 }).catch(() => {});
-  await page.waitForFunction(() => !document.querySelector(".wp-progress"), null, { timeout: 300000 }).catch(() => {});
+  await page.waitForFunction(() => !document.querySelector(".wp-progress:not(.end)"), null, { timeout: 300000 }).catch(() => {});
   await page.waitForTimeout(ms);
 }
 

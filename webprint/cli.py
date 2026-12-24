@@ -73,7 +73,11 @@ def _exec_flags(p: argparse.ArgumentParser) -> None:
     g.add_argument("--spill-dir", default=None)
     g.add_argument("--spill-compress", action="store_true")
     g.add_argument("--no-orjson", action="store_true")
-    g.add_argument("--progress", action="store_true", help="progress lines on stderr")
+    g.add_argument("--progress", action="store_true",
+                   help="progress lines (WEBPRINT_PROGRESS) on stderr; on by default when stderr "
+                        "is a terminal")
+    g.add_argument("--no-progress", action="store_true",
+                   help="no progress lines, even when stderr is a terminal")
 
 
 def _config_flags(p: argparse.ArgumentParser, entity_alias: bool = True) -> None:
@@ -355,9 +359,31 @@ def apply_exec(args, cfg) -> None:
         os.environ["WEBPRINT_NO_ORJSON"] = "1"
 
 
+def _stderr_tty() -> bool:
+    try:
+        return bool(sys.stderr.isatty())
+    except (AttributeError, ValueError, OSError):
+        return False
+
+
 def _prog(args, op: str):
+    """Progress lines on stderr with --progress, or when stderr is a terminal (not with
+    --no-progress). Only stderr: stdout and every written file are the same either way."""
     from .progress import stderr
-    return stderr(op) if getattr(args, "progress", False) else None
+    if getattr(args, "no_progress", False):
+        return None
+    if not (getattr(args, "progress", False) or _stderr_tty()):
+        return None
+    params = {"source": "files", "files": len(getattr(args, "logs", None) or ())}
+    if op == "baseline":
+        params["mode"] = "append" if getattr(args, "append", False) else "replace"
+    if op == "detect":
+        tgt = getattr(args, "target_ip", None)
+        params["target"] = list(tgt) if tgt else None
+        cold = bool(getattr(args, "no_baseline", False))
+        params["baseline"] = "none" if cold else ("used" if tgt else None)
+        params["learn"] = bool(getattr(args, "learn", False))
+    return stderr(op, params)
 
 
 def _load_state(args, with_flags: bool = True):
@@ -493,10 +519,10 @@ def cmd_baseline(args) -> int:
         stats = dict(sorted(run.parse_stats.items()))
         reqs = run.requests
     if prog:
-        prog.step("save", "saving the state")
+        prog.step("save", "Saving the state")
     v = State.save(st, Path(args.state))
     if prog:
-        prog.finish()
+        prog.finish(outcome={"version": v, "sessions": len(st.store)})
     print(f"baseline: {len(st.store)} sessions from {reqs} requests, "
           f"{len(st.profiles.profiles)} profiles, {len(st.stop_tokens)} stop tokens (v{v:04d})")
     print("parse: " + ", ".join(f"{k}={v}" for k, v in stats.items()))
@@ -506,7 +532,11 @@ def cmd_baseline(args) -> int:
 def cmd_tune(args) -> int:
     from .engine import tune
     st = _load_state(args, with_flags=False)
-    res = tune(st, args.outlier_pct, args.margin, _prog(args, "tune"))
+    prog = _prog(args, "tune")
+    res = tune(st, args.outlier_pct, args.margin, prog)
+    if prog:
+        prog.finish(outcome={"sessions": res["sessions"],
+                             "threshold": res["suggested_outlier_threshold"]})
     print(json.dumps(res, indent=1, sort_keys=True))
     if args.apply:
         st.cfg.outlier_threshold = res["suggested_outlier_threshold"]
@@ -576,11 +606,13 @@ def cmd_detect(args) -> int:
                         pattern_readonly=args.pattern_readonly or target is not None, prog=prog,
                         baseline=not cold)
     if prog:
-        prog.step("triage", "analysing anomalies", len(report["anomalies"]))
+        prog.step("analyst", total=len(report["anomalies"]), unit="anomalies")
     analyse_all(report, args.analyst, args.model,
                 campaign_min_keys=st.cfg.campaign_min_keys)
     st.cfg.threat_ips = static                # the ip_intel feed is never saved in the state
     if ctx_in is not None:
+        if prog:
+            prog.step("attach")
         try:
             context.attach(report, ctx_in, st.cfg.to_dict())
         except ValueError as e:
@@ -589,7 +621,8 @@ def cmd_detect(args) -> int:
     if target is None and (args.learn or (st.patterns_changed and not args.pattern_readonly)):
         st.save(Path(args.state))
     if prog:
-        prog.finish()
+        prog.finish(outcome={"sessions": report.get("sessions"), "anomalies": len(report["anomalies"]),
+                             "baseline": (report.get("target") or {}).get("baseline")})
     if args.report:
         # streamed item by item: the same bytes as json.dumps(indent=1, sort_keys=True), without
         # two whole-report copies (text and its UTF-8) in memory

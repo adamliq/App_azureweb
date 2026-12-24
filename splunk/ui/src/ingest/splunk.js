@@ -52,6 +52,7 @@ export class SplunkSource {
     this.mode = "job";
     this.fallbackReason = String(e?.message || e);
     this.log(`export is not usable (${this.fallbackReason}); using search jobs`);
+    this.onWarn?.(`Export is not usable here (${this.fallbackReason.slice(0, 60)}); using search jobs (slower)`);
     return true;
   }
 
@@ -67,15 +68,17 @@ export class SplunkSource {
 
   /** req: {purpose, earliest, latest, budgetRows?, extras, target?: CIDRs}; a target runs the
    * targeted census, so the slices of a targeted plan are few and large. */
-  async plan(req, { signal } = {}) {
+  async plan(req, { signal, onSearch = null } = {}) {
     const target = Array.isArray(req.target) && req.target.length ? req.target : null;
     if (target && req.purpose === "baseline") throw new Error("a baseline takes no target");
     const census = await this.census(req.earliest, req.latest, signal, target);
+    onSearch?.();
     // The skew search samples 5 000 events; the docker run found its extremes (1 069 s) far
     // below the true spread of one Event Hub body (3 542 s), and a pad below the spread drops
     // rows at slice edges. So the pad is the clamp maximum unless the user sets one; the
     // measurement is shown (suggestedPad) and warns when even the maximum looks too small.
     const skew = await this.skew(req.earliest, req.latest, signal);
+    onSearch?.();
     const pad = this.padOverride ?? PAD_DEFAULT;
     const plan = makePlan(req, { ...this.planOpts, census, pad, rowsPerEvent: this.rowsPerEvent, source: "splunk" });
     plan.census = census;
@@ -85,6 +88,7 @@ export class SplunkSource {
       const a = Math.floor(req.earliest / 3600) * 3600, b = Math.ceil(req.latest / 3600) * 3600;
       const xc = parseCensus(await this._small(extrasCensusSearch(this.macros), { earliest: a, latest: b, signal }));
       plan.extrasEvents = xc.reduce((n, [, c]) => n + c, 0);
+      onSearch?.();
     }
     plan.skew = skew;
     plan.suggestedPad = padFromSkew(skew);
@@ -104,7 +108,8 @@ export class SplunkSource {
         if (!this._fallback(e)) throw e;
       }
     }
-    return this.client.jobCsv(search, range);
+    // progress v2: the job's dispatch state and result pages (collect.js sets the hooks per run)
+    return this.client.jobCsv(search, { ...range, onProgress: (j) => this.onJob?.(slice, j), onPage: (p) => this.onPage?.(slice, p) });
   }
 
   onIncomplete(slice, attempt) {

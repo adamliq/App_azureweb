@@ -2305,6 +2305,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                    help="analyse --target-ip from the live window alone: no baseline is built "
                         "or tuned (never with --baseline, --baseline-window, --no-tune, "
                         "--tune-out, --state or --learn)")
+    p.add_argument("--progress", action="store_true",
+                   help="WEBPRINT_PROGRESS lines on stderr (stdout and the report unchanged)")
     p = sub.add_parser("canonical", help="a report (or any JSON) in canonical form")
     p.add_argument("file")
     sub.add_parser("macros", help="the text of default/macros.conf")
@@ -2371,8 +2373,15 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return 2
             for w in warns:
                 print(f"warning: {w}", file=sys.stderr)
+        prog = None
+        if getattr(a, "progress", False):
+            from .progress import stderr as _pstderr
+            prog = _pstderr("ir-run", {"source": "files", "files": len(a.live) + len(a.baseline or []),
+                                       "target": list(a.target_ip) if a.target_ip else None,
+                                       "baseline": "none" if a.no_baseline else
+                                       ("used" if a.target_ip else None)})
         try:
-            res = run(cfg=cfg, baseline=a.baseline or [], live=a.live, context_input=ctx_in,
+            res = run(cfg=cfg, baseline=a.baseline or [], live=a.live, context_input=ctx_in, prog=prog,
                       baseline_window=_windows_arg(a.baseline_window),
                       live_window=lw,
                       tune_apply=not a.no_tune, learn=a.learn, state_dir=a.state,
@@ -2384,6 +2393,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"--context-input: {e}", file=sys.stderr)
             return 2
         rep = res["report"]
+        if prog is not None:
+            prog.finish(outcome={"sessions": rep.get("sessions"),
+                                 "anomalies": len(rep.get("anomalies") or [])})
         if a.canonical:
             Path(a.report).write_text(canonical(rep), encoding="utf-8")
         else:

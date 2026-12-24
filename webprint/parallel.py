@@ -724,29 +724,34 @@ def run_plan(paths: Sequence[str | Path], cfg: Config, root: Path, *, purpose: s
     chunks = chunks_of(files, cfg.chunk_bytes)
     cfg_d = _cfg_payload(cfg)
     stats: Counter = Counter()
-    prog.step("map", "parsing records", len(chunks))
+    # progress v2: records counted per finished map task (no total: it is not known before)
+    prog.step("map", unit="records")
     for c in run_tasks(map_task, [(cfg_d, str(root), ch, tp) for ch in chunks], workers):
         stats.update(c)
-    prog.count(stats.get("records", 0))
-    prog.step("join", "joining WAF, APIM and App Service records", cfg.join_shards * 2)
+        prog.count(c.get("records", 0))
+    prog.put("records", stats.get("records", 0))
+    prog.step("join", total=cfg.join_shards * 2, unit="shards")
     for c in run_tasks(t_join_task, [(cfg_d, str(root), s, tp) for s in range(cfg.join_shards)
                                      if (root / "t" / f"{s:05d}").is_dir()], workers):
         stats.update(c)
+        prog.count(1)
     for c in run_tasks(b_join_task, [(cfg_d, str(root), s, tp) for s in range(cfg.join_shards)
                                      if (root / "b" / f"{s:05d}").is_dir()], workers):
         stats.update(c)
+        prog.count(1)
     episodes: list = []
     signins: dict = {}
     if (root / "x").is_dir():
-        prog.step("extras", "extra-source episodes", cfg.partitions)
+        prog.step("extras", total=cfg.partitions, unit="partitions")
         episodes, xst = reduce_extras(root, cfg, workers, signins)
         stats.update(xst)
-    prog.step("reduce", "sessionizing and aggregating", cfg.partitions)
+    prog.step("reduce", total=cfg.partitions, unit="partitions")
     (root / "aggs").mkdir(parents=True, exist_ok=True)
     outs = run_tasks(reduce_task, [(cfg_d, str(root), p, plan.purpose)
                                    for p in range(cfg.partitions)], workers)
-    prog.count(sum(o.sessions for o in outs))
-    prog.step("cross", "cross-session marks")
+    prog.count(len(outs))
+    prog.put("sessions", sum(o.sessions for o in outs))
+    prog.step("cross")
     res = merge_outputs(outs, cfg, purpose)
     res.parse_stats.update(stats)
     res.episodes = episodes

@@ -401,7 +401,6 @@ export class PlanBuilder {
     this.stats = {};
     this.mapper = new Mapper(cfg, this.sp, this.stats, target);
     this.done = false;
-    this.step("map");
   }
 
   /** MAP one flat record (input order) */
@@ -432,18 +431,25 @@ export class PlanBuilder {
     if (this.done) throw new Error("PlanBuilder.finish called twice");
     this.done = true;
     const { cfg, sp, stats, step, purpose, target } = this;
-    step("join");
-    for (let s = 0; s < cfg.join_shards; s++) { tJoin(sp, cfg, s, stats, target); yield; }
-    for (let s = 0; s < cfg.join_shards; s++) { bJoin(sp, cfg, s, stats, target); yield; }
+    // progress (DESIGN.md 8.4): MAP ran while the records arrived; its count closes the stage
+    step({ stage: "map", unit: "records", done: this.records });
+    step({ stage: "join", total: 2 * cfg.join_shards, unit: "shards", done: 0 });
+    for (let s = 0; s < cfg.join_shards; s++) { tJoin(sp, cfg, s, stats, target); step({ stage: "join", inc: 1 }); yield; }
+    for (let s = 0; s < cfg.join_shards; s++) { bJoin(sp, cfg, s, stats, target); step({ stage: "join", inc: 1 }); yield; }
     let episodes = [], signins = new Map();
     if (sp.dest.x.size) {
       step("extras");
       [episodes, signins] = reduceExtras(sp, cfg, stats);
       yield;
     }
-    step("reduce");
+    step({ stage: "reduce", total: cfg.partitions, unit: "partitions", done: 0 });
     const outs = [];
-    for (let p = 0; p < cfg.partitions; p++) { outs.push(reducePart(sp, cfg, p, purpose)); yield; }
+    for (let p = 0; p < cfg.partitions; p++) {
+      outs.push(reducePart(sp, cfg, p, purpose));
+      const n = outs[p]?.sessions;
+      step({ stage: "reduce", inc: 1, ...(typeof n === "number" ? { count: { sessions: n } } : {}) });
+      yield;
+    }
     step("cross");
     const res = mergeOutputs(outs, cfg, purpose);
     for (const [k, v] of Object.entries(stats)) inc(res.parse_stats, k, v);

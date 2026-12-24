@@ -15,8 +15,9 @@ const fetchBytes = async (url) => {
   return r.arrayBuffer();
 };
 
-/** dataBase: URL of docs/demo/data/ (trailing slash). progress(stage) is called between steps. */
-export async function runDemo(api, dataBase, { progress = () => {}, signal = null, forceReport = false } = {}) {
+/** dataBase: URL of docs/demo/data/ (trailing slash). progress(stage) is called between steps;
+ * phase(id) marks the page phases of the job panel (read, baseline, tune, detect, verify). */
+export async function runDemo(api, dataBase, { progress = () => {}, phase = () => {}, signal = null, forceReport = false } = {}) {
   const man = await (await fetch(`${dataBase}manifest.json`, { credentials: "same-origin" })).json();
   const want = man.report?.canonical_sha256;
   const engineCan = ["buildBaseline", "tune", "detect", "exportRun"].every((m) => api.has(m));
@@ -25,13 +26,18 @@ export async function runDemo(api, dataBase, { progress = () => {}, signal = nul
     const config = man.config ? await (await fetch(`${dataBase}${man.config}`)).json() : null;
     if (config && api.has("setConfig")) await api.call("setConfig", { config, replace: false });
     progress("baseline");
+    phase("read");
     const base = await files(man.baseline);
+    const live = await files(man.live);
+    phase("baseline");
     await api.call("buildBaseline", { files: base, name: "demo", mode: "replace" }, { transfer: base.map((f) => f.data), signal });
     progress("tune");
+    phase("tune");
     await api.call("tune", { apply: man.flow?.tune_apply !== false }, { signal });
     progress("detect");
-    const live = await files(man.live);
+    phase("detect");
     const run = await api.call("detect", { files: live, learn: !!man.flow?.learn, detail: man.flow?.detail !== false }, { transfer: live.map((f) => f.data), signal });
+    phase("verify");
     const canon = await api.call("exportRun", { runId: run.runId, format: "canonical" });
     const got = await sha256Hex(canon.text);
     const summary = await api.openRun(run.runId);
@@ -40,6 +46,7 @@ export async function runDemo(api, dataBase, { progress = () => {}, signal = nul
       : { ok: false, text: "differs from the Python engine", detail: `browser ${got}, Python ${want}` } };
   }
   progress("report");
+  phase("report");
   const text = await readMaybeGzip(await fetchBytes(`${dataBase}${man.report.file}`));
   const got = await sha256Hex(text);
   const summary = api.openReport(JSON.parse(text), { label: "demo (Python report)", source: "python" });
@@ -61,12 +68,13 @@ export async function runDemo(api, dataBase, { progress = () => {}, signal = nul
  * the analyst's config back), but no baseline is built or tuned: the address is analysed from
  * the window alone, and the badge compares with manifest.target_report_cold (none without it).
  */
-export async function runDemoTarget(api, dataBase, ips, { signal = null, baseline = true } = {}) {
+export async function runDemoTarget(api, dataBase, ips, { signal = null, baseline = true, phase = () => {} } = {}) {
   if (!api.has("stashState") || !api.has("restoreState")) throw new Error("this engine build cannot keep the current state aside");
   const man = await (await fetch(`${dataBase}manifest.json`, { credentials: "same-origin" })).json();
   const cold = baseline === false;
   const tr = (cold ? man.target_report_cold : man.target_report) || null;
   const files = async (names) => Promise.all(names.map(async (n) => ({ name: n, data: await fetchBytes(`${dataBase}${n}`) })));
+  phase("read");
   const config = man.config ? await (await fetch(`${dataBase}${man.config}`)).json() : null;
   const base = cold ? [] : await files(man.baseline);
   const live = await files(man.live);
@@ -79,17 +87,23 @@ export async function runDemoTarget(api, dataBase, ips, { signal = null, baselin
     if (config && api.has("resetConfig")) await api.call("resetConfig");
     if (config && api.has("setConfig")) await api.call("setConfig", { config, replace: false });
     if (cold) {
+      phase("detect");
       run = await api.call("detect", { files: live, learn: false, detail: true, target: { ips, window }, baseline: false },
         { transfer: live.map((f) => f.data), signal });
     } else {
+      phase("baseline");
       await api.call("buildBaseline", { files: base, name: "demo", mode: "replace" }, { transfer: base.map((f) => f.data), signal });
+      phase("tune");
       await api.call("tune", { apply: man.flow?.tune_apply !== false }, { signal });
+      phase("detect");
       run = await api.call("detect", { files: live, learn: false, detail: man.flow?.detail !== false, target: { ips, window } },
         { transfer: live.map((f) => f.data), signal });
     }
   } finally {
+    phase("restore");
     await api.call("restoreState");
   }
+  phase("verify");
   let badge = null;
   if (tr && JSON.stringify(run.target?.query || []) === JSON.stringify(tr.query || []) && api.has("exportRun")) {
     const got = await sha256Hex((await api.call("exportRun", { runId: run.runId, format: "canonical" })).text);

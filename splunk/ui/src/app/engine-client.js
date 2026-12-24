@@ -34,7 +34,7 @@ export class EngineClient {
       }
     }
     const mod = await import(/* webpackIgnore: true */ `${this.base}engine.host.mjs`);
-    this.host = new mod.EngineHost((ev) => this._emit(ev), { mainThread: true, base: this.base });
+    this.host = new mod.EngineHost((ev) => this._event(ev), { mainThread: true, base: this.base });
     this.mode = "main-thread";
     this._lifecycle();
     return this;
@@ -76,13 +76,18 @@ export class EngineClient {
     for (const k of [ev.type, "*"]) for (const fn of this.listeners.get(k) || []) { try { fn(ev); } catch { /* listener */ } }
   }
 
-  _onMessage(msg) {
-    if (msg?.type === "event") {
-      const ev = msg.ev;
-      if (ev?.type === "progress" && ev.job) for (const p of this.pending.values()) p.onProgress?.(ev);
-      this._emit(ev);
-      return;
+  /** An engine event: a job's progress goes to that call's onProgress only (ev.job is the RPC
+   * call id; a v1 event of a stored job matches no call), then to the listeners. */
+  _event(ev) {
+    if (ev?.type === "progress" && ev.job !== undefined && ev.job !== null) {
+      const p = this.pending.get(ev.job);
+      if (p?.onProgress) { try { p.onProgress(ev); } catch { /* caller */ } }
     }
+    this._emit(ev);
+  }
+
+  _onMessage(msg) {
+    if (msg?.type === "event") { this._event(msg.ev); return; }
     const p = this.pending.get(msg.id);
     if (!p) return;
     this.pending.delete(msg.id);
@@ -127,8 +132,12 @@ export class EngineClient {
   }
 
   call(method, args = {}, { transfer = null, onProgress = null, signal = null } = {}) {
-    if (this.mode === "main-thread") return this.host.call(method, args, { signal });
     const id = ++this.seq;
+    if (this.mode === "main-thread") {
+      // rung R4: the same call ids, so progress routes as with the worker
+      this.pending.set(id, { resolve: null, reject: null, onProgress, main: true });
+      return this.host.call(method, args, { signal, id }).finally(() => this.pending.delete(id));
+    }
     const tr = transfer || [args?.data, ...(args?.files || []).map((f) => f?.data)].filter((x) => x instanceof ArrayBuffer);
     return new Promise((resolve, reject) => {
       if (signal?.aborted) { reject(Object.assign(new Error("cancelled"), { name: "AbortError" })); return; }

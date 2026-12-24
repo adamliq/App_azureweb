@@ -14,6 +14,7 @@ import { listBaselines, exportState, importState, checkName } from "../vdb/state
 import { listen, lockName } from "../vdb/locks.js";
 import { selftest } from "../compute/selftest.js";
 import { deviceState, loseDevice } from "../gpu/device.js";
+import { Tracker } from "../engine/progress.js";
 
 export const METHODS = ["init", "status", "caps", "bench", "getConfig", "setConfig", "resetConfig", "planIr", "buildBaseline",
   "tune", "detect", "cancel", "resume", "discard", "runs", "openRun", "deleteRun", "anomalies", "session", "neighbours",
@@ -41,7 +42,13 @@ const aborted = () => Object.assign(new Error("cancelled"), { name: "AbortError"
 
 export class EngineHost {
   constructor(emit = () => {}, { mainThread = false, base = null } = {}) {
-    this.emit = emit;
+    // a lost GPU during a job shows on that job's progress (DESIGN.md 8.4, compute)
+    this.emit = (ev) => {
+      if (ev?.type === "capsChanged" && ev.reason && this.wpTrackers?.size) {
+        for (const tr of this.wpTrackers) { tr.compute({ fellBack: String(ev.reason).slice(0, 80) }); tr.warn("gpu_lost", "WebGPU device lost; continuing on WebAssembly"); }
+      }
+      emit(ev);
+    };
     this.mainThread = mainThread;
     this.base = base;
     this.rt = null;
@@ -57,10 +64,17 @@ export class EngineHost {
     let release;
     this.chain = new Promise((r) => { release = r; });
     try {
+      // progress v2: a call that waits behind another one says so (seq 0: its own tracker's
+      // first snapshot replaces it)
+      if (this.busy && extra.id !== undefined && extra.id !== null && method !== "init") {
+        const q = new Tracker({ emit: (ev) => this.emit({ ...ev, seq: 0 }), job: extra.id, op: method });
+        q.plan(["queue"]).stage("queue", { detail: `behind ${this.busy}` });
+      }
       await prev;
       if (extra.signal?.aborted) throw aborted();
+      this.busy = method;
       return await this._call(method, args, extra);
-    } finally { release(); }
+    } finally { this.busy = null; release(); }
   }
 
   async _call(method, args = {}, extra = {}) {
@@ -215,7 +229,7 @@ export function serveEngine(scope, opts = {}) {
     const ctl = new AbortController();
     if (method !== "cancel") host.calls.set(id, ctl);
     try {
-      const result = await host.call(method, args, { signal: ctl.signal });
+      const result = await host.call(method, args, { signal: ctl.signal, id });
       const transfer = result && Array.isArray(result.transfer) ? result.transfer : [];
       if (result && result.transfer) delete result.transfer;
       scope.postMessage({ id, ok: true, result }, transfer);

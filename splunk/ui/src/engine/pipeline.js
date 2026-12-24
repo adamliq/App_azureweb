@@ -121,7 +121,9 @@ export function buildBaseline(run, cfg = null, { progress = null } = {}) {
   if (run.sessions === 0) throw new Error("no sessions to build a baseline from");
   if (run.first_use === null) run.first_use = fromAggsFirstUse(run, cfg);
   const pctx = cfg.patterns && PATTERNS ? PATTERNS.PatternCtx.forBaseline(cfg) : null;
-  step("fingerprint");
+  // progress (DESIGN.md 8.4): calls on a closure, no-op by default; they never change a value
+  step({ stage: "fingerprint", total: run.sessions, unit: "sessions", done: 0 });
+  let nfp = 0;
   // one running store for every partition: entities never cross partitions, store-wide
   // popularity is read from FirstUse and fronted() from the whole baseline's site_via
   const profiles = new ProfileStore(cfg);
@@ -134,6 +136,7 @@ export function buildBaseline(run, cfg = null, { progress = null } = {}) {
   let excl = 0;
   for (const part of run.parts) {
     for (const a of run.iterPart(part)) {
+      if ((++nfp & 1023) === 0) step({ stage: "fingerprint", done: nfp });
       if (cisaExcluded(a)) { excl++; continue; }
       const fp = fingerprintAgg(a, profiles, cfg, null, run.first_use);
       profiles.update(a);
@@ -151,22 +154,29 @@ export function buildBaseline(run, cfg = null, { progress = null } = {}) {
   const stop = learnStopTokens(df, total, cfg);
   const emb = new HashingEmbedder(DIM, stop);
   if (pctx) pctx.setEmbedder(emb);
-  step("embed");
-  for (const r of recs) r.row = emb.embedOne(r.tokens);
+  step({ stage: "fingerprint", done: nfp, count: { fingerprints: total } });
+  step({ stage: "embed", total, unit: "sessions", done: 0 });
+  for (let i = 0; i < recs.length; i++) {
+    recs[i].row = emb.embedOne(recs[i].tokens);
+    if (((i + 1) & 1023) === 0) step({ stage: "embed", done: i + 1 });
+  }
+  step({ stage: "embed", done: total, count: { embedded: total } });
   if (pctx) pctx.baselineBlock(recs);
   recs.sort(byStartEntity);
-  step("store");
+  step({ stage: "store", total, unit: "vectors", done: 0 });
   const store = new SparseStore({ dim: DIM, segmentRows: cfg.segment_rows, blockCells: cfg.score_block_cells });
   const B = 65536;
   for (let i = 0; i < recs.length; i += B) {
     const blk = recs.slice(i, i + B);
     const Q = csrOf(blk.map((r) => r.row));
     store.addCsr(Q.indptr, Q.indices, Q.data, blk.map((r) => r.meta));
+    step({ stage: "store", done: Math.min(total, i + B) });
   }
   const st = new State(cfg, profiles, store, stop);
   if (pctx) {
-    step("patterns");
+    step({ stage: "patterns", total, unit: "sessions" });
     st.patterns = pctx.buildState(recs, total, run, st);
+    step({ stage: "patterns", done: total });
   }
   if (run.window) profiles.evict(run.window[1]);
   return st;
@@ -175,7 +185,8 @@ export function buildBaseline(run, cfg = null, { progress = null } = {}) {
 // ================================================================================== tune
 
 /** Sampled leave-one-out (section 12.5): at most tune_max_queries queries, seeded */
-export async function tune(state, outlierPct = 0.5, margin = 0.02, { runtime = null } = {}) {
+export async function tune(state, outlierPct = 0.5, margin = 0.02, { runtime = null, progress = null } = {}) {
+  const step = progress || (() => {});
   const st = state.store, cfg = state.cfg;
   const alive = [];
   const al = st.col.alive.a;
@@ -186,7 +197,9 @@ export async function tune(state, outlierPct = 0.5, margin = 0.02, { runtime = n
   const rows = sampled
     ? new PyRandom(cfg.seed).sampleRange(N, cfg.tune_max_queries).map((i) => alive[i]).sort((a, b) => a - b)
     : alive;
+  step({ stage: "tune", total: rows.length, unit: "queries", done: 0, detail: sampled ? `${rows.length} of ${N} sessions sampled` : `${N} sessions` });
   const loo = [...(await looOf(st, rows, runtime))].filter((v) => Number.isFinite(v));
+  step({ stage: "tune", done: rows.length });
   if (!loo.length) throw new Error("no leave-one-out scores (every baseline session is alone)");
   const p = (q) => pyRound(percentile(loo, q), 4);
   const sug = pyRound(Math.min(0.99, Math.max(0.5, percentile(loo, outlierPct) - margin)), 4);
@@ -341,7 +354,11 @@ export async function detect(run, state, { learn = false, detail = false, patter
   if (episodes === null) episodes = [...(run.episodes || [])];
   const wafTrunc = run.blocks.truncated;
   const pctx = cfg.patterns && PATTERNS ? PATTERNS.PatternCtx.forDetect(state, detail, patternReadonly, target !== null, cold) : null;
-  step("fingerprint");
+  // progress (DESIGN.md 8.4): calls on a closure, no-op by default; they never change a value.
+  // After the pattern pass (which may change the state) they are quiet: no cancellation point.
+  const quiet = (x) => step({ ...x, quiet: true });
+  step({ stage: "fingerprint", total: run.sessions, unit: "sessions", done: 0 });
+  let nfp = 0;
   const emb = state.embedder;
   const items = [];
   // the per-IP partials of report.ips (splunk/DESIGN.md 23.6), folded in the part loop
@@ -350,6 +367,7 @@ export async function detect(run, state, { learn = false, detail = false, patter
   run.parts.forEach((part, pno) => {
     const blk = [];
     for (const a of run.iterPart(part)) {
+      if ((++nfp & 1023) === 0) step({ stage: "fingerprint", done: nfp });
       const fp = fingerprintAgg(a, state.profiles, cfg, batch, null, { cold });
       blk.push({ a, fp, row: emb.embedOne(fp.tokens), part: pno });
     }
@@ -378,12 +396,13 @@ export async function detect(run, state, { learn = false, detail = false, patter
   }
   const Q = csrOf(items.map((b) => b.row));
   items.length = 0;
+  step({ stage: "fingerprint", done: nfp, count: { fingerprints: lives.length } });
   const store = state.store;
   const k = detail ? 5 : 3;
-  step("neighbours");
   const sidRows = store.sidIndex();
   const ownIds = lives.map((x) => (sidRows.has(x.sid) ? sidRows.get(x.sid) : null));
   const [uq, reps, back] = uniqueQueries(Q, ownIds, lives.map((x) => x.entity));
+  if (!cold) step({ stage: "neighbours", total: reps.length, unit: "queries", done: 0 });
   const bh = await searchMany(store, uq, k, reps.map((j) => lives[j].entity), reps.map((j) => ownIds[j]), runtime);
   const nn = [], nnRow = [], own = [], tops = [];
   for (const u of back) {
@@ -392,23 +411,26 @@ export async function detect(run, state, { learn = false, detail = false, patter
     tops.push(bh.top(u));
     own.push(Number.isNaN(bh.ownScore[u]) ? null : bh.ownScore[u]);
   }
+  if (!cold) step({ stage: "neighbours", done: reps.length });
   const empty = store.size === 0;
   const types = lives.map(() => []);
   for (let j = 0; j < lives.length; j++) {
     if (empty) nn[j] = -1.0;
     if (nn[j] < cfg.outlier_threshold && !cold) types[j].push("OUTLIER");     // no OUTLIER without a baseline
   }
-  step("clusters");
+  if (target === null) step({ stage: "clusters", detail: `${types.filter((t) => t.length).length} outliers` });   // full runs only
   const [cls, member, clTrunc] = target !== null ? [new Map(), new Map(), 0] : await clusters(lives, Q, nn, cfg, runtime);
   for (const c of cls.values()) for (const j of c.members) if (!types[j].includes("CLUSTER")) types[j].push("CLUSTER");
   let prun = null;
   if (pctx) {
-    step("patterns");
+    step({ stage: "patterns", total: lives.length, unit: "sessions" });
     prun = pctx.detectParent(lives, types, Q, window, stats, run, fps, episodes);
     if (!patternReadonly) state.patterns_changed = true;
+    quiet({ stage: "patterns", done: lives.length });
   }
   const flagged = [];
   for (let j = 0; j < lives.length; j++) if (types[j].length) flagged.push(j);
+  quiet({ stage: "classify", total: flagged.length, unit: "anomalies", done: 0, count: { flagged: flagged.length } });
   const byEntity = new Map(), byPeer = new Map();
   for (const j of flagged) {
     const x = lives[j];
@@ -448,9 +470,13 @@ export async function detect(run, state, { learn = false, detail = false, patter
     return a;
   };
   let trunc = 0;
-  let anomalies = flagged.map(build);
+  let anomalies = flagged.map((j, i) => {
+    if (((i + 1) & 63) === 0) quiet({ stage: "classify", done: i + 1 });
+    return build(j);
+  });
   if (flagged.length > cfg.report_max_anomalies) {
     trunc = flagged.length - cfg.report_max_anomalies;
+    quiet({ stage: "classify", warn: { code: "truncated", text: `showing the ${cfg.report_max_anomalies} riskiest of ${flagged.length} flagged sessions` } });
     const keyed = anomalies.map((a, i) => [-heuristicRisk(a), a.start, a.entity, i, a]);
     keyed.sort((x, y) => (x[0] - y[0]) || num(x[1], y[1]) || cmpStr(x[2], y[2]) || (x[3] - y[3]));
     anomalies = keyed.slice(0, cfg.report_max_anomalies).map((x) => x[4]);
@@ -463,6 +489,8 @@ export async function detect(run, state, { learn = false, detail = false, patter
     const c = a.classification;
     lives[jOf.get(a.session_id)].cls = classify.pack(c, c.completeness.tc);
   }
+  quiet({ stage: "classify", done: flagged.length, count: { classified: anomalies.length } });
+  quiet({ stage: "classify", detail: `tallying ${lives.length} sessions` });
   const tally = classify.tallyNew();
   for (const x of lives) classify.tallyAdd(tally, x.cls);
   const scores = empty ? [] : nn.filter((s) => s > -1.0);
@@ -489,13 +517,17 @@ export async function detect(run, state, { learn = false, detail = false, patter
   report.classify.series = RU.seriesOut(ser);
   if (target !== null) report.target = target.report(stats, lives, !cold);
   if (prun) prun.finish(report, anomalies);
+  quiet({ stage: "classify", count: { patterns: anomalies.filter((x) => x.types.includes("PATTERN")).length, campaigns: (report.campaigns || []).length } });
   if (trunc) report.anomalies_truncated = trunc;
   if (clTrunc) report.clusters_truncated = clTrunc;
   if (wafTrunc) report.waf_index_truncated = wafTrunc;
   // report.assets (DESIGN.md 27) is set by ipstats.build; its summary line goes to the progress log
+  quiet({ stage: "ips", unit: "addresses" });
   report.ips = IPS.build({ fold: ipFold, lives, types, prun, run, state, report, window, targeted: target !== null,
     compared: !cold,
-    log: (line) => step({ stage: "assets", detail: line }) });
+    log: (line) => quiet({ stage: "ips", detail: line }) });
+  quiet({ stage: "ips", count: { addresses: report.ips?.rows?.length ?? 0 } });
+  quiet({ stage: "results", total: detail ? lives.length : anomalies.length, unit: detail ? "sessions" : "anomalies" });
   cisa.reportFinal(report.cisa);
   if (detail) {
     const results = lives.map((x, j) => {
@@ -519,6 +551,7 @@ export async function detect(run, state, { learn = false, detail = false, patter
     if (lives.length <= DETAIL_INLINE_MAX) report.results = results;
     else { report.results_file = "results.jsonl"; report._results = results; }
   } else report.results = [];
+  quiet({ stage: "results", done: detail ? lives.length : anomalies.length });
   if (learn) {
     const keep = new Set();
     lives.forEach((x, j) => { if (!types[j].length) keep.add(x.sid); });
@@ -555,8 +588,11 @@ function sessionCls(feats, sigs, cx, pat, cfg, tctx) {
 
 /** extend_baseline: sessions the store already holds are skipped; in order against the
  * existing profiles; rows appended. Returns the number added. */
-export function extendBaseline(state, aggs) {
+export function extendBaseline(state, aggs, { progress = null } = {}) {
   const cfg = state.cfg;
+  // progress only before the first change to the state; quiet (never a cancellation point) after
+  const step = progress || (() => {});
+  step({ stage: "fingerprint", total: aggs.length, unit: "sessions", done: 0 });
   const have = state.store.sidIndex();
   const emb = state.embedder;
   const recs = [];
@@ -568,12 +604,16 @@ export function extendBaseline(state, aggs) {
     state.profiles.update(a);
     recs.push({ start: fp.start, entity: fp.entity, row: emb.embedOne(fp.tokens), meta: rowMeta(fp) });
     newest = newest === null ? a.end : Math.max(newest, a.end);
+    if ((recs.length & 1023) === 0) step({ stage: "fingerprint", done: recs.length, quiet: true });
   }
+  step({ stage: "embed", total: recs.length, unit: "sessions", done: recs.length, quiet: true, count: { fingerprints: recs.length, embedded: recs.length } });
   recs.sort(byStartEntity);
+  step({ stage: "store", total: recs.length, unit: "vectors", done: 0, quiet: true });
   if (recs.length) {
     const Q = csrOf(recs.map((r) => r.row));
     state.store.addCsr(Q.indptr, Q.indices, Q.data, recs.map((r) => r.meta));
   }
+  step({ stage: "store", done: recs.length, quiet: true });
   if (newest !== null) state.profiles.evict(newest);
   return recs.length;
 }

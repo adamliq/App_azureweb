@@ -602,7 +602,7 @@ def build_baseline(run: AggRun, cfg: Config | None = None, prog: Progress | None
     pctx = _PatternCtx.for_baseline(cfg) if cfg.patterns else None
     if pctx is not None:
         _CTX["pviews"] = pctx
-    prog.step("fingerprint", "fingerprinting baseline sessions in order", run.sessions)
+    prog.step("fingerprint", total=run.sessions, unit="sessions")
     args = [(str(p), str(work / f"fp{i:05d}.run")) for i, p in enumerate(run.parts)]
     outs = parallel.run_tasks(_build_part, args, cfg.n_workers(), needs_fork=True)
     df: Counter = Counter()
@@ -622,15 +622,15 @@ def build_baseline(run: AggRun, cfg: Config | None = None, prog: Progress | None
     stop = learn_stop_tokens(df, total, cfg)
     if pctx is not None:
         pctx.set_embedder(HashingEmbedder(DIM, stop))
-    prog.step("embed", "embedding", total)
+    prog.step("embed", total=total, unit="sessions")
     eargs = [(a[1], str(work / f"em{i:05d}.run"), stop) for i, a in enumerate(args)]
     epaths = parallel.run_tasks(_embed_part, eargs, cfg.n_workers(), needs_fork=pctx is not None)
-    prog.step("store", "building the vector store", total)
+    prog.step("store", total=total, unit="vectors")
     store = SparseStore(DIM, cfg.segment_rows, cfg.score_block_cells)
     _add_rows(store, heapq.merge(*(parallel.read_run(Path(p)) for p in epaths)))
     st = State(cfg, profiles, store, stop)
     if pctx is not None:
-        prog.step("patterns", "prototypes, archetypes, motifs and campaigns", total)
+        prog.step("patterns", total=total, unit="sessions")
         st.patterns = pctx.build_state(epaths, total, run, st)
     _CTX.clear()
     shutil.rmtree(work, ignore_errors=True)
@@ -647,7 +647,7 @@ def extend_baseline(state: State, run: AggRun | Iterable[SessionAgg],
     cfg = state.cfg
     have = state.store.sid_index()
     emb = state.embedder
-    prog.step("fingerprint", "extending the baseline")
+    prog.step("fingerprint", unit="sessions")
     recs = []
     newest = None
     for a in run:
@@ -946,13 +946,18 @@ def _detect(run, aggs_by_part, parts, work, state, batch, stats, window, n_reque
     _CTX.update(run=run, aggs=aggs_by_part, profiles=state.profiles, cfg=cfg, batch=batch,
                 emb=state.embedder, pat=pctx, tctx=tctx, cold=cold,
                 ips=(window, enr.status in ("asn", "geo", "asn+geo"), cfg.assets_enabled))
-    prog.step("fingerprint", "fingerprinting live sessions", n_sessions)
+    if cold:      # progress v2: the planned stages that a run without a baseline skips
+        prog.skip("neighbours", "no baseline")
+        prog.skip("clusters", "no baseline")
+    elif target is not None:
+        prog.skip("clusters", "targeted")
+    prog.step("fingerprint", total=n_sessions, unit="sessions")
     args = [(str(p) if p is not None else "", str(work / f"fp{i:05d}.run"), i)
             for i, p in enumerate(parts)]
     outs = parallel.run_tasks(_detect_part, args, cfg.n_workers() if run is not None else 1,
                               needs_fork=True)
     prog.count(n_sessions)
-    prog.step("embed", "merging live rows", n_sessions)
+    prog.step("embed", "Merging live rows", n_sessions, unit="sessions")
     lives: list[_Live] = []
     qp, qi, qd = array("q", [0]), array("i"), array("f")
     for _key, live, cols, vals in heapq.merge(*outs):
@@ -963,7 +968,8 @@ def _detect(run, aggs_by_part, parts, work, state, batch, stats, window, n_reque
     del outs
     store = state.store
     k = 5 if detail else 3
-    prog.step("neighbours", "searching the baseline", len(lives))
+    if not cold:
+        prog.step("neighbours", total=len(lives), unit="sessions")
     sid_rows = store.sid_index()
     own_ids = [sid_rows.get(x.sid) for x in lives]
     Q = (qp, qi, qd)
@@ -988,7 +994,8 @@ def _detect(run, aggs_by_part, parts, work, state, batch, stats, window, n_reque
         nn_row.append(bh.nn_row[u])
         tops.append((bh.top_rows[u], bh.top_scores[u]))
         own.append(None if math.isnan(bh.own_score[u]) else bh.own_score[u])
-    prog.count(len(lives))
+    if not cold:
+        prog.count(len(lives))
     empty = len(store) == 0
     # OUTLIER
     types: list[list[str]] = [[] for _ in lives]
@@ -998,8 +1005,8 @@ def _detect(run, aggs_by_part, parts, work, state, batch, stats, window, n_reque
         if nn[j] < cfg.outlier_threshold and not cold:     # no OUTLIER without a baseline
             types[j].append("OUTLIER")
     # CLUSTER
-    prog.step("clusters", "linking near-identical sessions")
     if target is None:
+        prog.step("clusters")
         clusters, member, cl_trunc = _clusters(lives, Q, nn, cfg)
     else:       # whole-population result: not evaluated in a targeted run
         clusters, member, cl_trunc = {}, {}, 0
@@ -1010,7 +1017,7 @@ def _detect(run, aggs_by_part, parts, work, state, batch, stats, window, n_reque
     # PATTERN / CAMPAIGN and the run-wide pattern layers (section 13)
     prun = None
     if pctx is not None:
-        prog.step("patterns", "patterns, archetypes, motifs and campaigns", len(lives))
+        prog.step("patterns", total=len(lives), unit="sessions")
         prun = pctx.detect_parent(lives, types, Q, window, stats, run, work, len(parts),
                                   episodes, targeted=target is not None)
         if not pattern_readonly:
@@ -1069,6 +1076,8 @@ def _detect(run, aggs_by_part, parts, work, state, batch, stats, window, n_reque
         return a
 
     trunc = 0
+    prog.step("classify", total=len(flagged), unit="anomalies")
+    prog.put("flagged", len(flagged))
     if len(flagged) > cfg.report_max_anomalies:
         # Only the report_max_anomalies highest-risk anomalies are kept: a bounded heap over
         # the anomalies as they are built, not a list of every flagged session sorted. Each
@@ -1076,12 +1085,16 @@ def _detect(run, aggs_by_part, parts, work, state, batch, stats, window, n_reque
         # nsmallest equals sorted(...)[:n] (ties keep that order), so the result is the same.
         from .analyst import heuristic_risk
         trunc = len(flagged) - cfg.report_max_anomalies
+        prog.warn("truncated", f"showing the {cfg.report_max_anomalies} riskiest of "
+                               f"{len(flagged)} flagged sessions")
         anomalies = heapq.nsmallest(
             cfg.report_max_anomalies, (build(j) for j in flagged),
             key=lambda a: (-heuristic_risk(a), a["start"], a["entity"]))
     else:
         anomalies = [build(j) for j in flagged]
     anomalies.sort(key=lambda a: (a["start"], a["entity"]))
+    prog.count(len(flagged))
+    prog.put("classified", len(anomalies))
     # the reported anomalies carry the analyst-basis classification; every other session keeps
     # its signals-basis one (report.classify counts all sessions)
     j_of = {lives[j].sid: j for j in flagged}
@@ -1128,6 +1141,7 @@ def _detect(run, aggs_by_part, parts, work, state, batch, stats, window, n_reque
     if waf_trunc:
         report["waf_index_truncated"] = waf_trunc
     # Threat IPs (section 25): per-IP rows and window totals from the partitions' partials
+    prog.step("ips", unit="addresses")
     report["ips"] = ipstats.build(
         lives=lives, types=types, prun=prun,
         spills=[work / f"ips{i:05d}.run" for i in range(len(parts))],
@@ -1136,7 +1150,10 @@ def _detect(run, aggs_by_part, parts, work, state, batch, stats, window, n_reque
                  else ipstats.signins_from_episodes(episodes)),
         window=window, state=state, report=report, stats=stats, targeted=target is not None,
         compared=not cold)
+    prog.put("addresses", len((report.get("ips") or {}).get("rows") or ()))
     cisa.report_final(report["cisa"])
+    prog.step("results", total=len(lives) if detail else len(anomalies),
+              unit="sessions" if detail else "anomalies")
     if detail:
         results = _results(lives, types, nn, nn_row, own, tops, member, clusters, Q, fps, store,
                            cold)
@@ -1519,7 +1536,7 @@ def tune(state: State, outlier_pct: float = 0.5, margin: float = 0.02,
     rows = (sorted(alive[i] for i in random.Random(cfg.seed).sample(range(N),
                                                                     cfg.tune_max_queries))
             if sampled else alive)
-    prog.step("tune", "leave-one-out scores", len(rows))
+    prog.step("tune", total=len(rows), unit="queries")
     loo = [v for v in st.loo(rows) if math.isfinite(v)]
     prog.count(len(rows))
     if not loo:

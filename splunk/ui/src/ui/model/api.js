@@ -6,6 +6,10 @@ import { ReportModel, parseReportText } from "./report.js";
 
 export const VIEW_QUERIES = ["overview", "anomalies", "facets", "session", "explain", "patterns", "campaigns", "graph", "vectors", "exportRun", "prompt", "lookup", "ips", "ipsSummary", "ipRow", "ipRows", "assets", "ctxSummary", "ctxLists", "ctxPanel", "ctxAssetMarks"];
 
+/** signal → onProgress(ev): app.jsx runOp registers its job's sink on its AbortSignal, so every
+ * engine call made with that signal reports to that job's panel (progress v2, DESIGN.md 8.4). */
+export const progressSinks = new WeakMap();
+
 export class NotAvailable extends Error {
   constructor(what, why) { super(`${what} is not available: ${why}`); this.name = "NotAvailable"; }
 }
@@ -26,7 +30,8 @@ export class Api {
 
   async call(method, args = {}, opts = {}) {
     if (!this.engine) throw new NotAvailable(method, "the engine did not start");
-    return this.engine.call(method, args, opts);
+    const sink = opts?.signal && !opts.onProgress ? progressSinks.get(opts.signal) : null;
+    return this.engine.call(method, args, sink ? { ...opts, onProgress: sink } : opts);
   }
 
   /** Open a report object in the page (read-only run). */

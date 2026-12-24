@@ -142,7 +142,27 @@ def vectors(seed: int = 11) -> dict:
     return {"floats": fmt, "strings": [s for s in strs], "string_order": order,
             "ints": [[s, v] for s, v in zip(ints, int_out)],
             "floats_in": [[s, v] for s, v in zip(flts, flt_out)], "random": rand,
-            "sums": _sum_vectors(random.Random(seed + 1))}
+            "sums": _sum_vectors(random.Random(seed + 1)),
+            "progress": progress_vectors()}
+
+
+def progress_vectors(seed: int = 31) -> dict:
+    """The progress v2 stage catalog and ETA cases (splunk/ui/src/engine/progress.js STAGES and
+    etaSecs must equal webprint/progress.py; test/progress.test.mjs)."""
+    from .progress import STAGES, eta_secs
+    rnd = random.Random(seed)
+    cases = [(0, None, 10.0, 5.0, 5.0), (5, 100, 10.0, 1.0, 1.0), (4, 100, 10.0, 1.0, 1.0),
+             (50, 100, 2.9, 10.0, 10.0), (100, 100, 30.0, 3.0, 3.0), (120, 100, 30.0, 3.0, 3.0),
+             (50, 100, 5.0, None, 10.0), (50, 100, 5.0, 0.0, 0.0), (50, 100, 5.0, 2.0, 10.0),
+             (10, 1000, 4.0, 1.0, 2.5), (999, 1000, 60.0, 100.0, 50.0), (1, 2, 3.0, 1e-9, 1e-9)]
+    for _ in range(200):
+        total = rnd.choice((None, rnd.randint(1, 10 ** 7)))
+        done = rnd.randint(0, (total or 10 ** 6) + 10)
+        cases.append((done, total, round(rnd.uniform(0, 600), 3),
+                      rnd.choice((None, round(rnd.uniform(0, 5e5), 3))),
+                      round(rnd.uniform(0, 5e5), 3)))
+    return {"stages": [list(x) for x in STAGES],
+            "eta": [[d, t, s, e, a, eta_secs(d, t, s, e, a)] for d, t, s, e, a in cases]}
 
 
 def _sum_vectors(rnd: random.Random) -> list:

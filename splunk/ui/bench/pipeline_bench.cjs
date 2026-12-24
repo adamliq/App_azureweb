@@ -107,7 +107,7 @@ async function workerHeaps(browser) {
       const sum = Object.values(h).reduce((a, b) => a + b, 0);
       const r = chromiumRss();
       // the engine's last progress stage, so a crash (heap limit) can be placed
-      const stage = livePage ? await livePage.evaluate(() => { const p = (window.__webprintEvents || []).filter((e) => e.type === "progress"); return p.length ? String(p[p.length - 1].stage) : null; }).catch(() => null) : null;
+      const stage = livePage ? await livePage.evaluate(() => { const p = (window.__webprintEvents || []).filter((e) => e.type === "progress"); return p.length ? String(p[p.length - 1].stage ?? p[p.length - 1].cur?.id) : null; }).catch(() => null) : null;
       samples.push({ t: Date.now(), workerHeapMB: Math.round(sum), rendererMB: Math.round(r.renderer), gpuMB: Math.round(r.gpu), stage });
       peak = { workerHeapMB: Math.max(peak.workerHeapMB, sum), rendererMB: Math.max(peak.rendererMB, r.renderer), gpuMB: Math.max(peak.gpuMB, r.gpu) };
       await new Promise((r2) => setTimeout(r2, 250));
@@ -143,7 +143,10 @@ async function workerHeaps(browser) {
         const r = await f();
         const b = performance.now();
         // split the call by the engine's progress events
-        const pe = ev.slice(from).filter((e) => e.type === "progress" && e.stage && !String(e.stage).startsWith("ingest"));
+        // (progress v2 snapshots: the current stage id, at each change only)
+        const sid = (e) => e.stage ?? e.cur?.id ?? null;
+        const pe = ev.slice(from).filter((e) => e.type === "progress" && sid(e) && !String(sid(e)).startsWith("ingest"))
+          .filter((e, i, all) => i === 0 || sid(all[i - 1]) !== sid(e)).map((e) => ({ ...e, stage: sid(e) }));
         let prev = a, prevName = `${name}:start`;
         const sub = [];
         for (const e of pe) { sub.push([prevName, Math.round(e.t - prev)]); prev = e.t; prevName = `${name}:${e.stage}`; }

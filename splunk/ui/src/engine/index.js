@@ -25,6 +25,7 @@ import { ReportModel } from "../ui/model/report.js";
 import * as CTX from "./context.js";
 import { ContextFetcher, Semaphore, makeInput } from "../ingest/context.js";
 import { PAD_DEFAULT } from "../ingest/spl.js";
+import { Tracker, planStages } from "./progress.js";
 
 export { runIr } from "./run.js";
 export { Config } from "./config.js";
@@ -203,32 +204,43 @@ export class EngineSession {
     const diag = new IrDiag();
     const onRow = (row) => diag.row(row);
     const onRecord = (rec) => pb.add(rec);
-    let bytes = 0, next = 16 << 20;
+    let bytes = 0, next = 16 << 20, nextTick = 1 << 20;
     const tk = new Ticker(16);               // freeze gate (sleeping tabs) and page-thread yields
     if (files) {
+      // progress v2: bytes read; a total only when no file is compressed (pieces count characters)
+      const gz = files.some((f) => { const u = f.data instanceof Uint8Array ? f.data : new Uint8Array(f.data); return u[0] === 0x1f && u[1] === 0x8b; });
+      const size = files.reduce((n, f) => n + (f.data?.byteLength || 0), 0);
+      step({ stage: "ingest", unit: "bytes", ...(gz ? {} : { total: size, totalKind: "exact" }), done: 0, detail: `${files.length} file${files.length === 1 ? "" : "s"}` });
       for (const f of files) {
         const rr = new RecordReader(onRecord, { onRow, slices: true });   // + its ~end tag record
         for await (const piece of fileTextPieces(f.data)) {
           rr.push(piece);
           await tk.maybe();
           bytes += piece.length;
-          if (bytes >= next) {               // progress, and a cancellation point
+          if (bytes >= nextTick) {           // progress, and a cancellation point
+            nextTick = bytes + (1 << 20);
+            step({ stage: "ingest", done: bytes, count: null });
+          }
+          if (bytes >= next) {
             next = bytes + (16 << 20);
-            step({ stage: "ingest", detail: `${Math.round(bytes / 2 ** 20)} MB, ${pb.records} rows` });
+            step({ stage: "ingest", detail: `${Math.round(bytes / 2 ** 20)} MB read, ${pb.records} records` });
           }
         }
         rr.end();
       }
+      step({ stage: "ingest", done: bytes, detail: `${Math.round(bytes / 2 ** 20)} MB read, ${pb.records} records` });
     } else if (plan) {
       if (!source) throw new Error(`${what}: Splunk windows need the app running inside Splunk Web; elsewhere pass IR files`);
       const got = await collect(source, plan, { purpose: what === "buildBaseline" ? "baseline" : "live", signal, progress: step });
       this.lastFetch = { what, plan: got.plan, slices: got.slices, rows: got.rows, bytes: got.bytes,
         target: got.plan?.target || null };
+      step({ stage: "parse", total: got.rows, totalKind: "estimate", unit: "records", done: 0 });
       for (let i = 0; i < got.texts.length; i++) {
         const rr = new RecordReader(onRecord, { onRow });
         rr.push(got.texts[i]);
         rr.end();
         got.texts[i] = null;                 // let the chunk go
+        step({ stage: "parse", done: pb.records });
         await tk.maybe();
       }
       // ir.read_ir(slices=True): one record per complete slice with its ~end f29 (the chunks
@@ -239,22 +251,22 @@ export class EngineSession {
     return pb;
   }
 
-  async buildBaseline({ files = null, plan = null, name = "baseline", mode = "replace" } = {}, { runtime = null, step = () => {}, source = null, signal = null } = {}) {
+  async buildBaseline({ files = null, plan = null, name = "baseline", mode = "replace" } = {}, { runtime = null, step = () => {}, source = null, signal = null, tr = null } = {}) {
     if (plan && Array.isArray(plan.target) && plan.target.length) throw new Error("a baseline takes no target: plan the window without one");
     const append = mode === "append" && this.state;
     const cfg = append ? this.state.cfg : Config.fromDict(this.cfg.toDict());
-    const pb = new PlanBuilder(cfg, { purpose: append ? "detect" : "baseline" });
+    const pb = new PlanBuilder(cfg, { purpose: append ? "detect" : "baseline", progress: step });
     await this.ingest("buildBaseline", { files, plan }, pb, { source, step, signal });
-    step("aggregate");
+    tr?.put("records", pb.records);
     const tick = new Ticker(16);
     const run = await pb.finishAsync(() => tick.maybe());
+    tr?.put("sessions", run.sessions);
     if (append) {
-      const added = extendBaseline(this.state, [...run]);
+      const added = extendBaseline(this.state, [...run], { progress: step });
       this.state.settle();
       return this.summary({ added });
     }
     if (run.sessions === 0) throw new Error("no sessions to build a baseline from");
-    step("build");
     this.state = buildBaseline(run, cfg, { progress: step });
     this.state.settle();
     this.baselineName = name;
@@ -270,10 +282,10 @@ export class EngineSession {
 
   need() { if (!this.state) throw new Error("build a baseline first"); }
 
-  async tune({ outlierPct = 0.5, margin = 0.02, apply = true } = {}, { runtime = null } = {}) {
+  async tune({ outlierPct = 0.5, margin = 0.02, apply = true } = {}, { runtime = null, step = () => {} } = {}) {
     this.need();
     this.state.cfg = Config.fromDict(this.state.cfg.toDict());
-    const res = await tune(this.state, outlierPct, margin, { runtime });
+    const res = await tune(this.state, outlierPct, margin, { runtime, progress: step });
     if (apply) {
       this.state.cfg.outlier_threshold = res.suggested_outlier_threshold;
       this.state.settle();
@@ -291,7 +303,7 @@ export class EngineSession {
    * on a fresh empty state with the current config; this.state, this.cfg and this.tuned are not
    * touched, and no baseline needs to be loaded.
    */
-  async detect({ files = null, plan = null, learn = false, detail = true, target = null, context = null, baseline = true } = {}, { runtime = null, step = () => {}, source = null, signal = null, ctx = null } = {}) {
+  async detect({ files = null, plan = null, learn = false, detail = true, target = null, context = null, baseline = true } = {}, { runtime = null, step = () => {}, source = null, signal = null, ctx = null, tr = null } = {}) {
     const cold = baseline === false;
     if (cold) {
       if (target === null || target === undefined) throw new Error("a run without a baseline needs a target");
@@ -337,18 +349,22 @@ export class EngineSession {
       st.cfg.threat_ips = list;
       feed = stats.fed ? stats.sha256 : null;
     }
-    const pb = new PlanBuilder(st.cfg, { purpose: "detect", target: tgt });
+    const pb = new PlanBuilder(st.cfg, { purpose: "detect", target: tgt, progress: step });
     let report;
     try {
       await this.ingest("detect", { files, plan }, pb, { source, step, signal });
-      step("aggregate");
+      tr?.put("records", pb.records);
       const tick = new Ticker(16);
       const run = await pb.finishAsync(() => tick.maybe());
-      report = await detect(run, st, { learn, detail, runtime, progress: step, baseline: !cold });
+      tr?.put("sessions", run.sessions);
+      report = await detect(run, st, { learn, detail, runtime, progress: step, baseline: !cold, tracker: tr });
+      step({ stage: "analyst", total: report.anomalies.length, unit: "anomalies", done: 0 });
       analyseAll(report, { campaignMinKeys: st.cfg.campaign_min_keys });
+      step({ stage: "analyst", done: report.anomalies.length });
     } finally { st.cfg.threat_ips = static0; }    // the feed is run-scoped: never saved
     if (report.results_file) { report.results = report._results; delete report._results; delete report.results_file; }
     if (ctxIn) {
+      step("attach");
       if (live) ctxIn.scope_ips = CTX.scope(report, st.cfg.toDict(), CTX.settingsFromDict(ctxIn.settings).settings).ips;
       CTX.attach(report, ctxIn, st.cfg.toDict());
     }
@@ -421,6 +437,33 @@ export class EngineSession {
   }
 }
 
+/**
+ * The job's parameters for the progress panel (DESIGN.md 8.4.3): built from the RPC arguments
+ * only (never a token, a URL or file contents), shown on the panel's second line.
+ */
+export function jobParams(op, a = {}, o = {}) {
+  const p = a.plan || null;
+  const w = p ? [Number(p.earliest ?? p.window?.[0]), Number(p.latest ?? p.window?.[1])] : null;
+  const t = a.target ?? null;
+  const ips = t === null ? null : (Array.isArray(t) ? t : typeof t === "string" ? [t] : Array.isArray(t.ips) ? t.ips : typeof t.ips === "string" ? [t.ips] : []);
+  const out = { source: a.files ? "files" : p ? "splunk" : null };
+  if (a.files) out.files = a.files.length;
+  if (w && w.every(Number.isFinite)) out.window = w;
+  else if (Array.isArray(t?.window) && t.window.length === 2 && t.window.every((x) => Number.isFinite(Number(x)))) out.window = t.window.map(Number);
+  if (op === "buildBaseline") { out.mode = a.mode === "append" ? "append" : "replace"; out.baselineName = typeof a.name === "string" ? a.name.slice(0, 64) : "baseline"; }
+  if (op === "detect") {
+    out.target = ips ? ips.slice(0, 16).map((x) => String(x).slice(0, 64)) : null;
+    out.baseline = a.baseline === false ? "none" : ips ? "used" : null;
+    out.learn = !!a.learn;
+    out.detail = a.detail !== false;
+    out.context = !!o.context;
+  }
+  if (op === "planIr") { out.source = "splunk"; out.purpose = a.purpose || "baseline"; if (Number.isFinite(Number(a.earliest)) && Number.isFinite(Number(a.latest))) out.window = [Number(a.earliest), Number(a.latest)]; }
+  const budget = Number(p?.budgetRows ?? a.budgetRows);
+  if (Number.isFinite(budget) && budget > 0) out.budgetRows = budget;
+  return out;
+}
+
 /** The context settings file of this Splunk user (design ctx 8). */
 const CTX_SETTINGS_PATH = "settings/splunk_context.json";
 
@@ -439,12 +482,32 @@ const VIEW_METHODS = ["overview", "anomalies", "facets", "session", "explain", "
 /** The engine-worker methods (worker/host.js registerMethods): fn(args, host, {signal}) */
 export function engineMethods() {
   const sess = (host) => (host.wpEngine ||= new EngineSession());
-  const progress = (host, signal) => (stage) => {
-    if (signal?.aborted) throw new DOMException("cancelled", "AbortError");
-    if (stage && typeof stage === "object") {
-      host.emit?.({ type: "progress", stage: stage.detail ? `${stage.stage}: ${stage.detail}` : stage.stage, done: stage.done, total: stage.total, unit: stage.total ? "slices" : undefined });
-    } else host.emit?.({ type: "progress", stage });
+  // progress v2 (DESIGN.md 8.4): one Tracker per RPC call, routed by the call id x.id
+  const tracked = async (host, x, op, a, o, fn, outcome = null) => {
+    const p = planStages(op, a, o);
+    const tr = new Tracker({ emit: typeof host.emit === "function" ? (ev) => host.emit(ev) : null, job: x?.id ?? null, op,
+      signal: x?.signal || null, params: jobParams(op, a, o) });
+    tr.plan(p.ids, { skipped: p.skipped });
+    const rt = host.rt?.status?.();
+    if (rt) tr.compute({ rung: rt.rung, kernel: rt.kernel || null, P: rt.P ?? null, fellBack: null });
+    if (host.wpTrackers) host.wpTrackers.add(tr); else host.wpTrackers = new Set([tr]);
+    try {
+      const out = await fn(tr);
+      tr.end("done", outcome ? outcome(out, tr) : null);
+      return out;
+    } catch (e) {
+      const info = { name: e?.name || "Error", message: e?.message || String(e), stage: tr.cur?.id || null };
+      if (Array.isArray(e?.errors)) info.items = e.errors.slice(0, 10).map(String);
+      if (Array.isArray(e?.errors) && e.errors.length > 10) info.more = e.errors.length - 10;
+      else if (e?.slice?.id) info.items = [String(e.slice.id)];
+      tr.end(e?.name === "AbortError" ? "cancelled" : "failed", null, info);
+      throw e;
+    } finally { host.wpTrackers.delete(tr); }
   };
+  const runOutcome = (out, tr) => (out ? { sessions: out.sessions ?? null, anomalies: out.anomalies ?? null, flagged: tr.counts.flagged ?? null,
+    patterns: tr.counts.patterns ?? null, campaigns: tr.counts.campaigns ?? null, classified: tr.counts.classified ?? null,
+    runId: out.runId ?? null, baseline: out.target ? out.target.baseline || "used" : null } : null);
+  const baseOutcome = (out) => (out ? { version: out.version ?? null, sessions: out.rows ?? null, added: out.added ?? null, name: out.name ?? null } : null);
   // the Splunk source of this engine (one per init; it remembers the export → jobs fallback)
   const source = (host) => {
     if (host.wpSourceFor !== host.args) { host.wpSource = splunkSource(host.args); host.wpSourceFor = host.args; }
@@ -490,6 +553,10 @@ export function engineMethods() {
     const s = sess(host);
     const [m, cr] = s.ctxRun(runId);
     const gen = ++cr.gen;
+    // progress v2: a background job of its own (the Threat IPs chip shows it), never the panel's
+    const tr = new Tracker({ emit: typeof host.emit === "function" ? (ev) => host.emit(ev) : null, job: `ctx:${m.runId}`, op: "ctxPostpass", params: { runId: m.runId } });
+    tr.plan(["context"]).stage("context", { total: 3, unit: "searches", done: 0, detail: "Splunk context probes" });
+    let ok = false;
     // `fetching` names the post-pass in flight: a settings change bumps gen (this result is then
     // stale) but starts no fetch, so pending must still be cleared when this one ends
     cr.fetching = gen;
@@ -501,6 +568,7 @@ export function engineMethods() {
       const f = fetcher(host);
       if (!f) throw Object.assign(new Error("Splunk context needs the app inside Splunk Web"), { reason: "not_splunk" });
       const probe = cr.probe && Date.now() / 1000 - cr.probe.at < 600 ? cr.probe : await f.probe({ settings });
+      tr.set({ done: 1, detail: "ip_intel" }).pulse();
       const window = cr.window || winOf(m.r);
       if (!window) throw new Error("the run has no window");
       const fw = cr.fetchWindow || [window[0] - PAD_DEFAULT, window[1] + PAD_DEFAULT];
@@ -510,15 +578,22 @@ export function engineMethods() {
       const scopeIps = CTX.scope(m.r, cfg, set).ips;
       let ti = cr.input?.ti || null;
       if (!ti) ti = set.ti_mode === "off" ? { status: "off", reason: "disabled", mode: "off" } : await f.ti({ settings: set, window: fw, target: cr.target || null, probe });
+      tr.set({ done: 2, detail: `context of ${scopeIps.length} address${scopeIps.length === 1 ? "" : "es"}` }).pulse();
       const post = await f.postpass({ scopeIps, settings: set, window, probe, tiInput: ti });
+      tr.set({ done: 3 });
+      ok = true;
       const input = makeInput({ settings: set, es: probe.es, window, fetchWindow: fw, fetchedAt: Math.floor(Date.now() / 1000), target: cr.target || null, scopeIps, ti, post });
       if (gen !== cr.gen) return { applied: false, stale: true };      // a newer fetch or settings change won
       return s.ctxApply(m.runId, input, { gen });
     } catch (e) {
       // a reason code only: Splunk's own message text is never shown as the status (design 11.4)
       if (gen === cr.gen) { cr.pending = false; cr.error = typeof e.reason === "string" ? e.reason : e.name === "AbortError" ? "interrupted" : "error"; }
+      tr.end(e?.name === "AbortError" ? "cancelled" : "failed", null, { name: e?.name || "Error", message: typeof e?.reason === "string" ? e.reason : "error", stage: "context" });
       throw e;
-    } finally { if (cr.fetching === gen) { cr.fetching = null; cr.pending = false; changed(host, m.runId, cr); } }
+    } finally {
+      if (ok) tr.end("done");
+      if (cr.fetching === gen) { cr.fetching = null; cr.pending = false; changed(host, m.runId, cr); }
+    }
   };
   const ctx = {
     ctxSettings: async (a, host) => ({ ...(await loadCtxSettings(host)), defaults: CTX.DEFAULTS, inSplunk: !!source(host) }),
@@ -579,7 +654,10 @@ export function engineMethods() {
         const ips = Array.isArray(p.target) || typeof p.target === "string" ? p.target : p.target.ips;
         req.target = [...Target.parse(ips ?? []).cidrs];
       }
-      return src.plan(req, { signal: x.signal });
+      return tracked(host, x, "planIr", p, {}, (tr) => {
+        tr.stage("plan", { total: req.target && req.extras ? 3 : 2, unit: "searches" });
+        return src.plan(req, { signal: x.signal, onSearch: () => tr.add(1).pulse() });
+      }, (out) => (out ? { slices: out.slices?.length ?? null, estRows: out.estRows ?? null, sampled: !!out.sampled } : null));
     },
     // the bundled CISA rule tables and the ones the config enables (settings view); describe:
     // display fields of hit ids ({ids, source}) -> [{id, list, category, confidence, value, ...}]
@@ -598,10 +676,22 @@ export function engineMethods() {
       const s = st.stats();
       return { ...s, postings: s.longest_postings };
     },
-    buildBaseline: async (a, host, x = {}) => sess(host).buildBaseline(a || {}, { runtime: host.rt || null, step: progress(host, x.signal), source: source(host), signal: x.signal }),
-    tune: async (a, host) => sess(host).tune(a || {}, { runtime: host.rt || null }),
+    buildBaseline: async (a, host, x = {}) => {
+      const s = sess(host), args = a || {};
+      const o = { bare: !!args.plan && !isPlanned(args.plan), append: args.mode === "append" && !!s.state,
+        patterns: !!(args.mode === "append" && s.state ? s.state.cfg : s.cfg).patterns };
+      return tracked(host, x, "buildBaseline", args, o, (tr) => s.buildBaseline(args, { runtime: host.rt || null, step: tr.step, source: source(host), signal: x.signal, tr }), baseOutcome);
+    },
+    tune: async (a, host, x = {}) => tracked(host, x, "tune", a || {}, {}, (tr) => sess(host).tune(a || {}, { runtime: host.rt || null, step: tr.step }),
+      (out) => (out ? { sessions: out.sessions, queries: out.queries, threshold: out.suggested_outlier_threshold } : null)),
     detect: async (a, host, x = {}) => {
-      const out = await sess(host).detect(a || {}, { runtime: host.rt || null, step: progress(host, x.signal), source: source(host), signal: x.signal, ctx: { live: live(host) } });
+      const s = sess(host), args = a || {};
+      let ctxOn = false;
+      if (args.context?.input) ctxOn = "input";
+      else if (args.context && !args.learn) { try { ctxOn = (await loadCtxSettings(host)).settings.enabled && !!source(host) ? "live" : false; } catch { ctxOn = false; } }
+      const cfgNow = args.baseline === false || !s.state ? s.cfg : s.state.cfg;
+      const o = { bare: !!args.plan && !args.files && !isPlanned(args.plan), context: ctxOn, patterns: !!cfgNow?.patterns };
+      const out = await tracked(host, x, "detect", args, o, (tr) => s.detect(args, { runtime: host.rt || null, step: tr.step, source: source(host), signal: x.signal, ctx: { live: live(host) }, tr }), runOutcome);
       // [3]: the post-pass runs after the report is shown (not awaited; the generation guards it)
       if (out.context?.pending) postpass(host, out.runId).catch(() => {});
       return out;

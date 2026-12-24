@@ -48,7 +48,7 @@ export function splitSlice(slice, minSeconds = 300) {
 /**
  * → {slice, rows, bytes, chunks, attempts} or {slice, split: [s1, s2]}.
  */
-export async function runSlice(source, slice, { onChunk, onDiscard, signal, chunkBytes = CHUNK_BYTES,
+export async function runSlice(source, slice, { onChunk, onDiscard, onRetry, signal, chunkBytes = CHUNK_BYTES,
                                                 tries = 3, backoffMs = 1000, minSplit = 300 } = {}) {
   const wantSentinel = slice.sentinel !== false;
   let lastErr = null;
@@ -87,7 +87,10 @@ export async function runSlice(source, slice, { onChunk, onDiscard, signal, chun
       }
     }
     if (delivered) await onDiscard?.(slice, attempt);
-    if (attempt + 1 < tries) await sleep(backoffMs * 2 ** attempt, signal);
+    if (attempt + 1 < tries) {
+      onRetry?.(slice, attempt, lastErr?.message || String(lastErr), backoffMs * 2 ** attempt);
+      await sleep(backoffMs * 2 ** attempt, signal);
+    }
   }
   throw lastErr instanceof SliceError ? lastErr
     : new SliceError(`slice ${slice.id} failed after ${tries} tries: ${lastErr?.message || lastErr}`, { slice, cause: lastErr });
@@ -98,7 +101,7 @@ export async function runSlice(source, slice, { onChunk, onDiscard, signal, chun
  * come back in plan order (a split slice's halves in its place). `skip(slice)` → true leaves a
  * slice out (already cached or complete in a resumed job).
  */
-export async function runPlan(source, plan, { concurrency = 2, onSlice, skip, semaphore = null, ...opts } = {}) {
+export async function runPlan(source, plan, { concurrency = 2, onSlice, onSplit, skip, semaphore = null, ...opts } = {}) {
   const queue = plan.slices.map((s, i) => ({ s, key: [i] }));
   const done = [];
   let failed = null;
@@ -111,7 +114,7 @@ export async function runPlan(source, plan, { concurrency = 2, onSlice, skip, se
         const rel = semaphore ? await semaphore.acquire(opts.signal) : null;
         let r;
         try { r = await runSlice(source, s, opts); } finally { rel?.(); }
-        if (r.split) { r.split.forEach((p, k) => queue.unshift({ s: p, key: key.concat(k) })); continue; }
+        if (r.split) { onSplit?.(s, r.split); r.split.forEach((p, k) => queue.unshift({ s: p, key: key.concat(k) })); continue; }
         done.push({ key, r });
         await onSlice?.(r);
       } catch (e) { failed = e; }

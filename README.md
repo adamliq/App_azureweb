@@ -137,8 +137,8 @@ engine's byte for byte. Click an image for full size. To try it yourself, open t
 | [![Classification](screenshots/28-classification-overview.png)](screenshots/28-classification-overview.png) | [![Classification in Anomalies](screenshots/29-classification-anomalies.png)](screenshots/29-classification-anomalies.png) |
 | **Classification in Investigate**: `203.0.113.150`'s sessions with Attack and Execution columns, the execution mix, the highest tier and the statement of its riskiest session ("High-confidence automated attack with adaptive behaviour; AI involvement unconfirmed.") | **Classification by host** (Assets): per edge host, sessions by attack tier and execution, the unknown share, mean telemetry completeness and AI tooling recorded from host evidence only |
 | [![Classification in Investigate](screenshots/30-classification-investigate.png)](screenshots/30-classification-investigate.png) | [![Classification by host](screenshots/31-classification-assets.png)](screenshots/31-classification-assets.png) |
-| **Analyse one IP without a baseline**: *Use baseline* unticked on the demo (it is checked when a baseline is loaded, and forced off and explained when none is): the address is analysed from the window alone, with the current settings; only pattern matches are flagged, so 0 flagged is possible (browser harness, not the docker e2e) | |
-| [![Use baseline off](screenshots/32-data-use-baseline.png)](screenshots/32-data-use-baseline.png) | |
+| **Analyse one IP without a baseline**: *Use baseline* unticked on the demo (it is checked when a baseline is loaded, and forced off and explained when none is): the address is analysed from the window alone, with the current settings; only pattern matches are flagged, so 0 flagged is possible (browser harness, not the docker e2e) | **Job panel, mid-run**: *Run the demo again* while it builds the demo baseline: the phase and step, the current stage (here joining sources, 25 of 128 shards), and Details with every phase and engine stage, its count and time, the compute rung and the running counts (browser harness) |
+| [![Use baseline off](screenshots/32-data-use-baseline.png)](screenshots/32-data-use-baseline.png) | [![Job panel](screenshots/33-job-panel.png)](screenshots/33-job-panel.png) |
 
 ## Overview
 
@@ -201,6 +201,15 @@ Two ways to run the same engine, with the same results:
    Front Door backends, APIM VIPs, trusted proxies, known scanners, sensitive routes and
    threat-intel ranges.
 
+While a job runs (Plan, Build, Analyse, Analyse one IP, Tune, the demo), the panel at the
+bottom right shows what it is doing: the stage ("Fetching from Splunk", "Building sessions",
+"Classifying sessions" …) as "Step n of m", rows or sessions done out of the total (a `~` marks
+the plan's estimate), the rate and, once it can be known, the time left in that stage, the
+Splunk search job, and warnings such as sampling or retried slices. **Details** lists every
+stage with its time and count (stages a run without a baseline does not need are shown as "not
+run (no baseline)"). **Cancel** stops only that job. When it ends the panel keeps a summary
+("Done in 41 s · 5,120 sessions · 12 flagged") until you close it.
+
 Permissions, Edge settings, sizing and troubleshooting are in
 [splunk/README.md](splunk/README.md).
 
@@ -216,6 +225,11 @@ webprint detect wp_demo/live.jsonl wp_demo/live_extras.jsonl --state wp_demo/sta
     --report wp_demo/live.report.json            # exit status 2 = anomalies found
 webprint patterns show --state wp_demo/state --campaigns   # campaigns and kill chains
 ```
+
+Add `--progress` (on by default when stderr is a terminal; `--no-progress` turns it off) for
+`WEBPRINT_PROGRESS` JSON lines on stderr: the step, done / total, unit, rate, an ETA when it can
+be known, warnings and counts, and a summary line at the end. stdout and the files written do
+not change.
 
 The report's `ips` block holds the Threat IPs metrics (rows for every anomalous address and the
 500 busiest others, the rest summed in `other`), and `detect` prints a short "Top threat IPs"

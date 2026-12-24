@@ -139,6 +139,47 @@
 .wp-progress .track i { display: block; height: 100%; background: var(--accent); transition: width .2s; }
 .wp-progress .track.indeterminate i { width: 30% !important; animation: wp-indet 1.2s infinite ease-in-out; }
 @keyframes wp-indet { 0% { transform: translateX(-100%); } 100% { transform: translateX(340%); } }
+/* job panel v2 (splunk/DESIGN.md 8.4): fixed line heights and tabular numbers, so ticks never shift
+   the layout; Details grows the panel upwards (it is fixed to the bottom) */
+.wp-progress { font-size: 12.5px; max-height: calc(100vh - 40px); display: flex; flex-direction: column; }
+.wp-progress .ln { height: 18px; line-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.wp-progress .tnum, .wp-progress .el { font-variant-numeric: tabular-nums; }
+.wp-progress .hd { display: flex; align-items: center; gap: 8px; height: 24px; line-height: 24px; }
+.wp-progress .hd .ttl { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wp-progress .hd .el { flex: none; color: var(--text-secondary); }
+.wp-progress .hd .wp-btn[aria-disabled="true"] { opacity: .65; cursor: default; }
+.wp-progress .lbl { display: flex; justify-content: space-between; gap: 8px; }
+.wp-progress .lbl b { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.wp-progress .lbl span { flex: none; }
+.wp-progress .more { display: block; text-align: left; width: 100%; padding: 0; }
+.wp-progress .pl { font-size: 11.5px; }
+.wp-progress .wn { border-left: 3px solid var(--warning); padding-left: 6px; }
+.wp-progress .sum { height: 36px; line-height: 18px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.wp-progress .dt { display: block; text-align: left; padding: 0; width: auto; margin-top: 2px; }
+.wp-progress .det { max-height: 50vh; overflow-y: auto; border-top: 1px solid var(--border-strong); margin-top: 6px; padding-top: 6px; }
+.wp-progress .stages, .wp-progress .kids, .wp-progress .warns { list-style: none; margin: 0; padding: 0; }
+.wp-progress .st { display: flex; gap: 6px; height: 18px; line-height: 18px; white-space: nowrap; }
+.wp-progress .st .ic { flex: none; width: 12px; text-align: center; }
+.wp-progress .st .nm { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.wp-progress .st .nn { flex: none; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.wp-progress .st.in { padding-left: 16px; }
+.wp-progress .st.current .nm { font-weight: 600; }
+.wp-progress .st.done .ic { color: var(--good-text); }
+.wp-progress .st.skipped, .wp-progress .st.pending { color: var(--text-secondary); }
+.wp-progress .st.failed .ic, .wp-progress .st.cancelled .ic { color: var(--critical); }
+.wp-progress .warns li { line-height: 18px; border-left: 3px solid var(--warning); padding-left: 6px; margin: 2px 0; }
+.wp-progress .counts { display: grid; grid-template-columns: auto 1fr; gap: 0 12px; margin: 6px 0 0; }
+.wp-progress .counts dt { color: var(--text-secondary); }
+.wp-progress .counts dd { margin: 0; text-align: right; }
+.wp-progress .items ul { margin: 2px 0; padding-left: 16px; max-height: 90px; overflow-y: auto; }
+.wp-progress.end.done .track i { background: var(--good); }
+.wp-progress.end.failed .track i { background: var(--critical); }
+.wp-progress.end.cancelled .track i { background: var(--warning); }
+@media (prefers-reduced-motion: reduce) {
+  .wp-progress .track.indeterminate i { animation: none; width: 100% !important;
+    background: repeating-linear-gradient(45deg, var(--accent) 0 8px, transparent 8px 16px); }
+  .wp-progress .track i { transition: none; }
+}
 .wp-toasts { position: fixed; left: 20px; bottom: 20px; z-index: 60; display: flex; flex-direction: column; gap: 8px; max-width: min(520px, calc(100vw - 420px)); }
 .wp-toast { background: var(--surface-1); border: 1px solid var(--border-strong); border-left: 4px solid var(--accent); border-radius: 8px;
   padding: 7px 12px; box-shadow: 0 6px 20px rgba(0,0,0,.15); font-size: 12.5px; }

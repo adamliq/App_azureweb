@@ -45,7 +45,7 @@ async function timed(name, f) {
   let prev = performance.now(), prevName = "start";
   const step = (s) => {
     const label = s && typeof s === "object" ? s.stage : s;
-    if (label === "ingest") return;
+    if (label === "ingest" || label === prevName || label === undefined) return;   // v2 steps repeat their stage
     const n = performance.now();
     sub.push([prevName, Math.round(n - prev)]);
     prev = n; prevName = label;

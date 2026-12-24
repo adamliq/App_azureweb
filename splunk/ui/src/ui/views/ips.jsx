@@ -380,14 +380,16 @@ function CisaTotals({ c }) {
 }
 
 /** The status chip (11.1) with its menu: Refresh, Download context input, Copy to clipboard. */
-function CtxChip({ c, now, pending, canFetch, onRefresh, onExport, onCopy, error }) {
+function CtxChip({ c, now, pending, canFetch, onRefresh, onExport, onCopy, error, bg = null }) {
+  // the post-pass's own progress (progress v2 background job): "Splunk context: 1 of 3 searches"
+  const bgText = bg?.cur ? `Splunk context: ${bg.cur.detail || "loading"}${typeof bg.cur.done === "number" && bg.cur.total ? ` (${bg.cur.done} of ${bg.cur.total})` : ""}` : null;
   const p = chipParts(c, now);
   const a = asOf(c, now);
   return (
     <div class="wp-ctx-chip" data-testid="ctx-chip" role="group" aria-label="Splunk context status">
       <span><b>Splunk context:</b> {p.es}</span>
       {p.sources.map((x) => <span key={x.name} class={x.ok ? "ok" : "na"} title={x.title || undefined} data-testid={`ctx-chip-${x.name}`}>{x.text}</span>)}
-      <span class={a.stale ? "wp-stale" : ""} data-testid="ctx-asof">{pending ? "loading\u2026" : a.stale ? `${a.text.replace("ES as of", "as of")} (stale, refresh)` : a.text.replace("ES as of", "as of")}</span>
+      <span class={a.stale ? "wp-stale" : ""} data-testid="ctx-asof">{pending ? (bgText || "loading\u2026") : a.stale ? `${a.text.replace("ES as of", "as of")} (stale, refresh)` : a.text.replace("ES as of", "as of")}</span>
       {error && <span class="na" data-testid="ctx-chip-error" title={ctxReason(error)}>last fetch: {ctxReason(error)}</span>}
       <span class="wp-row" style={{ gap: "4px" }}>
         {canFetch && <button class="wp-btn sm" type="button" disabled={pending} onClick={onRefresh} data-testid="ctx-refresh">Refresh</button>}
@@ -431,7 +433,7 @@ function CtxLists({ api, run, ctxGen, c, onInvestigate }) {
 }
 
 export function IpsView() {
-  const { api, run, setTab, theme, investigate, focus, setFocus, ctxGen = 0, toast, runOp } = useContext(Ctx);
+  const { api, run, setTab, theme, investigate, focus, setFocus, ctxGen = 0, toast, runOp, bgJob = null } = useContext(Ctx);
   const can = !!run && api.can("ipsSummary");
   const sum = useAsync(() => (can ? api.q("ipsSummary") : null), [run?.runId, can, ctxGen]);
   // Splunk context of the run: pending while the post-pass runs (the ES filter is disabled then)
@@ -511,7 +513,7 @@ export function IpsView() {
     <div class="wp-grid wp-ips" data-testid="ips-view">
       <Tiles s={s} setFilter={pickFilter} pickEs={pickEs} esPending={esPending} />
       {notes.length > 0 && <div class="wp-banners" style={{ padding: 0 }} data-testid="ips-notes">{notes.map((n) => <div key={n} class="wp-banner info">{n}</div>)}</div>}
-      {cx && <CtxChip c={cx} now={nowS} pending={esPending} error={ctxError} canFetch={!run.readOnly && !!cst.data?.inSplunk && !!cst.data?.enabled && api.has("ctxFetch")}
+      {cx && <CtxChip c={cx} now={nowS} pending={esPending} bg={bgJob?.params?.runId === run.runId || bgJob?.job === `ctx:${run.runId}` ? bgJob : null} error={ctxError} canFetch={!run.readOnly && !!cst.data?.inSplunk && !!cst.data?.enabled && api.has("ctxFetch")}
         onRefresh={refresh} onExport={exportInput ? () => exportInput(false) : null} onCopy={exportInput ? () => exportInput(true) : null} />}
       {cx && cx.notes?.length > 0 && <details class="wp-details" data-testid="ctx-notes"><summary>Splunk context notes ({fmtNum(cx.notes.length)})</summary>
         <ul class="wp-small" style={{ margin: "4px 0 0 18px", padding: 0 }}>{cx.notes.map((n) => <li key={n}>{n}</li>)}</ul></details>}

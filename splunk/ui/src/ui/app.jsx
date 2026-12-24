@@ -4,7 +4,10 @@ import { useState, useEffect, useCallback, useRef, useMemo } from "preact/hooks"
 import { createContext } from "preact";
 import { fmtNum, rungLabel, storageLabel } from "./format.js";
 import { CapabilityBanner, bannerNotes } from "./components/CapabilityBanner.jsx";
-import { Progress } from "./components/Progress.jsx";
+import { Progress, viewOf } from "./components/Progress.jsx";
+import { progressSinks } from "./model/api.js";
+import { mergeSnap, stepOf, summaryText, jobTitle, PHASE_LABEL } from "./jobs.js";
+import { stageLabel } from "../engine/progress.js";
 import { OverviewView } from "./views/overview.jsx";
 import { AnomaliesView } from "./views/anomalies.jsx";
 import { PatternsView } from "./views/patterns.jsx";
@@ -68,7 +71,17 @@ export function App({ api, env, boot = null }) {
     const h = parseHash(location.hash).tab;
     return TABS.some(([k]) => k === h) ? h : null;
   });
-  const [op, setOp] = useState(null);
+  // jobs (progress v2, splunk/DESIGN.md 8.4): every runOp is a page job with its own panel state;
+  // the engine's snapshots reach it through its AbortSignal's sink (model/api.js progressSinks)
+  const jobsRef = useRef(new Map());
+  const [jobs, setJobs] = useState([]);
+  const [activeId, setActiveId] = useState(null);
+  const [bgJob, setBgJob] = useState(null);         // the Splunk context post-pass (Threat IPs chip)
+  const [clock, setClock] = useState(Date.now());
+  const jobSeq = useRef(0);
+  const jobHistory = useRef([]);
+  const flushT = useRef(null);
+  const lastFlush = useRef(0);
   // Splunk context generation: bumps when a run's context changed (late arrival, refresh, load)
   const [ctxGen, setCtxGen] = useState(0);
   const [toasts, setToasts] = useState([]);
@@ -145,11 +158,79 @@ export function App({ api, env, boot = null }) {
     lastTab.current = tab;
   }, [tab]);
 
+  // ------------------------------------------------------------------ jobs
+  const TERMINAL = ["done", "failed", "cancelled"];
+  const flushJobs = useCallback(() => {
+    if (flushT.current) { clearTimeout(flushT.current); flushT.current = null; }
+    lastFlush.current = Date.now();
+    setJobs([...jobsRef.current.values()].map((j) => ({ ...j })));
+  }, []);
+  /** at most one render per 250 ms for ticks; stage changes, warnings and the end at once */
+  const scheduleJobs = useCallback((now = false) => {
+    if (now) { flushJobs(); return; }
+    if (flushT.current) return;
+    flushT.current = setTimeout(() => { flushT.current = null; flushJobs(); }, Math.max(0, 250 - (Date.now() - lastFlush.current)));
+  }, [flushJobs]);
+  /** The panel's polite live region: stage changes, first warnings and the end only, at most
+   * 3 changes a second (a faster change waits; the end is spoken at once). */
+  const LIVE_MS = 360;
+  const setLive = useCallback((j, text) => {
+    const now = Date.now();
+    if (j.liveTimer) { clearTimeout(j.liveTimer); j.liveTimer = null; }
+    // the end and Cancelling are never dropped, but they wait for the spacing too
+    if (now - (j.liveAt || 0) >= LIVE_MS) { j.live = text; j.liveAt = now; return; }
+    j.liveTimer = setTimeout(() => { j.liveTimer = null; j.live = text; j.liveAt = Date.now(); scheduleJobs(true); }, LIVE_MS - (now - j.liveAt));
+  }, [scheduleJobs]);
+  const logLine = (level, message) => { logs.current = [...logs.current.slice(-300), { at: Date.now(), level, message }]; };
+  /** One engine event for page job `id` (its current phase when it has phases). */
+  const onChild = useCallback((id, ev) => {
+    const j = jobsRef.current.get(id);
+    if (!j || TERMINAL.includes(j.status)) return;
+    const holder = j.phases ? (j.phases.find((p) => p.state === "current") || j.phases[j.phases.length - 1]) : j;
+    const prev = holder.child || null;
+    const next = mergeSnap(prev, ev);
+    if (next === prev) return;
+    holder.child = next;
+    let now = false;
+    const sid = next.cur?.id || null;
+    const key = `${holder.id || ""}:${next.job ?? ""}:${sid}`;
+    if (sid && key !== j.lastStage) {
+      j.lastStage = key;
+      const { n, m } = stepOf(next.stages);
+      setLive(j, m ? `Step ${n} of ${m}: ${stageLabel(sid)}` : stageLabel(sid));
+      logLine("info", `${j.title}: ${stageLabel(sid)}${next.cur.detail ? ` (${next.cur.detail})` : ""}`);
+      now = true;
+    }
+    for (const w of next.warn || []) {
+      const wk = `${w.code}:${w.key || ""}`;
+      if (j.warnSeen.has(wk)) continue;
+      j.warnSeen.add(wk);
+      logLine("warn", `${j.title}: ${w.text || w.code}`);
+      if (!j.warnCodes.has(w.code)) { j.warnCodes.add(w.code); setLive(j, w.text || w.code); }
+      now = true;
+    }
+    scheduleJobs(now);
+  }, [scheduleJobs, setLive]);
+
+  // elapsed time between events: one 1 s timer, only while a job runs
+  const anyRunning = jobs.some((j) => !TERMINAL.includes(j.status));
+  useEffect(() => {
+    if (!anyRunning) return undefined;
+    const t = setInterval(() => setClock(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [anyRunning]);
+
   useEffect(() => {
     if (!engine) return undefined;
     return engine.on((ev) => {
-      if (ev.type === "progress") setOp((o) => (o ? { ...o, stage: ev.stage, done: ev.done, total: ev.total, unit: ev.unit, rate: ev.rate } : o));
-      else if (ev.type === "log") {
+      if (ev.type === "progress") {
+        if (ev.v >= 2) { if (ev.op === "ctxPostpass") setBgJob(TERMINAL.includes(ev.status) ? null : ev); }
+        else {
+          // v1 events (m_testJob, older engines) go to the newest running job without a v2 child
+          const run = [...jobsRef.current.values()].reverse().find((j) => !TERMINAL.includes(j.status) && !(viewOf(j)?.v >= 2));
+          if (run) onChild(run.id, ev);
+        }
+      } else if (ev.type === "log") {
         logs.current = [...logs.current.slice(-300), { at: Date.now(), ...ev }];
         if (ev.level === "warn" || ev.level === "error") toast(ev.message, ev.level);
       } else if (ev.type === "capsChanged") {
@@ -164,27 +245,109 @@ export function App({ api, env, boot = null }) {
     });
   }, [engine]);
 
-  /** Run a long operation with the job panel and an error toast; fn(signal) → result. */
-  const runOp = useCallback(async (name, fn, { quiet = false } = {}) => {
+  /** Close page job `id`: status, the summary (kept on the panel until dismissed or a new job). */
+  const finishJob = useCallback((id, status, err = null) => {
+    const j = jobsRef.current.get(id);
+    if (!j) return;
+    const views = j.phases ? j.phases.map((p) => p.child).filter(Boolean) : [j.child].filter(Boolean);
+    const last = views[views.length - 1] || null;
+    const failedChild = views.find((x) => x.summary && x.summary.status !== "done") || null;
+    j.status = status;
+    j.secs = (Date.now() - j.t0) / 1000;
+    const curPhase = j.phases?.find((p) => p.state === "current") || null;
+    if (j.phases) {
+      for (const p of j.phases) {
+        if (p.state === "current") { p.state = status === "done" ? "done" : status; p.secs = (Date.now() - (p.t0 || j.t0)) / 1000; }
+      }
+      // the demo's restore and verify run in finally blocks: the failing phase is the child's
+      if (status !== "done" && failedChild) {
+        const fp = j.phases.find((p) => p.child === failedChild);
+        if (fp) for (const p of j.phases) if (p !== fp && p.state === status) p.state = "done";
+        if (fp) fp.state = status;
+      }
+    }
+    j.failedStage = status === "done" ? null : failedChild?.summary?.failedStage || last?.cur?.id || (curPhase ? null : null);
+    if (status !== "done" && !j.failedStage && curPhase && !failedChild) j.failedPhase = curPhase.id;
+    const items = Array.isArray(err?.errors) ? err.errors.slice(0, 10).map(String) : failedChild?.summary?.error?.items || null;
+    j.error = err ? { name: err.name || "Error", message: err.message || String(err), items, more: Array.isArray(err?.errors) && err.errors.length > 10 ? err.errors.length - 10 : 0 } : null;
+    const withSum = [...views].reverse().find((x) => x.summary?.outcome) || null;
+    j.outcome = withSum?.summary?.outcome || null;
+    j.counts = { ...(withSum?.summary?.counts || last?.counts || {}) };
+    j.warn = views.flatMap((x) => x.warn || []);
+    j.summaryText = summaryText(j);
+    if (status !== "done" && !j.failedStage && j.failedPhase && status !== "cancelled") j.summaryText = j.summaryText.replace(/^Failed/, `Failed during ${PHASE_LABEL[j.failedPhase] || j.failedPhase}`);
+    j.cold0 = status === "done" && j.params?.baseline === "none" && !(j.counts.flagged ?? j.outcome?.anomalies);
+    setLive(j, j.summaryText);
+    logLine(status === "done" ? "info" : "warn", `${j.title}: ${j.summaryText}`);
+    jobHistory.current = [...jobHistory.current.slice(-9), { id: j.id, name: j.name, title: j.title, status, secs: j.secs, summary: j.summaryText, at: Date.now() }];
+    scheduleJobs(true);
+  }, [scheduleJobs, setLive]);
+
+  /** Run a long operation with the job panel and an error toast; fn(signal, track) → result.
+   * opts: {quiet, params (the job's parameters for its title and second line), phases (the page
+   * phases of a composite job: track.phase(id) starts one), demo, title}. */
+  const runOp = useCallback(async (name, fn, { quiet = false, params = null, phases = null, demo = false, title = null } = {}) => {
     const ctl = new AbortController();
-    setOp({ name, done: 0, total: 0, stage: "", ctl });
+    const id = `job${++jobSeq.current}`;
+    // a new job replaces the summaries of finished ones; running jobs stay
+    for (const [k, x] of jobsRef.current) if (TERMINAL.includes(x.status)) jobsRef.current.delete(k);
+    const job = { id, name, params, demo, status: "running", t0: Date.now(), ctl, child: null, warnSeen: new Set(), warnCodes: new Set(), lastStage: null,
+      phases: phases ? phases.map((p) => ({ id: p, state: "pending", child: null })) : null };
+    job.title = title || jobTitle(name, params || {}, { demo });
+    job.live = job.title;
+    job.liveAt = Date.now();
+    jobsRef.current.set(id, job);
+    setActiveId(id);
+    progressSinks.set(ctl.signal, (ev) => onChild(id, ev));
+    const track = {
+      signal: ctl.signal,
+      phase: (pid) => {
+        const j = jobsRef.current.get(id);
+        if (!j?.phases || TERMINAL.includes(j.status)) return;
+        const t = Date.now();
+        for (const p of j.phases) if (p.state === "current") { p.state = "done"; p.secs = (t - (p.t0 || j.t0)) / 1000; }
+        let p = j.phases.find((x) => x.id === pid);
+        if (!p) { p = { id: pid, state: "pending", child: null }; j.phases.push(p); }
+        p.state = "current"; p.t0 = t;
+        setLive(j, `Phase ${j.phases.indexOf(p) + 1} of ${j.phases.length}: ${PHASE_LABEL[pid] || pid}`);
+        scheduleJobs(true);
+      },
+    };
+    scheduleJobs(true);
     try {
-      return await fn(ctl.signal);
+      const r = await fn(ctl.signal, track);
+      finishJob(id, "done");
+      return r;
     } catch (e) {
+      finishJob(id, e?.name === "AbortError" ? "cancelled" : "failed", e?.name === "AbortError" ? null : e);
       if (e.name === "AbortError") toast("Cancelled", "warn");
       else if (!quiet) toast(e.message, "error");
       throw e;
     } finally {
-      setOp(null);
       // the ladder's counters (GPU queries, CPU re-runs) and a rung change after a lost device
       if (engine && api.has("status")) engine.call("status").then((st) => setLadder(st.ladder), () => {});
     }
-  }, [toast]);
+  }, [toast, onChild, finishJob, scheduleJobs]);
 
-  const cancel = useCallback(() => {
-    op?.ctl.abort();
-    if (engine && api.has("cancel")) engine.call("cancel", {}).catch(() => {});
-  }, [op, engine]);
+  /** Cancel one job: only its own calls are cancelled (engine-client sends cancel({callId})). */
+  const cancel = useCallback((job) => {
+    const j = jobsRef.current.get(job?.id);
+    if (!j || TERMINAL.includes(j.status)) return;
+    j.status = "cancelling";
+    setLive(j, "Cancelling");
+    j.ctl.abort();
+    // a job whose engine calls carry no signal (bench) can only be stopped by cancel-all
+    if (!viewOf(j) && engine && api.has("cancel")) engine.call("cancel", {}).catch(() => {});
+    scheduleJobs(true);
+  }, [engine, scheduleJobs]);
+  const dismissJob = useCallback((job) => {
+    jobsRef.current.delete(job.id);
+    const run = [...jobsRef.current.values()].reverse().find((x) => !TERMINAL.includes(x.status));
+    setActiveId(run ? run.id : null);
+    scheduleJobs(true);
+  }, [scheduleJobs]);
+  const activeJob = jobs.find((j) => j.id === activeId) || [...jobs].reverse().find((j) => !TERMINAL.includes(j.status)) || null;
+  const otherJobs = jobs.filter((j) => j !== activeJob && !TERMINAL.includes(j.status));
 
   const openRunSummary = useCallback((summary) => { setRun(summary); if (summary) setTab("overview"); }, []);
   const openSession = useCallback((sid) => { setFocus((f) => ({ ...f, session: sid })); setTab("anomalies"); }, []);
@@ -227,7 +390,7 @@ export function App({ api, env, boot = null }) {
   };
   const notes = bannerNotes({ caps, storage: init.storage, ladder, jobs: init.jobs || [], wasDiscarded: !!document.wasDiscarded, gpuLost, readOnlyRun: !!run?.readOnly });
   if (boot?.engineError) notes.unshift({ id: "engine", level: "error", text: `The browser engine did not start (${boot.engineError}). Imported reports still open read-only.` });
-  const ctx = { api, engine, env, run, setRun: openRunSummary, ladder, setLadder, caps, runOp, toast, openSession, openCampaign, openPattern,
+  const ctx = { api, engine, env, run, setRun: openRunSummary, ladder, setLadder, caps, runOp, toast, openSession, openCampaign, openPattern, jobs, bgJob, jobHistory,
     showGraph, focus, setFocus, setTab, logs, theme, render, badge, setBadge, init, investigate, analyseTarget, openIps, ctxGen, bumpCtx: () => setCtxGen((g) => g + 1) };
 
   return (
@@ -269,7 +432,8 @@ export function App({ api, env, boot = null }) {
         {tab === "data" && <DataView />}
         {tab === "settings" && <SettingsView />}
       </main>
-      <Progress op={op} onCancel={cancel} />
+      <Progress job={activeJob} others={otherJobs} now={clock && Date.now()} onCancel={cancel} onDismiss={dismissJob} onSwitch={setActiveId}
+        onInvestigate={() => { const t = activeJob?.params?.target; if (t?.length) investigate(t.join(" ")); }} />
       <div class="wp-toasts">{toasts.map((t) => (
         <div key={t.id} class={`wp-toast ${t.level}`} role={t.level === "error" || t.level === "warn" ? "alert" : "status"} title="Click to dismiss"
           onClick={() => dropToast(t.id)} onMouseEnter={() => pauseToast(t.id)} onMouseLeave={() => resumeToast(t.id)} onFocusIn={() => pauseToast(t.id)} onFocusOut={() => resumeToast(t.id)}>

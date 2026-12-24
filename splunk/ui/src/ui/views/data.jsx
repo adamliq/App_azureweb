@@ -90,16 +90,21 @@ function TargetCard({ loaded, saved, NO_BASELINE, refresh, openSummary }) {
   const needFiles = !splunk && !demo;
   const why = !api.has("detect") ? NEEDS_ENGINE : useBaseline && !loaded ? NO_BASELINE : !chk.ok ? (chk.message || "Enter an IP address or a CIDR range")
     : !winOk ? "The window ends before it starts" : needFiles && !files.length ? "Choose the live IR files to analyse" : busy ? "Running" : "";
-  const estimate = () => runOp("planIr", async () => setEst(await api.call("planIr", { purpose: "live", earliest: toEpoch(twin.earliest), latest: toEpoch(twin.latest), extras: true, target: { ips: chk.query } })))
+  const estimate = () => runOp("planIr", async (signal) => setEst(await api.call("planIr", { purpose: "live", earliest: toEpoch(twin.earliest), latest: toEpoch(twin.latest), extras: true, target: { ips: chk.query } }, { signal })),
+    { params: { source: "splunk", window: [toEpoch(twin.earliest), toEpoch(twin.latest)], target: chk.query } })
     .catch(() => null);
   const analyse = async () => {
     if (why) return;
     setBusy(true);
     try {
-      await runOp("detect", async (signal) => {
+      // the job panel's title and parameters (progress v2); the demo run has page phases
+      const params = { source: demo ? "demo" : splunk ? "splunk" : "files", target: chk.query, baseline: useBaseline ? "used" : "none", learn: false, detail: true, context: false,
+        ...(splunk ? { window: [toEpoch(twin.earliest), toEpoch(twin.latest)] } : demo && demoWin ? { window: demoWin } : {}), ...(needFiles ? { files: files.length } : {}) };
+      const phases = demo ? (useBaseline ? ["read", "baseline", "tune", "detect", "restore", "verify"] : ["read", "detect", "restore", "verify"]) : null;
+      await runOp("detect", async (signal, track) => {
         let runId, badge = null;
         if (demo) {
-          const r = await runDemoTarget(api, globalThis.WEBPRINT_DEMO_DATA || "data/", chk.query, { signal, baseline: useBaseline });
+          const r = await runDemoTarget(api, globalThis.WEBPRINT_DEMO_DATA || "data/", chk.query, { signal, baseline: useBaseline, phase: track.phase });
           runId = r.run.runId; badge = r.badge;
         } else if (splunk) {
           runId = (await api.call("detect", { plan: { earliest: toEpoch(twin.earliest), latest: toEpoch(twin.latest) }, learn: false, detail: true, target: { ips: chk.query }, baseline: useBaseline }, { signal })).runId;
@@ -111,7 +116,7 @@ function TargetCard({ loaded, saved, NO_BASELINE, refresh, openSummary }) {
         if (badge) setBadge(badge);
         openSummary(sum);
         investigate(chk.query.join(" "));
-      });
+      }, { params, phases, demo });
       refresh();
     } catch { /* the job panel showed the error */ } finally { setBusy(false); }
   };
@@ -146,7 +151,7 @@ function TargetCard({ loaded, saved, NO_BASELINE, refresh, openSummary }) {
         <div class="wp-row" style={{ marginTop: "6px" }}>
           <button class="wp-btn primary" type="button" data-testid="target-analyse" disabled={!!why} title={why} onClick={() => { setTouched(true); analyse(); }}>Analyse</button>
           {splunk && <button class="wp-btn" type="button" disabled={!api.has("planIr") || !chk.ok || !winOk} title={!chk.ok ? chk.message || "Enter an IP address" : "Count the target's web rows and the extra-source events the run would fetch"} onClick={estimate}>Estimate</button>}
-          {busy && <span class="wp-small wp-muted" role="status">Analysing {chk.query.join(", ")}{"…"}</span>}
+          {busy && <span class="wp-small wp-muted" role="status">Analysing {chk.query.join(", ")}{"…"} <span class="wp-muted">(see the progress panel)</span></span>}
           {!busy && why && why !== chk.message && <span class="wp-small wp-muted">{why}</span>}
         </div>
         {est && <p class="wp-small" data-testid="target-estimate">{targetEstimateText(est, { fmtNum, fmtBytes })}</p>}
@@ -185,7 +190,7 @@ export function DataView() {
   const toEpoch = (s) => Math.floor(Date.parse(`${s}:00Z`) / 1000);
 
   const openSummary = (s) => { setRun(s); refresh(); };
-  const job = (label, fn) => runOp(label, fn).then((r) => { refresh(); return r; }, () => null);
+  const job = (label, fn, opts) => runOp(label, fn, opts).then((r) => { refresh(); return r; }, () => null);
 
   const onFiles = async (fileList) => {
     const files = [...fileList];
@@ -222,23 +227,26 @@ export function DataView() {
     }
   };
 
-  const demo = () => job("demo", async (signal) => {
+  const demo = () => job("demo", async (signal, track) => {
     const base = globalThis.WEBPRINT_DEMO_DATA || "data/";
-    const r = await runDemo(api, base, { signal });
+    const r = await runDemo(api, base, { signal, phase: track.phase });
     setBadge(r.badge);
     openSummary(r.summary);
-  });
+  }, { params: { source: "demo" }, phases: ["read", "baseline", "tune", "detect", "verify"] });
 
-  const doPlan = () => job("planIr", async () => setPlan(await api.call("planIr", { purpose: "baseline", earliest: toEpoch(bwin.earliest), latest: toEpoch(bwin.latest), budgetRows: budget, extras: true })));
-  const build = (mode) => job("buildBaseline", (signal) => api.call("buildBaseline", { plan: plan && plan.window?.[0] === toEpoch(bwin.earliest) && plan.window?.[1] === toEpoch(bwin.latest) ? plan : { earliest: toEpoch(bwin.earliest), latest: toEpoch(bwin.latest), budgetRows: budget }, name, mode }, { signal }));
+  const bw = () => [toEpoch(bwin.earliest), toEpoch(bwin.latest)];
+  const doPlan = () => job("planIr", async (signal) => setPlan(await api.call("planIr", { purpose: "baseline", earliest: toEpoch(bwin.earliest), latest: toEpoch(bwin.latest), budgetRows: budget, extras: true }, { signal })),
+    { params: { source: "splunk", window: bw(), budgetRows: budget } });
+  const build = (mode) => job("buildBaseline", (signal) => api.call("buildBaseline", { plan: plan && plan.window?.[0] === toEpoch(bwin.earliest) && plan.window?.[1] === toEpoch(bwin.latest) ? plan : { earliest: toEpoch(bwin.earliest), latest: toEpoch(bwin.latest), budgetRows: budget }, name, mode }, { signal }),
+    { params: { source: "splunk", mode, baselineName: name, window: bw(), budgetRows: budget } });
   const detect = () => job("detect", async (signal) => {
     // inside Splunk the engine adds the Splunk context when Settings turned it on (a learning run never does)
     const context = env.inSplunk && !learn ? { live: true, skipTi } : null;
     const r = await api.call("detect", { plan: { earliest: toEpoch(lwin.earliest), latest: toEpoch(lwin.latest) }, learn, detail: true, baseline: name, ...(context ? { context } : {}) }, { signal });
     openSummary(await api.openRun(r.runId));
-  });
-  const doTune = (apply) => job("tune", async () => setTune(await api.call("tune", { apply })));
-  const exportState = (b) => job("exportState", async () => { const r = await api.call("exportState", { baseline: b }); download(r.name, new Uint8Array(r.data), "application/gzip"); });
+  }, { params: { source: "splunk", window: [toEpoch(lwin.earliest), toEpoch(lwin.latest)], target: null, baseline: null, learn, detail: true, context: !!(env.inSplunk && !learn) } });
+  const doTune = (apply) => job("tune", async (signal) => setTune(await api.call("tune", { apply }, { signal })));
+  const exportState = (b) => job("exportState", async (signal) => { const r = await api.call("exportState", { baseline: b }, { signal }); download(r.name, new Uint8Array(r.data), "application/gzip"); });
 
   return (
     <div class="wp-grid cols-2">

@@ -400,3 +400,19 @@ carries 4.6 KB. On the demo it is 58 KB. The parent's `AssetPop` and `build` too
 The browser fold's memory per cell (567 B, above the 300 B design gate) and the lowered
 high-cardinality limit are in `splunk/PERFORMANCE.md` ("Asset engagement"); `assets_enabled =
 false` removes the cost.
+
+## 14. Cost of live job details (progress v2, December 2026)
+
+Progress v2 (splunk/DESIGN.md 8.4) is a side channel: the reports, states and digests are the
+same bytes with it on and off (`test/progress.test.mjs` T1 and `tests/test_progress.py`).
+
+| Measure (demo IR, browser engine in Node, 4 cores, median of 6) | Off | On |
+|---|---|---|
+| `EngineSession.detect` (full run, detail on) | 3.51 s | 3.36 s |
+| snapshots sent per detect | 0 | 19 |
+
+The difference is run-to-run noise (well under the 1 % budget). The cost is bounded by design:
+hot loops only bump an integer and call `tick()` every 1 024 items (one `performance.now()` per
+call), a snapshot (≤ 2 KB of JSON) is built at most every 250 ms, and the page re-renders the
+panel at most every 250 ms. With `--progress` the Python CLI adds `eta_secs` and a few dict keys
+per emitted line (at most every 0.5 s); without it (`silent(None)`) nothing is computed.

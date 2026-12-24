@@ -733,8 +733,9 @@ TRIAGE   engine worker: heuristic analyst, report, results; run written to OPFS
 
 ### 8.3 Cancel, progress, checkpoints
 
-Every task checks an abort flag between batches of 4 096 items. Progress events
-(`{job, stage, done, total, unit, rate}`) are emitted at most 4 times a second. A stage's output is
+Every task checks an abort flag between batches of 4 096 items. Progress events are emitted
+at most 4 times a second; since progress v2 (8.4) they are snapshots of the whole job, and
+`{job, stage, done, total}` (v1) is only sent by `testJob`. A stage's output is
 complete when every task of the stage has written its runs and `job.json` lists the stage as
 done; a resumed job restarts the first unfinished stage from its inputs.
 
@@ -750,6 +751,103 @@ done; a resumed job restarts the first unfinished stage from its inputs.
   store (`uindex().key` starts with the store's `uid`) or its version changes, re-running a
   search interrupted by a crash once. Every shard runtime names its shards `r<n>s<m>` and drops
   only its own, so a benchmark never touches the active rung's shards.
+
+### 8.4 Live job details (progress v2)
+
+A running job (build a baseline, analyse, analyse one IP, estimate, tune, the demo) shows what
+it is doing in the job panel: every stage of the job, the current stage with done / total,
+rate and an ETA, the Splunk search job, the compute rung, warnings, running counts, and a
+summary that stays after the end. Progress is a **side channel only**: nothing it computes is
+read back by the engine or enters a report, a state, a canonical export or a digest (test T1 in
+`test/progress.test.mjs` runs the demo flows with progress on, with a jittery clock, and off, and
+compares the canonical sha256 and the baseline).
+
+**Event (engine → page).** `{type: "progress", v: 2, job, op, seq, t, status, params, stages,
+cur, counts, compute, warn, summary}`, posted on the existing event path:
+
+* `job` is the RPC call id (`serveEngine` and the page-thread rung pass it as `x.id`);
+  `engine-client.js` calls only `pending.get(ev.job).onProgress`, never another call's. The page
+  registers each job's sink on its `AbortSignal` (`model/api.js progressSinks`), so every engine
+  call made with that signal reports to that job.
+* `seq` rises per job (a stale one is ignored); `t` is seconds since the job started (the only
+  timestamps, and they live only in events); `status` is running, done, failed or cancelled.
+* `params` (first and last event): built from the RPC arguments only (`jobParams`): source,
+  window, mode, baseline name, files count, target, `baseline: used | none`, learn, detail,
+  context, row budget. Never a token, URL or file contents.
+* `stages`: the plan of the job (`planStages`), each `{id, state: pending | current | done |
+  skipped | failed | cancelled, secs, n, unit, why}`; a stage that does not apply is `skipped`
+  with its reason (`targeted`, `no baseline`); optional stages (extras, queue) are inserted
+  when they happen; at a successful end a planned stage that never ran is `skipped`, `not
+  needed`.
+* `cur`: `{id, detail (≤ 80 chars), done, total, totalKind: exact | estimate, unit, rate, eta,
+  sub}`; `sub` carries `slices: [done, total]`, `bytes`, `pages`, `mode` and `splunk: {sid,
+  state, pct, events, results}` while fetching.
+* `counts`: job-wide running totals that are known (rowsFetched, bytesFetched, records,
+  sessions, fingerprints, embedded, flagged, classified, patterns, campaigns, addresses).
+* `compute`: `{rung, kernel, P, fellBack}`; a lost GPU during a job adds `gpu_lost`.
+* `warn`: deduplicated by code and key, a repeat counts `n` (≤ 20): `sampled`, `over_budget`,
+  `retry`, `split`, `fallback` (export → search jobs), `truncated` (report_max_anomalies),
+  `gpu_lost`.
+* `summary` (terminal): `{status, secs, failedStage, error: {name, message, stage, items},
+  stages: [[id, secs, n, unit]], counts, warn, outcome}`; the outcome holds counts read from the
+  finished result (sessions, anomalies, flagged, runId, `baseline`; version for a baseline).
+
+**Stage catalog.** `src/engine/progress.js STAGES` (id, label), mirrored by
+`webprint/progress.py STAGES` and checked through `generated/vectors.json "progress"`: queue,
+read, context, plan, fetch, ingest, parse, map, join, extras, reduce, cross, fingerprint, embed,
+store, neighbours, clusters, patterns, classify, ips, results, analyst, attach, tune, save,
+lock, export, import, verify, restore. Plans: a baseline from Splunk is `plan? fetch parse map
+join reduce cross fingerprint embed store patterns`, from files `ingest map …`; analyse adds
+`neighbours clusters patterns classify ips results analyst` (and `context … attach` with live
+Splunk context); a targeted run lists clusters as skipped (`targeted`); a run **without a
+baseline** lists neighbours and clusters as skipped (`no baseline`) and never saves. The
+`classify` stage counts the flagged sessions classified (total = flagged), then tallies every
+session.
+
+**Tracker** (`Tracker` in progress.js). `stage()` closes the current stage and sends a snapshot
+at once; `set()`/`add()`/`count()` only change fields; `tick()` is a cancellation checkpoint that
+sends at most one snapshot per 250 ms; `pulse()` does the same without the checkpoint (pool and
+Splunk callbacks); forced snapshots (stage, warning, end) are merged within 50 ms; `end()` is
+idempotent. Hot loops report every 1 024 items or once per shard, partition or chunk; after the
+pattern pass of a detect (which may change the state) the steps are quiet, so a cancel never
+leaves a half-changed state. A snapshot stays ≤ 2 KB (older warnings lose their text first).
+`NULL_TRACKER` and the default no-op `step` make library use free.
+
+**Totals and ETA are never invented.** A total is exact (shards, partitions, sessions, slices,
+searches, folds) or an estimate (the plan's `estRows` while fetching; fetched rows while
+parsing). The rate is an EWMA (α 0.3) shown after two samples a second apart. The ETA of the
+current stage only (no job ETA) is shown when the total is known, at least 5 % is done, the
+stage has run 3 s and is not finished: `(total − done) / min(ewma, average)`, rounded up to 5 s,
+or to whole minutes from one minute; an estimate shows "(estimate)", and past it "more than the
+estimated N rows" with no ETA. `etaSecs` (JS) and `eta_secs` (Python) are checked on the same
+vectors.
+
+**Panel** (`components/Progress.jsx`, words in `ui/jobs.js`). Title (`Building baseline "x"`,
+`Analysing 203.0.113.7 (no baseline)`, `Demo: analysing …`), elapsed time, Cancel; a params line;
+the bar of the current stage (indeterminate without a total); the stage label and "Step n of m"
+(demo runs: "Phase n of m · step k of l"); the counts line (never blank); the rate / ETA line;
+the latest warning; Details (persisted in `localStorage wp.jobPanel.expanded`): every stage with
+its time and count, skipped ones with their reason, the demo phases with their engine stages
+indented, the Splunk search job, the compute rung, all warnings, the counts. A finished job keeps
+its summary ("Done in 41 s · 5,120 sessions · 12 flagged …"; a run without a baseline and 0
+flagged says why and links to Investigate; "Cancelled during Fetching from Splunk after 12 s";
+"Failed during …" with the error items) until × or the next job; the last 10 are kept. Cancel
+aborts only its own job ("Cancelling…", then the summary); "+1 running" switches between jobs
+and the end of one never hides the other. Stage changes and warnings go to the Data view's
+Engine log. Accessibility: `role="region"`, one polite live region that speaks stage changes,
+first warnings and the end, at most 3 times a second; `role="progressbar"` with values (or
+`aria-valuetext="Working"`); fixed line heights, tabular numbers and reserved lines, so ticks
+never shift the layout; the panel grows upwards; `prefers-reduced-motion` gives a static bar.
+The page re-renders at most every 250 ms, and a 1 s timer runs only while a job runs. The
+Splunk context post-pass is a background job (`op: ctxPostpass`) shown in the Threat IPs chip.
+
+**Compatibility.** An event without `v` (v1) is mapped onto the current stage of the newest
+running job. The Python CLI writes the same snapshot fields after `WEBPRINT_PROGRESS` on stderr
+(`"v": 2`, `unit`, `total_kind`, `eta`, `params`, `skipped`, `warn`, `counts`, and `status` and
+`summary` on the last line), with `--progress` or when stderr is a terminal (`--no-progress`
+turns it off); `python -m webprint.ir run --progress` too. stdout and every file written are the
+same bytes either way (`tests/test_progress.py`). AppInspect: no new endpoint, worker, `eval`,
+inline script or REST call; the new CSS is in `style.css`.
 
 ---
 
