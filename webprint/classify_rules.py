@@ -243,6 +243,8 @@ CORROBORATOR = {
 # host evidence of AI tooling: CISA categories that name the tool on a host, and their weight
 TOOLING_HIGH = ("hash", "cmdline")
 TOOLING_MEDIUM = ("file",)
+# the sources whose CISA hits are host telemetry (cisa host_sources): the only campaign tooling
+TOOLING_SOURCES = ("mde_proc",)
 CLAIM_NOTE = "client-written; not attribution evidence"
 CLAIMS_MAX = 8
 EVIDENCE_MAX = 12
@@ -299,6 +301,7 @@ def table() -> dict:
             "max_confidence": dict(MAX_CONFIDENCE), "caveat": dict(CAVEAT), "name": dict(NAME),
             "unknown_text": dict(UNKNOWN_TEXT), "corroborator": dict(CORROBORATOR),
             "tooling_high": list(TOOLING_HIGH), "tooling_medium": list(TOOLING_MEDIUM),
+            "tooling_sources": list(TOOLING_SOURCES),
             "claim_note": CLAIM_NOTE, "claims_max": CLAIMS_MAX, "evidence_max": EVIDENCE_MAX,
             "because_max": BECAUSE_MAX, "cisa_claim_categories": list(CISA_CLAIM_CATEGORIES),
             "templates": TEMPLATES, "pack": dict(PACK), "tc_null": TC_NULL,

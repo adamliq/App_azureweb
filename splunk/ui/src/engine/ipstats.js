@@ -16,6 +16,7 @@
 //                  report.ips = build({...})           (verdict fields null)
 //   analyseAll():  finish(report)                      (idempotent)
 
+import * as RU from "./rollup.js";
 import { cmpStr } from "./pystr.js";
 import { pyRound } from "./pyfmt.js";
 import { subnetOf } from "./net.js";
@@ -24,7 +25,8 @@ import { resourceEntry } from "./azres.js";
 import * as cisa from "./cisa.js";
 import * as assets from "./assets.js";
 
-export const IPS_VERSION = 2;               // 2: rows[].cisa, totals.cisa, caps.cisa, other.cisa_ips, data.cisa
+export const IPS_VERSION = 3;               // 2: rows[].cisa, totals.cisa, caps.cisa, other.cisa_ips, data.cisa
+                                            // 3: rows[].classify (two-axis rollup, DESIGN.md 13.14 F.5)
 export const IPS_TOP = 500;                // non-anomalous IPs kept, by requests
 export const IPS_CISA_MAX = 2000;          // CISA-qualifying IPs kept, by (strength, requests, address)
 export const IPS_ANOMALOUS_MAX = 2000;     // anomalous IPs kept, by (max severity, anomalies, requests)
@@ -723,6 +725,12 @@ export function build({ fold, lives, types, prun = null, run = null, state, repo
         direct_share: d.requests ? pyRound((d.requests - d.forwarded) / d.requests, 4) : 0.0 },
       ...rowResources(p, RES),
       cisa: ct !== null ? cisa.ipRow(ipCisa(p, t)) : null,
+      classify: RU.address(l.js.map((j) => {
+        const x = lives[j];
+        const xr = x.xr || [null, null, null, null];
+        return { cls: x.cls ?? 0, start: x.start, end: x.end ?? x.start, requests: x.requests, entity: x.entity,
+          seq: xr[0], post: xr[2], camp: prun ? (prun.memberOf.get(j) ?? null) : null, peers: x.peers || [] };
+      }), cfg),
     };
     if (enriched) { row.asn = topKey(p.asns); row.country = topKey(p.countries); }
     rows.push(row);

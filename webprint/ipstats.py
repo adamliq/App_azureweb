@@ -29,11 +29,13 @@ from pathlib import Path
 
 from . import assets as _assets
 from . import cisa
+from . import rollup
 from .config import KILL_CHAIN, subnet_of
 from .parallel import read_run, write_run
 from .parser import parse_resource_id
 
-IPS_VERSION = 2                # 2: rows[].cisa, totals.cisa, caps.cisa, other.cisa_ips, data.cisa
+IPS_VERSION = 3                # 2: rows[].cisa, totals.cisa, caps.cisa, other.cisa_ips, data.cisa
+                               # 3: rows[].classify (two-axis rollup, DESIGN.md 13.14 F.5)
 IPS_TOP = 500                 # non-anomalous IPs kept, by requests
 IPS_ANOMALOUS_MAX = 2000      # anomalous IPs kept, by (max severity, anomalies, requests)
 IPS_CISA_MAX = 2000           # CISA-qualifying IPs kept, by (strength, requests, address)
@@ -865,6 +867,21 @@ def build(*, lives, types, prun, spills: Sequence[Path], thins: Sequence[Path] =
                 an_stages.setdefault(addr, set()).update(
                     s for s in (a.get("stages") or {}) if s in KILL_CHAIN)
 
+    # -- the sessions of the kept addresses, for the two-axis rollup (13.14 F.5)
+    ses_of: dict[str, list] = {}
+    member_of = prun.member_of if prun is not None else {}
+    for j, x in enumerate(lives):
+        if x.kind != "ip":
+            continue
+        addr = address_of(x.entity)
+        if addr not in kept:
+            continue
+        xr = getattr(x, "xr", None) or (None, None, None, None)
+        ses_of.setdefault(addr, []).append({
+            "cls": getattr(x, "cls", 0), "start": x.start, "end": getattr(x, "end", x.start),
+            "requests": x.requests, "entity": x.entity, "seq": xr[0], "post": xr[2],
+            "camp": member_of.get(j), "peers": getattr(x, "peers", ())})
+
     # -- the rows
     names: dict[str, set] = {}
     rows = []
@@ -905,6 +922,7 @@ def build(*, lives, types, prun, spills: Sequence[Path], thins: Sequence[Path] =
         row["full_chain_observed"] = full_obs
         row["full_chain_inferred"] = full_inf and not full_obs
         row["cisa"] = cisa.ip_row(ip_cisa(acc)) if ct is not None else None
+        row["classify"] = rollup.address(ses_of.get(addr, []), cfg)
         rows.append(row)
     rows.sort(key=lambda r: (-r["anomalies"], -r["requests"], r["ip"]))
 

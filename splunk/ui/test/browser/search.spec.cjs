@@ -265,11 +265,21 @@ test("targeted run: Analyse one IP in Data, the banner on every tab, parity with
     await page.waitForSelector('[data-testid="cls-matrix"]');
     assert.match(await page.textContent('[data-testid="cls-unknown"]'), /Unknown execution: \d+ of \d+ sessions/);
     assert.match(await page.textContent('[data-testid="cls-ai"]'), /AI tooling recorded \(host telemetry\): 0/);
+    // the 1 min / 15 min / 1 day series (DESIGN.md 13.14 F.4): switching the bucket keeps the chart
+    await page.waitForSelector('[data-testid="cls-series"]');
+    for (const b of ["1 min (last 24 h)", "1 day", "15 min (last 14 days)"]) {
+      await page.click(`[data-testid="cls-series"] .wp-seg button:has-text("${b}")`);
+      assert.equal(await page.getAttribute(`[data-testid="cls-series"] .wp-seg button:has-text("${b}")`, "aria-pressed"), "true");
+    }
     await page.click("#tab-patterns");
     await page.click('.wp-seg button:has-text("Emerging, vanished, drift")');
     assert.equal(await page.locator('[data-testid="not-evaluated"]').count(), 3);
     await page.click("#tab-campaigns");
     await page.waitForTimeout(800);
+    // a campaign's classification (F.5): the statement, the member mix and coordination; never a claim as evidence
+    await page.click('[aria-label="Campaigns"] .wp-vt-row >> nth=0');
+    await page.waitForSelector('[data-testid="camp-cls"]');
+    assert.match(await page.textContent('[data-testid="camp-cls"]'), /Member sessions.*Coordination.*AI tooling/s);
     await page.screenshot({ path: path.join(OUT, "search-targeted-campaigns.png") });
     assert.deepEqual(errors, []);
   } finally { await browser.close(); await srv.close(); }

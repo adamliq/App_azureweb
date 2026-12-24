@@ -297,3 +297,173 @@ def rule_vectors(seed: int = 29, n_random: int = 40) -> dict:
         llm.append({"ai": ai, "summary": summary, "note": c.get("llm_note")})
     return {"cases": rows, "counts": C.counts(t), "tiers": tiers, "llm": llm}
 
+
+
+# --- stage 5: cross-session rollups (webprint.rollup; H.1 item 3) -----------------------------
+
+def cls_of(primary: str = "unknown", labels=(), tier: str = "none", basis: str = "signals",
+           outcome=None, ai: str = "unconfirmed", reason=None, tc=0.8) -> int:
+    """A packed session classification (classify.pack) from its parts."""
+    c = {"execution": {"primary": primary, "ai": ai, "unknown_reason": reason,
+                       "labels": [{"label": lab, "confidence": cf} for lab, cf in labels]},
+         "attack": {"tier": tier, "basis": basis, "outcome": outcome}}
+    return C.pack(c, tc)
+
+
+ADA_M = cls_of("adaptive", [("scripted", "high"), ("adaptive", "medium")], "high", "analyst",
+               "indicated")
+ADA_H = cls_of("adaptive", [("scripted", "high"), ("adaptive", "high")], "high", "analyst",
+               "attempted")
+SCR_H = cls_of("scripted", [("scripted", "high")], "high", outcome="attempted")
+SCR_L = cls_of("scripted", [("scripted", "low")], "medium")
+INT_L = cls_of("interactive", [("interactive", "low")], "none")
+INT_M = cls_of("interactive", [("interactive", "medium")], "low")
+UNK = cls_of(reason="insufficient_requests", tc=None)
+SUS = cls_of("ai_suspected", [("scripted", "high"), ("adaptive", "medium"),
+                              ("ai_suspected", "low")], "high", "analyst", ai="suspected")
+
+
+def mem(cls: int, start: float, end: float, entity: str, net: str | None = None,
+        requests: int = 10, seq=None, lim=None, host="www.example.com", sigs=()) -> dict:
+    return {"cls": cls, "start": start, "end": end, "entity": entity,
+            "net": net if net is not None else entity, "requests": requests, "seq": seq,
+            "lim": lim, "host": host, "sigs": list(sigs)}
+
+
+T0 = 1_797_206_400.0
+TL_HASH = {"ids": ["c261455:CISA-008"], "cats": ["hash"], "source": "mde_proc",
+           "host": "web01", "ts": T0 + 900.0, "join": "high"}
+TL_FILE = {"ids": ["c261455:CISA-009"], "cats": ["file"], "source": "mde_proc",
+           "host": "web01", "ts": T0 + 950.0, "join": "high"}
+TL_WEAK = dict(TL_HASH, join="low", ts=T0 + 990.0)
+
+
+def campaign_cases() -> list:
+    """16 campaigns (member cls, starts, sequences, limit events, tooling)."""
+    t = T0
+    c = []
+
+    def add(name, ms, **kw):
+        c.append({"name": name, "members": ms, "tooling": kw.get("tooling", []),
+                  "kill_chain": kw.get("kill_chain"), "cisa": kw.get("cisa")})
+    add("empty", [])
+    add("one adaptive session", [mem(ADA_M, t, t + 600, "ip:203.0.113.150", seq="aa", lim=t + 60)])
+    add("two adaptive medium", [mem(ADA_M, t, t + 60, "ip:198.51.100.1", seq="zz"),
+                                mem(ADA_M, t + 30, t + 90, "ip:198.51.100.2", seq="yy"),
+                                mem(SCR_L, t + 40, t + 50, "ip:198.51.100.3")])
+    add("three adaptive high", [mem(ADA_H, t + i, t + i + 5, f"ip:192.0.2.{i}", seq="bb")
+                                for i in range(3)])
+    add("adaptive by rotation", [mem(ADA_M, t, t + 100, "ip:198.51.100.7", lim=t + 50),
+                                 mem(SCR_H, t + 300, t + 400, "ip:198.51.100.8"),
+                                 mem(SCR_H, t + 351, t + 400, "ip:198.51.100.9")])
+    add("rotation on another host", [mem(ADA_M, t, t + 100, "ip:198.51.100.7", lim=t + 50),
+                                     mem(SCR_H, t + 60, t + 100, "ip:198.51.100.8",
+                                         host="api.example.com")])
+    add("rotation window edge", [mem(SCR_H, t, t + 10, "ip:a", lim=t + 5),
+                                 mem(SCR_H, t + 305, t + 310, "ip:b"),
+                                 mem(SCR_H, t + 1000, t + 1010, "ip:c", lim=t + 1000),
+                                 mem(SCR_H, t + 1300, t + 1305, "ip:c"),
+                                 mem(SCR_H, t + 1301, t + 1310, "ip:d")])
+    add("scripted by requests", [mem(SCR_L, t, t + 5, "ip:e", requests=600),
+                                 mem(UNK, t + 10, t + 12, "ip:f", requests=3),
+                                 mem(UNK, t + 20, t + 22, "ip:g", requests=2)])
+    add("scripted by sequence", [mem(UNK, t, t + 5, "ip:h", net="198.51.100.0/24", seq="cc"),
+                                 mem(UNK, t + 10, t + 15, "ip:i", net="203.0.113.0/24",
+                                     seq="cc"),
+                                 mem(UNK, t + 20, t + 25, "ip:j", net="203.0.113.0/24",
+                                     seq="cc"),
+                                 mem(UNK, t + 30, t + 35, "ip:k", net="192.0.2.0/24", seq="dd"),
+                                 mem(UNK, t + 40, t + 45, "ip:l", net="192.0.2.0/24")])
+    add("scripted by overlap", [mem(UNK, t + i, t + 10, f"ip:m{i}") for i in range(4)]
+        + [mem(UNK, t + 10, t + 20, "ip:m9")])
+    add("interactive", [mem(INT_L, t, t + 900, "ip:n1"), mem(INT_M, t + 1000, t + 1900, "ip:n2"),
+                        mem(UNK, t + 3000, t + 3002, "ip:n3")])
+    add("interactive vetoed by scripted high", [mem(INT_M, t, t + 900, "ip:o1"),
+                                                mem(INT_M, t + 1000, t + 1900, "ip:o2"),
+                                                mem(SCR_H, t + 3000, t + 3010, "ip:o3",
+                                                    requests=5)])
+    add("conflicting", [mem(INT_M, t + i * 1000, t + i * 1000 + 900, f"ip:p{i}", requests=50)
+                        for i in range(8)]
+        + [mem(SCR_L, t + 9000 + i, t + 9010 + i, f"ip:q{i}", requests=400) for i in range(2)])
+    add("tooling on the host", [mem(ADA_M, t, t + 600, "ip:203.0.113.150"),
+                                mem(SCR_H, t + 700, t + 800, "ip:203.0.113.151")],
+        tooling=[TL_HASH, TL_WEAK],
+        kill_chain={"confirmed_by": {"ts": t + 900, "stage": "foothold", "source": "mde_proc",
+                                     "join": "ip", "what": "w3wp -> cmd"}})
+    add("artefact path only", [mem(SCR_H, t, t + 100, "ip:r1")], tooling=[TL_FILE, TL_WEAK])
+    add("suspected members and claims", [
+        mem(SUS, t, t + 100, "ip:s1", sigs=["agent_ua", "waf_attack"]),
+        mem(SUS, t + 200, t + 300, "ip:s2", sigs=["agent_ua", "scanner_ua"]),
+        mem(cls_of("scripted", [("scripted", "medium")], "low", outcome="confirmed"), t + 400,
+            t + 410, "ip:s3", sigs=["scripted_client"])],
+        cisa={"categories": {"ua": 40, "string": 3, "ip": 2}, "ids": ["c261455:CISA-004"]})
+    return c
+
+
+def address_cases() -> list:
+    """Threat IPs rows: accounts, the 24 h peak, resumption, a schedule, the post-limit mode."""
+    t = T0
+
+    def s(cls, start, end, requests=10, seq=None, post=None, camp=None, peers=(),
+          entity="ip:203.0.113.9"):
+        return {"cls": cls, "start": start, "end": end, "requests": requests, "entity": entity,
+                "seq": seq, "post": post, "camp": camp, "peers": list(peers)}
+    out = [[],
+           [s(SCR_H, t, t + 50, 100, post="persist", peers=["key:k1", "user:u1", "ip:x"])],
+           [s(SCR_H, t + 3600 * i, t + 3600 * i + 60, 100 + i, seq="aa", post="persist")
+            for i in range(6)],
+           [s(UNK, t, t + 10, 5), s(INT_L, t + 50000, t + 50010, 7),
+            s(SCR_L, t + 86400, t + 86410, 9, post="slow"),
+            s(SCR_L, t + 86401, t + 86411, 9, post="pause"),
+            s(ADA_M, t + 200000, t + 200100, 50, camp="K0001"),
+            s(ADA_M, t + 200100, t + 200200, 50, camp="K0001", post="pause")],
+           [s(UNK, t + 3600 * i + (7 if i % 2 else 0), t + 3600 * i + 30, 3) for i in range(5)],
+           [s(cls_of("mixed", [("interactive", "medium"), ("scripted", "medium")], "medium",
+                     reason="conflicting"), t, t + 900, 40,
+              peers=[f"user:u{i:03d}" for i in range(70)])],
+           [s(SUS, t, t + 60, 20, post="abandon"), s(SCR_H, t + 100, t + 160, 20, post="pass"),
+            s(SCR_H, t + 200, t + 260, 20, post="pass"), s(SCR_H, t + 300, t + 360, 20,
+                                                          post="abandon")]]
+    return out
+
+
+def rollup_vectors() -> dict:
+    from . import rollup as RU
+    cfg = Config()
+    camps = []
+    for case in campaign_cases():
+        case = json.loads(json.dumps(case, sort_keys=True))
+        camps.append({**case, "out": RU.campaign(case["members"], cfg, tooling=case["tooling"],
+                                                 kill_chain=case["kill_chain"],
+                                                 cisa=case["cisa"])})
+    addrs = []
+    for ss in address_cases():
+        ss = json.loads(json.dumps(ss, sort_keys=True))
+        addrs.append({"sessions": ss, "out": RU.address(ss, cfg)})
+    # the series of every campaign member and address session, then one tier change
+    window = (T0 - 20 * 86400.0, T0 + 250000.0)
+    S = RU.series_new(window)
+    items = [(m["start"], m["requests"], m["cls"]) for c in camps for m in c["members"]]
+    items += [(x["start"], x["requests"], x["cls"]) for a in addrs for x in a["sessions"]]
+    for st, rq, v in items:
+        RU.series_add(S, st, rq, v)
+    series = RU.series_out(S)
+    moved = cls_of("adaptive", [("scripted", "high"), ("adaptive", "medium")], "medium",
+                   "analyst", "indicated")
+    S2 = RU.series_of(json.loads(json.dumps(series)))
+    RU.series_add(S2, T0, 10, ADA_M, -1)
+    RU.series_add(S2, T0, 10, moved, 1)
+    tool = RU.tooling_union([TL_WEAK, TL_HASH], [TL_FILE, dict(TL_HASH), dict(TL_FILE, ts=T0)])
+    ev = {"ts": T0, "source": "mde_proc", "confidence": "strong", "device": "web01"}
+    tev = [RU.tooling_of_event(ev, {"categories": {"hash": 2, "ua": 1},
+                                    "ids": ["c261455:CISA-008", "c261455:CISA-004",
+                                            "c261455:CISA-001", "c261455:CISA-002"]}),
+           RU.tooling_of_event(dict(ev, confidence="weak"), {"categories": {"file": 1},
+                                                              "ids": ["c261455:CISA-009"]}),
+           RU.tooling_of_event(ev, {"categories": {"ua": 1}, "ids": ["c261455:CISA-004"]}),
+           RU.tooling_of_event(dict(ev, source="afd"), {"categories": {"hash": 1}, "ids": []})]
+    return {"campaigns": camps, "addresses": addrs,
+            "series": {"window": list(window), "items": [list(x) for x in items], "out": series,
+                       "moved": {"start": T0, "requests": 10, "old": ADA_M, "new": moved,
+                                 "out": RU.series_out(S2)}},
+            "tooling_union": tool, "tooling_events": tev}

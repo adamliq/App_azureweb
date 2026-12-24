@@ -3,6 +3,7 @@
 // techniques, catalogue ids and concrete Azure actions). The Claude backend is Python-only.
 
 import { finishClassification } from "./classify.js";
+import { adjust as adjustRollups } from "./rollup.js";
 import { finish as finishIps } from "./ipstats.js";
 import { STAGE_IDS, signalIds } from "./catalogue.js";
 import { pyre } from "./pyre.js";
@@ -661,7 +662,7 @@ export function analyseAll(report, { campaignMinKeys = DEFAULT_CAMPAIGN_MIN_KEYS
     const ctx = campaignContext(a, campaigns);
     a.analysis = { backend: "heuristic", ...heuristicAnalysis(ctx, primaryType(a), campaignMinKeys) };
   }
-  finishClassification(report, anomalies);
+  adjustRollups(report, finishClassification(report, anomalies));
   anomalies.sort((x, y) => (y.analysis.risk_score - x.analysis.risk_score) ||
     ((x.start ?? 0) - (y.start ?? 0)) || cmpStr(x.entity ?? "", y.entity ?? ""));
   if (report.ips) finishIps(report);     // the verdict fields of report.ips (splunk/DESIGN.md 23.2)

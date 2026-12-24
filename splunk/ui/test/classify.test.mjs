@@ -225,3 +225,52 @@ test("UI labels: every execution primary, label and unknown reason has a label",
   for (const p of CL.RULES.primaries) assert.ok(L.EXEC_LABEL[p], p);
   for (const r of CL.RULES.unknown_reasons) assert.ok(L.UNKNOWN_REASON_LABEL[r], r);
 });
+
+// ------------------------------------------------------------- stage 5: cross-session rollups
+
+import * as RU from "../src/engine/rollup.js";
+
+test("rollup vectors: campaign classification (16 campaigns) equals Python's", () => {
+  const cfg = new Config();
+  const V5 = V.rollups;
+  assert.equal(V5.campaigns.length, 16);
+  const prim = new Set();
+  for (const c of V5.campaigns) {
+    const out = plain(RU.campaign(c.members, cfg, { tooling: c.tooling, killChain: c.kill_chain, cisa: c.cisa }));
+    assert.deepEqual(out, c.out, c.name);
+    prim.add(out.primary);
+    // a campaign label never rests on client claims; AI tiers only from tooling or members
+    if (out.ai === "confirmed") assert.ok(out.tooling.length > 0, c.name);
+    if (!out.labels.some((l) => l.label === "ai_confirmed" || l.label === "ai_suspected")) {
+      assert.ok(out.statement.endsWith("AI involvement unconfirmed."), c.name);
+    }
+    for (const l of out.labels) if (l.label === "interactive" || l.label === "ai_suspected") assert.notEqual(l.confidence, "high");
+  }
+  for (const p of ["adaptive", "scripted", "interactive", "mixed", "unknown", "ai_suspected", "ai_confirmed"]) assert.ok(prim.has(p), p);
+});
+
+test("rollup vectors: Threat IPs rows, series, tooling union equal Python's", () => {
+  const cfg = new Config();
+  const V5 = V.rollups;
+  for (const [i, a] of V5.addresses.entries()) assert.deepEqual(plain(RU.address(a.sessions, cfg)), a.out, `address ${i}`);
+  const S = RU.seriesNew(V5.series.window);
+  for (const [st, rq, v] of V5.series.items) RU.seriesAdd(S, st, rq, v);
+  assert.deepEqual(plain(RU.seriesOut(S)), V5.series.out);
+  const m = V5.series.moved;
+  const S2 = RU.seriesOf(JSON.parse(JSON.stringify(V5.series.out)));
+  RU.seriesAdd(S2, m.start, m.requests, m.old, -1);
+  RU.seriesAdd(S2, m.start, m.requests, m.new, 1);
+  assert.deepEqual(plain(RU.seriesOut(S2)), m.out);
+  const T = (x) => JSON.parse(JSON.stringify(x));
+  const tl = V5.tooling_union;
+  assert.equal(tl.length, 4);
+  const ev = { ts: 1797206400.0, source: "mde_proc", confidence: "strong", device: "web01" };
+  const got = [RU.toolingOfEvent(ev, { categories: { hash: 2, ua: 1 }, ids: ["c261455:CISA-008", "c261455:CISA-004", "c261455:CISA-001", "c261455:CISA-002"] }),
+    RU.toolingOfEvent({ ...ev, confidence: "weak" }, { categories: { file: 1 }, ids: ["c261455:CISA-009"] }),
+    RU.toolingOfEvent(ev, { categories: { ua: 1 }, ids: ["c261455:CISA-004"] }),
+    RU.toolingOfEvent({ ...ev, source: "afd" }, { categories: { hash: 1 }, ids: [] })];
+  assert.deepEqual(T(got), V5.tooling_events);
+  // the union is order-free and keeps the first of equal entries
+  const H = V5.tooling_union.find((x) => x.cats[0] === "hash" && x.join === "high");
+  assert.deepEqual(T(RU.toolingUnion(V5.tooling_union.slice().reverse(), [H])), V5.tooling_union);
+});

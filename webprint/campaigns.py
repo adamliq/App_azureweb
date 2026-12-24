@@ -29,6 +29,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Iterable, Sequence
 
 from . import cisa as _cisa
+from .rollup import tooling_of_event, tooling_union
 from .config import EXTRA_CATEGORIES, KILL_CHAIN, Config, subnet_of
 from .sketch import HyperLogLog, hash32
 
@@ -103,6 +104,9 @@ class Campaign:
     # CISA indicators of its member sessions and joined episodes (cisa.union_cisa; ids <= 32,
     # categories, strength; DESIGN.md 26.5). Indicator ids never link campaigns on their own.
     cisa: dict | None = None
+    # AI tooling recorded by host telemetry in its joined episodes (rollup.tooling_of_event; at
+    # most 8 by (ts, ids); DESIGN.md 13.14 F.5). Never from web or client-written evidence.
+    tooling: list = field(default_factory=list)
     _samples: list = field(default_factory=list)   # [(start, entity)] behind sample_entities
 
 
@@ -265,6 +269,8 @@ def _merge(ps, into: Campaign, other: Campaign, idx: dict[str, set[str]] | None 
             into.identities.append(x)
     if other.cisa:
         into.cisa = _cisa.union_cisa([into.cisa, other.cisa])
+    if other.tooling:
+        into.tooling = tooling_union(into.tooling, other.tooling)
     other.status, other.merged_into = "merged", into.id
 
 
@@ -533,6 +539,9 @@ def join_episodes(camps: Sequence[Campaign], t0: dict[str, float], eps: Sequence
                 "last": d["last"], "device": d.get("device", "") or ""})
             if d.get("cisa"):
                 c.cisa = _cisa.union_cisa([c.cisa, d["cisa"]])
+                tl = tooling_of_event(out[c.id][-1], d["cisa"])
+                if tl is not None:
+                    c.tooling = tooling_union(c.tooling, [tl])
             if d["source"] == "aad_audit":           # transitive identity joins
                 new = sorted(_ep_idents(d) - idents[i])
                 idents[i].update(new)

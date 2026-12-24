@@ -23,6 +23,7 @@ import { EDGE_FIELDS } from "./aggregate.js";
 import { signalIds } from "./catalogue.js";
 import { heuristicRisk, cisaCorroborated, attackOutcome, verdictOf } from "./analyst.js";
 import * as classify from "./classify.js";
+import * as RU from "./rollup.js";
 import * as IPS from "./ipstats.js";
 import * as cisa from "./cisa.js";
 import * as xmetrics from "./xmetrics.js";
@@ -351,7 +352,7 @@ export async function detect(run, state, { learn = false, detail = false, patter
       end: a.end, requests: a.requests, maxsev: fp.max_severity,
       eligible: fp.signals.some((s) => s.severity >= 2 && s.kind !== "new_client"),
       scanner: a.known_scanner, peers: [...a.peers.keys()].sort(cmpStr), signals: fp.signals.map((s) => s.kind),
-      part, pat });
+      part, pat, xr: rollupCols(a, fp.features) });
     const d = { session_id: fp.session_id, entity: fp.entity, display: fp.display, kind: fp.kind, start: fp.start,
       end: fp.end, features: fp.features, signals: sigd, tokens: fp.tokens,
       edges: a.edges.slice(0, EDGES_REPORTED).map(edgeDict), peers: new Map(a.peers) };
@@ -467,6 +468,9 @@ export async function detect(run, state, { learn = false, detail = false, patter
   report.cisa = cisa.reportBase(cisa.forCfg(cfg), report.parse_stats);
   report.classify = classify.deepPlain(xmetrics.reportBlock(report.parse_stats));
   classify.finishReport(report.classify, tally, cfg);
+  const ser = RU.seriesNew(window);
+  for (const x of lives) RU.seriesAdd(ser, x.start, x.requests, x.cls);
+  report.classify.series = RU.seriesOut(ser);
   if (target !== null) report.target = target.report(stats, lives);
   if (prun) prun.finish(report, anomalies);
   if (trunc) report.anomalies_truncated = trunc;
@@ -504,6 +508,22 @@ export async function detect(run, state, { learn = false, detail = false, patter
     report.learned = extendBaseline(state, [...run].filter((a) => keep.has(a.session_id)));
   }
   return report;
+}
+
+const mg = (m, k) => (m instanceof Map ? m.get(k) : m == null ? undefined : m[k]);
+
+/** engine._top_host: the session's most used host (ties: code point order) */
+function topHost(a) {
+  let best = null, bn = 0;
+  for (const [h, n] of a.hosts) if (n > bn || (n === bn && best !== null && cmpStr(h, best) < 0)) { best = h; bn = n; }
+  return best;
+}
+
+/** engine._rollup_cols: the per-session columns of the cross-session rollups (rollup.js) */
+function rollupCols(a, feats) {
+  const lim = a.xm ? mg(a.xm, "limit") : null;
+  const seq = mg(feats, "seq_sig"), post = mg(feats, "post_limit");
+  return [seq ?? null, lim ? mg(lim, "ts") : null, post || null, topHost(a)];
 }
 
 /** engine._session_cls: the packed classification of a session, attack tier on basis "signals" */

@@ -40,6 +40,7 @@ function haystack(row) {
   return parts.filter(Boolean).join("\n").toLowerCase();
 }
 
+const EXEC_RANK = { unknown: 0, interactive: 1, mixed: 2, scripted: 3, adaptive: 4, ai_suspected: 5, ai_confirmed: 6 };
 const SORT_VAL = {
   risk: (x) => (num(x.max_risk) ?? -1), ip: (x) => x.ip, verdict: (x) => VERDICT_RANK[x.verdict] || 0,
   requests: (x) => x.requests || 0, days: (x) => x.days_seen || 0, baseline: (x) => BASELINE_RANK[x.baseline] || 0,
@@ -47,6 +48,9 @@ const SORT_VAL = {
   // never blocked sorts after any time; no anomaly (no time at all) after that
   ttb: (x) => (num(x.time_to_block_s) ?? (x.anomalies ? 1e15 : 2e15)), bytes: (x) => x.bytes_out || 0,
   first_seen: (x) => x.first_seen || 0, cisa: (x) => cisaRank(x.cisa),
+  // two-axis rollup (IPS v3): execution primary by strength, accounts targeted, 24 h peak
+  exec: (x) => EXEC_RANK[x.classify?.primary] ?? -1, accounts: (x) => x.classify?.accounts_targeted ?? -1,
+  r24h: (x) => x.classify?.r24h_max ?? -1,
   // the ES context key (open, notables, threat matches, risk): only when the user sorts by it (UX4)
   es: (x) => ctxSortKey(x),
 };

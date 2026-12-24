@@ -327,6 +327,34 @@ two vulnerability-scanner sessions (the adaptive-attack action now follows the c
 | Demo report and targeted report byte-identical with the classification | `test_demo_report_identical`, `test_targeted_identical` | pass |
 | Behaviour on demo and stream scenarios, property loops (500 cases each) | `tests/test_classify.py` | pass |
 
+## Cross-session rollups: `campaigns[].classification`, `campaigns[].tooling`, `ips.rows[].classify` (IPS v3), `report.classify.series` (2026-12-24)
+
+Classification stage 5 (`webprint/rollup.py`, twin `src/engine/rollup.js`). A campaign's
+classification summarises this run's member sessions (packed `cls`, start, end, entity, network
+key, requests, request-sequence digest, first limit time, top host, claim signals) in member
+order: execution mix, attack tiers and the strongest outcome (`confirmed` when the kill chain is
+confirmed by host telemetry), coordination (networks, repeated sequence share across networks,
+the most members at once, rotations: another member starting on the same host within
+`rotate_s` = 300 s of a limit, inclusive), and AI tooling joined to the campaign from Defender
+process events (`TOOLING_SOURCES = ("mde_proc",)`; a strong campaign join maps to `high`, the
+only join that confirms). Claims (user agents, AI wording, prompt text, CISA ua/string/tool
+categories) are listed with the claim note and never reach an AI tier. A Threat IPs row's
+`classify` summarises the address's sessions: execution mix, attack tiers, accounts targeted
+(API keys and users sharing a request address, capped at 64), the most requests started in any
+24 h, sessions resuming after `resume_gap` = 86400 s, a schedule period (at least 4 gaps with a
+gap CV under 0.1; `sqrt` is the only non-arithmetic step, rounded) and the post-limit mode.
+`report.classify.series` counts sessions by start per attack tier x execution primary (4 x 7)
+plus requests, at 1 min (last 24 h), 15 min (last 14 days) and 1 day. `analyse_all` /
+`analyseAll` move the series cells and the campaign / address tiers of the anomalies whose
+classification changed. Campaign ids, membership, scores, verdicts and ranking are unchanged; on
+the demo the only changed existing field is `ips.version` (2 -> 3).
+
+| Check | Where | Result |
+|---|---|---|
+| 16 campaign cases (every primary, rotation inside / at / past the window and on another host, sequence repeats, overlap, conflicting, tooling high / file-only / weak join, suspected members with claims), 7 address cases, the series with an analyse_all move, the tooling union and tooling events | `classify.test.mjs` against `generated/classify_vectors.json` (`rollups`) | pass |
+| Demo report and targeted report byte-identical with the rollups | `test_demo_report_identical`, `test_targeted_identical`, `engine.test.mjs` | pass |
+| Campaign ids, membership and scores unchanged against the committed demo; series sums equal the session matrix; claims never create an AI tier; removing tooling never confirms (property loops) | `tests/test_rollup.py` | pass |
+
 ## Tolerances
 
 None in use. `splunk/ui/test/parity_tolerances.json` keeps one reviewed, inactive T1 entry for

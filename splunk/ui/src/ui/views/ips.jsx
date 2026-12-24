@@ -10,7 +10,7 @@ import { Card, Tile, Seg, Verdict, Risk, EntityCell, Empty, ErrorNote, useAsync,
 import { VirtualTable } from "../components/VirtualTable.jsx";
 import { Chart, rankedBarsOption, ipSeriesOption, stackedBarsOption, outcomeBarsOption, categoryBarsOption, themeVars, bucketLabel } from "../charts.jsx";
 import { fmtNum, fmtPct, fmtDur, fmtBytes, fmtDelta, fmtTime, DASH } from "../format.js";
-import { patternLabel, BASELINE_LABEL, BASELINE_SHORT, BASELINE_NOTE, AGGR_NOTE, ASSET_KIND_LABEL, RES_TYPE_LABEL, IP_FILTERS, VERDICT_LABEL, CISA_FILTERS, cisaCategory, ctxReason } from "../labels.js";
+import { patternLabel, BASELINE_LABEL, BASELINE_SHORT, BASELINE_NOTE, AGGR_NOTE, ASSET_KIND_LABEL, RES_TYPE_LABEL, IP_FILTERS, VERDICT_LABEL, CISA_FILTERS, cisaCategory, ctxReason, execCell, EXEC_LABEL, IP_EXEC_NOTE } from "../labels.js";
 import { CisaBadge, CisaLegend, cisaTitle } from "../components/CisaBadge.jsx";
 import { cisaPartial } from "../model/cisa.js";
 import { portalUrl } from "../../engine/azres.js";
@@ -124,6 +124,12 @@ export function ipColumns(onInvestigate, data, context = null, now = null, { una
     ...(data?.cisa ? [{ key: "cisa", label: "CISA", width: 108, render: (r) => (r.cisa ? <CisaBadge c={r.cisa} compact /> : ""),
       title: (r) => (r.cisa ? cisaTitle(r.cisa) : "no CISA rule indicator") }] : []),
     { key: "requests", label: "Reqs", width: 76, num: true, render: (r) => fmtNum(r.requests), title: (r) => `${fmtNum(r.requests)} requests in ${fmtNum(r.sessions)} sessions` },
+    { key: "exec", label: "Execution", width: 118, render: (r) => (r.classify ? execCell(r.classify) : <span class="wp-muted">{DASH}</span>),
+      title: (r) => (r.classify ? `${Object.entries(r.classify.exec || {}).map(([k, n]) => `${EXEC_LABEL[k] || k} ${n}`).join(", ")} (${r.classify.sessions} sessions). ${IP_EXEC_NOTE}` : "") },
+    { key: "accounts", label: "Accounts", width: 80, num: true, render: (r) => (r.classify ? `${fmtNum(r.classify.accounts_targeted)}${r.classify.accounts_capped ? "+" : ""}` : DASH),
+      title: () => "API keys and users sharing a request address with this IP's sessions" },
+    { key: "r24h", label: "24 h peak", width: 84, num: true, render: (r) => (r.classify ? fmtNum(r.classify.r24h_max) : DASH),
+      title: (r) => (r.classify ? `most requests started within any 24 hours; ${fmtNum(r.classify.resumed)} session(s) resumed earlier activity${r.classify.sched_period_s ? `; scheduled every ${fmtNum(r.classify.sched_period_s)} s` : ""}` : "") },
     { key: "days", label: "Days", width: 54, num: true, render: (r) => fmtNum(r.days_seen) },
     { key: "baseline", label: "Baseline", width: 122, render: (r) => <span class={`wp-tag${r.baseline === "new" ? " new" : ""}`}>{BASELINE_SHORT[r.baseline] || r.baseline}</span>, title: (r) => BASELINE_NOTE[r.baseline] || "" },
     { key: "assets", label: "Assets", width: 92, num: true, render: (r) => <span>{r.direct_to_origin && <span class="wp-tag attack" title="Reached an origin directly, around Front Door">direct</span>} {fmtNum(r.assets?.n_hosts)}</span>,

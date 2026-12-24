@@ -639,6 +639,9 @@ class Config:
     thr_r60: int = 120                # requests in one minute: a scripted rate
     thr_conc: int = 4                 # requests in flight at once: scripted concurrency
     thr_disc: int = 20                # new routes in one minute: scripted discovery
+    # cross-session rollups (DESIGN.md 13.14 C.4, C.11, F.5)
+    rotate_s: float = 300.0           # a limit event, then another member's start within this
+    resume_gap: float = 86400.0       # a session resuming an earlier one within this of its end
     archetype_k: int = 48
     archetype_sample: int = 200_000
     archetype_init: int = 20_000

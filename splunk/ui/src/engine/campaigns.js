@@ -14,6 +14,7 @@ import { cmpStr } from "./pystr.js";
 import { fixed, pyRoundInt } from "./pyfmt.js";
 import { LIBRARY } from "./patterns.js";
 import { unionCisa } from "./cisa.js";
+import { toolingOfEvent, toolingUnion } from "./rollup.js";
 
 export const HLL_P = 8;
 export const MAX_KEYS = 32;
@@ -53,7 +54,7 @@ export function newCampaign(id, fields = {}) {
     first_seen: 0.0, last_seen: 0.0, days: [], sessions: 0, entities: 0, networks: 0,
     sample_entities: [], sample_networks: [], hosts: {}, categories: {}, ips: [], success: {},
     max_risk: 0, kill_chain: null, live_sessions: [], agentic: false, origins: [], identities: [],
-    created_run: "", cisa: null, _samples: [] }, fields);
+    created_run: "", cisa: null, tooling: [], _samples: [] }, fields);
 }
 
 /** campaign_to_dict */
@@ -199,6 +200,7 @@ function merge(ps, into, other, idx) {
   for (const x of other.origins) if (!into.origins.includes(x) && into.origins.length < 16) into.origins.push(x);
   for (const x of other.identities) if (!into.identities.includes(x) && into.identities.length < 32) into.identities.push(x);
   if (truthyDict(other.cisa)) into.cisa = unionCisa([into.cisa, other.cisa]);
+  if (other.tooling && other.tooling.length) into.tooling = toolingUnion(into.tooling, other.tooling);
   other.status = "merged";
   other.merged_into = into.id;
 }
@@ -451,7 +453,12 @@ export function joinEpisodes(camps, t0, eps, cfg) {
       out.get(c.id).push({ ts: d.first, stage: d.stage, source: d.source, join: how,
         joins: [...kinds.get(i)].sort((a, b) => JOIN_ORDER.indexOf(a) - JOIN_ORDER.indexOf(b)),
         confidence: conf, what: what(d), n: d.n, verbs: d.verbs || [], last: d.last, device: d.device || "" });
-      if (truthyDict(d.cisa)) c.cisa = unionCisa([c.cisa, d.cisa]);
+      if (truthyDict(d.cisa)) {
+        c.cisa = unionCisa([c.cisa, d.cisa]);
+        const evs = out.get(c.id);
+        const tl = toolingOfEvent(evs[evs.length - 1], d.cisa);
+        if (tl !== null) c.tooling = toolingUnion(c.tooling, [tl]);
+      }
       if (d.source === "aad_audit") {
         const fresh = [...epIdents(d)].filter((x) => !idents[i].has(x)).sort(cmpStr);
         for (const x of fresh) idents[i].add(x);

@@ -285,8 +285,9 @@ def classify_vectors(seed: int = 23) -> dict:
         h = heuristic_analysis(a, "PATTERN")
         anoms.append({"anomaly": a, "outcome": attack_outcome(a),
                       "risk_factors": h["risk_factors"], "risk_score": h["risk_score"]})
-    from .cvectors import rule_vectors
-    return {"kill_chain": kcs, "anomalies": anoms, "rules": rule_vectors()}
+    from .cvectors import rule_vectors, rollup_vectors
+    return {"kill_chain": kcs, "anomalies": anoms, "rules": rule_vectors(),
+            "rollups": rollup_vectors()}
 
 
 def xmetric_vectors() -> dict:

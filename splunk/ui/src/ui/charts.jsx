@@ -331,6 +331,32 @@ export function outcomeBarsOption({ items }) {
   };
 }
 
+/** report.classify.series (DESIGN.md 13.14 F.4, I): sessions by start, stacked by execution primary, for the
+ * attack tiers in `tiers`; `scale` is 60, 900 or 86400 (1 min for the last 24 h, 15 min for the last 14 days). */
+export function classifySeriesOption({ series, scale, tiers, names }) {
+  const t = themeVars();
+  const sc = series.scales[String(scale)] || { t0: 0, rows: [] };
+  const nc = series.cols.length;
+  const ti = series.tiers.map((x, i) => [x, i]).filter(([x]) => tiers.includes(x)).map(([, i]) => i);
+  const xs = sc.rows.map((r) => (sc.t0 + r[0] * scale) * 1000);
+  const out = series.cols.map((col, j) => ({
+    type: "bar", stack: "p", name: names[col] || col, barMaxWidth: 14, large: sc.rows.length > 2000,
+    data: sc.rows.map((r, k) => [xs[k], ti.reduce((s, i) => s + r[1 + i * nc + j], 0)]),
+    itemStyle: { color: col === "unknown" ? t.base : PALETTE[j % PALETTE.length] },
+  }));
+  return {
+    animation: false, legend: { top: 0, left: 0, textStyle: { color: t.text2 }, itemWidth: 10, itemHeight: 10 },
+    grid: { left: 48, right: 16, top: 30, bottom: 56 },
+    tooltip: { ...tooltipBase(t), trigger: "axis", axisPointer: { type: "shadow", shadowStyle: { color: t.grid, opacity: 0.4 } },
+      formatter: (ps) => `<span style="color:${t.text2}">${fmtTime(ps[0].value[0] / 1000)}</span><br/>${ps.filter((p) => p.value[1])
+        .map((p) => `<span style="color:${t.text2}">${esc(p.seriesName)}</span> <b>${esc(Number(p.value[1]).toLocaleString("en-US"))}</b>`).join("<br/>") || "no sessions"}` },
+    xAxis: { type: "time", ...axisCommon(t), axisLabel: { ...axisCommon(t).axisLabel, formatter: timeLabels, hideOverlap: true }, splitLine: { show: false } },
+    yAxis: { type: "value", name: "sessions", minInterval: 1, ...axisCommon(t) },
+    dataZoom: [{ type: "inside" }, sliderZoom(t)],
+    series: out,
+  };
+}
+
 /** Vertical grouped bars over labelled categories (a histogram with named buckets). */
 export function categoryBarsOption({ labels, series, valueName = "IPs" }) {
   const t = themeVars();

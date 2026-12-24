@@ -17567,6 +17567,4103 @@
    }
   }
  ],
+ "rollups": {
+  "addresses": [
+   {
+    "out": {
+     "accounts_capped": false,
+     "accounts_targeted": 0,
+     "ai": "unconfirmed",
+     "attack_tier_max": "none",
+     "attack_tiers": {
+      "high": 0,
+      "low": 0,
+      "medium": 0,
+      "none": 0
+     },
+     "exec": {},
+     "post_limit_mode": null,
+     "primary": "unknown",
+     "r24h_max": 0,
+     "resumed": 0,
+     "sched_period_s": null,
+     "sessions": 0,
+     "unknown_sessions": 0,
+     "version": 1
+    },
+    "sessions": []
+   },
+   {
+    "out": {
+     "accounts_capped": false,
+     "accounts_targeted": 2,
+     "ai": "unconfirmed",
+     "attack_tier_max": "high",
+     "attack_tiers": {
+      "high": 1,
+      "low": 0,
+      "medium": 0,
+      "none": 0
+     },
+     "exec": {
+      "scripted": 1
+     },
+     "post_limit_mode": "persist",
+     "primary": "scripted",
+     "r24h_max": 100,
+     "resumed": 0,
+     "sched_period_s": null,
+     "sessions": 1,
+     "unknown_sessions": 0,
+     "version": 1
+    },
+    "sessions": [
+     {
+      "camp": null,
+      "cls": 671180812,
+      "end": 1797206450.0,
+      "entity": "ip:203.0.113.9",
+      "peers": [
+       "key:k1",
+       "user:u1",
+       "ip:x"
+      ],
+      "post": "persist",
+      "requests": 100,
+      "seq": null,
+      "start": 1797206400.0
+     }
+    ]
+   },
+   {
+    "out": {
+     "accounts_capped": false,
+     "accounts_targeted": 0,
+     "ai": "unconfirmed",
+     "attack_tier_max": "high",
+     "attack_tiers": {
+      "high": 6,
+      "low": 0,
+      "medium": 0,
+      "none": 0
+     },
+     "exec": {
+      "scripted": 6
+     },
+     "post_limit_mode": "persist",
+     "primary": "scripted",
+     "r24h_max": 615,
+     "resumed": 5,
+     "sched_period_s": 3600.0,
+     "sessions": 6,
+     "unknown_sessions": 0,
+     "version": 1
+    },
+    "sessions": [
+     {
+      "camp": null,
+      "cls": 671180812,
+      "end": 1797206460.0,
+      "entity": "ip:203.0.113.9",
+      "peers": [],
+      "post": "persist",
+      "requests": 100,
+      "seq": "aa",
+      "start": 1797206400.0
+     },
+     {
+      "camp": null,
+      "cls": 671180812,
+      "end": 1797210060.0,
+      "entity": "ip:203.0.113.9",
+      "peers": [],
+      "post": "persist",
+      "requests": 101,
+      "seq": "aa",
+      "start": 1797210000.0
+     },
+     {
+      "camp": null,
+      "cls": 671180812,
+      "end": 1797213660.0,
+      "entity": "ip:203.0.113.9",
+      "peers": [],
+      "post": "persist",
+      "requests": 102,
+      "seq": "aa",
+      "start": 1797213600.0
+     },
+     {
+      "camp": null,
+      "cls": 671180812,
+      "end": 1797217260.0,
+      "entity": "ip:203.0.113.9",
+      "peers": [],
+      "post": "persist",
+      "requests": 103,
+      "seq": "aa",
+      "start": 1797217200.0
+     },
+     {
+      "camp": null,
+      "cls": 671180812,
+      "end": 1797220860.0,
+      "entity": "ip:203.0.113.9",
+      "peers": [],
+      "post": "persist",
+      "requests": 104,
+      "seq": "aa",
+      "start": 1797220800.0
+     },
+     {
+      "camp": null,
+      "cls": 671180812,
+      "end": 1797224460.0,
+      "entity": "ip:203.0.113.9",
+      "peers": [],
+      "post": "persist",
+      "requests": 105,
+      "seq": "aa",
+      "start": 1797224400.0
+     }
+    ]
+   },
+   {
+    "out": {
+     "accounts_capped": false,
+     "accounts_targeted": 0,
+     "ai": "unconfirmed",
+     "attack_tier_max": "high",
+     "attack_tiers": {
+      "high": 2,
+      "low": 0,
+      "medium": 2,
+      "none": 2
+     },
+     "exec": {
+      "adaptive": 2,
+      "interactive": 1,
+      "scripted": 2,
+      "unknown": 1
+     },
+     "post_limit_mode": "pause",
+     "primary": "adaptive",
+     "r24h_max": 100,
+     "resumed": 1,
+     "sched_period_s": null,
+     "sessions": 6,
+     "unknown_sessions": 1,
+     "version": 1
+    },
+    "sessions": [
+     {
+      "camp": null,
+      "cls": 1066401792,
+      "end": 1797206410.0,
+      "entity": "ip:203.0.113.9",
+      "peers": [],
+      "post": null,
+      "requests": 5,
+      "seq": null,
+      "start": 1797206400.0
+     },
+     {
+      "camp": null,
+      "cls": 671089665,
+      "end": 1797256410.0,
+      "entity": "ip:203.0.113.9",
+      "peers": [],
+      "post": null,
+      "requests": 7,
+      "seq": null,
+      "start": 1797256400.0
+     },
+     {
+      "camp": null,
+      "cls": 671107076,
+      "end": 1797292810.0,
+      "entity": "ip:203.0.113.9",
+      "peers": [],
+      "post": "slow",
+      "requests": 9,
+      "seq": null,
+      "start": 1797292800.0
+     },
+     {
+      "camp": null,
+      "cls": 671107076,
+      "end": 1797292811.0,
+      "entity": "ip:203.0.113.9",
+      "peers": [],
+      "post": "pause",
+      "requests": 9,
+      "seq": null,
+      "start": 1797292801.0
+     },
+     {
+      "camp": "K0001",
+      "cls": 671280172,
+      "end": 1797406500.0,
+      "entity": "ip:203.0.113.9",
+      "peers": [],
+      "post": null,
+      "requests": 50,
+      "seq": null,
+      "start": 1797406400.0
+     },
+     {
+      "camp": "K0001",
+      "cls": 671280172,
+      "end": 1797406600.0,
+      "entity": "ip:203.0.113.9",
+      "peers": [],
+      "post": "pause",
+      "requests": 50,
+      "seq": null,
+      "start": 1797406500.0
+     }
+    ]
+   },
+   {
+    "out": {
+     "accounts_capped": false,
+     "accounts_targeted": 0,
+     "ai": "unconfirmed",
+     "attack_tier_max": "none",
+     "attack_tiers": {
+      "high": 0,
+      "low": 0,
+      "medium": 0,
+      "none": 5
+     },
+     "exec": {
+      "unknown": 5
+     },
+     "post_limit_mode": null,
+     "primary": "unknown",
+     "r24h_max": 15,
+     "resumed": 0,
+     "sched_period_s": 3600.0,
+     "sessions": 5,
+     "unknown_sessions": 5,
+     "version": 1
+    },
+    "sessions": [
+     {
+      "camp": null,
+      "cls": 1066401792,
+      "end": 1797206430.0,
+      "entity": "ip:203.0.113.9",
+      "peers": [],
+      "post": null,
+      "requests": 3,
+      "seq": null,
+      "start": 1797206400.0
+     },
+     {
+      "camp": null,
+      "cls": 1066401792,
+      "end": 1797210030.0,
+      "entity": "ip:203.0.113.9",
+      "peers": [],
+      "post": null,
+      "requests": 3,
+      "seq": null,
+      "start": 1797210007.0
+     },
+     {
+      "camp": null,
+      "cls": 1066401792,
+      "end": 1797213630.0,
+      "entity": "ip:203.0.113.9",
+      "peers": [],
+      "post": null,
+      "requests": 3,
+      "seq": null,
+      "start": 1797213600.0
+     },
+     {
+      "camp": null,
+      "cls": 1066401792,
+      "end": 1797217230.0,
+      "entity": "ip:203.0.113.9",
+      "peers": [],
+      "post": null,
+      "requests": 3,
+      "seq": null,
+      "start": 1797217207.0
+     },
+     {
+      "camp": null,
+      "cls": 1066401792,
+      "end": 1797220830.0,
+      "entity": "ip:203.0.113.9",
+      "peers": [],
+      "post": null,
+      "requests": 3,
+      "seq": null,
+      "start": 1797220800.0
+     }
+    ]
+   },
+   {
+    "out": {
+     "accounts_capped": true,
+     "accounts_targeted": 64,
+     "ai": "unconfirmed",
+     "attack_tier_max": "medium",
+     "attack_tiers": {
+      "high": 0,
+      "low": 0,
+      "medium": 1,
+      "none": 0
+     },
+     "exec": {
+      "mixed": 1
+     },
+     "post_limit_mode": null,
+     "primary": "mixed",
+     "r24h_max": 40,
+     "resumed": 0,
+     "sched_period_s": null,
+     "sessions": 1,
+     "unknown_sessions": 0,
+     "version": 1
+    },
+    "sessions": [
+     {
+      "camp": null,
+      "cls": 675305482,
+      "end": 1797207300.0,
+      "entity": "ip:203.0.113.9",
+      "peers": [
+       "user:u000",
+       "user:u001",
+       "user:u002",
+       "user:u003",
+       "user:u004",
+       "user:u005",
+       "user:u006",
+       "user:u007",
+       "user:u008",
+       "user:u009",
+       "user:u010",
+       "user:u011",
+       "user:u012",
+       "user:u013",
+       "user:u014",
+       "user:u015",
+       "user:u016",
+       "user:u017",
+       "user:u018",
+       "user:u019",
+       "user:u020",
+       "user:u021",
+       "user:u022",
+       "user:u023",
+       "user:u024",
+       "user:u025",
+       "user:u026",
+       "user:u027",
+       "user:u028",
+       "user:u029",
+       "user:u030",
+       "user:u031",
+       "user:u032",
+       "user:u033",
+       "user:u034",
+       "user:u035",
+       "user:u036",
+       "user:u037",
+       "user:u038",
+       "user:u039",
+       "user:u040",
+       "user:u041",
+       "user:u042",
+       "user:u043",
+       "user:u044",
+       "user:u045",
+       "user:u046",
+       "user:u047",
+       "user:u048",
+       "user:u049",
+       "user:u050",
+       "user:u051",
+       "user:u052",
+       "user:u053",
+       "user:u054",
+       "user:u055",
+       "user:u056",
+       "user:u057",
+       "user:u058",
+       "user:u059",
+       "user:u060",
+       "user:u061",
+       "user:u062",
+       "user:u063",
+       "user:u064",
+       "user:u065",
+       "user:u066",
+       "user:u067",
+       "user:u068",
+       "user:u069"
+      ],
+      "post": null,
+      "requests": 40,
+      "seq": null,
+      "start": 1797206400.0
+     }
+    ]
+   },
+   {
+    "out": {
+     "accounts_capped": false,
+     "accounts_targeted": 0,
+     "ai": "suspected",
+     "attack_tier_max": "high",
+     "attack_tiers": {
+      "high": 4,
+      "low": 0,
+      "medium": 0,
+      "none": 0
+     },
+     "exec": {
+      "ai_suspected": 1,
+      "scripted": 3
+     },
+     "post_limit_mode": "abandon",
+     "primary": "ai_suspected",
+     "r24h_max": 80,
+     "resumed": 0,
+     "sched_period_s": 100.0,
+     "sessions": 4,
+     "unknown_sessions": 0,
+     "version": 1
+    },
+    "sessions": [
+     {
+      "camp": null,
+      "cls": 671412332,
+      "end": 1797206460.0,
+      "entity": "ip:203.0.113.9",
+      "peers": [],
+      "post": "abandon",
+      "requests": 20,
+      "seq": null,
+      "start": 1797206400.0
+     },
+     {
+      "camp": null,
+      "cls": 671180812,
+      "end": 1797206560.0,
+      "entity": "ip:203.0.113.9",
+      "peers": [],
+      "post": "pass",
+      "requests": 20,
+      "seq": null,
+      "start": 1797206500.0
+     },
+     {
+      "camp": null,
+      "cls": 671180812,
+      "end": 1797206660.0,
+      "entity": "ip:203.0.113.9",
+      "peers": [],
+      "post": "pass",
+      "requests": 20,
+      "seq": null,
+      "start": 1797206600.0
+     },
+     {
+      "camp": null,
+      "cls": 671180812,
+      "end": 1797206760.0,
+      "entity": "ip:203.0.113.9",
+      "peers": [],
+      "post": "abandon",
+      "requests": 20,
+      "seq": null,
+      "start": 1797206700.0
+     }
+    ]
+   }
+  ],
+  "campaigns": [
+   {
+    "cisa": null,
+    "kill_chain": null,
+    "members": [],
+    "name": "empty",
+    "out": {
+     "ai": "unconfirmed",
+     "attack": {
+      "outcome": null,
+      "tier": "none",
+      "tiers": {
+       "high": 0,
+       "low": 0,
+       "medium": 0,
+       "none": 0
+      }
+     },
+     "claims": [],
+     "coordination": {
+      "entities": 0,
+      "networks": 0,
+      "rotate_after_limit": 0,
+      "seq_rep_networks": null,
+      "seq_repeat": 0,
+      "seq_repeat_share": null,
+      "sess_overlap_max": 0,
+      "sessions": 0
+     },
+     "exec_mix": {},
+     "labels": [],
+     "primary": "unknown",
+     "statement": "No attack indicators with undetermined execution (no label reached low confidence); AI involvement unconfirmed.",
+     "tooling": [],
+     "unknown_reason": "no_label",
+     "unknown_share": null,
+     "version": 1
+    },
+    "tooling": []
+   },
+   {
+    "cisa": null,
+    "kill_chain": null,
+    "members": [
+     {
+      "cls": 671280172,
+      "end": 1797207000.0,
+      "entity": "ip:203.0.113.150",
+      "host": "www.example.com",
+      "lim": 1797206460.0,
+      "net": "ip:203.0.113.150",
+      "requests": 10,
+      "seq": "aa",
+      "sigs": [],
+      "start": 1797206400.0
+     }
+    ],
+    "name": "one adaptive session",
+    "out": {
+     "ai": "unconfirmed",
+     "attack": {
+      "outcome": "indicated",
+      "tier": "high",
+      "tiers": {
+       "high": 1,
+       "low": 0,
+       "medium": 0,
+       "none": 0
+      }
+     },
+     "claims": [],
+     "coordination": {
+      "entities": 1,
+      "networks": 1,
+      "rotate_after_limit": 0,
+      "seq_rep_networks": 1,
+      "seq_repeat": 1,
+      "seq_repeat_share": 1.0,
+      "sess_overlap_max": 1,
+      "sessions": 1
+     },
+     "exec_mix": {
+      "adaptive": 1
+     },
+     "labels": [
+      {
+       "against": [],
+       "because": [
+        "10 of 10 requests from scripted member sessions"
+       ],
+       "caveat": "may have been written or run with AI help; web logs cannot tell",
+       "confidence": "medium",
+       "label": "scripted",
+       "missing": [],
+       "score": 2
+      },
+      {
+       "against": [],
+       "because": [
+        "1 member session(s) with adaptive automation (at least medium)"
+       ],
+       "caveat": "conventional scanners can also adapt; not evidence of AI",
+       "confidence": "medium",
+       "label": "adaptive",
+       "missing": [],
+       "score": 1
+      }
+     ],
+     "primary": "adaptive",
+     "statement": "High-confidence automated attack with adaptive behaviour; AI involvement unconfirmed.",
+     "tooling": [],
+     "unknown_reason": null,
+     "unknown_share": 0.0,
+     "version": 1
+    },
+    "tooling": []
+   },
+   {
+    "cisa": null,
+    "kill_chain": null,
+    "members": [
+     {
+      "cls": 671280172,
+      "end": 1797206460.0,
+      "entity": "ip:198.51.100.1",
+      "host": "www.example.com",
+      "lim": null,
+      "net": "ip:198.51.100.1",
+      "requests": 10,
+      "seq": "zz",
+      "sigs": [],
+      "start": 1797206400.0
+     },
+     {
+      "cls": 671280172,
+      "end": 1797206490.0,
+      "entity": "ip:198.51.100.2",
+      "host": "www.example.com",
+      "lim": null,
+      "net": "ip:198.51.100.2",
+      "requests": 10,
+      "seq": "yy",
+      "sigs": [],
+      "start": 1797206430.0
+     },
+     {
+      "cls": 671107076,
+      "end": 1797206450.0,
+      "entity": "ip:198.51.100.3",
+      "host": "www.example.com",
+      "lim": null,
+      "net": "ip:198.51.100.3",
+      "requests": 10,
+      "seq": null,
+      "sigs": [],
+      "start": 1797206440.0
+     }
+    ],
+    "name": "two adaptive medium",
+    "out": {
+     "ai": "unconfirmed",
+     "attack": {
+      "outcome": "indicated",
+      "tier": "high",
+      "tiers": {
+       "high": 2,
+       "low": 0,
+       "medium": 1,
+       "none": 0
+      }
+     },
+     "claims": [],
+     "coordination": {
+      "entities": 3,
+      "networks": 3,
+      "rotate_after_limit": 0,
+      "seq_rep_networks": 1,
+      "seq_repeat": 1,
+      "seq_repeat_share": 0.333,
+      "sess_overlap_max": 3,
+      "sessions": 3
+     },
+     "exec_mix": {
+      "adaptive": 2,
+      "scripted": 1
+     },
+     "labels": [
+      {
+       "against": [],
+       "because": [
+        "30 of 30 requests from scripted member sessions"
+       ],
+       "caveat": "may have been written or run with AI help; web logs cannot tell",
+       "confidence": "medium",
+       "label": "scripted",
+       "missing": [],
+       "score": 2
+      },
+      {
+       "against": [],
+       "because": [
+        "2 member session(s) with adaptive automation (at least medium)"
+       ],
+       "caveat": "conventional scanners can also adapt; not evidence of AI",
+       "confidence": "medium",
+       "label": "adaptive",
+       "missing": [],
+       "score": 2
+      }
+     ],
+     "primary": "adaptive",
+     "statement": "High-confidence automated attack with adaptive behaviour; AI involvement unconfirmed.",
+     "tooling": [],
+     "unknown_reason": null,
+     "unknown_share": 0.0,
+     "version": 1
+    },
+    "tooling": []
+   },
+   {
+    "cisa": null,
+    "kill_chain": null,
+    "members": [
+     {
+      "cls": 671214652,
+      "end": 1797206405.0,
+      "entity": "ip:192.0.2.0",
+      "host": "www.example.com",
+      "lim": null,
+      "net": "ip:192.0.2.0",
+      "requests": 10,
+      "seq": "bb",
+      "sigs": [],
+      "start": 1797206400.0
+     },
+     {
+      "cls": 671214652,
+      "end": 1797206406.0,
+      "entity": "ip:192.0.2.1",
+      "host": "www.example.com",
+      "lim": null,
+      "net": "ip:192.0.2.1",
+      "requests": 10,
+      "seq": "bb",
+      "sigs": [],
+      "start": 1797206401.0
+     },
+     {
+      "cls": 671214652,
+      "end": 1797206407.0,
+      "entity": "ip:192.0.2.2",
+      "host": "www.example.com",
+      "lim": null,
+      "net": "ip:192.0.2.2",
+      "requests": 10,
+      "seq": "bb",
+      "sigs": [],
+      "start": 1797206402.0
+     }
+    ],
+    "name": "three adaptive high",
+    "out": {
+     "ai": "unconfirmed",
+     "attack": {
+      "outcome": "attempted",
+      "tier": "high",
+      "tiers": {
+       "high": 3,
+       "low": 0,
+       "medium": 0,
+       "none": 0
+      }
+     },
+     "claims": [],
+     "coordination": {
+      "entities": 3,
+      "networks": 3,
+      "rotate_after_limit": 0,
+      "seq_rep_networks": 3,
+      "seq_repeat": 3,
+      "seq_repeat_share": 1.0,
+      "sess_overlap_max": 3,
+      "sessions": 3
+     },
+     "exec_mix": {
+      "adaptive": 3
+     },
+     "labels": [
+      {
+       "against": [],
+       "because": [
+        "30 of 30 requests from scripted member sessions",
+        "3 member sessions repeat one request sequence from 3 networks"
+       ],
+       "caveat": "may have been written or run with AI help; web logs cannot tell",
+       "confidence": "high",
+       "label": "scripted",
+       "missing": [],
+       "score": 3
+      },
+      {
+       "against": [],
+       "because": [
+        "3 member session(s) with adaptive automation (at least medium)"
+       ],
+       "caveat": "conventional scanners can also adapt; not evidence of AI",
+       "confidence": "high",
+       "label": "adaptive",
+       "missing": [],
+       "score": 3
+      }
+     ],
+     "primary": "adaptive",
+     "statement": "High-confidence automated attack with adaptive behaviour; AI involvement unconfirmed.",
+     "tooling": [],
+     "unknown_reason": null,
+     "unknown_share": 0.0,
+     "version": 1
+    },
+    "tooling": []
+   },
+   {
+    "cisa": null,
+    "kill_chain": null,
+    "members": [
+     {
+      "cls": 671280172,
+      "end": 1797206500.0,
+      "entity": "ip:198.51.100.7",
+      "host": "www.example.com",
+      "lim": 1797206450.0,
+      "net": "ip:198.51.100.7",
+      "requests": 10,
+      "seq": null,
+      "sigs": [],
+      "start": 1797206400.0
+     },
+     {
+      "cls": 671180812,
+      "end": 1797206800.0,
+      "entity": "ip:198.51.100.8",
+      "host": "www.example.com",
+      "lim": null,
+      "net": "ip:198.51.100.8",
+      "requests": 10,
+      "seq": null,
+      "sigs": [],
+      "start": 1797206700.0
+     },
+     {
+      "cls": 671180812,
+      "end": 1797206800.0,
+      "entity": "ip:198.51.100.9",
+      "host": "www.example.com",
+      "lim": null,
+      "net": "ip:198.51.100.9",
+      "requests": 10,
+      "seq": null,
+      "sigs": [],
+      "start": 1797206751.0
+     }
+    ],
+    "name": "adaptive by rotation",
+    "out": {
+     "ai": "unconfirmed",
+     "attack": {
+      "outcome": "indicated",
+      "tier": "high",
+      "tiers": {
+       "high": 3,
+       "low": 0,
+       "medium": 0,
+       "none": 0
+      }
+     },
+     "claims": [],
+     "coordination": {
+      "entities": 3,
+      "networks": 3,
+      "rotate_after_limit": 1,
+      "seq_rep_networks": null,
+      "seq_repeat": 0,
+      "seq_repeat_share": null,
+      "sess_overlap_max": 2,
+      "sessions": 3
+     },
+     "exec_mix": {
+      "adaptive": 1,
+      "scripted": 2
+     },
+     "labels": [
+      {
+       "against": [],
+       "because": [
+        "30 of 30 requests from scripted member sessions"
+       ],
+       "caveat": "may have been written or run with AI help; web logs cannot tell",
+       "confidence": "medium",
+       "label": "scripted",
+       "missing": [],
+       "score": 2
+      },
+      {
+       "against": [],
+       "because": [
+        "1 member session(s) with adaptive automation (at least medium)",
+        "1 limit event(s) followed by another member starting on the same host within 300 s"
+       ],
+       "caveat": "conventional scanners can also adapt; not evidence of AI",
+       "confidence": "medium",
+       "label": "adaptive",
+       "missing": [],
+       "score": 1
+      }
+     ],
+     "primary": "adaptive",
+     "statement": "High-confidence automated attack with adaptive behaviour; AI involvement unconfirmed.",
+     "tooling": [],
+     "unknown_reason": null,
+     "unknown_share": 0.0,
+     "version": 1
+    },
+    "tooling": []
+   },
+   {
+    "cisa": null,
+    "kill_chain": null,
+    "members": [
+     {
+      "cls": 671280172,
+      "end": 1797206500.0,
+      "entity": "ip:198.51.100.7",
+      "host": "www.example.com",
+      "lim": 1797206450.0,
+      "net": "ip:198.51.100.7",
+      "requests": 10,
+      "seq": null,
+      "sigs": [],
+      "start": 1797206400.0
+     },
+     {
+      "cls": 671180812,
+      "end": 1797206500.0,
+      "entity": "ip:198.51.100.8",
+      "host": "api.example.com",
+      "lim": null,
+      "net": "ip:198.51.100.8",
+      "requests": 10,
+      "seq": null,
+      "sigs": [],
+      "start": 1797206460.0
+     }
+    ],
+    "name": "rotation on another host",
+    "out": {
+     "ai": "unconfirmed",
+     "attack": {
+      "outcome": "indicated",
+      "tier": "high",
+      "tiers": {
+       "high": 2,
+       "low": 0,
+       "medium": 0,
+       "none": 0
+      }
+     },
+     "claims": [],
+     "coordination": {
+      "entities": 2,
+      "networks": 2,
+      "rotate_after_limit": 0,
+      "seq_rep_networks": null,
+      "seq_repeat": 0,
+      "seq_repeat_share": null,
+      "sess_overlap_max": 2,
+      "sessions": 2
+     },
+     "exec_mix": {
+      "adaptive": 1,
+      "scripted": 1
+     },
+     "labels": [
+      {
+       "against": [],
+       "because": [
+        "20 of 20 requests from scripted member sessions"
+       ],
+       "caveat": "may have been written or run with AI help; web logs cannot tell",
+       "confidence": "medium",
+       "label": "scripted",
+       "missing": [],
+       "score": 2
+      }
+     ],
+     "primary": "scripted",
+     "statement": "High-confidence attack by scripted automation; AI involvement unconfirmed.",
+     "tooling": [],
+     "unknown_reason": null,
+     "unknown_share": 0.0,
+     "version": 1
+    },
+    "tooling": []
+   },
+   {
+    "cisa": null,
+    "kill_chain": null,
+    "members": [
+     {
+      "cls": 671180812,
+      "end": 1797206410.0,
+      "entity": "ip:a",
+      "host": "www.example.com",
+      "lim": 1797206405.0,
+      "net": "ip:a",
+      "requests": 10,
+      "seq": null,
+      "sigs": [],
+      "start": 1797206400.0
+     },
+     {
+      "cls": 671180812,
+      "end": 1797206710.0,
+      "entity": "ip:b",
+      "host": "www.example.com",
+      "lim": null,
+      "net": "ip:b",
+      "requests": 10,
+      "seq": null,
+      "sigs": [],
+      "start": 1797206705.0
+     },
+     {
+      "cls": 671180812,
+      "end": 1797207410.0,
+      "entity": "ip:c",
+      "host": "www.example.com",
+      "lim": 1797207400.0,
+      "net": "ip:c",
+      "requests": 10,
+      "seq": null,
+      "sigs": [],
+      "start": 1797207400.0
+     },
+     {
+      "cls": 671180812,
+      "end": 1797207705.0,
+      "entity": "ip:c",
+      "host": "www.example.com",
+      "lim": null,
+      "net": "ip:c",
+      "requests": 10,
+      "seq": null,
+      "sigs": [],
+      "start": 1797207700.0
+     },
+     {
+      "cls": 671180812,
+      "end": 1797207710.0,
+      "entity": "ip:d",
+      "host": "www.example.com",
+      "lim": null,
+      "net": "ip:d",
+      "requests": 10,
+      "seq": null,
+      "sigs": [],
+      "start": 1797207701.0
+     }
+    ],
+    "name": "rotation window edge",
+    "out": {
+     "ai": "unconfirmed",
+     "attack": {
+      "outcome": "attempted",
+      "tier": "high",
+      "tiers": {
+       "high": 5,
+       "low": 0,
+       "medium": 0,
+       "none": 0
+      }
+     },
+     "claims": [],
+     "coordination": {
+      "entities": 4,
+      "networks": 4,
+      "rotate_after_limit": 1,
+      "seq_rep_networks": null,
+      "seq_repeat": 0,
+      "seq_repeat_share": null,
+      "sess_overlap_max": 2,
+      "sessions": 5
+     },
+     "exec_mix": {
+      "scripted": 5
+     },
+     "labels": [
+      {
+       "against": [],
+       "because": [
+        "50 of 50 requests from scripted member sessions"
+       ],
+       "caveat": "may have been written or run with AI help; web logs cannot tell",
+       "confidence": "medium",
+       "label": "scripted",
+       "missing": [],
+       "score": 2
+      }
+     ],
+     "primary": "scripted",
+     "statement": "High-confidence attack by scripted automation; AI involvement unconfirmed.",
+     "tooling": [],
+     "unknown_reason": null,
+     "unknown_share": 0.0,
+     "version": 1
+    },
+    "tooling": []
+   },
+   {
+    "cisa": null,
+    "kill_chain": null,
+    "members": [
+     {
+      "cls": 671107076,
+      "end": 1797206405.0,
+      "entity": "ip:e",
+      "host": "www.example.com",
+      "lim": null,
+      "net": "ip:e",
+      "requests": 600,
+      "seq": null,
+      "sigs": [],
+      "start": 1797206400.0
+     },
+     {
+      "cls": 1066401792,
+      "end": 1797206412.0,
+      "entity": "ip:f",
+      "host": "www.example.com",
+      "lim": null,
+      "net": "ip:f",
+      "requests": 3,
+      "seq": null,
+      "sigs": [],
+      "start": 1797206410.0
+     },
+     {
+      "cls": 1066401792,
+      "end": 1797206422.0,
+      "entity": "ip:g",
+      "host": "www.example.com",
+      "lim": null,
+      "net": "ip:g",
+      "requests": 2,
+      "seq": null,
+      "sigs": [],
+      "start": 1797206420.0
+     }
+    ],
+    "name": "scripted by requests",
+    "out": {
+     "ai": "unconfirmed",
+     "attack": {
+      "outcome": null,
+      "tier": "medium",
+      "tiers": {
+       "high": 0,
+       "low": 0,
+       "medium": 1,
+       "none": 2
+      }
+     },
+     "claims": [],
+     "coordination": {
+      "entities": 3,
+      "networks": 3,
+      "rotate_after_limit": 0,
+      "seq_rep_networks": null,
+      "seq_repeat": 0,
+      "seq_repeat_share": null,
+      "sess_overlap_max": 1,
+      "sessions": 3
+     },
+     "exec_mix": {
+      "scripted": 1,
+      "unknown": 2
+     },
+     "labels": [
+      {
+       "against": [],
+       "because": [
+        "600 of 605 requests from scripted member sessions"
+       ],
+       "caveat": "may have been written or run with AI help; web logs cannot tell",
+       "confidence": "medium",
+       "label": "scripted",
+       "missing": [],
+       "score": 2
+      }
+     ],
+     "primary": "scripted",
+     "statement": "Possible attack by scripted automation; AI involvement unconfirmed.",
+     "tooling": [],
+     "unknown_reason": null,
+     "unknown_share": 0.667,
+     "version": 1
+    },
+    "tooling": []
+   },
+   {
+    "cisa": null,
+    "kill_chain": null,
+    "members": [
+     {
+      "cls": 1066401792,
+      "end": 1797206405.0,
+      "entity": "ip:h",
+      "host": "www.example.com",
+      "lim": null,
+      "net": "198.51.100.0/24",
+      "requests": 10,
+      "seq": "cc",
+      "sigs": [],
+      "start": 1797206400.0
+     },
+     {
+      "cls": 1066401792,
+      "end": 1797206415.0,
+      "entity": "ip:i",
+      "host": "www.example.com",
+      "lim": null,
+      "net": "203.0.113.0/24",
+      "requests": 10,
+      "seq": "cc",
+      "sigs": [],
+      "start": 1797206410.0
+     },
+     {
+      "cls": 1066401792,
+      "end": 1797206425.0,
+      "entity": "ip:j",
+      "host": "www.example.com",
+      "lim": null,
+      "net": "203.0.113.0/24",
+      "requests": 10,
+      "seq": "cc",
+      "sigs": [],
+      "start": 1797206420.0
+     },
+     {
+      "cls": 1066401792,
+      "end": 1797206435.0,
+      "entity": "ip:k",
+      "host": "www.example.com",
+      "lim": null,
+      "net": "192.0.2.0/24",
+      "requests": 10,
+      "seq": "dd",
+      "sigs": [],
+      "start": 1797206430.0
+     },
+     {
+      "cls": 1066401792,
+      "end": 1797206445.0,
+      "entity": "ip:l",
+      "host": "www.example.com",
+      "lim": null,
+      "net": "192.0.2.0/24",
+      "requests": 10,
+      "seq": null,
+      "sigs": [],
+      "start": 1797206440.0
+     }
+    ],
+    "name": "scripted by sequence",
+    "out": {
+     "ai": "unconfirmed",
+     "attack": {
+      "outcome": null,
+      "tier": "none",
+      "tiers": {
+       "high": 0,
+       "low": 0,
+       "medium": 0,
+       "none": 5
+      }
+     },
+     "claims": [],
+     "coordination": {
+      "entities": 5,
+      "networks": 3,
+      "rotate_after_limit": 0,
+      "seq_rep_networks": 2,
+      "seq_repeat": 3,
+      "seq_repeat_share": 0.6,
+      "sess_overlap_max": 1,
+      "sessions": 5
+     },
+     "exec_mix": {
+      "unknown": 5
+     },
+     "labels": [
+      {
+       "against": [],
+       "because": [
+        "3 member sessions repeat one request sequence from 2 networks"
+       ],
+       "caveat": "may have been written or run with AI help; web logs cannot tell",
+       "confidence": "low",
+       "label": "scripted",
+       "missing": [],
+       "score": 1
+      }
+     ],
+     "primary": "scripted",
+     "statement": "No attack indicators by scripted automation; AI involvement unconfirmed.",
+     "tooling": [],
+     "unknown_reason": null,
+     "unknown_share": 1.0,
+     "version": 1
+    },
+    "tooling": []
+   },
+   {
+    "cisa": null,
+    "kill_chain": null,
+    "members": [
+     {
+      "cls": 1066401792,
+      "end": 1797206410.0,
+      "entity": "ip:m0",
+      "host": "www.example.com",
+      "lim": null,
+      "net": "ip:m0",
+      "requests": 10,
+      "seq": null,
+      "sigs": [],
+      "start": 1797206400.0
+     },
+     {
+      "cls": 1066401792,
+      "end": 1797206410.0,
+      "entity": "ip:m1",
+      "host": "www.example.com",
+      "lim": null,
+      "net": "ip:m1",
+      "requests": 10,
+      "seq": null,
+      "sigs": [],
+      "start": 1797206401.0
+     },
+     {
+      "cls": 1066401792,
+      "end": 1797206410.0,
+      "entity": "ip:m2",
+      "host": "www.example.com",
+      "lim": null,
+      "net": "ip:m2",
+      "requests": 10,
+      "seq": null,
+      "sigs": [],
+      "start": 1797206402.0
+     },
+     {
+      "cls": 1066401792,
+      "end": 1797206410.0,
+      "entity": "ip:m3",
+      "host": "www.example.com",
+      "lim": null,
+      "net": "ip:m3",
+      "requests": 10,
+      "seq": null,
+      "sigs": [],
+      "start": 1797206403.0
+     },
+     {
+      "cls": 1066401792,
+      "end": 1797206420.0,
+      "entity": "ip:m9",
+      "host": "www.example.com",
+      "lim": null,
+      "net": "ip:m9",
+      "requests": 10,
+      "seq": null,
+      "sigs": [],
+      "start": 1797206410.0
+     }
+    ],
+    "name": "scripted by overlap",
+    "out": {
+     "ai": "unconfirmed",
+     "attack": {
+      "outcome": null,
+      "tier": "none",
+      "tiers": {
+       "high": 0,
+       "low": 0,
+       "medium": 0,
+       "none": 5
+      }
+     },
+     "claims": [],
+     "coordination": {
+      "entities": 5,
+      "networks": 5,
+      "rotate_after_limit": 0,
+      "seq_rep_networks": null,
+      "seq_repeat": 0,
+      "seq_repeat_share": null,
+      "sess_overlap_max": 5,
+      "sessions": 5
+     },
+     "exec_mix": {
+      "unknown": 5
+     },
+     "labels": [
+      {
+       "against": [],
+       "because": [
+        "up to 5 member sessions active at once"
+       ],
+       "caveat": "may have been written or run with AI help; web logs cannot tell",
+       "confidence": "low",
+       "label": "scripted",
+       "missing": [],
+       "score": 1
+      }
+     ],
+     "primary": "scripted",
+     "statement": "No attack indicators by scripted automation; AI involvement unconfirmed.",
+     "tooling": [],
+     "unknown_reason": null,
+     "unknown_share": 1.0,
+     "version": 1
+    },
+    "tooling": []
+   },
+   {
+    "cisa": null,
+    "kill_chain": null,
+    "members": [
+     {
+      "cls": 671089665,
+      "end": 1797207300.0,
+      "entity": "ip:n1",
+      "host": "www.example.com",
+      "lim": null,
+      "net": "ip:n1",
+      "requests": 10,
+      "seq": null,
+      "sigs": [],
+      "start": 1797206400.0
+     },
+     {
+      "cls": 671097858,
+      "end": 1797208300.0,
+      "entity": "ip:n2",
+      "host": "www.example.com",
+      "lim": null,
+      "net": "ip:n2",
+      "requests": 10,
+      "seq": null,
+      "sigs": [],
+      "start": 1797207400.0
+     },
+     {
+      "cls": 1066401792,
+      "end": 1797209402.0,
+      "entity": "ip:n3",
+      "host": "www.example.com",
+      "lim": null,
+      "net": "ip:n3",
+      "requests": 10,
+      "seq": null,
+      "sigs": [],
+      "start": 1797209400.0
+     }
+    ],
+    "name": "interactive",
+    "out": {
+     "ai": "unconfirmed",
+     "attack": {
+      "outcome": null,
+      "tier": "low",
+      "tiers": {
+       "high": 0,
+       "low": 1,
+       "medium": 0,
+       "none": 2
+      }
+     },
+     "claims": [],
+     "coordination": {
+      "entities": 3,
+      "networks": 3,
+      "rotate_after_limit": 0,
+      "seq_rep_networks": null,
+      "seq_repeat": 0,
+      "seq_repeat_share": null,
+      "sess_overlap_max": 1,
+      "sessions": 3
+     },
+     "exec_mix": {
+      "interactive": 2,
+      "unknown": 1
+     },
+     "labels": [
+      {
+       "against": [],
+       "because": [
+        "2 of 3 member sessions with human-like pacing"
+       ],
+       "caveat": "automation can imitate human pacing; no browser telemetry",
+       "confidence": "low",
+       "label": "interactive",
+       "missing": [],
+       "score": 2
+      }
+     ],
+     "primary": "interactive",
+     "statement": "Low-confidence attack indicators with human-like (interactive) pacing; AI involvement unconfirmed.",
+     "tooling": [],
+     "unknown_reason": null,
+     "unknown_share": 0.333,
+     "version": 1
+    },
+    "tooling": []
+   },
+   {
+    "cisa": null,
+    "kill_chain": null,
+    "members": [
+     {
+      "cls": 671097858,
+      "end": 1797207300.0,
+      "entity": "ip:o1",
+      "host": "www.example.com",
+      "lim": null,
+      "net": "ip:o1",
+      "requests": 10,
+      "seq": null,
+      "sigs": [],
+      "start": 1797206400.0
+     },
+     {
+      "cls": 671097858,
+      "end": 1797208300.0,
+      "entity": "ip:o2",
+      "host": "www.example.com",
+      "lim": null,
+      "net": "ip:o2",
+      "requests": 10,
+      "seq": null,
+      "sigs": [],
+      "start": 1797207400.0
+     },
+     {
+      "cls": 671180812,
+      "end": 1797209410.0,
+      "entity": "ip:o3",
+      "host": "www.example.com",
+      "lim": null,
+      "net": "ip:o3",
+      "requests": 5,
+      "seq": null,
+      "sigs": [],
+      "start": 1797209400.0
+     }
+    ],
+    "name": "interactive vetoed by scripted high",
+    "out": {
+     "ai": "unconfirmed",
+     "attack": {
+      "outcome": "attempted",
+      "tier": "high",
+      "tiers": {
+       "high": 1,
+       "low": 2,
+       "medium": 0,
+       "none": 0
+      }
+     },
+     "claims": [],
+     "coordination": {
+      "entities": 3,
+      "networks": 3,
+      "rotate_after_limit": 0,
+      "seq_rep_networks": null,
+      "seq_repeat": 0,
+      "seq_repeat_share": null,
+      "sess_overlap_max": 1,
+      "sessions": 3
+     },
+     "exec_mix": {
+      "interactive": 2,
+      "scripted": 1
+     },
+     "labels": [],
+     "primary": "unknown",
+     "statement": "High-confidence attack with undetermined execution (no label reached low confidence); AI involvement unconfirmed.",
+     "tooling": [],
+     "unknown_reason": "no_label",
+     "unknown_share": 0.0,
+     "version": 1
+    },
+    "tooling": []
+   },
+   {
+    "cisa": null,
+    "kill_chain": null,
+    "members": [
+     {
+      "cls": 671097858,
+      "end": 1797207300.0,
+      "entity": "ip:p0",
+      "host": "www.example.com",
+      "lim": null,
+      "net": "ip:p0",
+      "requests": 50,
+      "seq": null,
+      "sigs": [],
+      "start": 1797206400.0
+     },
+     {
+      "cls": 671097858,
+      "end": 1797208300.0,
+      "entity": "ip:p1",
+      "host": "www.example.com",
+      "lim": null,
+      "net": "ip:p1",
+      "requests": 50,
+      "seq": null,
+      "sigs": [],
+      "start": 1797207400.0
+     },
+     {
+      "cls": 671097858,
+      "end": 1797209300.0,
+      "entity": "ip:p2",
+      "host": "www.example.com",
+      "lim": null,
+      "net": "ip:p2",
+      "requests": 50,
+      "seq": null,
+      "sigs": [],
+      "start": 1797208400.0
+     },
+     {
+      "cls": 671097858,
+      "end": 1797210300.0,
+      "entity": "ip:p3",
+      "host": "www.example.com",
+      "lim": null,
+      "net": "ip:p3",
+      "requests": 50,
+      "seq": null,
+      "sigs": [],
+      "start": 1797209400.0
+     },
+     {
+      "cls": 671097858,
+      "end": 1797211300.0,
+      "entity": "ip:p4",
+      "host": "www.example.com",
+      "lim": null,
+      "net": "ip:p4",
+      "requests": 50,
+      "seq": null,
+      "sigs": [],
+      "start": 1797210400.0
+     },
+     {
+      "cls": 671097858,
+      "end": 1797212300.0,
+      "entity": "ip:p5",
+      "host": "www.example.com",
+      "lim": null,
+      "net": "ip:p5",
+      "requests": 50,
+      "seq": null,
+      "sigs": [],
+      "start": 1797211400.0
+     },
+     {
+      "cls": 671097858,
+      "end": 1797213300.0,
+      "entity": "ip:p6",
+      "host": "www.example.com",
+      "lim": null,
+      "net": "ip:p6",
+      "requests": 50,
+      "seq": null,
+      "sigs": [],
+      "start": 1797212400.0
+     },
+     {
+      "cls": 671097858,
+      "end": 1797214300.0,
+      "entity": "ip:p7",
+      "host": "www.example.com",
+      "lim": null,
+      "net": "ip:p7",
+      "requests": 50,
+      "seq": null,
+      "sigs": [],
+      "start": 1797213400.0
+     },
+     {
+      "cls": 671107076,
+      "end": 1797215410.0,
+      "entity": "ip:q0",
+      "host": "www.example.com",
+      "lim": null,
+      "net": "ip:q0",
+      "requests": 400,
+      "seq": null,
+      "sigs": [],
+      "start": 1797215400.0
+     },
+     {
+      "cls": 671107076,
+      "end": 1797215411.0,
+      "entity": "ip:q1",
+      "host": "www.example.com",
+      "lim": null,
+      "net": "ip:q1",
+      "requests": 400,
+      "seq": null,
+      "sigs": [],
+      "start": 1797215401.0
+     }
+    ],
+    "name": "conflicting",
+    "out": {
+     "ai": "unconfirmed",
+     "attack": {
+      "outcome": null,
+      "tier": "medium",
+      "tiers": {
+       "high": 0,
+       "low": 8,
+       "medium": 2,
+       "none": 0
+      }
+     },
+     "claims": [],
+     "coordination": {
+      "entities": 10,
+      "networks": 10,
+      "rotate_after_limit": 0,
+      "seq_rep_networks": null,
+      "seq_repeat": 0,
+      "seq_repeat_share": null,
+      "sess_overlap_max": 2,
+      "sessions": 10
+     },
+     "exec_mix": {
+      "interactive": 8,
+      "scripted": 2
+     },
+     "labels": [
+      {
+       "against": [],
+       "because": [
+        "8 of 10 member sessions with human-like pacing"
+       ],
+       "caveat": "automation can imitate human pacing; no browser telemetry",
+       "confidence": "medium",
+       "label": "interactive",
+       "missing": [],
+       "score": 8
+      },
+      {
+       "against": [],
+       "because": [
+        "800 of 1200 requests from scripted member sessions"
+       ],
+       "caveat": "may have been written or run with AI help; web logs cannot tell",
+       "confidence": "medium",
+       "label": "scripted",
+       "missing": [],
+       "score": 2
+      }
+     ],
+     "primary": "mixed",
+     "statement": "Possible attack with mixed execution indicators; AI involvement unconfirmed.",
+     "tooling": [],
+     "unknown_reason": "conflicting",
+     "unknown_share": 0.0,
+     "version": 1
+    },
+    "tooling": []
+   },
+   {
+    "cisa": null,
+    "kill_chain": {
+     "confirmed_by": {
+      "join": "ip",
+      "source": "mde_proc",
+      "stage": "foothold",
+      "ts": 1797207300.0,
+      "what": "w3wp -> cmd"
+     }
+    },
+    "members": [
+     {
+      "cls": 671280172,
+      "end": 1797207000.0,
+      "entity": "ip:203.0.113.150",
+      "host": "www.example.com",
+      "lim": null,
+      "net": "ip:203.0.113.150",
+      "requests": 10,
+      "seq": null,
+      "sigs": [],
+      "start": 1797206400.0
+     },
+     {
+      "cls": 671180812,
+      "end": 1797207200.0,
+      "entity": "ip:203.0.113.151",
+      "host": "www.example.com",
+      "lim": null,
+      "net": "ip:203.0.113.151",
+      "requests": 10,
+      "seq": null,
+      "sigs": [],
+      "start": 1797207100.0
+     }
+    ],
+    "name": "tooling on the host",
+    "out": {
+     "ai": "confirmed",
+     "attack": {
+      "outcome": "confirmed",
+      "tier": "high",
+      "tiers": {
+       "high": 2,
+       "low": 0,
+       "medium": 0,
+       "none": 0
+      }
+     },
+     "claims": [],
+     "coordination": {
+      "entities": 2,
+      "networks": 2,
+      "rotate_after_limit": 0,
+      "seq_rep_networks": null,
+      "seq_repeat": 0,
+      "seq_repeat_share": null,
+      "sess_overlap_max": 1,
+      "sessions": 2
+     },
+     "exec_mix": {
+      "adaptive": 1,
+      "scripted": 1
+     },
+     "labels": [
+      {
+       "against": [],
+       "because": [
+        "20 of 20 requests from scripted member sessions"
+       ],
+       "caveat": "may have been written or run with AI help; web logs cannot tell",
+       "confidence": "medium",
+       "label": "scripted",
+       "missing": [],
+       "score": 2
+      },
+      {
+       "against": [],
+       "because": [
+        "mde_proc on web01: c261455:CISA-008 (campaign join)"
+       ],
+       "caveat": "shows the tool was present; does not prove the whole activity was autonomous",
+       "confidence": "high",
+       "label": "ai_confirmed",
+       "missing": [],
+       "score": 1
+      }
+     ],
+     "primary": "ai_confirmed",
+     "statement": "High-confidence attack by scripted automation; AI tooling recorded by mde_proc (c261455:CISA-008); autonomy of the whole activity unconfirmed.",
+     "tooling": [
+      {
+       "host": "web01",
+       "ids": [
+        "c261455:CISA-008"
+       ],
+       "join": "high",
+       "source": "mde_proc",
+       "ts": 1797207300.0
+      }
+     ],
+     "unknown_reason": null,
+     "unknown_share": 0.0,
+     "version": 1
+    },
+    "tooling": [
+     {
+      "cats": [
+       "hash"
+      ],
+      "host": "web01",
+      "ids": [
+       "c261455:CISA-008"
+      ],
+      "join": "high",
+      "source": "mde_proc",
+      "ts": 1797207300.0
+     },
+     {
+      "cats": [
+       "hash"
+      ],
+      "host": "web01",
+      "ids": [
+       "c261455:CISA-008"
+      ],
+      "join": "low",
+      "source": "mde_proc",
+      "ts": 1797207390.0
+     }
+    ]
+   },
+   {
+    "cisa": null,
+    "kill_chain": null,
+    "members": [
+     {
+      "cls": 671180812,
+      "end": 1797206500.0,
+      "entity": "ip:r1",
+      "host": "www.example.com",
+      "lim": null,
+      "net": "ip:r1",
+      "requests": 10,
+      "seq": null,
+      "sigs": [],
+      "start": 1797206400.0
+     }
+    ],
+    "name": "artefact path only",
+    "out": {
+     "ai": "confirmed",
+     "attack": {
+      "outcome": "attempted",
+      "tier": "high",
+      "tiers": {
+       "high": 1,
+       "low": 0,
+       "medium": 0,
+       "none": 0
+      }
+     },
+     "claims": [],
+     "coordination": {
+      "entities": 1,
+      "networks": 1,
+      "rotate_after_limit": 0,
+      "seq_rep_networks": null,
+      "seq_repeat": 0,
+      "seq_repeat_share": null,
+      "sess_overlap_max": 1,
+      "sessions": 1
+     },
+     "exec_mix": {
+      "scripted": 1
+     },
+     "labels": [
+      {
+       "against": [],
+       "because": [
+        "10 of 10 requests from scripted member sessions"
+       ],
+       "caveat": "may have been written or run with AI help; web logs cannot tell",
+       "confidence": "medium",
+       "label": "scripted",
+       "missing": [],
+       "score": 2
+      },
+      {
+       "against": [],
+       "because": [
+        "mde_proc on web01: c261455:CISA-009 (campaign join)"
+       ],
+       "caveat": "shows the tool was present; does not prove the whole activity was autonomous",
+       "confidence": "medium",
+       "label": "ai_confirmed",
+       "missing": [],
+       "score": 1
+      }
+     ],
+     "primary": "ai_confirmed",
+     "statement": "High-confidence attack by scripted automation; AI tooling recorded by mde_proc (c261455:CISA-009); autonomy of the whole activity unconfirmed.",
+     "tooling": [
+      {
+       "host": "web01",
+       "ids": [
+        "c261455:CISA-009"
+       ],
+       "join": "high",
+       "source": "mde_proc",
+       "ts": 1797207350.0
+      }
+     ],
+     "unknown_reason": null,
+     "unknown_share": 0.0,
+     "version": 1
+    },
+    "tooling": [
+     {
+      "cats": [
+       "file"
+      ],
+      "host": "web01",
+      "ids": [
+       "c261455:CISA-009"
+      ],
+      "join": "high",
+      "source": "mde_proc",
+      "ts": 1797207350.0
+     },
+     {
+      "cats": [
+       "hash"
+      ],
+      "host": "web01",
+      "ids": [
+       "c261455:CISA-008"
+      ],
+      "join": "low",
+      "source": "mde_proc",
+      "ts": 1797207390.0
+     }
+    ]
+   },
+   {
+    "cisa": {
+     "categories": {
+      "ip": 2,
+      "string": 3,
+      "ua": 40
+     },
+     "ids": [
+      "c261455:CISA-004"
+     ]
+    },
+    "kill_chain": null,
+    "members": [
+     {
+      "cls": 671412332,
+      "end": 1797206500.0,
+      "entity": "ip:s1",
+      "host": "www.example.com",
+      "lim": null,
+      "net": "ip:s1",
+      "requests": 10,
+      "seq": null,
+      "sigs": [
+       "agent_ua",
+       "waf_attack"
+      ],
+      "start": 1797206400.0
+     },
+     {
+      "cls": 671412332,
+      "end": 1797206700.0,
+      "entity": "ip:s2",
+      "host": "www.example.com",
+      "lim": null,
+      "net": "ip:s2",
+      "requests": 10,
+      "seq": null,
+      "sigs": [
+       "agent_ua",
+       "scanner_ua"
+      ],
+      "start": 1797206600.0
+     },
+     {
+      "cls": 671295496,
+      "end": 1797206810.0,
+      "entity": "ip:s3",
+      "host": "www.example.com",
+      "lim": null,
+      "net": "ip:s3",
+      "requests": 10,
+      "seq": null,
+      "sigs": [
+       "scripted_client"
+      ],
+      "start": 1797206800.0
+     }
+    ],
+    "name": "suspected members and claims",
+    "out": {
+     "ai": "suspected",
+     "attack": {
+      "outcome": "confirmed",
+      "tier": "high",
+      "tiers": {
+       "high": 2,
+       "low": 1,
+       "medium": 0,
+       "none": 0
+      }
+     },
+     "claims": [
+      {
+       "kind": "agent_ua",
+       "note": "client-written; not attribution evidence",
+       "value": "2 session(s)"
+      },
+      {
+       "kind": "scanner_ua",
+       "note": "client-written; not attribution evidence",
+       "value": "1 session(s)"
+      },
+      {
+       "kind": "scripted_client",
+       "note": "client-written; not attribution evidence",
+       "value": "1 session(s)"
+      },
+      {
+       "kind": "cisa_string",
+       "note": "client-written; not attribution evidence",
+       "value": "string"
+      },
+      {
+       "kind": "cisa_ua",
+       "note": "client-written; not attribution evidence",
+       "value": "ua"
+      }
+     ],
+     "coordination": {
+      "entities": 3,
+      "networks": 3,
+      "rotate_after_limit": 0,
+      "seq_rep_networks": null,
+      "seq_repeat": 0,
+      "seq_repeat_share": null,
+      "sess_overlap_max": 1,
+      "sessions": 3
+     },
+     "exec_mix": {
+      "ai_suspected": 2,
+      "scripted": 1
+     },
+     "labels": [
+      {
+       "against": [],
+       "because": [
+        "30 of 30 requests from scripted member sessions"
+       ],
+       "caveat": "may have been written or run with AI help; web logs cannot tell",
+       "confidence": "medium",
+       "label": "scripted",
+       "missing": [],
+       "score": 2
+      },
+      {
+       "against": [],
+       "because": [
+        "2 member session(s) with adaptive automation (at least medium)"
+       ],
+       "caveat": "conventional scanners can also adapt; not evidence of AI",
+       "confidence": "medium",
+       "label": "adaptive",
+       "missing": [],
+       "score": 2
+      },
+      {
+       "against": [],
+       "because": [
+        "2 member session(s) with suspected AI assistance"
+       ],
+       "caveat": "behaviour alone supports only low confidence; corroboration is indirect",
+       "confidence": "medium",
+       "label": "ai_suspected",
+       "missing": [],
+       "score": 2
+      }
+     ],
+     "primary": "ai_suspected",
+     "statement": "High-confidence automated attack with adaptive behaviour; AI assistance suspected (medium: 2 member session(s) with suspected AI assistance).",
+     "tooling": [],
+     "unknown_reason": null,
+     "unknown_share": 0.0,
+     "version": 1
+    },
+    "tooling": []
+   }
+  ],
+  "series": {
+   "items": [
+    [
+     1797206400.0,
+     10,
+     671280172
+    ],
+    [
+     1797206400.0,
+     10,
+     671280172
+    ],
+    [
+     1797206430.0,
+     10,
+     671280172
+    ],
+    [
+     1797206440.0,
+     10,
+     671107076
+    ],
+    [
+     1797206400.0,
+     10,
+     671214652
+    ],
+    [
+     1797206401.0,
+     10,
+     671214652
+    ],
+    [
+     1797206402.0,
+     10,
+     671214652
+    ],
+    [
+     1797206400.0,
+     10,
+     671280172
+    ],
+    [
+     1797206700.0,
+     10,
+     671180812
+    ],
+    [
+     1797206751.0,
+     10,
+     671180812
+    ],
+    [
+     1797206400.0,
+     10,
+     671280172
+    ],
+    [
+     1797206460.0,
+     10,
+     671180812
+    ],
+    [
+     1797206400.0,
+     10,
+     671180812
+    ],
+    [
+     1797206705.0,
+     10,
+     671180812
+    ],
+    [
+     1797207400.0,
+     10,
+     671180812
+    ],
+    [
+     1797207700.0,
+     10,
+     671180812
+    ],
+    [
+     1797207701.0,
+     10,
+     671180812
+    ],
+    [
+     1797206400.0,
+     600,
+     671107076
+    ],
+    [
+     1797206410.0,
+     3,
+     1066401792
+    ],
+    [
+     1797206420.0,
+     2,
+     1066401792
+    ],
+    [
+     1797206400.0,
+     10,
+     1066401792
+    ],
+    [
+     1797206410.0,
+     10,
+     1066401792
+    ],
+    [
+     1797206420.0,
+     10,
+     1066401792
+    ],
+    [
+     1797206430.0,
+     10,
+     1066401792
+    ],
+    [
+     1797206440.0,
+     10,
+     1066401792
+    ],
+    [
+     1797206400.0,
+     10,
+     1066401792
+    ],
+    [
+     1797206401.0,
+     10,
+     1066401792
+    ],
+    [
+     1797206402.0,
+     10,
+     1066401792
+    ],
+    [
+     1797206403.0,
+     10,
+     1066401792
+    ],
+    [
+     1797206410.0,
+     10,
+     1066401792
+    ],
+    [
+     1797206400.0,
+     10,
+     671089665
+    ],
+    [
+     1797207400.0,
+     10,
+     671097858
+    ],
+    [
+     1797209400.0,
+     10,
+     1066401792
+    ],
+    [
+     1797206400.0,
+     10,
+     671097858
+    ],
+    [
+     1797207400.0,
+     10,
+     671097858
+    ],
+    [
+     1797209400.0,
+     5,
+     671180812
+    ],
+    [
+     1797206400.0,
+     50,
+     671097858
+    ],
+    [
+     1797207400.0,
+     50,
+     671097858
+    ],
+    [
+     1797208400.0,
+     50,
+     671097858
+    ],
+    [
+     1797209400.0,
+     50,
+     671097858
+    ],
+    [
+     1797210400.0,
+     50,
+     671097858
+    ],
+    [
+     1797211400.0,
+     50,
+     671097858
+    ],
+    [
+     1797212400.0,
+     50,
+     671097858
+    ],
+    [
+     1797213400.0,
+     50,
+     671097858
+    ],
+    [
+     1797215400.0,
+     400,
+     671107076
+    ],
+    [
+     1797215401.0,
+     400,
+     671107076
+    ],
+    [
+     1797206400.0,
+     10,
+     671280172
+    ],
+    [
+     1797207100.0,
+     10,
+     671180812
+    ],
+    [
+     1797206400.0,
+     10,
+     671180812
+    ],
+    [
+     1797206400.0,
+     10,
+     671412332
+    ],
+    [
+     1797206600.0,
+     10,
+     671412332
+    ],
+    [
+     1797206800.0,
+     10,
+     671295496
+    ],
+    [
+     1797206400.0,
+     100,
+     671180812
+    ],
+    [
+     1797206400.0,
+     100,
+     671180812
+    ],
+    [
+     1797210000.0,
+     101,
+     671180812
+    ],
+    [
+     1797213600.0,
+     102,
+     671180812
+    ],
+    [
+     1797217200.0,
+     103,
+     671180812
+    ],
+    [
+     1797220800.0,
+     104,
+     671180812
+    ],
+    [
+     1797224400.0,
+     105,
+     671180812
+    ],
+    [
+     1797206400.0,
+     5,
+     1066401792
+    ],
+    [
+     1797256400.0,
+     7,
+     671089665
+    ],
+    [
+     1797292800.0,
+     9,
+     671107076
+    ],
+    [
+     1797292801.0,
+     9,
+     671107076
+    ],
+    [
+     1797406400.0,
+     50,
+     671280172
+    ],
+    [
+     1797406500.0,
+     50,
+     671280172
+    ],
+    [
+     1797206400.0,
+     3,
+     1066401792
+    ],
+    [
+     1797210007.0,
+     3,
+     1066401792
+    ],
+    [
+     1797213600.0,
+     3,
+     1066401792
+    ],
+    [
+     1797217207.0,
+     3,
+     1066401792
+    ],
+    [
+     1797220800.0,
+     3,
+     1066401792
+    ],
+    [
+     1797206400.0,
+     40,
+     675305482
+    ],
+    [
+     1797206400.0,
+     20,
+     671412332
+    ],
+    [
+     1797206500.0,
+     20,
+     671180812
+    ],
+    [
+     1797206600.0,
+     20,
+     671180812
+    ],
+    [
+     1797206700.0,
+     20,
+     671180812
+    ]
+   ],
+   "moved": {
+    "new": 671271980,
+    "old": 671280172,
+    "out": {
+     "cols": [
+      "adaptive",
+      "scripted",
+      "interactive",
+      "mixed",
+      "unknown",
+      "ai_suspected",
+      "ai_confirmed"
+     ],
+     "scales": {
+      "60": {
+       "rows": [
+        [
+         607,
+         1,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         50
+        ],
+        [
+         609,
+         1,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         50
+        ]
+       ],
+       "t0": 1797369960
+      },
+      "86400": {
+       "rows": [
+        [
+         20,
+         8,
+         21,
+         0,
+         0,
+         0,
+         3,
+         0,
+         1,
+         4,
+         0,
+         1,
+         0,
+         0,
+         0,
+         0,
+         1,
+         11,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         2,
+         0,
+         19,
+         0,
+         0,
+         3052
+        ],
+        [
+         21,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         2,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         18
+        ],
+        [
+         22,
+         2,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         100
+        ]
+       ],
+       "t0": 1795478400
+      },
+      "900": {
+       "rows": [
+        [
+         1067,
+         8,
+         12,
+         0,
+         0,
+         0,
+         3,
+         0,
+         1,
+         2,
+         0,
+         1,
+         0,
+         0,
+         0,
+         0,
+         1,
+         2,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         1,
+         0,
+         14,
+         0,
+         0,
+         1303
+        ],
+        [
+         1068,
+         0,
+         3,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         3,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         100
+        ],
+        [
+         1069,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         1,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         50
+        ],
+        [
+         1070,
+         0,
+         1,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         1,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         1,
+         0,
+         0,
+         65
+        ],
+        [
+         1071,
+         0,
+         1,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         1,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         1,
+         0,
+         0,
+         154
+        ],
+        [
+         1072,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         1,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         50
+        ],
+        [
+         1073,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         1,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         50
+        ],
+        [
+         1074,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         1,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         50
+        ],
+        [
+         1075,
+         0,
+         1,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         1,
+         0,
+         0,
+         105
+        ],
+        [
+         1077,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         2,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         800
+        ],
+        [
+         1079,
+         0,
+         1,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         1,
+         0,
+         0,
+         106
+        ],
+        [
+         1083,
+         0,
+         1,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         1,
+         0,
+         0,
+         107
+        ],
+        [
+         1087,
+         0,
+         1,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         105
+        ],
+        [
+         1122,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         1,
+         0,
+         0,
+         0,
+         0,
+         7
+        ],
+        [
+         1163,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         2,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         18
+        ],
+        [
+         1289,
+         2,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         100
+        ]
+       ],
+       "t0": 1796246100
+      }
+     },
+     "tiers": [
+      "high",
+      "medium",
+      "low",
+      "none"
+     ]
+    },
+    "requests": 10,
+    "start": 1797206400.0
+   },
+   "out": {
+    "cols": [
+     "adaptive",
+     "scripted",
+     "interactive",
+     "mixed",
+     "unknown",
+     "ai_suspected",
+     "ai_confirmed"
+    ],
+    "scales": {
+     "60": {
+      "rows": [
+       [
+        607,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        50
+       ],
+       [
+        609,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        50
+       ]
+      ],
+      "t0": 1797369960
+     },
+     "86400": {
+      "rows": [
+       [
+        20,
+        9,
+        21,
+        0,
+        0,
+        0,
+        3,
+        0,
+        0,
+        4,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        11,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        0,
+        19,
+        0,
+        0,
+        3052
+       ],
+       [
+        21,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        18
+       ],
+       [
+        22,
+        2,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        100
+       ]
+      ],
+      "t0": 1795478400
+     },
+     "900": {
+      "rows": [
+       [
+        1067,
+        9,
+        12,
+        0,
+        0,
+        0,
+        3,
+        0,
+        0,
+        2,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        2,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        14,
+        0,
+        0,
+        1303
+       ],
+       [
+        1068,
+        0,
+        3,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        3,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        100
+       ],
+       [
+        1069,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        50
+       ],
+       [
+        1070,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        65
+       ],
+       [
+        1071,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        154
+       ],
+       [
+        1072,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        50
+       ],
+       [
+        1073,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        50
+       ],
+       [
+        1074,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        50
+       ],
+       [
+        1075,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        105
+       ],
+       [
+        1077,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        800
+       ],
+       [
+        1079,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        106
+       ],
+       [
+        1083,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        107
+       ],
+       [
+        1087,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        105
+       ],
+       [
+        1122,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        7
+       ],
+       [
+        1163,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        18
+       ],
+       [
+        1289,
+        2,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        100
+       ]
+      ],
+      "t0": 1796246100
+     }
+    },
+    "tiers": [
+     "high",
+     "medium",
+     "low",
+     "none"
+    ]
+   },
+   "window": [
+    1795478400.0,
+    1797456400.0
+   ]
+  },
+  "tooling_events": [
+   {
+    "cats": [
+     "hash"
+    ],
+    "host": "web01",
+    "ids": [
+     "c261455:CISA-008",
+     "c261455:CISA-004",
+     "c261455:CISA-001"
+    ],
+    "join": "high",
+    "source": "mde_proc",
+    "ts": 1797206400.0
+   },
+   {
+    "cats": [
+     "file"
+    ],
+    "host": "web01",
+    "ids": [
+     "c261455:CISA-009"
+    ],
+    "join": "low",
+    "source": "mde_proc",
+    "ts": 1797206400.0
+   },
+   null,
+   null
+  ],
+  "tooling_union": [
+   {
+    "cats": [
+     "file"
+    ],
+    "host": "web01",
+    "ids": [
+     "c261455:CISA-009"
+    ],
+    "join": "high",
+    "source": "mde_proc",
+    "ts": 1797206400.0
+   },
+   {
+    "cats": [
+     "hash"
+    ],
+    "host": "web01",
+    "ids": [
+     "c261455:CISA-008"
+    ],
+    "join": "high",
+    "source": "mde_proc",
+    "ts": 1797207300.0
+   },
+   {
+    "cats": [
+     "file"
+    ],
+    "host": "web01",
+    "ids": [
+     "c261455:CISA-009"
+    ],
+    "join": "high",
+    "source": "mde_proc",
+    "ts": 1797207350.0
+   },
+   {
+    "cats": [
+     "hash"
+    ],
+    "host": "web01",
+    "ids": [
+     "c261455:CISA-008"
+    ],
+    "join": "low",
+    "source": "mde_proc",
+    "ts": 1797207390.0
+   }
+  ]
+ },
  "rules": {
   "cases": [
    {

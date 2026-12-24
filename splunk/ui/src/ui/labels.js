@@ -69,6 +69,9 @@ export const EXEC_LABEL = {
 };
 export const EXEC_SHORT = { interactive: "interactive", scripted: "scripted", adaptive: "adaptive", ai_suspected: "AI suspected",
   ai_confirmed: "AI tooling", mixed: "mixed", unknown: "unknown" };
+export const AI_SHORT = { unconfirmed: "unconfirmed", suspected: "suspected", confirmed: "tooling recorded" };
+export const CAMPAIGN_EXEC_NOTE = "A summary of the member sessions' labels (labels are per session); it changes no score, verdict or campaign.";
+export const IP_EXEC_NOTE = "Labels are per session; this address's sessions can carry different labels.";
 export const AI_LABEL = { unconfirmed: "AI involvement unconfirmed", suspected: "AI assistance suspected", confirmed: "AI tooling recorded (host telemetry)" };
 export const UNKNOWN_REASON_LABEL = {
   insufficient_requests: "too few requests", status_unknown: "most responses have no status",

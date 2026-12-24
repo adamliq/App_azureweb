@@ -1,9 +1,9 @@
 // Overview (DESIGN.md 13.1): tiles, the nn_score histogram with the outlier threshold, the
 // timeline, top entities by risk, the entity × signal heatmap and source coverage.
-import { useContext, useMemo } from "preact/hooks";
+import { useContext, useMemo, useState } from "preact/hooks";
 import { Ctx, NoRun } from "../app.jsx";
 import { Card, Tile, useAsync, ErrorNote } from "../components/basic.jsx";
-import { Chart, histogramOption, timelineOption, rankedBarsOption, heatmapOption } from "../charts.jsx";
+import { Chart, histogramOption, timelineOption, rankedBarsOption, heatmapOption, classifySeriesOption } from "../charts.jsx";
 import { fmtNum } from "../format.js";
 import { TABLES, sourceLabel, SOURCE_NOTE, EXEC_LABEL, TIER_LABEL, UNKNOWN_REASON_LABEL, CLASSIFY_NOTE } from "../labels.js";
 
@@ -21,9 +21,36 @@ function ClassificationCard({ cl }) {
         Unknown execution: {fmtNum(u.all?.n)} of {fmtNum(cl.counts.sessions)} sessions ({fmtNum(u.all?.pct, 1)}%); among attack medium or high: {fmtNum(u.attack_ge_medium?.n)} ({fmtNum(u.attack_ge_medium?.pct, 1)}%)
         {u.by_reason && Object.keys(u.by_reason).length > 0 && <> {"\u00b7"} {Object.entries(u.by_reason).map(([k, n]) => `${UNKNOWN_REASON_LABEL[k] || k} ${fmtNum(n)}`).join(", ")}</>}
       </div>
-      <div class="wp-small" data-testid="cls-ai">AI tooling recorded (host telemetry): {fmtNum(cl.counts.ai?.confirmed ?? 0)} {"\u00b7"} AI assistance suspected: {fmtNum(cl.counts.ai?.suspected ?? 0)}</div>
+      <div class="wp-small" data-testid="cls-ai">AI tooling recorded (host telemetry): {fmtNum(cl.counts.ai?.confirmed ?? 0)} sessions{cl.campaigns_ai_confirmed !== null && cl.campaigns_ai_confirmed !== undefined ? `, ${fmtNum(cl.campaigns_ai_confirmed)} campaigns` : ""} {"\u00b7"} AI assistance suspected: {fmtNum(cl.counts.ai?.suspected ?? 0)}</div>
+      {cl.series && <ClassifySeries series={cl.series} />}
       {cl.caveats?.length > 0 && <ul class="wp-small wp-muted" style={{ margin: "4px 0 0 18px", padding: 0 }}>{cl.caveats.map((x, i) => <li key={i}>{x}</li>)}</ul>}
     </Card>
+  );
+}
+
+const SCALES = [[60, "1 min (last 24 h)"], [900, "15 min (last 14 days)"], [86400, "1 day"]];
+const TIER_SETS = [["all", "All sessions", ["high", "medium", "low", "none"]], ["ge_medium", "Attack medium or high", ["high", "medium"]],
+  ["high", "Attack high", ["high"]]];
+
+/** report.classify.series: sessions over time by execution primary, with a 1 min / 15 min / 1 day switch */
+function ClassifySeries({ series }) {
+  const { theme } = useContext(Ctx);
+  const [scale, setScale] = useState(900);
+  const [ts, setTs] = useState("all");
+  const tiers = (TIER_SETS.find((x) => x[0] === ts) || TIER_SETS[0])[2];
+  const opt = useMemo(() => classifySeriesOption({ series, scale, tiers, names: EXEC_LABEL }), [series, scale, ts, theme]);
+  const n = series.scales[String(scale)]?.rows.length || 0;
+  return (
+    <div style={{ marginTop: "8px" }} data-testid="cls-series">
+      <div class="wp-row wp-small">
+        <span>Sessions by start, stacked by execution:</span>
+        <span class="wp-seg" role="group" aria-label="Bucket size">{SCALES.map(([s, l]) => <button key={s} type="button" aria-pressed={s === scale} onClick={() => setScale(s)}>{l}</button>)}</span>
+        <select class="wp-input" value={ts} aria-label="Attack tiers" onChange={(e) => setTs(e.currentTarget.value)}>
+          {TIER_SETS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+      </div>
+      {n ? <Chart option={opt} height={240} label="Sessions over time by execution primary" />
+        : <div class="wp-muted wp-small">No sessions in this bucket range.</div>}
+    </div>
   );
 }
 
@@ -50,7 +77,7 @@ export function OverviewView() {
         <Tile label="Likely malicious" value={fmtNum(run.verdicts?.likely_malicious)} note={`${fmtNum(run.verdicts?.suspicious)} suspicious`} onClick={() => filterTo({ verdict: "likely_malicious" })} />
         {tg ? <Tile label="Clusters" value={NA} note="not evaluated (targeted run)" />
           : <Tile label="Clusters" value={fmtNum(run.clusters)} note="near-identical sessions across clients" onClick={() => filterTo({ type: "CLUSTER" })} />}
-        <Tile label="Campaigns" value={fmtNum(run.campaigns?.total)} note={`${fmtNum(run.campaigns?.new)} new \u00b7 ${fmtNum(run.campaigns?.agentic)} adaptive \u00b7 ${fmtNum(run.campaigns?.full_chain)} full chain${run.campaigns?.full_chain_inferred ? ` (${fmtNum(run.campaigns.full_chain_inferred)} web-inferred)` : ""}`} onClick={() => setTab("campaigns")} />
+        <Tile label="Campaigns" value={fmtNum(run.campaigns?.total)} note={`${fmtNum(run.campaigns?.new)} new \u00b7 ${fmtNum(run.campaigns?.adaptive ?? run.campaigns?.agentic)} adaptive${run.campaigns?.ai_tooling !== null && run.campaigns?.ai_tooling !== undefined ? ` \u00b7 AI tooling recorded ${fmtNum(run.campaigns.ai_tooling)}` : ""} \u00b7 ${fmtNum(run.campaigns?.full_chain)} full chain${run.campaigns?.full_chain_inferred ? ` (${fmtNum(run.campaigns.full_chain_inferred)} web-inferred)` : ""}`} onClick={() => setTab("campaigns")} />
         {tg ? <Tile label="Emerging archetypes" value={NA} note="not evaluated (targeted run)" />
           : <Tile label="Emerging archetypes" value={fmtNum(run.emerging)} note={`${fmtNum(run.vanished)} vanished`} onClick={() => setTab("patterns")} />}
       </div>

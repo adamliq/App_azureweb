@@ -1098,9 +1098,11 @@ def _finish_classification(report: dict, anomalies: list) -> None:
     """The attack tier of each anomaly's classification from its final verdict, the LLM clamp
     (DESIGN.md 13.14 D.5), and report.classify / results[].cls adjusted to match."""
     from . import classify as C
+    from . import rollup
     block = report.get("classify")
     tally = C.tally_of(block) if isinstance(block, dict) and "counts" in block else None
     changed = {}
+    moves = []
     for a in anomalies:
         c = a.get("classification")
         an = a.get("analysis") or {}
@@ -1114,6 +1116,7 @@ def _finish_classification(report: dict, anomalies: list) -> None:
         new = C.pack(c, tc)
         if new != old:
             changed[a.get("session_id")] = new
+            moves.append((a, old, new))
             if tally is not None:
                 C.tally_add(tally, old, -1)
                 C.tally_add(tally, new, 1)
@@ -1124,6 +1127,8 @@ def _finish_classification(report: dict, anomalies: list) -> None:
         block["counts"] = cu["counts"]
         block["unknown"] = cu["unknown"]
         block["telemetry"]["tc_bands"] = cu["tc_bands"]
+    # the rollups over sessions (DESIGN.md 13.14 F.4, F.5) follow the changed attack tiers
+    rollup.adjust(report, moves)
     for r in report.get("results") or ():
         v = changed.get(r.get("session_id"))
         if v is not None and "cls" in r:

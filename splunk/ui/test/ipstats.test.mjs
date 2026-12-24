@@ -293,7 +293,7 @@ test("ipstats: per-IP formulas on hand-built aggregates", () => {
   const rep = scenario();
   const ips = rep.ips;
   const t = D0 + 1000;
-  assert.equal(ips.version, 2);
+  assert.equal(ips.version, 3);
   assert.deepEqual([ips.unit, ips.t0, ips.buckets], ["hour", D0, 13]);
   assert.deepEqual([ips.rows_total, ips.rows_kept], [4, 4]);
   const row = (ip) => ips.rows.find((r) => r.ip === ip);

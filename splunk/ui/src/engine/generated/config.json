@@ -885,6 +885,18 @@
    "type": "int"
   },
   {
+   "default": 300.0,
+   "exec": false,
+   "name": "rotate_s",
+   "type": "float"
+  },
+  {
+   "default": 86400.0,
+   "exec": false,
+   "name": "resume_gap",
+   "type": "float"
+  },
+  {
    "default": 48,
    "exec": false,
    "name": "archetype_k",

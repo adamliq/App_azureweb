@@ -353,7 +353,9 @@ export function anomalyInputs(a) {
   const cl = a.cluster;
   let nets = 0;
   if (cl && typeof cl === "object" && (a.types || []).includes("CLUSTER")) nets = Math.trunc(cl.cluster_keys || (cl.entities || []).length);
-  return { cluster_nets: nets };
+  const camp = a.campaign;
+  const tl = camp && typeof camp === "object" ? camp.tooling : null;
+  return { cluster_nets: nets, campaign_ai: toolingConfidence(tl) ? "confirmed" : null };
 }
 
 /** Maps (nested) as plain objects: the report's classification blocks are plain JSON objects,
@@ -373,7 +375,7 @@ export function classifyAnomaly(a, cfg, ctx, verdict) {
   const block = deepPlain(classificationBlock(feats, ctx));
   const c = classify(feats, a.signals || [], cfg, { tier: tierVerdict(verdict, a.signals), basis: "analyst",
     outcome: a.outcome, completeness: block.completeness, cx: a.cisa || null, refererLogged: !!ctx.referer,
-    clusterNets: anomalyInputs(a).cluster_nets, tooling: a.tooling || null });
+    clusterNets: anomalyInputs(a).cluster_nets, tooling: a.tooling || null, campaignAi: anomalyInputs(a).campaign_ai });
   block.attack = c.attack;
   block.execution = c.execution;
   block.statement = c.statement;
@@ -504,7 +506,7 @@ export function tallyOf(block) {
 
 export function configEcho(cfg) {
   const keys = ["exec_min_req", "cv_min_gaps", "cv_machine", "cv_human", "thr_r60", "thr_conc", "thr_disc", "pause_s",
-    "idle_s", "burst_gap", "burst_min", "rca_min", "rca_dep_min", "recover_k"];
+    "idle_s", "burst_gap", "burst_min", "rca_min", "rca_dep_min", "recover_k", "rotate_s", "resume_gap"];
   const out = Object.fromEntries(keys.map((k) => [k, cfg[k]]));
   out.thresholds_basis = "floors";
   out.rules_version = R.version;
@@ -527,11 +529,13 @@ export function finishReport(block, t, cfg) {
   cset(block, "caveats", [...CAVEATS]);
 }
 
-/** analyst._finish_classification: attack tier from the final verdict, report.classify and results[].cls adjusted */
+/** analyst._finish_classification: attack tier from the final verdict, report.classify and results[].cls adjusted;
+ * returns the [anomaly, old, new] moves for rollup.adjust */
 export function finishClassification(report, anomalies) {
   const block = report.classify;
   const tally = block && cget(block, "counts") !== undefined ? tallyOf(block) : null;
   const changed = new Map();
+  const moves = [];
   for (const a of anomalies) {
     const c = a.classification;
     if (!c || cget(c, "execution") === undefined) continue;
@@ -543,10 +547,11 @@ export function finishClassification(report, anomalies) {
     const nw = pack(c, tc);
     if (nw !== old) {
       changed.set(a.session_id, nw);
+      moves.push([a, old, nw]);
       if (tally) { tallyAdd(tally, old, -1); tallyAdd(tally, nw, 1); }
     }
   }
-  if (!changed.size) return;
+  if (!changed.size) return moves;
   if (tally) {
     const cu = counts(tally);
     cset(block, "counts", cu.counts);
@@ -557,4 +562,5 @@ export function finishClassification(report, anomalies) {
     const v = changed.get(r.session_id);
     if (v !== undefined && r.cls !== undefined) r.cls = unpack(v);
   }
+  return moves;
 }

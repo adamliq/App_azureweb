@@ -14,6 +14,7 @@
 
 import * as AR from "./archetypes.js";
 import * as CP from "./campaigns.js";
+import * as RU from "./rollup.js";
 import * as EX from "./extras.js";
 import { MOTIF_SHARDS } from "./config.js";
 import { CISA_PATTERN, sigAttack, Matcher, PatternState, ProtoSet, buildView, dayOf, fixedPoint, learnPrototypes,
@@ -640,6 +641,21 @@ export class PatternRun {
       period_s: featGet(fpd, "period_s", 0.0), jitter_s: featGet(fpd, "jitter_s", 0.0) };
   }
 
+  /** {campaign id: member objects of rollup.campaign} in (start, entity) order */
+  membersByCampaign() {
+    const out = new Map();
+    const cfg = this.cfg;
+    for (const j of [...this.memberOf.keys()].sort((x, y) => x - y)) {
+      const x = this.lives[j];
+      const xr = x.xr || [null, null, null, null];
+      const cid = this.memberOf.get(j);
+      if (!out.has(cid)) out.set(cid, []);
+      out.get(cid).push({ cls: x.cls, start: x.start, end: x.end, entity: x.entity, net: clusterKey(x.entity, cfg),
+        requests: x.requests, seq: xr[0], lim: xr[1], host: xr[3], sigs: x.signals });
+    }
+    return out;
+  }
+
   annotate(a, j, fpd) {
     const x = this.lives[j];
     a.matched_patterns = this.ctx.lib ? [...(fpd.matched_patterns || [])] : [];
@@ -653,6 +669,7 @@ export class PatternRun {
       const d = CP.summaryForAnomaly(c, this.created);
       d.success = { ...c.success };
       d.kill_chain = c.kill_chain;
+      if (c.tooling && c.tooling.length) d.tooling = c.tooling.map((t) => ({ ...t }));
       a.campaign = d;
       if (!this.anomsOf.has(cid)) this.anomsOf.set(cid, []);
       this.anomsOf.get(cid).push(x.sid);
@@ -730,6 +747,12 @@ export class PatternRun {
         .filter((c) => c.status === "active");
       const idx = CP.hllIndex(ps);
       report.campaigns = shown.map((c) => CP.reportDict(ps, c, this.created, this.anomsOf, idx));
+      // the two-axis rollup of each campaign over this run's member sessions (13.14 F.5)
+      const ms = this.membersByCampaign();
+      shown.forEach((c, i) => {
+        report.campaigns[i].classification = RU.campaign(ms.get(c.id) || [], cfg,
+          { tooling: c.tooling || [], killChain: c.kill_chain, cisa: c.cisa });
+      });
       if (this.campTrunc) report.campaigns_truncated = this.campTrunc;
     }
     if (ctx.extras) {

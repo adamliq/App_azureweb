@@ -31,6 +31,7 @@ import numpy as np
 
 from . import archetypes as AR
 from . import campaigns as CP
+from . import rollup
 from . import extras as EX
 from . import parallel
 from .config import MOTIF_SHARDS, Config
@@ -698,6 +699,19 @@ class PatternRun:
         if self.window:
             CP.evict(ps, self.window[1], cfg)
 
+    def members_by_campaign(self) -> dict[str, list[dict]]:
+        """{campaign id: member dicts of rollup.campaign} in (start, entity) order."""
+        out: dict[str, list[dict]] = {}
+        cfg = self.cfg
+        for j in sorted(self.member_of):
+            x = self.lives[j]
+            xr = x.xr or (None, None, None, None)
+            out.setdefault(self.member_of[j], []).append({
+                "cls": x.cls, "start": x.start, "end": x.end, "entity": x.entity,
+                "net": _ckey(x.entity, cfg), "requests": x.requests, "seq": xr[0], "lim": xr[1],
+                "host": xr[3], "sigs": x.signals})
+        return out
+
     # ---------------------------------------------------------------- per anomaly
 
     def annotate(self, a: dict, j: int, fpd: dict) -> None:
@@ -716,6 +730,8 @@ class PatternRun:
             d = CP.summary_for_anomaly(c, self.new)
             d["success"] = dict(c.success)
             d["kill_chain"] = c.kill_chain
+            if c.tooling:
+                d["tooling"] = [dict(t) for t in c.tooling]
             a["campaign"] = d
             self.anoms_of.setdefault(cid, []).append(x.sid)
         else:
@@ -796,6 +812,11 @@ class PatternRun:
             idx = CP.hll_index(ps)
             report["campaigns"] = [CP.report_dict(ps, c, self.new, self.anoms_of, idx)
                                    for c in shown]
+            # the two-axis rollup of each campaign over this run's member sessions (13.14 F.5)
+            ms = self.members_by_campaign()
+            for c, d in zip(shown, report["campaigns"]):
+                d["classification"] = rollup.campaign(ms.get(c.id, []), cfg, tooling=c.tooling,
+                                                      kill_chain=c.kill_chain, cisa=c.cisa)
             if self.camp_trunc:
                 report["campaigns_truncated"] = self.camp_trunc
         if ctx.extras:

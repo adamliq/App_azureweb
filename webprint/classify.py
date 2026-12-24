@@ -481,12 +481,16 @@ def classify(features: dict, signals, cfg, *, tier: str, basis: str, outcome: di
 
 
 def anomaly_inputs(a: dict) -> dict:
-    """The cross-session inputs of an anomaly: the cluster's networks."""
+    """The cross-session inputs of an anomaly: the cluster's networks, and AI tooling recorded
+    by host telemetry on its campaign (the ``campaign`` corroborator of ai_suspected)."""
     cl = a.get("cluster")
     nets = 0
     if isinstance(cl, dict) and "CLUSTER" in (a.get("types") or ()):
         nets = int(cl.get("cluster_keys") or len(cl.get("entities") or ()))
-    return {"cluster_nets": nets}
+    camp = a.get("campaign")
+    tl = camp.get("tooling") if isinstance(camp, dict) else None
+    return {"cluster_nets": nets,
+            "campaign_ai": "confirmed" if tooling_confidence(tl) else None}
 
 
 def classify_anomaly(a: dict, cfg, ctx: dict, verdict: str | None) -> dict:
@@ -499,7 +503,7 @@ def classify_anomaly(a: dict, cfg, ctx: dict, verdict: str | None) -> dict:
                  outcome=a.get("outcome"), completeness=block["completeness"],
                  cx=a.get("cisa"), referer_logged=bool(ctx.get("referer")),
                  cluster_nets=anomaly_inputs(a)["cluster_nets"],
-                 tooling=a.get("tooling"))
+                 tooling=a.get("tooling"), campaign_ai=anomaly_inputs(a)["campaign_ai"])
     block.update(c)
     return block
 
@@ -662,7 +666,7 @@ def config_echo(cfg) -> dict:
     """report.classify.config: the thresholds used and their basis (floors before baselines)."""
     keys = ("exec_min_req", "cv_min_gaps", "cv_machine", "cv_human", "thr_r60", "thr_conc",
             "thr_disc", "pause_s", "idle_s", "burst_gap", "burst_min", "rca_min", "rca_dep_min",
-            "recover_k")
+            "recover_k", "rotate_s", "resume_gap")
     out = {k: _cfgv(cfg, k) for k in keys}
     out["thresholds_basis"] = "floors"
     out["rules_version"] = R["version"]

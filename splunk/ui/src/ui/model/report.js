@@ -114,6 +114,8 @@ export class ReportModel {
       thresholds: r.thresholds || {}, counts, verdicts,
       clusters: (r.clusters || []).length,
       campaigns: { total: camps.length, new: camps.filter((c) => c.new).length, agentic: camps.filter((c) => c.agentic).length,
+        adaptive: camps.some((c) => c.classification) ? camps.filter((c) => ADAPTIVE_SET.has(c.classification?.primary)).length : null,
+        ai_tooling: camps.some((c) => c.classification) ? camps.filter((c) => c.classification?.ai === "confirmed").length : null,
         full_chain: camps.filter((c) => c.kill_chain?.full_chain).length,
         full_chain_inferred: camps.filter((c) => c.kill_chain?.full_chain_inferred).length },
       emerging: (r.emerging || []).length, vanished: (r.vanished || []).length,
@@ -316,7 +318,7 @@ export class ReportModel {
         for (const ev of kc.events || []) {
           events.lane.push(li); events.ts.push(ev.ts); events.stage.push(ev.stage); events.source.push(ev.source); events.what.push(ev.what); events.join.push(ev.join);
         }
-        if (c.agentic && kc.stages) {
+        if ((ADAPTIVE_SET.has(c.classification?.primary) || c.agentic) && kc.stages) {
           const st = Object.entries(kc.stages).sort((a, b) => a[1] - b[1] || TABLES.kill_chain.indexOf(a[0]) - TABLES.kill_chain.indexOf(b[0]));
           st.forEach(([stage, t0], i) => bands.push({ lane: li, stage, from: t0, to: i + 1 < st.length ? st[i + 1][1] : t0 + 60 }));
         }
@@ -477,9 +479,16 @@ function execOf(ex, cls) {
 }
 
 /** report.classify for the Overview: counts, unknown shares and caveats (null for older reports) */
+/** execution primaries of adaptive automation or AI tiers (campaign bands, counts) */
+const ADAPTIVE_SET = new Set(["adaptive", "ai_suspected", "ai_confirmed"]);
+
 function classifySummary(r) {
   const c = r.classify;
   if (!c || typeof c !== "object" || !c.counts) return null;
+  const camps = (r.campaigns || []).filter((x) => x && x.classification);
   return { counts: c.counts, unknown: c.unknown || null, caveats: c.caveats || [],
-    tc_bands: c.telemetry?.tc_bands || null, not_measurable: c.telemetry?.not_measurable || [] };
+    tc_bands: c.telemetry?.tc_bands || null, not_measurable: c.telemetry?.not_measurable || [],
+    series: c.series && c.series.scales ? c.series : null,
+    // campaigns whose host telemetry recorded AI tooling (never from web or client-written evidence)
+    campaigns_ai_confirmed: camps.length ? camps.filter((x) => x.classification.ai === "confirmed").length : null };
 }

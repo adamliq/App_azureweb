@@ -580,7 +580,7 @@ test("Threat IPs helpers: notes, cells, reasons, bucket labels, portal links", a
   assert.equal(ttbText({ ...r150, time_to_block_s: null }, { waf: false }), DASH);
   assert.equal(ttbText({ anomalies: 0, time_to_block_s: null }, s.data), DASH);
   assert.equal(capText("x".repeat(100)).length, 80);
-  assert.deepEqual(ipColumns(null, s.data).map((c) => c.label), ["Risk", "IP", "Verdict", "CISA", "Reqs", "Days", "Baseline", "Assets", "Types (MITRE)", "Time to block", "Bytes out"]);
+  assert.deepEqual(ipColumns(null, s.data).map((c) => c.label), ["Risk", "IP", "Verdict", "CISA", "Reqs", "Execution", "Accounts", "24 h peak", "Days", "Baseline", "Assets", "Types (MITRE)", "Time to block", "Bytes out"]);
   // no CISA data in the run (CISA off, an older report): no CISA column
   assert.ok(!ipColumns(null, { ...s.data, cisa: false }).some((c) => c.key === "cisa"));
   assert.equal(addressOf({ cidrs: ["203.0.113.150/32"] }), "203.0.113.150");

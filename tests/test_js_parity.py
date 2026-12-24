@@ -233,7 +233,7 @@ def assert_ips_same(py_text: str, js_text: str, what: str) -> dict:
 def test_demo_ips_identical(demo):
     ips = assert_ips_same(demo["py"]["report"], (demo["js"] / "report.json").read_text(encoding="utf-8"),
                           "demo report.ips")
-    assert ips["version"] == 2 and ips["unit"] == "hour" and ips["buckets"] == 24
+    assert ips["version"] == 3 and ips["unit"] == "hour" and ips["buckets"] == 24
     rows = {r["ip"]: r for r in ips["rows"]}
     a = rows["203.0.113.150"]
     assert (a["requests"], a["full_chain"], a["devices"], a["aggressiveness"]) == (801, True, ["web-iis01"], "spray")

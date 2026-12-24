@@ -28,6 +28,7 @@ import math
 import os
 import random
 import shutil
+import sys
 from array import array
 from collections import Counter
 from dataclasses import dataclass, field, replace
@@ -35,7 +36,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable, Iterator, Sequence
 
-from . import __version__, cisa, classify, ipstats, jsonio, parallel, xmetrics
+from . import __version__, cisa, classify, ipstats, jsonio, parallel, rollup, xmetrics
 from .aggregate import (BlockIndex, SessionAgg, acc_factory, drop_benign_nets, iter_aggs,
                         mark_distributed, mark_waf_then_success, projections)
 from .baseline import FirstUse, ProfileStore
@@ -740,7 +741,7 @@ def cluster_key(entity: str, cfg: Config) -> str:
 class _Live:
     """Compact per-session columns of a detect run (about 64 bytes a session plus its row)."""
     __slots__ = ("sid", "entity", "kind", "display", "start", "end", "requests", "maxsev",
-                 "eligible", "scanner", "peers", "signals", "part", "pat", "cls")
+                 "eligible", "scanner", "peers", "signals", "part", "pat", "cls", "xr")
 
     def __init__(self, t: tuple) -> None:
         (self.sid, self.entity, self.kind, self.display, self.start, self.end, self.requests,
@@ -751,6 +752,9 @@ class _Live:
         self.pat = t[13] if len(t) > 13 else None
         # the packed two-axis classification (classify.pack; DESIGN.md 13.14 F.3)
         self.cls = t[14] if len(t) > 14 else 0
+        # the rollup columns (rollup.py): (sequence signature, first limit event ts, what
+        # followed it, top host); None for a tuple from an older caller
+        self.xr = t[15] if len(t) > 15 else None
 
 
 def _detect_part(args) -> list:
@@ -782,7 +786,7 @@ def _detect_part(args) -> list:
             cls = _session_cls(d, a.cisa, pat, cfg, c["tctx"])
             live = (a.session_id, a.entity, a.kind, a.display, a.start, a.end, a.requests,
                     fp.max_severity, elig, a.known_scanner, tuple(sorted(a.peers)),
-                    tuple(s.kind for s in fp.signals), part, pat, cls)
+                    tuple(s.kind for s in fp.signals), part, pat, cls, _rollup_cols(a, d))
             # the row as packed int32/float32 bytes: what the parent's arrays hold anyway, and
             # about a tenth of the pickled tuples of Python ints and floats sent back
             out.append(((a.start, a.entity), live, array("i", row.keys()).tobytes(),
@@ -813,6 +817,23 @@ def _detect_part(args) -> list:
                 parallel.write_run(Path(fp_out).parent / "motifs" / f"s{sh:02d}" /
                                    f"p{part:05d}.run", recs, cfg.spill_compress)
     return out
+
+
+def _top_host(a) -> str | None:
+    best, bn = None, 0
+    for h, n in a.hosts.items():
+        if n > bn or (n == bn and best is not None and h < best):
+            best, bn = h, n
+    return sys.intern(best) if best is not None else None
+
+
+def _rollup_cols(a, d: dict):
+    """_Live.xr: the per-session columns of the cross-session rollups (rollup.py)."""
+    feats = d.get("features") or {}
+    lim = (a.xm or {}).get("limit") if a.xm else None
+    seq, post = feats.get("seq_sig"), feats.get("post_limit")
+    lts = lim["ts"] if lim else None
+    return (seq, lts, sys.intern(post) if post else None, _top_host(a))
 
 
 def _session_cls(d: dict, cx, pat, cfg, tctx: dict) -> int:
@@ -1073,6 +1094,10 @@ def _detect(run, aggs_by_part, parts, work, state, batch, stats, window, n_reque
     report["cisa"] = cisa.report_base(cisa.for_cfg(cfg), report["parse_stats"])
     report["classify"] = xmetrics.report_block(report["parse_stats"])
     classify.finish_report(report["classify"], tally, cfg)
+    ser = rollup.series_new(window)
+    for x in lives:
+        rollup.series_add(ser, x.start, x.requests, x.cls)
+    report["classify"]["series"] = rollup.series_out(ser)
     if target is not None:
         report["target"] = target.report(stats, lives)
     if prun is not None:

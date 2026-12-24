@@ -8,7 +8,7 @@ import { VirtualTable } from "../components/VirtualTable.jsx";
 import { KillChain } from "../components/KillChain.jsx";
 import { Chart, campaignTimelineOption, SESSIONS } from "../charts.jsx";
 import { fmtNum, fmtTime, plural } from "../format.js";
-import { SIG_KEY, patternLabel, fullChainLabel, FULL_CHAIN_NOTE } from "../labels.js";
+import { SIG_KEY, patternLabel, fullChainLabel, FULL_CHAIN_NOTE, execCell, AI_LABEL, AI_SHORT, EXEC_LABEL, CAMPAIGN_EXEC_NOTE, CLAIMS_NOTE } from "../labels.js";
 import { CisaBadge, CisaSection, cisaTitle } from "../components/CisaBadge.jsx";
 
 const yes = (b) => (b ? "yes" : "");
@@ -16,7 +16,10 @@ const COLUMNS = [
   { key: "id", label: "Campaign", width: 82, render: (r) => <span class="wp-mono">{r.id}</span> },
   { key: "status", label: "Status", width: 70 },
   { key: "new", label: "New", width: 46, render: (r) => yes(r.new) },
-  { key: "agentic", label: "Adaptive", width: 64, render: (r) => yes(r.agentic), title: (r) => (r.agentic ? "Adaptive automation; AI involvement unconfirmed" : "") },
+  { key: "exec", label: "Execution", width: 118, render: (r) => (r.classification ? execCell(r.classification) : yes(r.agentic) && "adaptive"),
+    title: (r) => (r.classification ? `${r.classification.statement} ${CAMPAIGN_EXEC_NOTE}` : r.agentic ? "Adaptive automation; AI involvement unconfirmed" : "") },
+  { key: "ai", label: "AI", width: 92, render: (r) => <span class={r.classification?.ai === "confirmed" ? "" : "wp-muted"}>{AI_SHORT[r.classification?.ai || "unconfirmed"]}</span>,
+    title: (r) => AI_LABEL[r.classification?.ai || "unconfirmed"] },
   { key: "cisa", label: "CISA", width: 104, render: (r) => (r.cisa ? <CisaBadge c={r.cisa} compact /> : ""), title: (r) => (r.cisa ? cisaTitle(r.cisa) : "no CISA rule indicator") },
   { key: "chain", label: "Chain", width: 120, render: (r) => (r.kill_chain ? (r.kill_chain.full_chain ? fullChainLabel(r.kill_chain, true) : "partial") : ""),
     title: (r) => (r.kill_chain?.full_chain_observed ? FULL_CHAIN_NOTE.observed : r.kill_chain?.full_chain_inferred ? FULL_CHAIN_NOTE.inferred : "") },
@@ -29,6 +32,31 @@ const COLUMNS = [
   { key: "max_risk", label: "Max risk", width: 76, num: true },
   { key: "first_seen", label: "First seen", width: 160, render: (r) => fmtTime(r.first_seen) },
 ];
+
+/** campaigns[].classification (DESIGN.md 13.14 F.5): the statement, the execution mix of the member
+ * sessions, coordination, AI tooling recorded by host telemetry and client claims */
+function CampaignClassification({ cl }) {
+  const co = cl.coordination || {};
+  return (
+    <div data-testid="camp-cls">
+      <h3>Classification</h3>
+      <p class="wp-small" style={{ margin: "0 0 4px" }}><b>{cl.statement}</b></p>
+      <p class="wp-small wp-muted" style={{ margin: "0 0 6px" }}>{CAMPAIGN_EXEC_NOTE}</p>
+      <dl class="wp-kv">
+        <dt>Member sessions</dt><dd>{Object.entries(cl.exec_mix || {}).map(([k, n]) => `${EXEC_LABEL[k] || k} ${fmtNum(n)}`).join(", ") || "none"}
+          {cl.unknown_share !== null && cl.unknown_share !== undefined ? ` (unknown ${fmtNum(100 * cl.unknown_share, 1)}%)` : ""}</dd>
+        {(cl.labels || []).map((l) => <Fragment key={l.label}><dt>{EXEC_LABEL[l.label] || l.label}</dt>
+          <dd>{l.confidence} {"\u00b7"} {l.because.join("; ")}<div class="wp-muted">{l.caveat}</div></dd></Fragment>)}
+        <dt>Coordination</dt><dd>{plural(co.entities, "entity", "entities")} in {plural(co.networks, "network")}; up to {fmtNum(co.sess_overlap_max)} sessions at once
+          {co.seq_repeat_share !== null && co.seq_repeat_share !== undefined ? `; ${fmtNum(co.seq_repeat)} repeat one request sequence (${fmtNum(co.seq_rep_networks)} networks)` : ""}
+          {co.rotate_after_limit ? `; ${fmtNum(co.rotate_after_limit)} limit events followed by another member within the rotation window` : ""}</dd>
+        <dt>AI tooling</dt><dd>{cl.tooling?.length ? cl.tooling.map((t, i) => <div key={i} class="wp-mono">{fmtTime(t.ts)} {t.source} on {t.host || "?"}: {t.ids.join(", ")}</div>)
+          : <span class="wp-muted">{AI_LABEL[cl.ai] || "AI involvement unconfirmed"}</span>}</dd>
+      </dl>
+      {cl.claims?.length > 0 && <div class="wp-small wp-muted" data-testid="camp-claims">{CLAIMS_NOTE} {cl.claims.map((x) => `${x.kind} ${x.value}`).join(", ")}</div>}
+    </div>
+  );
+}
 
 export function CampaignsView() {
   const { api, run, setTab, focus, setFocus, openSession, theme, showGraph } = useContext(Ctx);
@@ -58,7 +86,8 @@ export function CampaignsView() {
           <button class="wp-btn sm" type="button" onClick={() => { setFocus((f) => ({ ...f, filter: { campaign: c.id } })); setTab("anomalies"); }}>Open its anomalies</button>
           <button class="wp-btn sm" type="button" onClick={() => showGraph({ scope: "campaign", campaign: c.id })}>Show in graph</button>
           <button class="wp-btn sm" type="button" onClick={() => setSel(null)}>Close</button></>}
-        sub={`${c.new ? "New" : "Seen before"}${c.agentic ? ", adaptive automation (AI involvement unconfirmed)" : ""}${c.machine_speed ? ", machine speed" : ""}. ${plural(c.sessions, "session")} from ${plural(c.entities, "entity", "entities")} in ${plural(c.networks, "network")} over ${plural((c.days || []).length, "day")} (${fmtTime(c.first_seen)} \u2192 ${fmtTime(c.last_seen)}).`}>
+        sub={`${c.new ? "New" : "Seen before"}${c.classification ? `, ${EXEC_LABEL[c.classification.primary] || c.classification.primary}, ${AI_LABEL[c.classification.ai] || ""}` : c.agentic ? ", adaptive automation (AI involvement unconfirmed)" : ""}${c.machine_speed ? ", machine speed" : ""}. ${plural(c.sessions, "session")} from ${plural(c.entities, "entity", "entities")} in ${plural(c.networks, "network")} over ${plural((c.days || []).length, "day")} (${fmtTime(c.first_seen)} \u2192 ${fmtTime(c.last_seen)}).`}>
+        {c.classification && <CampaignClassification cl={c.classification} />}
         <h3>Kill chain</h3>
         <KillChain campaign={c} />
         {c.cisaInfo && <CisaSection info={c.cisaInfo} title="CISA ARTEX indicators of the campaign" />}
