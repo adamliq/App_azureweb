@@ -291,6 +291,29 @@ def test_detect_leaves_verdict_fields_null():
     assert b["attack_types"] is None and b["assets"] is None
 
 
+def test_not_compared_without_a_baseline():
+    """compared=False (a targeted run without a baseline, splunk/DESIGN.md 22.12): seen-before
+    is not answered; every other number is unchanged. compared absent is today's output."""
+    c = next(c for c in ir.ipstats_cases() if c["name"] == "day")
+    assert "compared" not in c
+    on = ipstats.run_case(c)
+    assert ipstats.run_case(dict(c, compared=True)) == on
+    off = ipstats.run_case(dict(c, compared=False))
+    for k in ("ips", "finished"):
+        b, ref = off[k], on[k]
+        assert all(r["baseline"] is None for r in b["rows"])
+        assert b["totals"]["baseline"] is None and b["series"]["new"] is None
+        assert b["compare"]["previous"]["new"] is None and b["compare"]["current"]["new"] is None
+        assert b["totals"]["new_malicious"] is None
+        assert [r["ip"] for r in b["rows"]] == [r["ip"] for r in ref["rows"]]
+        for r, q in zip(b["rows"], ref["rows"]):
+            assert {x: v for x, v in r.items() if x != "baseline"} == \
+                {x: v for x, v in q.items() if x != "baseline"}
+        assert b["series"]["ips"] == ref["series"]["ips"]
+        assert b["totals"]["likely_malicious"] == ref["totals"]["likely_malicious"]
+    assert off["partials"] == on["partials"] and off["assets"] == on["assets"]
+
+
 def test_partials():
     p = case("day")["partials"]
     assert set(p) == {A, "198.51.100.7", "198.51.100.9", "2001:db8:5::96"}   # no thin, no net

@@ -487,7 +487,7 @@ function runCase(inp) {
   const caps = inp.caps ? { anomalousMax: inp.caps[0], top: inp.caps[1], ...(inp.caps.length > 2 ? { cisaMax: inp.caps[2] } : {}) } : {};
   const thin = new Map(Object.entries(inp.thin || {}).sort((x, y) => (x[0] < y[0] ? -1 : 1)));
   const ips = IPS.build({ fold, lives, types, prun: null, run: { thin, signins: new Map(Object.entries(inp.signins || {})) },
-    state, report, window, targeted: !!inp.targeted, defs: [...LIBRARY], ...caps });
+    state, report, window, targeted: !!inp.targeted, defs: [...LIBRARY], ...caps, compared: inp.compared !== false });
   const built = JSON.parse(JSON.stringify(ips));
   report.ips = ips;
   IPS.finish(report);
@@ -509,5 +509,27 @@ test("vectors.json ipstats: build and finish equal Python's", (t) => {
     }
     assert.equal(canonical(got.ips), canonical(want.ips), `${inp.name}: detect block`);
     assert.equal(canonical(got.finished), canonical(want.finished), `${inp.name}: finished block`);
+  }
+});
+
+test("ipstats without a baseline (compared: false, splunk/DESIGN.md 22.12): seen-before not answered", (t) => {
+  if (!existsSync(VECTORS)) return t.skip("no vectors.json");
+  const v = JSON.parse(readFileSync(VECTORS, "utf8")).ipstats;
+  if (!v) return t.skip("no ipstats vectors");
+  const [inp] = v.find(([x]) => x.name === "day") || [];
+  if (!inp) return t.skip("no day case");
+  const on = runCase(inp), off = runCase({ ...inp, compared: false });
+  for (const k of ["ips", "finished"]) {
+    const b = off[k], ref = on[k];
+    assert.ok(b.rows.length && b.rows.every((r) => r.baseline === null));
+    assert.equal(b.totals.baseline, null);
+    assert.equal(b.totals.new_malicious, null);
+    assert.equal(b.series.new, null);
+    assert.equal(b.compare.previous.new, null);
+    assert.equal(b.compare.current.new, null);
+    assert.deepEqual(Object.keys(b.series), Object.keys(ref.series));
+    const strip = (r) => { const { baseline, ...rest } = r; return rest; };
+    assert.equal(canonical(b.rows.map(strip)), canonical(ref.rows.map(strip)));
+    assert.deepEqual(b.series.ips, ref.series.ips);
   }
 });

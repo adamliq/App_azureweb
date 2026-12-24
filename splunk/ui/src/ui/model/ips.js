@@ -11,7 +11,8 @@ import { ctxWant, ctxSortKey, ctxOf, ctxSummary } from "./context.js";
 const cmpStr = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const num = (x) => (typeof x === "number" && Number.isFinite(x) ? x : null);
 const VERDICT_RANK = { likely_malicious: 3, suspicious: 2, benign: 1 };
-const BASELINE_RANK = { new: 3, new_in_known_net: 2, returning: 1 };
+// a null baseline (not compared: a targeted run without a baseline, splunk/DESIGN.md 22.12) ranks 0
+export const BASELINE_RANK = { new: 3, new_in_known_net: 2, returning: 1 };
 export const IPS_SORT_KEYS = ["risk", "ip", "verdict", "requests", "days", "baseline", "assets", "types", "ttb", "bytes", "first_seen", "cisa", "es"];
 export const IPS_FILTERS = ["all", "anomalous", "malicious", "new", "sab", "direct", "cisa"];
 const MAX_PAGE = 5000;
@@ -144,6 +145,7 @@ export function ipsSummary(r) {
   for (const x of ips.totals?.resources?.resource_groups || []) if (x.resource_group) rgs.set(`${x.subscription || ""}|${x.resource_group}`, x);
   const topMitre = {};
   for (const a of ips.attack_types || []) topMitre[a.id] = a.mitre?.[0] || null;
+  const compared = !(ips.totals && "baseline" in ips.totals && ips.totals.baseline === null);
   return {
     available: true, version: ips.version, unit: ips.unit, t0: ips.t0, buckets: ips.buckets, data: ips.data || {}, caps: ips.caps || {},
     rowsTotal: ips.rows_total ?? null, rowsKept: ips.rows_kept ?? rows.length, totals: ips.totals || {}, series: ips.series || {},
@@ -151,7 +153,10 @@ export function ipsSummary(r) {
     assets: ips.assets || [], mitre: ips.mitre || {}, geo: ips.geo || null, resources: ips.totals?.resources || null,
     target, enrichment: r.enrichment ?? null, window: r.window || null,
     malicious: { rows: mal.length, duration: durMal, aggressiveness: split("aggressiveness", ["spray", "focused"]),
-      baseline: split("baseline", ["returning", "new_in_known_net", "new"]) },
+      baseline: compared ? split("baseline", ["returning", "new_in_known_net", "new"]) : null },
+    // false: seen-before was not compared (no baseline); a missing totals.baseline in an older
+    // report is not this case
+    compared,
     subscriptions: [...subs.keys()],
     resourceGroups: [...rgs.values()].map((x) => ({ subscription: x.subscription || null, resource_group: x.resource_group })),
     topMitre,

@@ -61,6 +61,7 @@ export class PatternCtx {
     this.detail = detail;
     this.readonly = readonly || targeted;
     this.targeted = targeted;       // a targeted run: no populations, no emerging, no status
+    this.cold = false;              // without a baseline (forDetect)
     this.lib = cfg.layer("library");
     this.motifs = cfg.layer("motifs");
     this.arch = cfg.layer("archetypes");
@@ -83,14 +84,18 @@ export class PatternCtx {
 
   static forBaseline(cfg) { return new PatternCtx(cfg, new PatternState()); }
 
-  static forDetect(state, detail = false, readonly = false, targeted = false) {
+  /** cold=true: a targeted run without a baseline (splunk/DESIGN.md 22.12), whose motif novelty
+   * and campaign "new" are null (not compared), never a default */
+  static forDetect(state, detail = false, readonly = false, targeted = false, cold = false) {
     if (targeted) readonly = true;
     let ps = state.patterns;
     if (ps === null || ps === undefined) {
       ps = new PatternState();
       if (!readonly) state.patterns = ps;
     } else if (readonly) ps = ps.clone();
-    return new PatternCtx(state.cfg, ps, state.embedder, detail, readonly, targeted);
+    const ctx = new PatternCtx(state.cfg, ps, state.embedder, detail, readonly, targeted);
+    ctx.cold = cold;
+    return ctx;
   }
 
   setEmbedder(emb) {
@@ -502,6 +507,7 @@ export class PatternRun {
   mineMotifs(types) {
     const cfg = this.cfg;
     const cms = this.ps.motif_cms;
+    const cold = this.ctx.cold;
     const flagged = new Set();
     this.lives.forEach((x, j) => { if (types[j].length) flagged.add(x.sid); });
     const cap = Math.max(16, Math.floor(cfg.motif_capacity / MOTIF_SHARDS));
@@ -534,7 +540,7 @@ export class PatternRun {
         const keys = at[1].estimate();
         this.motifInfo.set(key, [keys, base]);
         const row = { motif: m, kind, sessions: cnt, entities: at[0].estimate(), cluster_keys: keys,
-          baseline: base !== null ? base : 0, first_seen: at[2], error: err, examples: [...at[5]] };
+          baseline: cold ? null : base !== null ? base : 0, first_seen: at[2], error: err, examples: [...at[5]] };
         if (keys >= cfg.motif_shared_entities && (base === null || base <= cfg.motif_rare_max)) shared.push(row);
         if (at[4] && base === 0) novel.push({ ...row, flagged: at[4] });
       }
@@ -551,7 +557,8 @@ export class PatternRun {
       for (const [m, n] of lst) {
         let [keys, base] = this.motifInfo.get(m + SEP + kind) || [1, null];
         if (base === null && cms !== null) base = cms.estimate(m);
-        out.push({ motif: m, kind, count: Math.trunc(n), novel: cms !== null ? base === 0 : false, shared_by: Math.trunc(keys) });
+        out.push({ motif: m, kind, count: Math.trunc(n), novel: this.ctx.cold ? null : cms !== null ? base === 0 : false,
+          shared_by: Math.trunc(keys) });
       }
     }
     return out;
@@ -576,7 +583,8 @@ export class PatternRun {
     }
     const runTag = this.window ? dayOf(this.window[0]) : "";
     const [memberOf, touched, created] = CP.link(cands, ps, cfg, runTag);
-    this.created = created;
+    // no campaign is "new" or "known" without a baseline: null, not compared
+    this.created = this.ctx.cold ? null : created;
     this.touched = touched;
     const members = new Map();
     for (const [i, cid0] of memberOf) {

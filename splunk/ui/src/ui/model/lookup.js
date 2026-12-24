@@ -3,7 +3,7 @@
 // Pure (no DOM), tested in test/ui.test.mjs. The grammar is engine/target.js, the same as Python's.
 import { parseTargets, splitItems, MIN_PREFIX, SEARCH_MIN_PREFIX } from "../../engine/target.js";
 import { parseQuery } from "../../engine/lookup.js";
-import { targetError, targetNotEvaluated, targetPartial } from "../labels.js";
+import { targetError, targetNotEvaluated, targetPartial, targetWithoutBaseline } from "../labels.js";
 
 export { parseQuery };
 
@@ -141,7 +141,11 @@ export function summarise(columns) {
 
 const shortIso = (s) => (typeof s === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(s) ? `${s.slice(0, 10)} ${s.slice(11, 16)}` : String(s ?? ""));
 
-/** The parts of the targeted-run banner (22.8): {who, window, counts, notEvaluated, partial, claims}. */
+/**
+ * The parts of the targeted-run banner (22.8): {who, window, counts, notEvaluated, partial, claims,
+ * noBaseline, withoutBaseline, sessions}. noBaseline: a run without a baseline (22.12; a missing
+ * report.target.baseline reads as "used", for runs saved before it).
+ */
 export function targetBanner(t) {
   if (!t || typeof t !== "object") return null;
   const who = (t.query?.length ? t.query : t.cidrs || []).join(", ");
@@ -153,5 +157,8 @@ export function targetBanner(t) {
     notEvaluated: (t.not_evaluated || []).filter((k) => k !== "learn").map(targetNotEvaluated),
     partial: (t.partial || []).map(targetPartial),
     claims: Number(t.claimed_requests) || 0,
+    noBaseline: t.baseline === "none",
+    withoutBaseline: t.baseline === "none" ? (t.without_baseline || []).map(targetWithoutBaseline) : [],
+    sessions: Number(t.sessions) || 0,
   };
 }

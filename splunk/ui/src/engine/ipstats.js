@@ -506,15 +506,19 @@ const topKey = (m) => {
  * IpFold; `lives`/`types`: detect's sessions and flags; `prun`: the PatternRun or null;
  * `run`: the AggRun (thin, signins); `state`: the engine state (profiles); `report`: the
  * report so far (sources, anomalies, campaigns, enrichment, anomalies_truncated).
+ * compared=false (a targeted run without a baseline, splunk/DESIGN.md 22.12): seen-before is
+ * not answered, so every row's baseline, totals.baseline, totals.new_malicious, series.new and
+ * compare.*.new are null.
  */
 export function build({ fold, lives, types, prun = null, run = null, state, report, window, targeted = false,
-  top = IPS_TOP, anomalousMax = IPS_ANOMALOUS_MAX, cisaMax = IPS_CISA_MAX, defs = null, assetsCase = null, log = null }) {
+  top = IPS_TOP, anomalousMax = IPS_ANOMALOUS_MAX, cisaMax = IPS_CISA_MAX, defs = null, assetsCase = null, log = null,
+  compared = true }) {
   const cfg = state.cfg;
   const W = fold ? fold.W : windowUnit(window);
   const accs = fold ? fold.accs : new Map();
   const thin = (run && run.thin instanceof Map) ? run.thin : new Map();
   const signins = (run && run.signins instanceof Map) ? run.signins : new Map();
-  const nets = knownNets(state.profiles, cfg);
+  const nets = compared ? knownNets(state.profiles, cfg) : new Set();
   const src = report.sources || {};
   // the extras counts, from the parse stats when the pattern layers did not fill the sources
   const nSignin = Math.trunc(src.aad_signin || 0) || Math.trunc(mget(report.parse_stats, "extras_aad_signin"));
@@ -590,8 +594,10 @@ export function build({ fold, lives, types, prun = null, run = null, state, repo
     nRegular++;
     addPop(d, t);
     // baseline classes and "new" cover the addresses with a regular session (as Python)
-    T.base[d.baseline]++;
-    if (d.baseline === "new" && d.buckets.length) series.new[d.buckets[0]]++;
+    if (compared) {
+      T.base[d.baseline]++;
+      if (d.baseline === "new" && d.buckets.length) series.new[d.buckets[0]]++;
+    }
     for (const [b, n] of p.reqByBucket) series.requests[b] += n;
     if (d.aggr === "spray") T.spray++; else T.focused++;
     hist.duration[bisectRight(DUR_EDGES, pyRound(d.last - d.first, 3))]++;
@@ -704,7 +710,7 @@ export function build({ fold, lives, types, prun = null, run = null, state, repo
     const row = {
       ip, net: d.net, first_seen: d.first, last_seen: d.last,
       duration_s: pyRound(d.last - d.first, 3), active_s: pyRound(d.active, 3), days_seen: d.days, buckets: d.buckets,
-      baseline: d.baseline,
+      baseline: compared ? d.baseline : null,
       requests: d.requests, sessions: d.sessions, bytes_in: d.bytes_in, bytes_out: d.bytes_out,
       status: { "2xx": p.status[0], "3xx": p.status[1], "4xx": p.status[2], "5xx": p.status[3], none: p.status[4] },
       waf: { block: d.block, detect: p.waf[1], challenge: p.waf[2], log: p.waf[3], allow: p.waf[4] },
@@ -756,7 +762,7 @@ export function build({ fold, lives, types, prun = null, run = null, state, repo
     sessions: T.sessions, requests: T.requests, bytes_in: T.bytes_in, bytes_out: T.bytes_out,
     anomalous: T.anomalous, likely_malicious: null, suspicious: null, benign_anomalous: null,
     verdicts_complete: cutAnom === 0 && !report.anomalies_truncated,
-    baseline: { ...T.base }, new_malicious: null,
+    baseline: compared ? { ...T.base } : null, new_malicious: null,
     blocked_requests: T.blocked, blocked_share: T.requests ? pyRound(T.blocked / T.requests, 4) : 0.0, waf_detect: T.detect,
     success_after_block: T.sab, ips_success_after_block: T.ipsSab,
     malicious_blocked: null, median_time_to_block_s: null, median_time_to_detect_s: null,
@@ -777,7 +783,7 @@ export function build({ fold, lives, types, prun = null, run = null, state, repo
     const side = ({ from, to, ips, nw }) => {
       let req = 0;
       for (let b = Math.max(0, from); b < Math.min(to, W.buckets); b++) req += series.requests[b];
-      return { from, to, ips, new: nw, requests: req, malicious: null };
+      return { from, to, ips, new: compared ? nw : null, requests: req, malicious: null };
     };
     compare = { basis: ranges.basis, previous: side(sides[0]), current: side(sides[1]) };
   }
@@ -787,7 +793,7 @@ export function build({ fold, lives, types, prun = null, run = null, state, repo
     caps: { anomalous: anomalousMax, top, cisa: cisaMax },
     rows_total: nRegular, rows_kept: rows.length,
     totals,
-    series: { ...series, malicious: null },
+    series: { ...series, new: compared ? series.new : null, malicious: null },
     compare,
     hist: { duration_edges_s: [...DUR_EDGES], duration: hist.duration, requests_edges: [...REQ_EDGES], requests: hist.requests },
     other,
@@ -978,7 +984,8 @@ export function finish(report) {
   t.likely_malicious = LM.length;
   t.suspicious = ips.rows.filter((r) => r.verdict === "suspicious").length;
   t.benign_anomalous = ips.rows.filter((r) => r.verdict === "benign").length;
-  t.new_malicious = LM.filter((r) => r.baseline === "new").length;
+  // null when seen-before was not compared (a targeted run without a baseline)
+  t.new_malicious = t.baseline === null || t.baseline === undefined ? null : LM.filter((r) => r.baseline === "new").length;
   const blocked = LM.filter((r) => r.time_to_block_s !== null);
   t.malicious_blocked = blocked.length;
   t.median_time_to_block_s = median(blocked.map((r) => r.time_to_block_s));

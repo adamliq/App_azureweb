@@ -98,24 +98,26 @@ export function OverviewView() {
   const filterTo = (f) => { setFocus((x) => ({ ...x, filter: f, session: null })); setTab("anomalies"); };
   const c = run.counts || {};
   const tg = !!run.target;     // a targeted run evaluates no clusters, emerging or vanished (22.6)
+  const cold = run.target?.baseline === "none";      // nothing compared with a baseline (22.12)
   const NA = "n/a";
   return (
     <div>
       <div class="wp-tiles" data-testid="tiles">
         <Tile label="Sessions" value={fmtNum(run.sessions)} note={`${fmtNum(run.requests)} requests`} />
-        <Tile label="Anomalies" value={fmtNum(run.anomalies)} note={`outlier ${fmtNum(c.OUTLIER)} \u00b7 cluster ${tg ? "n/a" : fmtNum(c.CLUSTER)} \u00b7 pattern ${fmtNum(c.PATTERN)} \u00b7 campaign ${fmtNum(c.CAMPAIGN)}`} onClick={() => filterTo({})} />
+        <Tile label="Anomalies" value={fmtNum(run.anomalies)} note={`outlier ${cold ? "n/a" : fmtNum(c.OUTLIER)} \u00b7 cluster ${tg ? "n/a" : fmtNum(c.CLUSTER)} \u00b7 pattern ${fmtNum(c.PATTERN)} \u00b7 campaign ${fmtNum(c.CAMPAIGN)}`} onClick={() => filterTo({})} />
         <Tile label="Likely malicious" value={fmtNum(run.verdicts?.likely_malicious)} note={`${fmtNum(run.verdicts?.suspicious)} suspicious`} onClick={() => filterTo({ verdict: "likely_malicious" })} />
         {tg ? <Tile label="Clusters" value={NA} note="not evaluated (targeted run)" />
           : <Tile label="Clusters" value={fmtNum(run.clusters)} note="near-identical sessions across clients" onClick={() => filterTo({ type: "CLUSTER" })} />}
-        <Tile label="Campaigns" value={fmtNum(run.campaigns?.total)} note={`${fmtNum(run.campaigns?.new)} new \u00b7 ${fmtNum(run.campaigns?.adaptive ?? run.campaigns?.agentic)} adaptive${run.campaigns?.ai_tooling !== null && run.campaigns?.ai_tooling !== undefined ? ` \u00b7 AI tooling recorded ${fmtNum(run.campaigns.ai_tooling)}` : ""} \u00b7 ${fmtNum(run.campaigns?.full_chain)} full chain${run.campaigns?.full_chain_inferred ? ` (${fmtNum(run.campaigns.full_chain_inferred)} web-inferred)` : ""}`} onClick={() => setTab("campaigns")} />
+        <Tile label="Campaigns" value={fmtNum(run.campaigns?.total)} note={`${run.campaigns?.new === null ? "new: not compared" : `${fmtNum(run.campaigns?.new)} new`} \u00b7 ${fmtNum(run.campaigns?.adaptive ?? run.campaigns?.agentic)} adaptive${run.campaigns?.ai_tooling !== null && run.campaigns?.ai_tooling !== undefined ? ` \u00b7 AI tooling recorded ${fmtNum(run.campaigns.ai_tooling)}` : ""} \u00b7 ${fmtNum(run.campaigns?.full_chain)} full chain${run.campaigns?.full_chain_inferred ? ` (${fmtNum(run.campaigns.full_chain_inferred)} web-inferred)` : ""}`} onClick={() => setTab("campaigns")} />
         {tg ? <Tile label="Emerging archetypes" value={NA} note="not evaluated (targeted run)" />
           : <Tile label="Emerging archetypes" value={fmtNum(run.emerging)} note={`${fmtNum(run.vanished)} vanished`} onClick={() => setTab("patterns")} />}
       </div>
       <ErrorNote error={ov.error} />
       {!api.can("overview") && <div class="wp-banner info">The browser engine does not serve the overview charts for this run yet.</div>}
       {opts && <div class="wp-grid cols-2">
-        <Card title="Similarity to the baseline" sub="Each session's nearest-neighbour similarity to the baseline (log scale). Sessions left of the OUTLIER line are unlike anything seen before.">
-          <Chart option={opts.hist} label="Histogram of nearest-neighbour similarity" />
+        <Card title="Similarity to the baseline" sub={cold ? "No baseline: this run compared nothing with past behaviour." : "Each session's nearest-neighbour similarity to the baseline (log scale). Sessions left of the OUTLIER line are unlike anything seen before."}>
+          {cold ? <div class="wp-muted" data-testid="hist-no-baseline">n/a: no baseline, so no outlier score and no similarity histogram.</div>
+            : <Chart option={opts.hist} label="Histogram of nearest-neighbour similarity" />}
         </Card>
         <Card title="Sessions over time" sub="Session start against similarity, coloured by the triage verdict. Click a point to open it.">
           <Chart option={opts.timeline} label="Sessions over time" onClick={(p) => { const i = p.value?.[2]; if (i !== undefined) openSession(o.timeline.sid[i]); }} />

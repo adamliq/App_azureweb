@@ -180,12 +180,15 @@ const ekey = (h, m, r) => h + "\u0000" + m + "\u0000" + r;
 // ----------------------------------------------------------------------- the fingerprint
 
 class Ctx {
-  constructor(agg, cfg, profiles, batch, firstUse) {
+  constructor(agg, cfg, profiles, batch, firstUse, cold = false) {
     this.agg = agg; this.cfg = cfg; this.profiles = profiles;
     this.profile = profiles ? profiles.get(agg.entity) ?? null : null;
     this.batch = batch; this.first_use = firstUse; this.kind = agg.kind;
     this.hist = this.profile ? this.profile.sessions : 0;
     this.novelty = NOVELTY_KINDS.has(agg.kind);
+    // a targeted run without a baseline (splunk/DESIGN.md 22.12): no novelty signals, as "new"
+    // is never claimed against an empty history. Popularity is unchanged.
+    this.cold = cold;
     this.edges_by = new Map();
     this.sigs = [];
     this._br = null;
@@ -218,8 +221,8 @@ class Ctx {
 }
 
 /** Pure; with firstUse, store-wide popularity is read as of this session from it */
-export function fingerprintAgg(agg, profiles, cfg, batch = null, firstUse = null) {
-  const c = new Ctx(agg, cfg, profiles, batch, firstUse);
+export function fingerprintAgg(agg, profiles, cfg, batch = null, firstUse = null, { cold = false } = {}) {
+  const c = new Ctx(agg, cfg, profiles, batch, firstUse, cold);
   for (const e of agg.edges) c.edges_by.set(ekey(e.host, e.method, e.route), e);
   counterSignals(c);
   novelty(c);
@@ -545,7 +548,7 @@ function splitRoute(r) {
 
 function novelty(c) {
   const a = c.agg, cfg = c.cfg, kind = c.kind;
-  if (!c.novelty) return;
+  if (!c.novelty || c.cold) return;
   const p = c.profile;
   if (c.hist < cfg.min_history) {
     c.add("novelty", "new_client", 1, `New ${lower(KIND_NAMES[kind] ?? kind)}: ${c.hist} earlier sessions`, [], [kind]);

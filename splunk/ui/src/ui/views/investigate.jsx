@@ -162,7 +162,8 @@ export function InvestigateView() {
       <div class="wp-grid">
         <Empty title="No analysis is open">
           {query ? <>Search looks <span class="wp-mono wp-break">{query}</span> up in an open analysis. </> : null}
-          Build a baseline and analyse traffic on the <button class="wp-link" type="button" onClick={() => setTab("data")}>Data</button> tab{tq?.ok ? ", or analyse only this address there." : ", or open a report file there."}
+          {tq?.ok ? <>Analyse this IP, against the baseline or from the window alone, on the <button class="wp-link" type="button" onClick={() => setTab("data")}>Data</button> tab, or build a baseline and analyse all traffic there.</>
+            : <>Build a baseline and analyse traffic on the <button class="wp-link" type="button" onClick={() => setTab("data")}>Data</button> tab, or open a report file there.</>}
           {tq?.ok && <div style={{ marginTop: "10px" }}><button class="wp-btn primary" type="button" onClick={() => analyseTarget(tq.query.join(", "), null)}>Analyse this IP</button></div>}
         </Empty>
       </div>
@@ -213,7 +214,7 @@ export function InvestigateView() {
               ? <a class="wp-btn sm" href={env.searchUrl(raw.spl, raw.earliest, raw.latest)} target="_blank" rel="noopener" data-testid="inv-raw">Open raw events in Search</a>
               : <button class="wp-btn sm" type="button" disabled data-testid="inv-raw" title={raw ? "Available inside Splunk" : "No raw-events search for this query (an IPv6 address or range, or a text: one raw term cannot match every IPv6 spelling)"}>Open raw events in Search</button>}
             {raw && !env.inSplunk && <CopyButton label="Copy SPL" toast={toast} text={raw.spl} title={`${raw.spl} (earliest ${raw.earliest}, latest ${raw.latest})`} />}
-            {tgt && <button class="wp-btn sm primary" type="button" data-testid="inv-analyse" title={`Analyse only ${tgt} against the baseline, over any window`}
+            {tgt && <button class="wp-btn sm primary" type="button" data-testid="inv-analyse" title={`Analyse only ${tgt}, against the baseline or from the window alone, over any window`}
               onClick={() => analyseLonger(tgt)}>{analyseLabel(tgt)}</button>}
           </>}>
           {noTgt && <p class="wp-small wp-muted" data-testid="inv-notarget" style={{ margin: "0 0 8px" }}>{noTgt}</p>}

@@ -195,7 +195,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("detect", help="detect anomalous sessions")
     p.add_argument("logs", nargs="+")
-    p.add_argument("--state", required=True)
+    p.add_argument("--state", help="the baseline state (required unless --no-baseline)")
     p.add_argument("--report")
     p.add_argument("--analyst", choices=("heuristic", "claude"), default="heuristic")
     p.add_argument("--model")
@@ -210,9 +210,13 @@ def build_parser() -> argparse.ArgumentParser:
                         "guarded ip_intel entries feed WEB-031 for this run only, and the "
                         "report gains report.context (ES notables and risk, display only)")
     p.add_argument("--target-ip", action="append", metavar="IP|CIDR",
-                   help="analyse only this client address or range against the baseline "
-                        "(repeatable, commas allowed; IPv4 /16 or longer, IPv6 /48 or longer; "
-                        "never learns, never saves the state)")
+                   help="analyse only this client address or range against the baseline, or "
+                        "with --no-baseline from the window alone (repeatable, commas allowed; "
+                        "IPv4 /16 or longer, IPv6 /48 or longer; never learns, never saves the "
+                        "state)")
+    p.add_argument("--no-baseline", action="store_true",
+                   help="analyse --target-ip from the window alone: no outlier score, "
+                        "seen-before or novelty; config from --config; never with --state")
     _exec_flags(p)
     _config_flags(p)
     _pattern_flags(p)
@@ -530,8 +534,15 @@ def target_from_args(values, learn: bool = False, window=None):
 
 def cmd_detect(args) -> int:
     from .analyst import analyse_all
-    from .engine import aggs_from_paths, detect
+    from .engine import State, aggs_from_paths, detect
     target = target_from_args(getattr(args, "target_ip", None), args.learn)
+    cold = bool(getattr(args, "no_baseline", False))
+    if cold and target is None:
+        raise UsageError("--no-baseline needs --target-ip")
+    if cold and args.state:
+        raise UsageError("--no-baseline never reads a state")
+    if not cold and not args.state:
+        raise UsageError("--state is required unless --no-baseline")
     ctx_in = None
     if getattr(args, "context_input", None):
         from . import context
@@ -547,17 +558,23 @@ def cmd_detect(args) -> int:
             return EXIT_USAGE
         for w in warns:
             print(f"warning: {w}", file=sys.stderr)
-    st = _load_state(args)
+    if cold:            # a fresh, empty, in-memory state: nothing is read, learned or saved
+        st = State.cold(make_config(args))
+        st.store.block_cells = st.cfg.score_block_cells
+    else:
+        st = _load_state(args)
     static = list(st.cfg.threat_ips)
     if ctx_in is not None:
         st.cfg.threat_ips, _ = context.threat_list(ctx_in, static)   # this run only
     prog = _prog(args, "detect")
     detail_out = None
-    if args.detail and args.report:
+    if (args.detail or cold) and args.report:
         detail_out = Path(args.report).with_suffix(".results.jsonl")
     with aggs_from_paths(args.logs, st.cfg, prog=prog, target=target) as run:
-        report = detect(run, st, learn=args.learn, detail=args.detail, detail_out=detail_out,
-                        pattern_readonly=args.pattern_readonly or target is not None, prog=prog)
+        report = detect(run, st, learn=args.learn, detail=args.detail or cold,
+                        detail_out=detail_out,
+                        pattern_readonly=args.pattern_readonly or target is not None, prog=prog,
+                        baseline=not cold)
     if prog:
         prog.step("triage", "analysing anomalies", len(report["anomalies"]))
     analyse_all(report, args.analyst, args.model,
@@ -624,6 +641,11 @@ def _print_report(report: dict, min_risk: int = 0, out=None) -> None:
     out = _SafeOut(out or sys.stdout)
     an = report.get("anomalies", [])
     tg = report.get("target")
+    if tg and tg.get("baseline") == "none":
+        flagged = len([a for a in an if a.get("types")])
+        print(f"Targeted (no baseline): {', '.join(tg.get('query', ()))}: "
+              f"{tg.get('requests', 0)} requests, flagged {flagged} of {tg.get('sessions', 0)} "
+              f"sessions (outlier, seen-before and novelty not evaluated)", file=out)
     if tg:
         print(f"Targeted: {', '.join(tg.get('cidrs', ()))}: {tg.get('requests', 0)} requests, "
               f"{tg.get('sessions', 0)} sessions ({tg.get('other_requests', 0)} other requests "

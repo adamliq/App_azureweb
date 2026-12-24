@@ -212,6 +212,16 @@ export const TARGET_LABELS = {
     origin_join: "App Service joins behind Front Door",
     ips_population: "Threat IPs totals (the targeted addresses only)",
   },
+  // a run without a baseline (22.12): what report.target.without_baseline names
+  without_baseline: {
+    outlier: "outlier score (OUTLIER)", seen_before: "seen before (Threat IPs baseline)",
+    novelty: "new client / novel route, host, method", rarity: "rare UA and route",
+    origin_bypass: "Front Door origin bypass", motif_novelty: "novel motifs",
+    extras_novelty: "novel Entra / Defender / Key Vault behaviour",
+    learned_prototypes: "learned pattern prototypes (declared ones used)", archetype: "archetype",
+    campaign_history: "campaign history (campaigns from this run only)",
+    completeness_baseline: "completeness: baseline input missing",
+  },
   errors: {
     empty: "Enter an IP address, a CIDR range or an entity id (ip:, net:, key:, user:, origin:).",
     too_long: "Too long: an address or range has at most 49 characters.",
@@ -225,6 +235,7 @@ export const TARGET_LABELS = {
 };
 export const targetNotEvaluated = (k) => TARGET_LABELS.not_evaluated[k] || humanize(k);
 export const targetPartial = (k) => TARGET_LABELS.partial[k] || humanize(k);
+export const targetWithoutBaseline = (k) => TARGET_LABELS.without_baseline[k] || humanize(k);
 /** The message of a 22.2 error code; min: {4, 6} the smallest prefix allowed (search or target). */
 export function targetError(code, min = null) {
   if (code === "too_broad" && min) return `Range too broad: at least /${min[4]} for IPv4 and /${min[6]} for IPv6.`;
@@ -234,6 +245,9 @@ export function targetError(code, min = null) {
 // Threat IPs (splunk/DESIGN.md 23.10)
 export const BASELINE_LABEL = { returning: "Returning", new_in_known_net: "New in a known network", new: "New" };
 export const BASELINE_SHORT = { returning: "returning", new_in_known_net: "new (known net)", new: "new" };
+/** A row baseline of null: a targeted run without a baseline (splunk/DESIGN.md 22.12) */
+export const BASELINE_NOT_COMPARED = "not compared";
+export const BASELINE_NOT_COMPARED_NOTE = "No baseline was used, so whether this address was seen before is unknown";
 export const BASELINE_NOTE = {
   returning: "The baseline holds sessions of this address",
   new_in_known_net: "The address is new, but its /24 (or /64) is in the baseline",

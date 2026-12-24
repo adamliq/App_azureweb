@@ -47,7 +47,14 @@ const isoLocal = (d) => new Date(d).toISOString().slice(0, 16);
  * row, counted by Estimate); in the demo the live IR is read in full and the engine keeps the target's views; with
  * files, the chosen live IR files. The run never learns.
  */
-function TargetCard({ hasBaseline, NO_BASELINE, refresh, openSummary }) {
+/** The "Use baseline" title of the Analyse one IP card (splunk/DESIGN.md 22.12) */
+export function useBaselineTitle(loaded, saved) {
+  if (loaded) return "Compare with the loaded baseline. Untick to analyse from the window alone: no outlier score, seen-before or novelty, and campaigns from this run only.";
+  if (saved) return "No baseline is loaded: the address is analysed from the window alone. Load a saved baseline to compare against it.";
+  return "No baseline yet: the address is analysed from the window alone. Build or import a baseline to compare against past behaviour.";
+}
+
+function TargetCard({ loaded, saved, NO_BASELINE, refresh, openSummary }) {
   const { api, env, runOp, toast, focus, setFocus, investigate, setBadge } = useContext(Ctx);
   const now = Date.now(), hour = 3600e3;
   const [ips, setIps] = useKept("tips", "");
@@ -57,6 +64,9 @@ function TargetCard({ hasBaseline, NO_BASELINE, refresh, openSummary }) {
   const [busy, setBusy] = useState(false);
   const [files, setFiles] = useState([]);
   const [demoWin, setDemoWin] = useState(null);
+  // "Use baseline" (22.12): on by default when a baseline is loaded; forced off without one
+  const [useBaseline, setUseBaseline] = useState(!!loaded);
+  useEffect(() => setUseBaseline(!!loaded), [loaded]);
   const field = useRef(null);
   const card = useRef(null);
   const toEpoch = (x) => Math.floor(Date.parse(`${x}:00Z`) / 1000);
@@ -78,7 +88,7 @@ function TargetCard({ hasBaseline, NO_BASELINE, refresh, openSummary }) {
   const chk = checkTarget(ips);
   const winOk = demo || !splunk || (toEpoch(twin.latest) > toEpoch(twin.earliest));
   const needFiles = !splunk && !demo;
-  const why = !api.has("detect") ? NEEDS_ENGINE : !hasBaseline ? NO_BASELINE : !chk.ok ? (chk.message || "Enter an IP address or a CIDR range")
+  const why = !api.has("detect") ? NEEDS_ENGINE : useBaseline && !loaded ? NO_BASELINE : !chk.ok ? (chk.message || "Enter an IP address or a CIDR range")
     : !winOk ? "The window ends before it starts" : needFiles && !files.length ? "Choose the live IR files to analyse" : busy ? "Running" : "";
   const estimate = () => runOp("planIr", async () => setEst(await api.call("planIr", { purpose: "live", earliest: toEpoch(twin.earliest), latest: toEpoch(twin.latest), extras: true, target: { ips: chk.query } })))
     .catch(() => null);
@@ -89,13 +99,13 @@ function TargetCard({ hasBaseline, NO_BASELINE, refresh, openSummary }) {
       await runOp("detect", async (signal) => {
         let runId, badge = null;
         if (demo) {
-          const r = await runDemoTarget(api, globalThis.WEBPRINT_DEMO_DATA || "data/", chk.query, { signal });
+          const r = await runDemoTarget(api, globalThis.WEBPRINT_DEMO_DATA || "data/", chk.query, { signal, baseline: useBaseline });
           runId = r.run.runId; badge = r.badge;
         } else if (splunk) {
-          runId = (await api.call("detect", { plan: { earliest: toEpoch(twin.earliest), latest: toEpoch(twin.latest) }, learn: false, detail: true, target: { ips: chk.query } }, { signal })).runId;
+          runId = (await api.call("detect", { plan: { earliest: toEpoch(twin.earliest), latest: toEpoch(twin.latest) }, learn: false, detail: true, target: { ips: chk.query }, baseline: useBaseline }, { signal })).runId;
         } else {
           const data = await Promise.all(files.map(async (f) => ({ name: f.name, data: await f.arrayBuffer() })));
-          runId = (await api.call("detect", { files: data, learn: false, detail: true, target: { ips: chk.query } }, { transfer: data.map((f) => f.data), signal })).runId;
+          runId = (await api.call("detect", { files: data, learn: false, detail: true, target: { ips: chk.query }, baseline: useBaseline }, { transfer: data.map((f) => f.data), signal })).runId;
         }
         const sum = await api.openRun(runId);
         if (badge) setBadge(badge);
@@ -108,7 +118,7 @@ function TargetCard({ hasBaseline, NO_BASELINE, refresh, openSummary }) {
   const showErr = touched && !chk.ok && chk.message;
   return (
     <div ref={card} id="wp-target-card" style={{ minWidth: 0 }}>
-    <Card title="Analyse one IP" sub="Score only one address or range (up to 16, comma separated) against the baseline. In Splunk only its web traffic is fetched (all of it for an IPv6 target), but the Entra, Defender, Key Vault and Graph logs of the window are fetched whole, because they join by device and identity: use Estimate before a long window. Clusters, campaigns across clients and emerging or vanished archetypes are not evaluated, and the run never learns.">
+    <Card title="Analyse one IP" sub={`Score only one address or range (up to 16, comma separated) ${useBaseline ? "against the baseline" : "from the window alone (no comparison with past behaviour)"}. In Splunk only its web traffic is fetched (all of it for an IPv6 target), but the Entra, Defender, Key Vault and Graph logs of the window are fetched whole, because they join by device and identity: use Estimate before a long window. Clusters, campaigns across clients and emerging or vanished archetypes are not evaluated, and the run never learns.`}>
       <div data-testid="target-card">
         <form class="wp-row" style={{ alignItems: "flex-start" }} onSubmit={(e) => { e.preventDefault(); setTouched(true); analyse(); }}>
           <label class="wp-field" style={{ flex: "1 1 220px" }}>IP address or CIDR
@@ -123,11 +133,16 @@ function TargetCard({ hasBaseline, NO_BASELINE, refresh, openSummary }) {
           {needFiles && <label class="wp-field">Live IR files<input type="file" multiple data-testid="target-files" onChange={(e) => setFiles([...e.currentTarget.files])} /></label>}
           <label class="wp-check" style={{ alignSelf: "flex-end", paddingBottom: "6px" }} title="A targeted run never learns: it is a question asked of the baseline, not new normal behaviour">
             <input type="checkbox" checked={false} disabled data-testid="target-learn" /> learn</label>
+          <label class="wp-check" style={{ alignSelf: "flex-end", paddingBottom: "6px" }} title={useBaselineTitle(loaded, saved)}>
+            <input type="checkbox" checked={useBaseline} disabled={!loaded} data-testid="target-baseline"
+              onChange={(e) => setUseBaseline(e.currentTarget.checked)} /> Use baseline</label>
         </form>
         <div class="wp-small" id="wp-target-msg" aria-live="polite" style={{ minHeight: "18px", marginTop: "4px" }}>
           {showErr ? <span class="wp-warntext" data-testid="target-error">{chk.message}</span>
             : chk.ok ? <span class="wp-muted">Target: <span class="wp-mono">{chk.cidrs.join(", ")}</span></span> : null}
         </div>
+        {!useBaseline && <p class="wp-small wp-muted" data-testid="target-nobaseline" style={{ margin: "4px 0 0" }}>
+          {loaded ? "" : useBaselineTitle(false, saved) + " "}Uses the current settings (Front Door, trusted proxies), not the baseline's tuned settings. Only sessions that match a pattern are flagged, so 0 flagged is possible.</p>}
         <div class="wp-row" style={{ marginTop: "6px" }}>
           <button class="wp-btn primary" type="button" data-testid="target-analyse" disabled={!!why} title={why} onClick={() => { setTouched(true); analyse(); }}>Analyse</button>
           {splunk && <button class="wp-btn" type="button" disabled={!api.has("planIr") || !chk.ok || !winOk} title={!chk.ok ? chk.message || "Enter an IP address" : "Count the target's web rows and the extra-source events the run would fetch"} onClick={estimate}>Estimate</button>}
@@ -163,6 +178,8 @@ export function DataView() {
   const jobs = init.jobs || [];
   const baselines = init.baselines || [];
   const hasBaseline = cur.data?.version > 0 || baselines.length > 0;
+  // loaded in the engine (what a run against the baseline needs): a saved one is not, until Load
+  const loaded = cur.data?.version > 0;
   const NO_BASELINE = "Build or import a baseline first";
   const refresh = () => setTick((x) => x + 1);
   const toEpoch = (s) => Math.floor(Date.parse(`${s}:00Z`) / 1000);
@@ -284,7 +301,7 @@ export function DataView() {
         </div>}
       </Card>
 
-      <TargetCard hasBaseline={hasBaseline} NO_BASELINE={NO_BASELINE} refresh={refresh} openSummary={openSummary} />
+      <TargetCard loaded={loaded} saved={baselines.length > 0} NO_BASELINE={NO_BASELINE} refresh={refresh} openSummary={openSummary} />
 
       <Card title="Jobs" sub="Runtime jobs checkpoint after every step and resume after a reload. A build or an analysis pauses while the tab sleeps and carries on when it wakes; after a reload, build again.">
         {jobs.length ? jobs.map((j) => <div class="wp-row" key={j.id}>

@@ -65,8 +65,21 @@
  "seed": 7,
  "target_report": {
   "anomalies": 1,
-  "canonical_sha256": "570b29f844f06683bcad3928cfb02467b0b15dbeeac6973c1dbfaeb07c0c6144",
+  "canonical_sha256": "13d4185bc1caf5254b34875d14b54bf7f24999df33540a9f798dbec2e436765a",
   "file": "report.target.py.json.gz",
+  "query": [
+   "203.0.113.150"
+  ],
+  "sessions": 1,
+  "window": [
+   1797206400.0,
+   1797292800.0
+  ]
+ },
+ "target_report_cold": {
+  "anomalies": 1,
+  "canonical_sha256": "a49ba05eafe83e328d2c1736bb56e1efd4889e1aa3c8a1170948945bf4fff9cf",
+  "file": "report.target_cold.py.json.gz",
   "query": [
    "203.0.113.150"
   ],

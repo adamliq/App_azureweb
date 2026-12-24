@@ -109,9 +109,11 @@ def assert_same(py_text: str, js_text: str, what: str) -> None:
     assert d is None, f"{what}: first difference at {d}"
 
 
-def run_node(data: Path, out: Path, *extra: str, cfg: Path | None = None) -> subprocess.Popen:
-    cmd = [NODE, str(DUMP), "--dir", str(data), "--out", str(out),
-           "--baseline", ",".join(FILES[:2]), "--live", ",".join(FILES[2:])]
+def run_node(data: Path, out: Path, *extra: str, cfg: Path | None = None,
+             baseline: bool = True) -> subprocess.Popen:
+    cmd = [NODE, str(DUMP), "--dir", str(data), "--out", str(out)]
+    cmd += ["--baseline", ",".join(FILES[:2])] if baseline else ["--no-baseline"]
+    cmd += ["--live", ",".join(FILES[2:])]
     if cfg is not None:
         cmd += ["--config", str(cfg)]
     return subprocess.Popen(cmd + list(extra), cwd=str(UI), stdout=subprocess.PIPE,
@@ -514,6 +516,62 @@ def test_targeted_ipv6_identical(demo_v6, tmp_path):
     assert rep["target"]["cidrs"] == ["2001:db8:5::/64"]
     ents = {a["entity"] for a in rep["anomalies"]}
     assert "ip:2001:db8:5::96" in ents
+
+
+def compare_targeted_cold(data: Path, out: Path, target: list[str], live_window=None) -> dict:
+    """`python -m webprint.ir run --no-baseline --target-ip` against `parity_dump.mjs
+    --no-baseline --target-ip` (splunk/DESIGN.md 22.12): canonical reports byte-identical."""
+    from webprint import ir
+    out.mkdir(parents=True, exist_ok=True)
+    extra: list[str] = []
+    for t in target:
+        extra += ["--target-ip", t]
+    if live_window:
+        extra += ["--live-window", f"{live_window[0]:.0f},{live_window[1]:.0f}"]
+    p = run_node(data, out / "js", *extra, cfg=data / "config.json", baseline=False)
+    try:
+        rp = out / "report_py.json"
+        assert ir.main(["run", "--no-baseline", *extra, "--config", str(data / "config.json"),
+                        "--live", *[str(data / f) for f in FILES[2:]], "--report", str(rp),
+                        "--results", str(out / "results_py.jsonl"), "--canonical"]) == 0
+    finally:
+        wait_node(p)
+    py_report = rp.read_text(encoding="utf-8")
+    js_report = (out / "js" / "report.json").read_text(encoding="utf-8")
+    assert_same(py_report, js_report, "targeted report without a baseline")
+    assert hashlib.sha256(py_report.encode()).hexdigest() == \
+        hashlib.sha256(js_report.encode()).hexdigest()
+    assert (out / "js" / "tune.json").read_text(encoding="utf-8") == "null"
+    return json.loads(py_report)
+
+
+def _assert_cold(rep: dict) -> None:
+    t = rep["target"]
+    assert t["baseline"] == "none" and t["without_baseline"]
+    assert t["sessions"] > 0 and rep["thresholds"]["outlier"] is None
+    assert all("OUTLIER" not in a["types"] and a["nn_score"] is None for a in rep["anomalies"])
+    assert all(c["new"] is None for c in rep.get("campaigns") or ())
+    if "ips" in rep:
+        assert all(r["baseline"] is None for r in rep["ips"]["rows"])
+        assert rep["ips"]["totals"]["baseline"] is None
+        assert rep["ips"]["totals"]["new_malicious"] is None
+
+
+@needs_node
+@needs_target
+def test_targeted_no_baseline_identical(tmp_path):
+    target, window = TARGETED["ip"]
+    rep = compare_targeted_cold(DEMO, tmp_path, target, window)
+    _assert_cold(rep)
+    assert any(a["entity"] == "ip:203.0.113.150" for a in rep["anomalies"])
+
+
+@needs_node
+@needs_target
+def test_targeted_no_baseline_ipv6_identical(demo_v6, tmp_path):
+    rep = compare_targeted_cold(demo_v6, tmp_path, ["2001:db8:5::/64"])
+    _assert_cold(rep)
+    assert rep["target"]["cidrs"] == ["2001:db8:5::/64"]
 
 
 # --------------------------------------------------------------- CISA matcher (design 7.2)

@@ -229,6 +229,16 @@ test("targeted run: Analyse one IP in Data, the banner on every tab, parity with
     const card = page.locator('[data-testid="target-card"]');
     assert.equal(await card.locator('[data-testid="target-ips"]').inputValue(), man.target_report.query[0]);
     assert.equal(await card.locator('[data-testid="target-learn"]').isDisabled(), true, "learn is disabled for a target");
+    // the demo baseline is loaded: "Use baseline" is on and can be turned off (22.12)
+    const useB = card.locator('[data-testid="target-baseline"]');
+    assert.equal(await useB.isChecked(), true, "Use baseline is on with a loaded baseline");
+    assert.equal(await useB.isDisabled(), false);
+    await useB.uncheck();
+    assert.match(await card.locator('[data-testid="target-nobaseline"]').textContent(), /Uses the current settings/);
+    await card.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: path.join(OUT, "search-target-use-baseline.png") });
+    await useB.check();
+    assert.equal(await card.locator('[data-testid="target-nobaseline"]').count(), 0);
     // validation: Analyse stays disabled until the input is a valid target
     const go = card.locator('[data-testid="target-analyse"]');
     await card.locator('[data-testid="target-ips"]').fill("203.0.0.0/8");
@@ -282,6 +292,64 @@ test("targeted run: Analyse one IP in Data, the banner on every tab, parity with
     assert.match(await page.textContent('[data-testid="camp-cls"]'), /Member sessions.*Coordination.*AI tooling/s);
     await page.screenshot({ path: path.join(OUT, "search-targeted-campaigns.png") });
     assert.deepEqual(errors, []);
+  } finally { await browser.close(); await srv.close(); }
+});
+
+test("targeted run without a baseline: the toggle is forced off, the banner says what was not compared, parity with Python", { skip: skip || (!manifest().target_report_cold && "the demo data has no target_report_cold"), timeout: 900000 }, async () => {
+  const man = manifest();
+  const srv = await serve({ extraRoots: { "/demo-data/": DEMO_DATA } });
+  const browser = await launch();
+  try {
+    // no baseline is ever loaded: the boot demo cannot read the baseline IR
+    const ctx = await browser.newContext({ viewport: { width: 1400, height: 1000 } });
+    await ctx.addInitScript(() => { try { localStorage.setItem("webprint:theme", "light"); sessionStorage.clear(); } catch { /* blocked */ } });
+    await ctx.route(/baseline(_extras)?\.wpir\.csv\.gz$/, (route) => route.abort());
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(`pageerror: ${e}`));
+    page.on("console", (m) => { if (m.type() === "error" && !/Failed to load resource|ERR_FAILED/.test(m.text())) errors.push(`console: ${m.text()}`); });
+    await page.goto(`${srv.url}/test/browser/dist/index.html`);
+    await page.waitForFunction(() => window.__webprintReady || window.__webprintError, null, { timeout: 180000 });
+    await page.waitForSelector('[data-testid="parity"]', { timeout: 120000 });
+    await page.click("#tab-data");
+    const card = page.locator('[data-testid="target-card"]');
+    await card.waitFor();
+    const useB = card.locator('[data-testid="target-baseline"]');
+    assert.equal(await useB.isChecked(), false, "Use baseline is off without a loaded baseline");
+    assert.equal(await useB.isDisabled(), true, "and cannot be turned on");
+    assert.match(await useB.evaluate((el) => el.closest("label").title), /No baseline yet: the address is analysed from the window alone/);
+    await card.locator('[data-testid="target-ips"]').fill(man.target_report_cold.query.join(", "));
+    assert.match(await card.locator('[data-testid="target-nobaseline"]').textContent(), /0 flagged is possible/);
+    const go = card.locator('[data-testid="target-analyse"]');
+    assert.equal(await go.isDisabled(), false, "Analyse is enabled without a baseline");
+    await page.screenshot({ path: path.join(OUT, "search-target-nobaseline-card.png") });
+    await go.click();
+    await page.waitForSelector('[data-testid="target-banner-nobaseline"]', { timeout: 300000 });
+    await page.waitForFunction(() => /targeted run without a baseline identical to the Python engine|targeted run without a baseline differs/.test(document.querySelector('[data-testid="parity"]')?.textContent || ""), null, { timeout: 60000 });
+    assert.match(await page.textContent('[data-testid="parity"]'), /targeted run without a baseline identical to the Python engine/);
+    const canon = await page.evaluate(async () => {
+      const a = window.__webprint.api;
+      const t = await a.call("exportRun", { runId: a.run.runId, format: "canonical" });
+      const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t.text));
+      return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
+    });
+    assert.equal(canon, man.target_report_cold.canonical_sha256, "byte-identical to Python's ir run --no-baseline --target-ip");
+    const banner = await page.textContent('[data-testid="target-banner"]');
+    assert.match(banner, /No baseline: nothing was compared with past behaviour\. Not available: outlier score \(OUTLIER\), seen before/);
+    assert.match(banner, /Only sessions that match a pattern are flagged, so 0 flagged is possible\. All 1 session is listed in Investigate\./);
+    // Threat IPs: seen-before is "not compared", never "new"
+    await page.click("#tab-ips");
+    await page.waitForSelector('[data-testid="ips-tiles"]', { timeout: 60000 });
+    assert.match(await page.textContent('[data-testid="ips-tiles"]'), /New vs baseline\u2013not compared \(run without a baseline\)/);
+    await page.waitForSelector('[data-testid="ips-not-compared"]', { timeout: 60000 });
+    assert.equal(await page.locator('[data-testid="ips-not-compared"]').first().textContent(), "not compared");
+    assert.equal(await page.locator("main .wp-tag.new").count(), 0, "no address is called new");
+    assert.equal(await page.locator('main .wp-seg button:has-text("New")').count(), 0, "no New filter");
+    await page.click("#tab-overview");
+    await page.waitForSelector('[data-testid="hist-no-baseline"]', { timeout: 60000 });
+    assert.match(await page.textContent('[data-testid="tiles"]'), /outlier n\/a/);
+    assert.deepEqual(errors, []);
+    await ctx.close();
   } finally { await browser.close(); await srv.close(); }
 });
 

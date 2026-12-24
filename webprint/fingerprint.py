@@ -285,9 +285,9 @@ class _Ctx:
     """Per-call values shared by the signal checks: profile, popularity lookups, edge index."""
 
     __slots__ = ("agg", "cfg", "profiles", "profile", "batch", "first_use", "kind", "hist",
-                 "novelty", "edges_by", "sigs")
+                 "novelty", "cold", "edges_by", "sigs")
 
-    def __init__(self, agg, cfg, profiles, batch, first_use) -> None:
+    def __init__(self, agg, cfg, profiles, batch, first_use, cold: bool = False) -> None:
         self.agg = agg
         self.cfg = cfg
         self.profiles = profiles
@@ -297,6 +297,9 @@ class _Ctx:
         self.kind = agg.kind
         self.hist = self.profile.sessions if self.profile is not None else 0
         self.novelty = agg.kind in NOVELTY_KINDS
+        # a targeted run without a baseline (splunk/DESIGN.md 22.12): no novelty signals, as
+        # "new" is never claimed against an empty history. Popularity is unchanged.
+        self.cold = cold
         self.edges_by: dict[tuple[str, str, str], "Edge"] = {}
         self.sigs: list[Signal] = []
 
@@ -339,11 +342,12 @@ class _Ctx:
 
 def fingerprint_agg(agg: "SessionAgg", profiles: "ProfileStore | None", cfg: "Config",
                     batch: BatchStats | None = None,
-                    first_use: "FirstUse | None" = None) -> Fingerprint:
+                    first_use: "FirstUse | None" = None, *, cold: bool = False) -> Fingerprint:
     """Pure: no mutation of agg or profiles. Deterministic. With first_use (in-order baselines
     run in parallel, section 2.3.5), store-wide popularity is read as of this session from it
-    instead of from the profiles' popularity tables."""
-    c = _Ctx(agg, cfg, profiles, batch, first_use)
+    instead of from the profiles' popularity tables. cold=True (a targeted run without a
+    baseline): no novelty signals."""
+    c = _Ctx(agg, cfg, profiles, batch, first_use, cold)
     by = c.edges_by
     for e in agg.edges:
         by[(e.host, e.method, e.route)] = e
@@ -716,7 +720,7 @@ def _s404(a: "SessionAgg") -> int:
 
 def _novelty(c: _Ctx) -> None:
     a, cfg, kind = c.agg, c.cfg, c.kind
-    if not c.novelty:
+    if not c.novelty or c.cold:
         return
     p = c.profile
     if c.hist < cfg.min_history:

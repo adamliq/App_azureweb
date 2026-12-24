@@ -70,12 +70,19 @@ addresses against the full baseline. The JS half:
 * `ingest/spl.js` builds the targeted searches (`targetTerms`, `targetWhere`, `targetWebSearch`,
   `targetCensusSearch`, `irSearch(kind, defs, {target})`, `censusSearch(defs, {target})`) and
   holds `targetRowKeep`, the port of `ir.target_row_keep`.
+* Without a baseline (22.12): `State.cold`, `detect(run, st, {baseline: false})` (no OUTLIER,
+  null nn scores and `thresholds.outlier`), `fingerprintAgg(..., {cold})` (no novelty pass),
+  `IPS.build({compared: false})`, `PatternCtx.forDetect(..., cold)` (null campaign `new` and
+  motif novelty), `target.report(stats, lives, false)` and `runIr({useBaseline: false})`.
 
 | Check | Where | Result |
 |---|---|---|
 | `split`, `parse`, `parse_search` (72 item lists each, the IPv4-mapped spellings included), `spl` (11 CIDR lists: terms, where, web, census; no IPv6 term) and `keep_row` (29 rows, expanded and zero-padded IPv6 spellings included) equal `vectors.json` `target` | `splunk/ui/test/target.test.mjs` | pass |
 | Targeted demo IR, byte-identical report and results: `203.0.113.150`; `203.0.113.0/24` with `--live-window` (a `net:` view kept, `report.target.window` set); `198.51.100.23,192.0.2.150` | `tests/test_js_parity.py::test_targeted_identical[...]` (3) | pass |
 | IPv6: the demo IR with `203.0.113.150` rewritten to `2001:db8:5::96`, target `2001:db8:5::/64` | `test_targeted_ipv6_identical` | pass |
+| Targeted, no baseline (`splunk/DESIGN.md` 22.12): `ir run --no-baseline --target-ip` against `parity_dump.mjs --no-baseline --target-ip`, canonical sha equal: `203.0.113.150` on the demo IR, and IPv6 (`2001:db8:5::/64` on the rewritten IR); `tune` is `null` on both sides | `test_targeted_no_baseline_identical`, `test_targeted_no_baseline_ipv6_identical` | pass |
+| The Threat IPs builder without a baseline (`compared: false`): seen-before fields null, every other field equal to the compared build; `run_case` without `compared` is unchanged (`vectors.json` untouched) | `tests/test_ipstats.py::test_not_compared_without_a_baseline`, `ipstats.test.mjs` | pass |
+| Engine-worker `detect({baseline: false})` with no state loaded (the state stays `null`) and with one loaded (`state`, `cfg` and `tuned` keep their identity); the canonical sha equals `manifest.target_report_cold` | `target.test.mjs` | pass |
 | Injection attempts (`1.2.3.4" \| delete`, `1.2.3.4 OR *`, newlines, backticks, macros, `TERM(...)`, subsearches, full-width digits) never parse; the SPL builders refuse anything that is not a normalised CIDR | `target.test.mjs` | pass |
 | The view filter: the socket IP decides, a forged `clientIp` neither pulls in nor pushes out, a claim is counted (`target_claimed_requests`) | `target.test.mjs` | pass |
 | Engine-worker `detect` with `target` on the demo: FULL CHAIN for 203.0.113.150 (`credential_attack/aad_signin/ip`, `foothold/mde_proc/device`, `credential_access/kv/ip`, `privilege/aad_audit/ip`, `cloud_recon/graph/ip`), the same nn score, signals and fingerprint as the full run, and a full detect afterwards still gives the manifest's sha256 (state unchanged) | `target.test.mjs` | pass |

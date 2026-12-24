@@ -137,6 +137,8 @@ engine's byte for byte. Click an image for full size. To try it yourself, open t
 | [![Classification](screenshots/28-classification-overview.png)](screenshots/28-classification-overview.png) | [![Classification in Anomalies](screenshots/29-classification-anomalies.png)](screenshots/29-classification-anomalies.png) |
 | **Classification in Investigate**: `203.0.113.150`'s sessions with Attack and Execution columns, the execution mix, the highest tier and the statement of its riskiest session ("High-confidence automated attack with adaptive behaviour; AI involvement unconfirmed.") | **Classification by host** (Assets): per edge host, sessions by attack tier and execution, the unknown share, mean telemetry completeness and AI tooling recorded from host evidence only |
 | [![Classification in Investigate](screenshots/30-classification-investigate.png)](screenshots/30-classification-investigate.png) | [![Classification by host](screenshots/31-classification-assets.png)](screenshots/31-classification-assets.png) |
+| **Analyse one IP without a baseline**: *Use baseline* unticked on the demo (it is checked when a baseline is loaded, and forced off and explained when none is): the address is analysed from the window alone, with the current settings; only pattern matches are flagged, so 0 flagged is possible (browser harness, not the docker e2e) | |
+| [![Use baseline off](screenshots/32-data-use-baseline.png)](screenshots/32-data-use-baseline.png) | |
 
 ## Overview
 
@@ -254,6 +256,8 @@ In the app:
    the raw events in Search.
 2. **Analyse one IP.** In **Data**, the **Analyse one IP** card takes up to 16 addresses or
    ranges (IPv4 /16 or narrower, IPv6 /48 or narrower) and a From/To window. Press **Analyse**.
+   **Use baseline** is on when a baseline is loaded; turn it off (or start with no baseline) to
+   analyse the address from the window alone.
    Investigate offers the same with *Analyse this IP over a longer window*.
 
 [![A targeted run of 203.0.113.150 open in Investigate](screenshots/11-investigate-ip.png)](screenshots/11-investigate-ip.png)
@@ -269,8 +273,20 @@ webprint detect wp_demo/live.jsonl wp_demo/live_extras.jsonl --state wp_demo/sta
     --target-ip 203.0.113.150 --report wp_demo/ip.report.json
 ```
 
+Without a baseline, analyse the address from the window alone (`--no-baseline` needs
+`--target-ip`, takes its settings from `--config` and never reads or writes a state):
+
+```bash
+webprint detect wp_demo/live.jsonl wp_demo/live_extras.jsonl --config wp_demo/config.json \
+    --target-ip 203.0.113.150 --no-baseline --report wp_demo/ip.cold.report.json
+```
+
+Nothing is compared with past behaviour, so there is no outlier score, no seen-before and no
+novelty, and only sessions that match a pattern are flagged (0 flagged is possible; every session
+is in the report's `results`).
+
 For IR files, `python -m webprint.ir run ... --target-ip 203.0.113.150` analyses the live input
-only, and `python -m webprint.ir fetch ... --target-ip 203.0.113.150` pulls only the target's web
+only (add `--no-baseline` and drop `--baseline` to run without one), and `python -m webprint.ir fetch ... --target-ip 203.0.113.150` pulls only the target's web
 rows from Splunk (the extra sources are pulled in full).
 
 What a targeted run gives:
@@ -291,6 +307,10 @@ What a targeted run gives:
   route or client family that other live clients share can read as rare.
 * **A targeted run never learns and never changes the state.** `--learn` with `--target-ip` is
   an error.
+* **Without a baseline** (`--no-baseline`, or "Use baseline" off in the app), the run says what
+  it did not compare: `report.target.baseline` is `"none"` and `without_baseline` lists the
+  outlier score, seen-before, novelty, rarity and the other comparisons with past behaviour.
+  Those fields are `null` ("not compared"), never "new".
 
 The report has a `target` block that names the CIDRs, the window, the request counts and what
 was not evaluated or is partial. In the app, a banner on every tab says the same.
@@ -792,6 +812,7 @@ webprint tune      --state DIR [--outlier-pct 0.5] [--margin 0.02] [--apply]
 webprint detect    LOG... --state DIR [--report FILE] [--analyst heuristic|claude] [--learn]
                    [--outlier-threshold X] [--cluster-threshold X] [--min-risk N] [--detail]
                    [--pattern-readonly] [--target-ip IP|CIDR ...]
+webprint detect    LOG... --config C --target-ip IP|CIDR --no-baseline [--report FILE]
 webprint show      LOG... [--state DIR] [--entity E]          print fingerprints
 webprint export    LOG... --out FILE.jsonl[.gz] [--entity E]  session aggregates
 webprint graph     LOG... --out FILE.cypher [--report FILE]   Neo4j import script

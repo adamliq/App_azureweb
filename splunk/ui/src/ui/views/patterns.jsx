@@ -164,14 +164,15 @@ function ArchetypeTables({ p }) {
 }
 
 function Motifs({ m }) {
-  const { openSession } = useContext(Ctx);
+  const { openSession, run } = useContext(Ctx);
+  const cold = run?.target?.baseline === "none";      // no baseline (22.12): novelty not compared
   const cols = (novel) => [
     { key: "motif", label: "Motif", width: 200, grow: true, render: (r) => <span class="wp-mono">{r.motif}</span> },
     { key: "kind", label: "Kind", width: 60 },
     { key: "sessions", label: "Sessions", width: 80, num: true, render: (r) => fmtNum(r.sessions) },
     { key: "entities", label: "Entities", width: 72, num: true, render: (r) => fmtNum(r.entities) },
     { key: "cluster_keys", label: "Keys", width: 56, num: true, render: (r) => fmtNum(r.cluster_keys) },
-    { key: "baseline", label: "Baseline", width: 78, num: true, render: (r) => fmtNum(r.baseline) },
+    { key: "baseline", label: "Baseline", width: 78, num: true, render: (r) => (r.baseline === null ? <span class="wp-muted" title="No baseline was used">n/a</span> : fmtNum(r.baseline)) },
     ...(novel ? [{ key: "flagged", label: "Flagged", width: 72, num: true, render: (r) => fmtNum(r.flagged) }] : []),
     { key: "first_seen", label: "First seen", width: 150, render: (r) => fmtTime(r.first_seen) },
   ];
@@ -181,8 +182,9 @@ function Motifs({ m }) {
       <Card title={`Shared motifs (${m.shared.length})`} sub="Request-sequence motifs that many clients share. Click one to open an example session.">
         <VirtualTable rows={m.shared} rowKey={(r) => `${r.kind}|${r.motif}`} columns={cols(false)} height={320} onRowClick={open} label="Shared motifs" />
       </Card>
-      <Card title={`Novel motifs (${m.novel.length})`} sub="Motifs absent from the baseline.">
-        <VirtualTable rows={m.novel} rowKey={(r) => `${r.kind}|${r.motif}`} columns={cols(true)} height={320} onRowClick={open} label="Novel motifs" />
+      <Card title={cold ? "Novel motifs" : `Novel motifs (${m.novel.length})`} sub={cold ? "Not compared: no baseline was used (motifs and campaigns from this run only)." : "Motifs absent from the baseline."}>
+        {cold ? <div class="wp-muted" data-testid="motifs-not-compared">Not compared without a baseline.</div>
+          : <VirtualTable rows={m.novel} rowKey={(r) => `${r.kind}|${r.motif}`} columns={cols(true)} height={320} onRowClick={open} label="Novel motifs" />}
       </Card>
     </div>
   );

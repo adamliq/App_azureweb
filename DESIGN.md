@@ -5183,7 +5183,19 @@ target:
   * `requests`, `other_requests`, `claimed_requests`, `sessions`, `nets`;
   * `not_evaluated = ["cluster", "emerging", "vanished", "drift", "archetype_status", "learn"]`;
   * `partial = ["campaign", "motifs", "batch_popularity", "related", "waf_then_success",
-    "distributed", "origin_join"]`.
+    "distributed", "origin_join"]`;
+  * `baseline = "used"` and `without_baseline = []` (below).
+
+**Without a baseline** (`detect(..., target=T, baseline=False)`, `splunk/DESIGN.md` 22.12): the
+state must be `State.cold(cfg)` (empty profiles and store, no pattern state, version 0) and
+`learn` False, else `ValueError`. Nothing is compared with past behaviour: no OUTLIER, `nn_score`
+and `thresholds.outlier` are `None`, `fingerprint_agg(cold=True)` skips the novelty pass,
+`ipstats.build(compared=False)` leaves every seen-before field `None`, campaign `new` and motif
+novelty are `None` (`PatternCtx.for_detect(cold=True)`), `detail` is forced on, and
+`report.target` has `baseline = "none"` and `without_baseline = WITHOUT_BASELINE`. Only PATTERN
+and CAMPAIGN flag sessions, so a cold run may flag nothing. The window-only evidence (patterns,
+campaigns and kill chains from the run's own episodes, CISA, classification, assets) is
+computed as in any targeted run.
 
 The per-session results are those of a full run of the same rows:
 
@@ -5197,7 +5209,9 @@ The tests compare them on six attacker IPs of the synthetic estate.
 
 ```
 webprint detect LOG... --state DIR --target-ip 203.0.113.150 [--target-ip 198.51.100.0/24 ...]
+webprint detect LOG... --config C --target-ip 203.0.113.150 --no-baseline
 python -m webprint.ir run ... --live-window a,b --target-ip IP|CIDR [--target-ip ...]
+python -m webprint.ir run --no-baseline --live L... --config C --target-ip IP|CIDR
 python -m webprint.ir fetch ... --target-ip IP|CIDR [--target-ip ...]
 ```
 
@@ -5207,8 +5221,16 @@ python -m webprint.ir fetch ... --target-ip IP|CIDR [--target-ip ...]
   because its code 2 already means "anomalies found". `python -m webprint.ir run|fetch` exit
   with 2.
 * `detect --target-ip` never saves the state, even when the patterns changed.
-* `ir.run(..., target=None)` applies the target to the live input only; the baseline is always
-  built from the full baseline IR. The window is `live_window`.
+* `ir.run(..., target=None)` applies the target to the live input only; the baseline is built
+  from the full baseline IR unless `use_baseline=False`. The window is `live_window`.
+* `detect --no-baseline` needs `--target-ip` and never reads a state (`--state` is then an
+  error, and it is required otherwise); the config comes from `--config` and the flags. It never
+  creates or saves a state, and always writes the per-session results. `ir.run(use_baseline=
+  False)` needs a target and no baseline input; it builds, tunes and saves nothing and returns
+  `"tune": None` (the `"ir"` baseline counters are `{}`). `ir run --no-baseline` needs
+  `--target-ip` and refuses `--baseline`, `--baseline-window`, `--no-tune`, `--tune-out`,
+  `--state` and `--learn`; `--baseline` is required otherwise. Usage errors exit with
+  `EXIT_USAGE` (detect) or 2 (`ir run`).
 * `ir.fetch(..., target=None)` pulls the web slices with `ir.target_web_search(cidrs)` and the
   extras unfiltered. It writes `"target": cidrs` in each `#wp` meta line.
 * `ir.target_row_keep(row, cidrs)` is the Python reference of the SPL superset filter: an IR web
@@ -5244,7 +5266,8 @@ Details the contract left open, which `target.js` must match (the vectors check 
 * **Vectors.** `vectors.json` `target` has `split`, `parse`, `parse_search` (with
   `SEARCH_MIN_PREFIX`), `spl` and `keep_row`.
 * **Demo.** `manifest.target_report` also has `window` (the live IR's whole UTC days,
-  `[1797206400, 1797292800]` for the demo). The demo page passes it as `liveWindow`, because
+  `[1797206400, 1797292800]` for the demo). `manifest.target_report_cold` is the same target
+  without a baseline (`report.target_cold.py.json.gz`). The demo page passes it as `liveWindow`, because
   `ir.run` applies `live_window` to the live rows as well as recording it.
 
 **Batch popularity changes per-session results a little.** The live batch's route and

@@ -15,6 +15,10 @@ export const SEARCH_MIN_PREFIX = Object.freeze({ 4: 8, 6: 32 });
 export const NOT_EVALUATED = Object.freeze(["cluster", "emerging", "vanished", "drift", "archetype_status", "learn"]);
 export const PARTIAL = Object.freeze(["campaign", "motifs", "batch_popularity", "related", "waf_then_success",
   "distributed", "origin_join", "ips_population"]);
+/** What a targeted run without a baseline (22.12) does not compare with past behaviour */
+export const WITHOUT_BASELINE = Object.freeze(["outlier", "seen_before", "novelty", "rarity", "origin_bypass",
+  "motif_novelty", "extras_novelty", "learned_prototypes", "archetype", "campaign_history",
+  "completeness_baseline"]);
 /** The longest item: a full IPv6 address (39) and "/128" fits, with room to spare */
 export const MAX_ITEM = 49;
 
@@ -213,8 +217,9 @@ export class Target {
     return new Target(d.cidrs, d.query, d.window || null);
   }
 
-  /** report.target (22.6). `lives`: the run's sessions ({entity, kind}). */
-  report(stats, lives) {
+  /** report.target (22.6). `lives`: the run's sessions ({entity, kind}). baseline=false: a run
+   * without a baseline (22.12), which names what it did not compare in without_baseline. */
+  report(stats, lives, baseline = true) {
     const g = (k) => {
       const v = stats instanceof Map ? stats.get(k) : stats ? stats[k] : 0;
       return Math.trunc(v || 0);
@@ -233,6 +238,8 @@ export class Target {
       nets: [...nets].sort(cmpStr),
       not_evaluated: [...NOT_EVALUATED],
       partial: [...PARTIAL],
+      baseline: baseline ? "used" : "none",
+      without_baseline: baseline ? [] : [...WITHOUT_BASELINE],
     };
   }
 }

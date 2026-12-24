@@ -10,7 +10,7 @@ import { Config, FIELD_TYPES } from "./config.js";
 import { RecordReader } from "./records.js";
 import { SLICE_CATEGORY, KEY as CISA_KEY, tables as cisaTables, matcherOfIds as cisaMatcherOfIds } from "./cisa.js";
 import { PlanBuilder } from "./plan.js";
-import { buildBaseline, detect, extendBaseline, tune } from "./pipeline.js";
+import { State, buildBaseline, detect, extendBaseline, tune } from "./pipeline.js";
 import { analyseAll } from "./analyst.js";
 import { canonical } from "./pyjson.js";
 import "./extras.js";
@@ -287,9 +287,16 @@ export class EngineSession {
    * makes it a targeted run: the items are validated (TargetError with .errors), a Splunk plan
    * fetches only the target's web rows (and every extra-source row), the engine keeps only the
    * target's views, and the run never learns nor changes the state.
+   * `baseline: false` (22.12, a targeted run only): the target is analysed from the window alone
+   * on a fresh empty state with the current config; this.state, this.cfg and this.tuned are not
+   * touched, and no baseline needs to be loaded.
    */
-  async detect({ files = null, plan = null, learn = false, detail = true, target = null, context = null } = {}, { runtime = null, step = () => {}, source = null, signal = null, ctx = null } = {}) {
-    this.need();
+  async detect({ files = null, plan = null, learn = false, detail = true, target = null, context = null, baseline = true } = {}, { runtime = null, step = () => {}, source = null, signal = null, ctx = null } = {}) {
+    const cold = baseline === false;
+    if (cold) {
+      if (target === null || target === undefined) throw new Error("a run without a baseline needs a target");
+      detail = true;
+    } else this.need();
     let tgt = null;
     if (target !== null && target !== undefined) {
       const ips = Array.isArray(target) || typeof target === "string" ? target : target.ips;
@@ -307,7 +314,8 @@ export class EngineSession {
         } else plan = { ...plan, target: [...tgt.cidrs] };
       }
     } else if (plan && isPlanned(plan) && plan.target) throw new Error("a targeted plan needs the target");
-    const st = this.state;
+    // without a baseline: a local State.cold, never assigned to this.state
+    const st = cold ? State.cold(Config.fromDict(this.cfg.toDict())) : this.state;
     st.cfg = Config.fromDict(st.cfg.toDict());
     // Splunk context (design ctx 2): a loaded ctx_input, or the live TI range pull and pre-pass
     // [1a] [1b]; threat_list [1c] feeds this run only (never baselines, never the saved state)
@@ -336,7 +344,7 @@ export class EngineSession {
       step("aggregate");
       const tick = new Ticker(16);
       const run = await pb.finishAsync(() => tick.maybe());
-      report = await detect(run, st, { learn, detail, runtime, progress: step });
+      report = await detect(run, st, { learn, detail, runtime, progress: step, baseline: !cold });
       analyseAll(report, { campaignMinKeys: st.cfg.campaign_min_keys });
     } finally { st.cfg.threat_ips = static0; }    // the feed is run-scoped: never saved
     if (report.results_file) { report.results = report._results; delete report._results; delete report.results_file; }
@@ -344,9 +352,9 @@ export class EngineSession {
       if (live) ctxIn.scope_ips = CTX.scope(report, st.cfg.toDict(), CTX.settingsFromDict(ctxIn.settings).settings).ips;
       CTX.attach(report, ctxIn, st.cfg.toDict());
     }
-    if (!tgt && (learn || st.patterns_changed)) st.settle();      // a targeted run never settles
+    if (!tgt && !cold && (learn || st.patterns_changed)) st.settle();      // a targeted run never settles
     const runId = `run-${++this.seq}`;
-    const label = tgt ? `IP ${tgt.query.join(", ")}` : `detect ${this.seq}`;
+    const label = tgt ? `IP ${tgt.query.join(", ")}${cold ? " (no baseline)" : ""}` : `detect ${this.seq}`;
     const model = new ReportModel(report, { runId, label, source: "engine", readOnly: false });
     this.runs.set(runId, model);
     this.current = runId;
@@ -402,7 +410,7 @@ export class EngineSession {
       const s = m.summary();
       const t = m.r?.target;
       return { runId: m.runId, label: m.label, source: m.source, readOnly: false, sessions: s.sessions,
-        anomalies: s.anomalies, window: s.window, target: t ? { query: t.query, cidrs: t.cidrs } : null };
+        anomalies: s.anomalies, window: s.window, target: t ? { query: t.query, cidrs: t.cidrs, baseline: t.baseline || "used" } : null };
     });
   }
 

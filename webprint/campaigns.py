@@ -625,21 +625,21 @@ def missing_sources(counts: dict) -> list[str]:
     return [s for s in EXTRA_CATEGORIES if not counts.get(s)]
 
 
-def report_dict(ps, c: Campaign, new: set, anomalies: dict[str, list[str]],
+def report_dict(ps, c: Campaign, new: set | None, anomalies: dict[str, list[str]],
                 idx: dict[str, set[str]] | None = None) -> dict:
     refresh(ps, c, idx)
     d = campaign_to_dict(c)
     for k in ("samples", "origins", "identities", "created_run", "keys"):
         d.pop(k, None)
-    d["new"] = c.id in new
+    d["new"] = None if new is None else c.id in new     # None: not compared (no baseline)
     d["anomalies"] = sorted(anomalies.get(c.id, ()))[:LIVE_SAMPLE]
     d["machine_speed"] = bool(c.agentic and c.kill_chain and c.kill_chain.get("machine_speed"))
     return d
 
 
-def summary_for_anomaly(c: Campaign, new: set) -> dict:
+def summary_for_anomaly(c: Campaign, new: set | None) -> dict:
     return {"id": c.id, "days": len(c.days), "entities": c.entities, "networks": c.networks,
-            "new": c.id in new, "agentic": c.agentic,
+            "new": None if new is None else c.id in new, "agentic": c.agentic,
             "full_chain": bool(c.kill_chain and c.kill_chain.get("full_chain")),
             "full_chain_observed": bool(c.kill_chain and c.kill_chain.get("full_chain_observed")),
             "full_chain_inferred": bool(c.kill_chain and c.kill_chain.get("full_chain_inferred"))}

@@ -59,7 +59,7 @@ export function runCase(inp) {
     const lines = [];
     const ips = IPS.build({ fold, lives, types, prun: null, run: { thin, signins: new Map(Object.entries(inp.signins || {})) },
       state, report, window, targeted: !!inp.targeted, defs: [...LIBRARY], ...caps,
-      assetsCase: { campaigns: inp.campaigns || {}, merged: inp.merged || {} }, log: (l) => lines.push(l) });
+      assetsCase: { campaigns: inp.campaigns || {}, merged: inp.merged || {} }, log: (l) => lines.push(l), compared: inp.compared !== false });
     return { ips: JSON.parse(JSON.stringify(ips)), assets: JSON.parse(JSON.stringify(report.assets)), log: lines };
   } finally {
     Object.assign(A.C, saved);

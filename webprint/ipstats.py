@@ -658,17 +658,20 @@ def _first_bucket(bset) -> int:
 def build(*, lives, types, prun, spills: Sequence[Path], thins: Sequence[Path] = (),
           signins: dict | None = None, window, state, report: dict, stats=None,
           targeted: bool = False, defs: Sequence | None = None,
-          campaigns: dict | None = None, merged: dict | None = None) -> dict:
+          campaigns: dict | None = None, merged: dict | None = None,
+          compared: bool = True) -> dict:
     """The report.ips block of a detect run (splunk/DESIGN.md 23.2-23.5); verdict-dependent
     fields are None until `finish`. Also sets report["assets"] (DESIGN.md 27), None when
     cfg.assets_enabled is off. `campaigns` ({address: [campaign ids]}) and `merged` ({id:
-    merged_into}) stand in for `prun` in run_case."""
+    merged_into}) stand in for `prun` in run_case. compared=False (a targeted run without a
+    baseline, splunk/DESIGN.md 22.12): seen-before is not answered, so every row's baseline,
+    totals.baseline, totals.new_malicious, series.new and compare.*.new are None."""
     cfg = state.cfg
     unit, t0, nb = window_unit(window)
     u = 3600 if unit == "hour" else 86400
     b0 = math.floor(t0 / u) if nb else 0
     v4, v6 = int(cfg.net_prefix_v4), int(cfg.net_prefix_v6)
-    nets = known_nets(state.profiles, cfg)
+    nets = known_nets(state.profiles, cfg) if compared else frozenset()
     stats = stats or {}
     sources = report.get("sources") or {}
     n_signin = int(sources.get("aad_signin", 0) or 0) or int(stats.get("extras_aad_signin", 0))
@@ -797,10 +800,11 @@ def build(*, lives, types, prun, spills: Sequence[Path], thins: Sequence[Path] =
                 res_sub[x] = res_sub.get(x, 0) + 1
             for x in rgs:
                 res_rg[x] = res_rg.get(x, 0) + 1
-        cls = _baseline(acc, addr, nets, v4, v6)
-        base[cls] += 1
-        if cls == "new" and bset:
-            s_new[min(bset)] += 1
+        if compared:
+            cls = _baseline(acc, addr, nets, v4, v6)
+            base[cls] += 1
+            if cls == "new" and bset:
+                s_new[min(bset)] += 1
         first, last, act = _span(acc)
         hist_d[bisect_right(DUR_EDGES, round(last - first, 3))] += 1
         hist_r[bisect_right(REQ_EDGES, req)] += 1
@@ -889,6 +893,8 @@ def build(*, lives, types, prun, spills: Sequence[Path], thins: Sequence[Path] =
         info = an.get(addr)
         row = _row(addr, acc, info, cfg, nets, v4, v6, u, b0, nb, sig_on, signins, geo_on,
                    defs, names)
+        if not compared:
+            row["baseline"] = None
         cids = sorted(camps.get(addr, ()))
         devs: set = set()
         full = full_obs = full_inf = False
@@ -934,7 +940,7 @@ def build(*, lives, types, prun, spills: Sequence[Path], thins: Sequence[Path] =
         "bytes_out": T["bytes_out"], "anomalous": len(an),
         "likely_malicious": lm_none, "suspicious": lm_none, "benign_anomalous": lm_none,
         "verdicts_complete": cut_an == 0 and not report.get("anomalies_truncated"),
-        "baseline": base, "new_malicious": lm_none,
+        "baseline": base if compared else None, "new_malicious": lm_none,
         "blocked_requests": T["blocked_requests"],
         "blocked_share": round(T["blocked_requests"] / T["requests"], 4) if T["requests"] else 0.0,
         "waf_detect": T["waf_detect"],
@@ -975,7 +981,7 @@ def build(*, lives, types, prun, spills: Sequence[Path], thins: Sequence[Path] =
         compare = {"basis": basis}
         for i, name in enumerate(("previous", "current")):
             lo, hi = sides[i]
-            compare[name] = {"from": lo, "to": hi, "ips": side_ips[i], "new": sum(s_new[lo:hi]),
+            compare[name] = {"from": lo, "to": hi, "ips": side_ips[i], "new": sum(s_new[lo:hi]) if compared else None,
                              "requests": sum(s_req[lo:hi]), "malicious": None}
     mitre_names = {}
     for tid in sorted(names):
@@ -987,7 +993,8 @@ def build(*, lives, types, prun, spills: Sequence[Path], thins: Sequence[Path] =
         "caps": {"anomalous": IPS_ANOMALOUS_MAX, "top": IPS_TOP, "cisa": IPS_CISA_MAX},
         "rows_total": T["rows_total"], "rows_kept": len(rows),
         "totals": totals,
-        "series": {"ips": s_ips, "new": s_new, "requests": s_req, "malicious": None},
+        "series": {"ips": s_ips, "new": s_new if compared else None, "requests": s_req,
+                   "malicious": None},
         "compare": compare,
         "hist": {"duration_edges_s": list(DUR_EDGES), "duration": hist_d,
                  "requests_edges": list(REQ_EDGES), "requests": hist_r},
@@ -1338,7 +1345,9 @@ def finish(report: dict) -> None:
     t["likely_malicious"] = len(lm)
     t["suspicious"] = sum(1 for r in rows if r["verdict"] == "suspicious")
     t["benign_anomalous"] = sum(1 for r in rows if r["verdict"] == "benign")
-    t["new_malicious"] = sum(1 for r in lm if r["baseline"] == "new")
+    # None when seen-before was not compared (a targeted run without a baseline)
+    t["new_malicious"] = (None if t.get("baseline") is None
+                          else sum(1 for r in lm if r["baseline"] == "new"))
     ttb = [r["time_to_block_s"] for r in lm if r["time_to_block_s"] is not None]
     t["malicious_blocked"] = len(ttb)
     t["median_time_to_block_s"] = median(ttb)
@@ -1448,7 +1457,8 @@ def run_case(inp: dict) -> dict:
       kind/entity/stages/analysis, anomalies_truncated); stats; targeted; cfg (Config
       overrides); caps: [IPS_ANOMALOUS_MAX, IPS_TOP(, IPS_CISA_MAX)] overrides;
     * campaigns: {address: [campaign ids]}, merged: {campaign id: merged_into}, assets_caps:
-      {"ASSETS_<CAP>": value} overrides (report.assets, DESIGN.md 27.11).
+      {"ASSETS_<CAP>": value} overrides (report.assets, DESIGN.md 27.11); compared: False for
+      a targeted run without a baseline (default True).
 
     Returns {"partials": {address: IpAcc.to_json()}, "ips": the detect block, "assets":
     report.assets, "finished": the block after finish}."""
@@ -1505,7 +1515,8 @@ def run_case(inp: dict) -> dict:
                         signins={k: list(v) for k, v in (inp.get("signins") or {}).items()},
                         window=window, state=state, report=report,
                         stats=inp.get("stats") or {}, targeted=bool(inp.get("targeted")),
-                        campaigns=inp.get("campaigns"), merged=inp.get("merged"))
+                        campaigns=inp.get("campaigns"), merged=inp.get("merged"),
+                        compared=bool(inp.get("compared", True)))
         built = json.loads(json.dumps(ips))
         report["ips"] = ips
         finish(report)

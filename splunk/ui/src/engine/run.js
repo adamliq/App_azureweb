@@ -5,7 +5,7 @@
 import { Config } from "./config.js";
 import { recordsOf } from "./records.js";
 import { runPlan } from "./plan.js";
-import { buildBaseline, tune, detect } from "./pipeline.js";
+import { State, buildBaseline, tune, detect } from "./pipeline.js";
 import { analyseAll } from "./analyst.js";
 import { cmpStr } from "./pystr.js";
 import { asTarget } from "./target.js";
@@ -23,15 +23,31 @@ const sortedObj = (o) => Object.fromEntries(Object.entries(o).sort((a, b) => cmp
  * contextInput: a validated ctx_input v1 (ir.run(context_input=...)): its guarded ip_intel feed
  * is added to the detect run's threat_ips only, and report.context is attached after the analyst
  * (contextAttach false: the fed report without report.context, to compute a live run's scope).
+ * useBaseline false (ir.run(use_baseline=False), splunk/DESIGN.md 22.12): needs a target and no
+ * baseline input; nothing is built or tuned, and the live input is analysed from the window alone
+ * on State.cold(cfg) ("tune": null).
  */
 export async function runIr({ cfg, baseline, live, baselineWindow = null, liveWindow = null, tuneApply = true,
-  learn = false, detail = true, runtime = null, progress = null, target = null, contextInput = null, contextAttach = true } = {}) {
+  learn = false, detail = true, runtime = null, progress = null, target = null, contextInput = null, contextAttach = true,
+  useBaseline = true } = {}) {
   const tgt = target === null || target === undefined ? null : asTarget(target, liveWindow);
   if (tgt !== null && learn) throw new Error("a targeted run never learns");
+  if (!useBaseline) {
+    if (tgt === null) throw new Error("a run without a baseline needs a target");
+    if (baseline && baseline.length) throw new Error("a run without a baseline takes no baseline input");
+  }
   const base = cfg instanceof Config ? cfg : Config.fromDict(cfg || {});
   const step = progress || (() => {});
   const irstats = {}, lstats = {};
   const bcfg = Config.fromDict(base.toDict());
+  if (!useBaseline) {
+    // webprint detect --no-baseline --config C --target-ip T --detail
+    const lrecs = [...recordsOf(live, { windows: liveWindow ? [liveWindow] : null, stats: lstats, slices: true })];
+    step("detect");
+    const st = State.cold(Config.fromDict(base.toDict()));
+    return runDetect(st, lrecs, tgt, { learn: false, detail: true, runtime, contextInput, contextAttach, baseline: false,
+      tres: null, irstats, lstats });
+  }
   step("baseline");
   const brecs = [...recordsOf(baseline, { windows: baselineWindow, stats: irstats, slices: true })];
   const lrecs = [...recordsOf(live, { windows: liveWindow ? [liveWindow] : null, stats: lstats, slices: true })];
@@ -49,11 +65,16 @@ export async function runIr({ cfg, baseline, live, baselineWindow = null, liveWi
   }
   step("detect");
   st.cfg = Config.fromDict(st.cfg.toDict());
+  return runDetect(st, lrecs, tgt, { learn, detail, runtime, contextInput, contextAttach, baseline: true, tres, irstats, lstats });
+}
+
+/** runIr's detect step and the analyst on the live records (ir._run_detect) */
+async function runDetect(st, lrecs, tgt, { learn, detail, runtime, contextInput, contextAttach, baseline, tres, irstats, lstats }) {
   const static0 = [...(st.cfg.threat_ips || [])];
   if (contextInput) st.cfg.threat_ips = CTX.threatList(contextInput, static0).list;
   const lrun = runPlan(lrecs, st.cfg, { purpose: "detect", target: tgt });
   lrecs.length = 0;
-  const report = await detect(lrun, st, { learn, detail, runtime });
+  const report = await detect(lrun, st, { learn, detail, runtime, baseline });
   analyseAll(report, { campaignMinKeys: st.cfg.campaign_min_keys });
   st.cfg.threat_ips = static0;                   // the feed is run-scoped: never saved
   if (contextInput && contextAttach) CTX.attach(report, contextInput, st.cfg.toDict());

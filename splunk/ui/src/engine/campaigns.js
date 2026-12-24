@@ -534,14 +534,15 @@ export function reportDict(ps, c, created, anomalies, idx = null) {
   refresh(ps, c, idx);
   const d = campaignToDict(c);
   for (const k of ["samples", "origins", "identities", "created_run", "keys"]) delete d[k];
-  d.new = created.has(c.id);
+  d.new = created === null ? null : created.has(c.id);     // null: not compared (no baseline)
   d.anomalies = [...(anomalies.get(c.id) || [])].sort(cmpStr).slice(0, LIVE_SAMPLE);
   d.machine_speed = !!(c.agentic && c.kill_chain && c.kill_chain.machine_speed);
   return d;
 }
 
 export function summaryForAnomaly(c, created) {
-  return { id: c.id, days: c.days.length, entities: c.entities, networks: c.networks, new: created.has(c.id),
+  return { id: c.id, days: c.days.length, entities: c.entities, networks: c.networks,
+    new: created === null ? null : created.has(c.id),
     agentic: c.agentic, full_chain: !!(c.kill_chain && c.kill_chain.full_chain),
     full_chain_observed: !!(c.kill_chain && c.kill_chain.full_chain_observed),
     full_chain_inferred: !!(c.kill_chain && c.kill_chain.full_chain_inferred) };

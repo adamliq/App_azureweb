@@ -264,6 +264,33 @@ def test_detect_on_empty_store_scores_minus_one(tmp_path):
     assert rep["anomalies"][0]["nn_score"] == -1.0 and rep["anomalies"][0]["types"] == ["OUTLIER"]
 
 
+def test_detect_without_a_baseline_guards_and_runs():
+    """detect(baseline=False) (splunk/DESIGN.md 22.12): a target and an empty state only; no
+    OUTLIER, null nn scores and thresholds.outlier, with the pattern layers on."""
+    from webprint.target import Target
+    cfg = cfg_small()
+    assert cfg.patterns
+    live = [agg("ip:192.0.2.1", T0)]
+    tg = Target.parse(["192.0.2.1"])
+    with pytest.raises(ValueError, match="needs a target"):
+        engine.detect(live, engine.State.cold(cfg), baseline=False)
+    with pytest.raises(ValueError, match="never learns"):
+        engine.detect(live, engine.State.cold(cfg), target=tg, baseline=False, learn=True)
+    st = engine.State.cold(cfg)
+    st.version = 1
+    with pytest.raises(ValueError, match="empty state"):
+        engine.detect(live, st, target=tg, baseline=False)
+    st = engine.State.cold(cfg)
+    rep = engine.detect(live, st, target=tg, baseline=False)
+    assert rep["anomalies"] == [] and len(rep["results"]) == 1
+    r = rep["results"][0]
+    assert r["types"] == [] and r["nn_score"] is None and r["nn_session"] is None
+    assert not [s for s in r["signals"] if s["pillar"] == "novelty"]
+    assert rep["thresholds"]["outlier"] is None and rep["score_distribution"] == {}
+    assert rep["target"]["baseline"] == "none"
+    assert len(st.store) == 0 and st.version == 0 and st.patterns is None
+
+
 def test_workers_do_not_change_report_or_state(tmp_path):
     base = baseline_aggs()
     live = [scan(f"ip:192.0.{i}.9", T0 + 6 * DAY + i) for i in range(1, 5)]

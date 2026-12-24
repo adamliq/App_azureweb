@@ -307,6 +307,17 @@ neighbours, kill chains) are complete; campaigns, motifs and popularity are comp
 target and the baseline only (DESIGN.md 22.6). A targeted run never learns, so **learn** is
 disabled. The report is byte-identical to `python -m webprint.ir run --target-ip`.
 
+**Use baseline.** The card's **Use baseline** box is checked when a baseline is loaded. Untick it,
+or start with no baseline at all (a saved baseline counts only once it is loaded), and the address
+is analysed from the window alone, with the current settings (Front Door, trusted proxies) rather
+than a baseline's tuned ones. Nothing is compared with past behaviour: there is no outlier score,
+no "seen before" and no novelty, campaigns come from this run only, and only sessions that match
+a pattern are flagged, so **0 flagged is possible**; every session is still listed in Investigate.
+The banner adds *No baseline: nothing was compared with past behaviour* with the list of what is
+not available, Threat IPs shows *not compared* in the Baseline column and on the *New vs
+baseline* tile, and nothing is ever called "new". The report has `target.baseline: "none"` and is
+byte-identical to `python -m webprint.ir run --no-baseline --target-ip`.
+
 In the docker end-to-end test (section 13) the targeted run of `203.0.113.150` over the live day
 fetches 3 253 of the day's 56 185 rows and takes about 1.1 s against 14 s for the whole day
 (PERFORMANCE.md "Targeted runs").
@@ -651,4 +662,6 @@ real engine on the IR, and shows a badge when the report's SHA-256 equals the Py
 IR (so the run starts from the state Python's reference does, while the page's own config,
 baseline and tune result are kept aside and put back after), analyses the live IR for the address, and
 compares the targeted report with `report.target.py.json.gz` (`manifest.target_report`) for
-`203.0.113.150`.
+`203.0.113.150`. With **Use baseline** off (the default on a fresh demo page, where no baseline is
+loaded yet) it builds nothing and compares with `report.target_cold.py.json.gz`
+(`manifest.target_report_cold`).

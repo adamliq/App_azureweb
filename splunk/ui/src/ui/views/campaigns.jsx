@@ -15,7 +15,7 @@ const yes = (b) => (b ? "yes" : "");
 const COLUMNS = [
   { key: "id", label: "Campaign", width: 82, render: (r) => <span class="wp-mono">{r.id}</span> },
   { key: "status", label: "Status", width: 70 },
-  { key: "new", label: "New", width: 46, render: (r) => yes(r.new) },
+  { key: "new", label: "New", width: 46, render: (r) => (r.new === null ? <span class="wp-muted" title="Not compared: no baseline was used (campaigns from this run only)">n/a</span> : yes(r.new)) },
   { key: "exec", label: "Execution", width: 118, render: (r) => (r.classification ? execCell(r.classification) : yes(r.agentic) && "adaptive"),
     title: (r) => (r.classification ? `${r.classification.statement} ${CAMPAIGN_EXEC_NOTE}` : r.agentic ? "Adaptive automation; AI involvement unconfirmed" : "") },
   { key: "ai", label: "AI", width: 92, render: (r) => <span class={r.classification?.ai === "confirmed" ? "" : "wp-muted"}>{AI_SHORT[r.classification?.ai || "unconfirmed"]}</span>,
@@ -86,7 +86,7 @@ export function CampaignsView() {
           <button class="wp-btn sm" type="button" onClick={() => { setFocus((f) => ({ ...f, filter: { campaign: c.id } })); setTab("anomalies"); }}>Open its anomalies</button>
           <button class="wp-btn sm" type="button" onClick={() => showGraph({ scope: "campaign", campaign: c.id })}>Show in graph</button>
           <button class="wp-btn sm" type="button" onClick={() => setSel(null)}>Close</button></>}
-        sub={`${c.new ? "New" : "Seen before"}${c.classification ? `, ${EXEC_LABEL[c.classification.primary] || c.classification.primary}, ${AI_LABEL[c.classification.ai] || ""}` : c.agentic ? ", adaptive automation (AI involvement unconfirmed)" : ""}${c.machine_speed ? ", machine speed" : ""}. ${plural(c.sessions, "session")} from ${plural(c.entities, "entity", "entities")} in ${plural(c.networks, "network")} over ${plural((c.days || []).length, "day")} (${fmtTime(c.first_seen)} \u2192 ${fmtTime(c.last_seen)}).`}>
+        sub={`${c.new === null ? "New or seen before: not compared (no baseline; campaigns from this run only)" : c.new ? "New" : "Seen before"}${c.classification ? `, ${EXEC_LABEL[c.classification.primary] || c.classification.primary}, ${AI_LABEL[c.classification.ai] || ""}` : c.agentic ? ", adaptive automation (AI involvement unconfirmed)" : ""}${c.machine_speed ? ", machine speed" : ""}. ${plural(c.sessions, "session")} from ${plural(c.entities, "entity", "entities")} in ${plural(c.networks, "network")} over ${plural((c.days || []).length, "day")} (${fmtTime(c.first_seen)} \u2192 ${fmtTime(c.last_seen)}).`}>
         {c.classification && <CampaignClassification cl={c.classification} />}
         <h3>Kill chain</h3>
         <KillChain campaign={c} />

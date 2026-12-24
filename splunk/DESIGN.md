@@ -1888,7 +1888,8 @@ Order:
 
 Two features answer "what do we know about this address?". **Search** looks an IP, a range or
 an entity up in the run that is open, in the page, with no new computation. **Target** analyses
-only that address (or range) over any window against the existing baseline. SPL filters first,
+only that address (or range) over any window, against the existing baseline or, with "Use
+baseline" off, without one (22.12). SPL filters first,
 so a target costs a fraction of a full window. Python and the browser give byte-identical reports
 for a targeted run, as for any run (section 5). `DESIGN.md` section 24 is the Python half of this
 contract.
@@ -2178,7 +2179,9 @@ change.
   "nets": [],
   "not_evaluated": ["cluster", "emerging", "vanished", "drift", "archetype_status", "learn"],
   "partial": ["campaign", "motifs", "batch_popularity", "related", "waf_then_success",
-              "distributed", "origin_join"]
+              "distributed", "origin_join"],
+  "baseline": "used",
+  "without_baseline": []
 }
 ```
 
@@ -2189,6 +2192,8 @@ change.
 | `sessions` | the number of targeted sessions |
 | `nets` | the sorted entities of the `net:` sessions that were kept |
 | `not_evaluated`, `partial` | the module constants, in their order |
+| `baseline` | `"used"`, or `"none"` for a run without a baseline (22.12). Always emitted; a reader treats a missing key (a run saved before it) as `"used"` |
+| `without_baseline` | `[]`, or `WITHOUT_BASELINE` in its order when `baseline` is `"none"` |
 
 `report.window` stays the data-derived window, as today.
 
@@ -2216,14 +2221,15 @@ Engine-worker methods (section 12):
 
 | Method | Change |
 |---|---|
-| `detect` | adds `target?: {ips: string[]}` to `{files?, plan?, learn?, detail?}`. The worker runs `Target.parse(ips, window)` with window `= plan ? [earliest, latest] : null`. A `TargetError` returns `{name: "TargetError", message, detail: {errors}}`. `learn` with a target is an error. The fetch plan gets `target: cidrs`, and the PlanBuilder gets the Target. The result adds `target: report.target`. The run label is `IP <query joined by ", ">`. |
+| `detect` | adds `target?: {ips: string[]}` and a top-level `baseline?: boolean` (default `true`; 22.12) to `{files?, plan?, learn?, detail?}`. The worker runs `Target.parse(ips, window)` with window `= plan ? [earliest, latest] : null`. A `TargetError` returns `{name: "TargetError", message, detail: {errors}}`. `learn` with a target is an error. The fetch plan gets `target: cidrs`, and the PlanBuilder gets the Target. The result adds `target: report.target`. The run label is `IP <query joined by ", ">`. |
 | `planIr` | adds `target?: {ips}` → `SlicePlan.target`, with targeted estimates |
-| `runs` | each entry adds `target: {query, cidrs} \| null` |
+| `runs` | each entry adds `target: {query, cidrs, baseline} \| null` |
 | `openRun` | the summary adds `target` |
 | `lookup` | a new view query (`VIEW_METHODS` in `engine/index.js` and `VIEW_QUERIES` in `ui/model/api.js`), answered by `ReportModel.lookup` (22.8) |
 
-`runIr({..., target = null})` (`engine/run.js`) takes the raw items and window `liveWindow`.
-`tools/parity_dump.mjs` takes `--target-ip X` (repeatable) and `--live-window a,b`.
+`runIr({..., target = null, useBaseline = true})` (`engine/run.js`) takes the raw items and window
+`liveWindow`. `tools/parity_dump.mjs` takes `--target-ip X` (repeatable), `--live-window a,b` and
+`--no-baseline` (22.12).
 
 ### 22.8 Search (`ReportModel.lookup`) and the UI
 
@@ -2287,6 +2293,9 @@ union of `report.results` (every session when the run has detail rows) and `repo
 * **Data view, "Analyse one IP" card** (`data-testid="target-card"`):
   * fields: IP/CIDR list, From/To (UTC), and Analyse (`detect` with `target`);
   * the learn checkbox is disabled while a target is set;
+  * "Use baseline" (`data-testid="target-baseline"`, 22.12): checked by default when a baseline
+    is loaded; unchecked, disabled and explained when none is loaded (a saved one that is not
+    loaded counts as none), and Analyse stays enabled;
   * an estimate comes from `planIr({purpose: "live", earliest, latest, target})` in Splunk;
   * in the demo and with files, the IR is read in full and filtered by the engine. The demo's
     window is the live IR's.
@@ -2315,6 +2324,7 @@ union of `report.results` (every session when the run has detail rows) and `repo
 | `tests/test_js_parity.py` | JS | targeted variants, each with the canonical report and results equal: `203.0.113.150`; `203.0.113.0/24` (a `net:` view kept); `198.51.100.23,192.0.2.150`; v6 (the live IR rewritten `203.0.113.150` → `2001:db8:5::96`, target `2001:db8:5::/64`) |
 | `splunk/ui/test/ui.test.mjs` | UI | `parseQuery`, and `lookup` on the demo report (ip, cidr, entity, text, invalid, scopes, coverage) |
 | `splunk/ui/test/browser/search.spec.cjs` (new) | UI | On the demo: `/` focuses the box. `203.0.113.150` + Enter opens Investigate with its session, verdict `likely_malicious` and FULL CHAIN. A bad query shows an inline error. "Show in graph" opens scope entity. Then a targeted run from the Data card: the banner is on every tab, learn is disabled, and the canonical sha equals `manifest.target_report`. |
+| without a baseline (22.12) | all | `tests/test_target.py` (cold detect on the estate: no OUTLIER, null nn and `thresholds.outlier`, no novelty signal, no "Very low similarity" factor, null seen-before and campaign `new`, the ARTEX session still PATTERN-flagged, deterministic; CLI `--no-baseline` and its refusals; `ir.run(use_baseline=False)` and `ir run --no-baseline`), `tests/test_engine.py` (guards), `tests/test_ipstats.py` (`compared=False`), `tests/test_js_parity.py` (`test_targeted_no_baseline_identical`, IPv4 and IPv6), `target.test.mjs` (report shape, worker detect with no state and with one loaded, `runDemoTarget({baseline: false})`), `ipstats.test.mjs`, `ui.test.mjs` (banner, labels), `browser/search.spec.cjs` (the toggle, the canonical sha against `manifest.target_report_cold`) |
 | `splunk/docker/page_e2e.cjs` | UI | `TARGET=203.0.113.150` (on by default) after the main flow: Data → Analyse one IP over the live window. Assert the banner and FULL CHAIN on Campaigns. Export the canonical report, which must be byte-equal to `report_target_py.json` (Python `ir run --target-ip` on the rows of `ir fetch --target-ip`). The targeted SPL rows must equal, as a multiset, `target_row_keep` applied to the projected synthetic rows. Record SPL and browser times, targeted against full, in `RESULTS.md`. |
 
 `ir.vectors()["target"]` = `{"parse": [[items, {cidrs, query, errors}], ...], "spl": [[cidrs,
@@ -2353,6 +2363,76 @@ PY and JS start together. The shared contract is everything in 22.2 to 22.7 and 
 format. JS can start from the section text and switch to the generated vectors when PY lands them.
 The UI builder needs the JS `detect`/`planIr` arguments and `target.js`; until they land, it can
 build search against the demo report alone.
+
+### 22.12 Without a baseline ("Use baseline" off)
+
+"Analyse one IP" can run with no baseline: the address is analysed from the window alone. It is
+the answer when no baseline exists yet, when the saved one is not loaded, or when the analyst
+wants the window's own evidence without any comparison with past behaviour.
+
+| # | Decision |
+|---|---|
+| D1 | **A fresh, empty, in-memory state** (`State.cold(cfg)`: empty profiles and store, no pattern state, version 0). No self-baseline from the window: it would be circular, Splunk fetches only the target's rows, and it would add parity surface. Nothing is created, settled or saved. |
+| D2 | **Every past comparison is suppressed**, as `null` or "not compared", never a default: OUTLIER, novelty, seen-before, campaign and motif "new". Window-only evidence keeps working: PATTERN (the rules and the declared prototypes, read-only), campaigns and kill chains from the run's own episodes, CISA, classification, assets, context and `threat_ips`. |
+| D3 | **Config.** CLI: `--config` and the flags (`make_config`). `ir.run`: `cfg` as given, no tune. Worker: `Config.fromDict(this.cfg.toDict())`, the analyst's current settings (Front Door, trusted proxies), not a baseline's tuned settings. Demo: the manifest's reference config, still inside `stashState` / `restoreState`. |
+| D4 | **Flags.** Python `detect(..., baseline=True)`, JS `detect(run, st, {baseline = true})`; CLI `detect --no-baseline` (needs `--target-ip`, never with `--state`; `--state` is required otherwise); `ir.run(use_baseline=True)` and `ir run --no-baseline` (needs `--target-ip`; never with `--baseline`, `--baseline-window`, `--no-tune`, `--tune-out`, `--state` or `--learn`; `--baseline` is required otherwise); the RPC `detect` takes a top-level `baseline: false` (not inside `target`, which may be a string or a list). `baseline=False` needs a target, an empty state and `learn=False`, else ValueError / Error, at every layer. |
+| D5 | **Schema, additive.** `TARGET_VERSION` stays 1. `report.target.baseline` (`"used"` \| `"none"`) is always emitted and `report.target.without_baseline` is `[]` or `WITHOUT_BASELINE`. A used-baseline targeted report is byte-identical to before apart from these two keys. |
+| D6 | **UI default.** "Use baseline" is checked when a baseline is loaded (`baselineSummary.version > 0`), and otherwise unchecked, disabled and explained, with Analyse enabled. A saved baseline that is not loaded counts as none: before, the card was enabled for it and the worker's `need()` threw. |
+| D7 | **Unchanged:** full runs, `watch`, `baseline`, `planIr`, the target grammar and its validation, redaction and the classification rules. |
+
+`WITHOUT_BASELINE` (`target.py`, `target.js`, in this order): `outlier`, `seen_before`, `novelty`,
+`rarity`, `origin_bypass`, `motif_novelty`, `extras_novelty`, `learned_prototypes`, `archetype`,
+`campaign_history`, `completeness_baseline`.
+
+**What a cold run emits** (and a used-baseline run never does):
+
+* no `OUTLIER` type; `nn_score` `null` on anomalies and results (`nn_session` and
+  `own_history_score` are `null` as with any empty store); `thresholds.outlier` `null`;
+  `score_distribution` `{}`; every run carries the per-session results (`detail` forced on);
+* no novelty pass in `fingerprint_agg(cold=True)` (`new_client`, `novel_*`, `unusual_hour`,
+  store-wide rarity); popularity reads are unchanged. Rarity and origin bypass need an
+  established store and do not fire on an empty one;
+* `campaigns[*].new` and the anomaly's campaign summary `new` are `null`; motifs `baseline` and
+  per-session motif `novel` are `null` and the novel-motif list is empty;
+* Threat IPs (`ipstats.build(compared=False)`, decided at build time; the partials are unchanged):
+  every row's `baseline`, `totals.baseline`, `totals.new_malicious`, `series.new` and
+  `compare.*.new` are `null`. `run_case` reads `compared` (default true), so `vectors.json` is
+  unchanged;
+* completeness keeps `baseline` in `missing`: a true loss of evidence, named in the banner.
+
+**Never "new".** No view says "new" for a cold run: Threat IPs shows a muted "not compared" tag
+(title "No baseline was used, so whether this address was seen before is unknown") and "—" on
+the "New vs baseline" tile, hides the baseline mix and the "New" filter; Campaigns and the session
+panel say "not compared"; Overview shows "n/a" for outliers and the similarity histogram.
+
+**0 flagged is possible.** A targeted run with an empty store marked every session OUTLIER. A
+cold run flags only PATTERN (and CAMPAIGN) sessions, so `report.anomalies`, the Threat IPs
+`anomalies` counts and the targeted assets (counted over anomalous rows) can all be empty while
+`report.results` lists every session. The banner says so ("Only sessions that match a pattern are
+flagged, so 0 flagged is possible. All N sessions are listed in Investigate.") and lists the
+`without_baseline` labels (`TARGET_LABELS.without_baseline`) after "No baseline: nothing was
+compared with past behaviour". The CLI prints `Targeted (no baseline): <query>: R requests,
+flagged k of n sessions (outlier, seen-before and novelty not evaluated)`.
+
+**Knock-on effects of no novelty** (deterministic, the same in both engines): `password_spray`
+loses its `new_client` support and the matching counter-evidence (`patterns.py`), and WEB-001
+(new client) never fires.
+
+**Worker.** `EngineSession.detect({..., baseline: false})` skips `need()`, scores on a local
+`State.cold`, never assigns `this.state` and never settles; `this.state`, `this.cfg` and
+`this.tuned` keep their identity. A Splunk context feed goes to the local state's
+`cfg.threat_ips`. The run label is `IP <query> (no baseline)`, and `runs` / `openRun` carry
+`target.baseline`.
+
+**Demo.** `runDemoTarget(api, base, ips, {baseline: false})` still stashes, applies the reference
+config and restores in `finally`; it skips `buildBaseline` and `tune`, and the badge compares
+with `manifest.target_report_cold = {query, window, file, canonical_sha256, sessions, anomalies}`
+(`report.target_cold.py.json.gz`, from `ir.run(use_baseline=False, target=DEMO_TARGET,
+live_window=...)`): "targeted run without a baseline identical to the Python engine". No badge
+when the manifest has no `target_report_cold`.
+
+**Parity.** `ir run --no-baseline --target-ip` against `parity_dump.mjs --no-baseline
+--target-ip`: canonical reports byte-identical, IPv4 and IPv6 (`tests/test_js_parity.py`).
 
 ---
 

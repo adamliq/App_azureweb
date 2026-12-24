@@ -10,7 +10,7 @@ import { Card, Tile, Seg, Verdict, Risk, EntityCell, Empty, ErrorNote, useAsync,
 import { VirtualTable } from "../components/VirtualTable.jsx";
 import { Chart, rankedBarsOption, ipSeriesOption, stackedBarsOption, outcomeBarsOption, categoryBarsOption, themeVars, bucketLabel } from "../charts.jsx";
 import { fmtNum, fmtPct, fmtDur, fmtBytes, fmtDelta, fmtTime, DASH } from "../format.js";
-import { patternLabel, BASELINE_LABEL, BASELINE_SHORT, BASELINE_NOTE, AGGR_NOTE, ASSET_KIND_LABEL, RES_TYPE_LABEL, IP_FILTERS, VERDICT_LABEL, CISA_FILTERS, cisaCategory, ctxReason, execMixCell, EXEC_LABEL, IP_EXEC_NOTE, ACCOUNTS_NOTE } from "../labels.js";
+import { patternLabel, BASELINE_LABEL, BASELINE_SHORT, BASELINE_NOTE, BASELINE_NOT_COMPARED, BASELINE_NOT_COMPARED_NOTE, AGGR_NOTE, ASSET_KIND_LABEL, RES_TYPE_LABEL, IP_FILTERS, VERDICT_LABEL, CISA_FILTERS, cisaCategory, ctxReason, execMixCell, EXEC_LABEL, IP_EXEC_NOTE, ACCOUNTS_NOTE } from "../labels.js";
 import { CisaBadge, CisaLegend, cisaTitle } from "../components/CisaBadge.jsx";
 import { cisaPartial } from "../model/cisa.js";
 import { portalUrl } from "../../engine/azres.js";
@@ -43,6 +43,7 @@ export function ipsNotes(s) {
   if (!s?.available) return [];
   const t = s.totals || {}, out = [];
   if (s.target) out.push("Targeted run: the rows and totals cover the targeted addresses only; unique IPs, baseline mix and the series are not the whole population.");
+  if (s.compared === false) out.push("Run without a baseline: seen-before is not compared.");
   if (s.rowsTotal !== null && s.rowsKept < s.rowsTotal) out.push(`${fmtNum(s.rowsKept)} of ${fmtNum(s.rowsTotal)} addresses are listed: every anomalous IP (up to ${fmtNum(s.caps?.anomalous)}) and the top ${fmtNum(s.caps?.top)} others by requests. The other ${fmtNum(s.other?.ips)} addresses (${fmtNum(s.other?.requests)} requests) are summed, not listed.`);
   if (t.verdicts_complete === false) out.push(`Verdict totals are incomplete: ${s.other?.anomalous ? `${fmtNum(s.other.anomalous)} anomalous IPs were cut by the row cap` : "the report's anomaly cap cut some anomalies"}.`);
   if (s.data?.waf === false) out.push("No WAF logs in this run: blocked counts and time to block are not available.");
@@ -133,7 +134,10 @@ export function ipColumns(onInvestigate, data, context = null, now = null, { una
     { key: "resumed", label: "Resumed", width: 76, num: true, render: (r) => (r.classify ? fmtNum(r.classify.resumed) : DASH),
       title: (r) => (r.classify ? `${fmtNum(r.classify.resumed)} session(s) resumed activity after a gap of a day or more` : "not in this report") },
     { key: "days", label: "Days", width: 54, num: true, render: (r) => fmtNum(r.days_seen) },
-    { key: "baseline", label: "Baseline", width: 122, render: (r) => <span class={`wp-tag${r.baseline === "new" ? " new" : ""}`}>{BASELINE_SHORT[r.baseline] || r.baseline}</span>, title: (r) => BASELINE_NOTE[r.baseline] || "" },
+    { key: "baseline", label: "Baseline", width: 122, render: (r) => (r.baseline === null
+      ? <span class="wp-tag wp-muted" data-testid="ips-not-compared">{BASELINE_NOT_COMPARED}</span>
+      : <span class={`wp-tag${r.baseline === "new" ? " new" : ""}`}>{BASELINE_SHORT[r.baseline] || r.baseline}</span>),
+    title: (r) => (r.baseline === null ? BASELINE_NOT_COMPARED_NOTE : BASELINE_NOTE[r.baseline] || "") },
     { key: "assets", label: "Assets", width: 92, num: true, render: (r) => <span>{r.direct_to_origin && <span class="wp-tag attack" title="Reached an origin directly, around Front Door">direct</span>} {fmtNum(r.assets?.n_hosts)}</span>,
       title: (r) => `${hostsText(r.assets)}${r.direct_to_origin ? " (direct to origin)" : ""}` },
     { key: "types", label: "Types (MITRE)", width: 220, grow: true, render: (r) => typesText(r) || <span class="wp-muted">{DASH}</span>,
@@ -219,8 +223,10 @@ function Tiles({ s, setFilter, pickEs, esPending }) {
     <div class={`wp-tiles ips${s.cisa ? " n10" : ""}${s.context ? " ctx" : ""}`} data-testid="ips-tiles">
       <Tile label={`Unique IPs${tg}`} value={fmtNum(t.ips)} note={<><Delta d={d("ips")} vs={vs} />{t.thin_ips ? <div>{fmtNum(t.thin_ips)} with under 3 requests</div> : null}</>} />
       <Tile label="Likely malicious" value={fmtNum(lm)} onClick={() => setFilter("malicious")} note={<><Delta d={d("malicious")} vs={vs} /><div>{fmtNum(t.suspicious)} suspicious</div></>} />
-      <Tile label="New vs baseline" value={fmtNum(t.baseline?.new)} onClick={() => setFilter("new")}
-        note={`${fmtNum(t.baseline?.returning)} returning \u00b7 ${fmtNum(t.baseline?.new_in_known_net)} new in a known network`} />
+      {s.compared === false
+        ? <Tile label="New vs baseline" value={DASH} note="not compared (run without a baseline)" />
+        : <Tile label="New vs baseline" value={fmtNum(t.baseline?.new)} onClick={() => setFilter("new")}
+          note={`${fmtNum(t.baseline?.returning)} returning \u00b7 ${fmtNum(t.baseline?.new_in_known_net)} new in a known network`} />}
       <Tile label="Requests" value={fmtNum(t.requests)} note={<Delta d={d("requests")} vs={vs} />} />
       <Tile label="WAF blocked" value={waf ? (waf === "no WAF logs" ? DASH : "0%") : fmtPct(t.blocked_share, 1)} note={waf || `${fmtNum(t.blocked_requests)} requests`} />
       <Tile label="Malicious blocked" value={lm === null || lm === undefined ? DASH : `${fmtNum(t.malicious_blocked)}/${fmtNum(lm)}`} note="likely-malicious IPs the WAF blocked at least once" />
@@ -272,8 +278,9 @@ function Engagement({ s, theme }) {
         </div>
         <div class="wp-engage">
           <h3>Baseline</h3>
+          {s.compared === false ? <div class="wp-small wp-muted" data-testid="ips-mix-not-compared">Baseline mix: not compared (run without a baseline).</div> : <>
           <MixBar label="All IPs by baseline" parts={bl.map(([k, color]) => ({ key: k, label: BASELINE_LABEL[k], value: tot.baseline?.[k] || 0, color, title: BASELINE_NOTE[k] }))} />
-          <div class="wp-small wp-muted">Likely malicious: {bl.map(([k]) => `${BASELINE_LABEL[k].toLowerCase()} ${fmtNum(m.baseline?.[k] || 0)}`).join(" \u00b7 ")}</div>
+          <div class="wp-small wp-muted">Likely malicious: {bl.map(([k]) => `${BASELINE_LABEL[k].toLowerCase()} ${fmtNum(m.baseline?.[k] || 0)}`).join(" \u00b7 ")}</div></>}
           <h3 title={AGGR_NOTE}>Spray against focused</h3>
           <MixBar label="IPs by aggressiveness" parts={[{ key: "spray", label: "Spray", value: tot.aggressiveness?.spray || 0, color: t.s2, title: AGGR_NOTE }, { key: "focused", label: "Focused", value: tot.aggressiveness?.focused || 0, color: t.s1, title: AGGR_NOTE }]} />
           <div class="wp-small wp-muted">Likely malicious: spray {fmtNum(m.aggressiveness?.spray || 0)} {"\u00b7"} focused {fmtNum(m.aggressiveness?.focused || 0)}. {AGGR_NOTE}</div>
@@ -512,7 +519,7 @@ export function IpsView() {
       <Card id="ips-top" title={`Top IPs (${fmtNum(shown)})`}
         sub={`${fmtNum(shown)} of ${fmtNum(s.rowsKept)} listed IPs shown${s.other?.ips ? ` \u00b7 ${fmtNum(s.other.ips)} others summarised (${fmtNum(s.other.requests)} requests)` : ""}. Sorted by risk; click a column to sort. Click a row (or press Enter) to investigate the address.`}>
         <div ref={tableRef} class="wp-row" style={{ marginBottom: "10px", scrollMarginTop: "calc(var(--wp-top-h, 96px) + 8px)" }}>
-          <Seg value={filter} label="Show" options={s.cisa ? IP_FILTERS : IP_FILTERS.filter(([k]) => k !== "cisa")} onChange={setFilter} />
+          <Seg value={filter} label="Show" options={IP_FILTERS.filter(([k]) => (k !== "cisa" || s.cisa) && (k !== "new" || s.compared !== false))} onChange={setFilter} />
           {filter === "cisa" && <Seg value={cisaF} label="CISA IOC" options={CISA_FILTERS} onChange={setCisaF} />}
           {cx && <span class="wp-row wp-ctx-filter" style={{ gap: "6px" }}>
             <select class="wp-input" aria-label="ES context filter" data-testid="ctx-filter" value={esF} disabled={esPending} title={esPending ? "the ES context is still loading" : "Combines with the Show filter"}
@@ -554,7 +561,7 @@ export function IpsView() {
         <Resources s={s} theme={theme} sub={sub} rg={rg} setSub={setSub} setRg={setRg} />
       </div>
       <Engagement s={s} theme={theme} />
-      {s.window && <p class="wp-small wp-muted" style={{ margin: 0 }}>Window {fmtTime(Date.parse(s.window.start) / 1000)} {"\u2192"} {fmtTime(Date.parse(s.window.end) / 1000)}. Every number comes from this run's records; the baseline only answers "seen before".</p>}
+      {s.window && <p class="wp-small wp-muted" style={{ margin: 0 }}>Window {fmtTime(Date.parse(s.window.start) / 1000)} {"\u2192"} {fmtTime(Date.parse(s.window.end) / 1000)}. Every number comes from this run's records; {s.compared === false ? "no baseline was used, so \"seen before\" is not answered." : "the baseline only answers \"seen before\"."}</p>}
     </div>
   );
 }

@@ -351,6 +351,12 @@ class State:
         return v
 
     @classmethod
+    def cold(cls, cfg: Config) -> "State":
+        """A fresh, empty, in-memory state for a targeted run without a baseline (splunk/
+        DESIGN.md 22.12): nothing learned, nothing saved."""
+        return cls(cfg, ProfileStore(cfg), SparseStore())
+
+    @classmethod
     def load(cls, d: Path, cfg_override: dict | None = None) -> "State":
         d = Path(d)
         cur = d / "CURRENT"
@@ -763,6 +769,7 @@ def _detect_part(args) -> list:
     path, fp_out, part = args
     c = _CTX
     run, profiles, cfg, batch, emb = c["run"], c["profiles"], c["cfg"], c["batch"], c["emb"]
+    cold = bool(c.get("cold"))
     pc: _PatternCtx | None = c.get("pat")
     ipw = c.get("ips")          # (window, geo) of the Threat IPs fold (section 25)
     ipp = ipstats.IpPart(*ipw) if ipw is not None else None
@@ -801,7 +808,7 @@ def _detect_part(args) -> list:
         blk.clear()
 
     for a in it:
-        fp = fingerprint_agg(a, profiles, cfg, batch)
+        fp = fingerprint_agg(a, profiles, cfg, batch, cold=cold)
         row = emb.embed_one(fp.tokens)
         blk.append((a, fp, row))
         if len(blk) >= PATTERN_BLOCK:
@@ -859,13 +866,18 @@ def _edge_dict(e) -> dict:
 def detect(run: AggRun | Iterable[SessionAgg], state: State, *, learn: bool = False,
            detail: bool = False, detail_out: Path | None = None, pattern_readonly: bool = False,
            episodes: list | None = None, prog: Progress | None = None, pool=None,
-           target=None) -> dict:
+           target=None, baseline: bool = True) -> dict:
     """OUTLIER and CLUSTER detection of every session of `run` against the state (section
     12.4). Never changes profiles or vectors unless learn=True.
 
     A targeted run (`run.target`, or `target=` for an iterable of aggregates; section 24)
     never learns, runs the patterns read-only, skips CLUSTER, archetype populations and
-    emerging behaviour, and adds report["target"]."""
+    emerging behaviour, and adds report["target"].
+
+    baseline=False (a targeted run without a baseline, splunk/DESIGN.md 22.12) needs a target
+    and an empty state (State.cold): nothing is compared with past behaviour, so no OUTLIER,
+    novelty or seen-before, nn scores and thresholds.outlier are None, and it always carries
+    the per-session results."""
     prog = silent(prog)
     cfg = state.cfg
     owned_root = None
@@ -875,6 +887,12 @@ def detect(run: AggRun | Iterable[SessionAgg], state: State, *, learn: bool = Fa
         if learn:
             raise ValueError("a targeted run never learns")
         pattern_readonly = True
+    if not baseline:
+        if target is None:
+            raise ValueError("a run without a baseline needs a target")
+        if len(state.store) or state.version or len(state.profiles) or state.patterns is not None:
+            raise ValueError("a run without a baseline needs an empty state (State.cold)")
+        detail = True
     if isinstance(run, AggRun):
         batch = run.batch
         parts = list(run.parts)
@@ -908,7 +926,7 @@ def detect(run: AggRun | Iterable[SessionAgg], state: State, *, learn: bool = Fa
                 stats["extras_" + d["source"]] += d["n"]
         return _detect(run, aggs_by_part, parts, work, state, batch, stats, window, n_requests,
                        n_sessions, sources, learn, detail, detail_out, prog, pool,
-                       pattern_readonly, episodes, target)
+                       pattern_readonly, episodes, target, not baseline)
     finally:
         _CTX.clear()
         shutil.rmtree(work, ignore_errors=True)
@@ -918,15 +936,15 @@ def detect(run: AggRun | Iterable[SessionAgg], state: State, *, learn: bool = Fa
 
 def _detect(run, aggs_by_part, parts, work, state, batch, stats, window, n_requests, n_sessions,
             sources, learn, detail, detail_out, prog, pool, pattern_readonly=False,
-            episodes=(), target=None) -> dict:
+            episodes=(), target=None, cold: bool = False) -> dict:
     cfg = state.cfg
     waf_trunc = run.blocks.truncated if run is not None else 0
-    pctx = (_PatternCtx.for_detect(state, detail, pattern_readonly) if cfg.patterns
+    pctx = (_PatternCtx.for_detect(state, detail, pattern_readonly, cold=cold) if cfg.patterns
             else None)
     enr = Enricher(cfg)
     tctx = xmetrics.run_context(stats, sources)
     _CTX.update(run=run, aggs=aggs_by_part, profiles=state.profiles, cfg=cfg, batch=batch,
-                emb=state.embedder, pat=pctx, tctx=tctx,
+                emb=state.embedder, pat=pctx, tctx=tctx, cold=cold,
                 ips=(window, enr.status in ("asn", "geo", "asn+geo"), cfg.assets_enabled))
     prog.step("fingerprint", "fingerprinting live sessions", n_sessions)
     args = [(str(p) if p is not None else "", str(work / f"fp{i:05d}.run"), i)
@@ -977,7 +995,7 @@ def _detect(run, aggs_by_part, parts, work, state, batch, stats, window, n_reque
     for j in range(len(lives)):
         if empty:
             nn[j] = -1.0
-        if nn[j] < cfg.outlier_threshold:
+        if nn[j] < cfg.outlier_threshold and not cold:     # no OUTLIER without a baseline
             types[j].append("OUTLIER")
     # CLUSTER
     prog.step("clusters", "linking near-identical sessions")
@@ -1026,7 +1044,7 @@ def _detect(run, aggs_by_part, parts, work, state, batch, stats, window, n_reque
         cl = member.get(j)
         a = {"session_id": x.sid, "entity": x.entity, "display": x.display, "kind": x.kind,
              "start": x.start, "end": x.end, "requests": x.requests, "types": types[j],
-             "nn_score": round(nn[j], 6),
+             "nn_score": None if cold else round(nn[j], 6),
              "nn_session": store.sid(nn_row[j]) if nn_row[j] >= 0 else None,
              "own_history_score": None if own[j] is None else round(own[j], 6),
              "cluster": clusters[cl[0]]["summary"] if cl else None,
@@ -1080,7 +1098,8 @@ def _detect(run, aggs_by_part, parts, work, state, batch, stats, window, n_reque
         "window": ({"start": _iso(window[0]), "end": _iso(window[1])} if window else None),
         "parse_stats": dict(sorted(stats.items())),
         "enrichment": enr.status,
-        "thresholds": {"outlier": cfg.outlier_threshold, "cluster": cfg.cluster_threshold},
+        "thresholds": {"outlier": None if cold else cfg.outlier_threshold,
+                       "cluster": cfg.cluster_threshold},
         "score_distribution": ({"p1": round(percentile(scores, 1), 4),
                                 "p50": round(percentile(scores, 50), 4)} if scores else {}),
         "clusters": [clusters[c]["summary"] for c in sorted(clusters, key=_cid_no)],
@@ -1099,7 +1118,7 @@ def _detect(run, aggs_by_part, parts, work, state, batch, stats, window, n_reque
         rollup.series_add(ser, x.start, x.requests, x.cls)
     report["classify"]["series"] = rollup.series_out(ser)
     if target is not None:
-        report["target"] = target.report(stats, lives)
+        report["target"] = target.report(stats, lives, baseline=not cold)
     if prun is not None:
         prun.finish(report, anomalies)
     if trunc:
@@ -1115,10 +1134,12 @@ def _detect(run, aggs_by_part, parts, work, state, batch, stats, window, n_reque
         thins=list(getattr(run, "thin_ips", None) or ()) if run is not None else (),
         signins=(run.signins if run is not None and run.signins is not None
                  else ipstats.signins_from_episodes(episodes)),
-        window=window, state=state, report=report, stats=stats, targeted=target is not None)
+        window=window, state=state, report=report, stats=stats, targeted=target is not None,
+        compared=not cold)
     cisa.report_final(report["cisa"])
     if detail:
-        results = _results(lives, types, nn, nn_row, own, tops, member, clusters, Q, fps, store)
+        results = _results(lives, types, nn, nn_row, own, tops, member, clusters, Q, fps, store,
+                           cold)
         for x, r in zip(lives, results):
             r["cls"] = classify.unpack(x.cls)
         if prun is not None:
@@ -1456,7 +1477,8 @@ def _links_pure(tmp: SparseStore, sub, ents: list[str], m: int, thr: float):
     return deg, best, [find(n) for n in range(m)]
 
 
-def _results(lives, types, nn, nn_row, own, tops, member, clusters, Q, fps, store) -> list[dict]:
+def _results(lives, types, nn, nn_row, own, tops, member, clusters, Q, fps, store,
+             cold: bool = False) -> list[dict]:
     out = []
     for j, x in enumerate(lives):
         fpd = fps.get(x.sid, {})
@@ -1467,7 +1489,7 @@ def _results(lives, types, nn, nn_row, own, tops, member, clusters, Q, fps, stor
         cl = member.get(j)
         out.append({"session_id": x.sid, "entity": x.entity, "display": x.display,
                     "kind": x.kind, "start": x.start, "end": x.end, "types": types[j],
-                    "nn_score": round(nn[j], 6),
+                    "nn_score": None if cold else round(nn[j], 6),
                     "nn_session": store.sid(nn_row[j]) if nn_row[j] >= 0 else None,
                     "own_history_score": None if own[j] is None else round(own[j], 6),
                     "cluster": cl[0] if cl else None,

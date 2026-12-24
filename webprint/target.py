@@ -30,6 +30,11 @@ SEARCH_MIN_PREFIX = {4: 8, 6: 32}
 NOT_EVALUATED = ("cluster", "emerging", "vanished", "drift", "archetype_status", "learn")
 PARTIAL = ("campaign", "motifs", "batch_popularity", "related", "waf_then_success",
            "distributed", "origin_join", "ips_population")
+# what a targeted run without a baseline (splunk/DESIGN.md 22.12) does not compare with past
+# behaviour, in report.target.without_baseline
+WITHOUT_BASELINE = ("outlier", "seen_before", "novelty", "rarity", "origin_bypass", "motif_novelty",
+                    "extras_novelty", "learned_prototypes", "archetype", "campaign_history",
+                    "completeness_baseline")
 MESSAGES = {
     "empty": "no address given",
     "too_long": "longer than 49 characters",
@@ -320,8 +325,9 @@ class Target:
         w = d.get("window")
         return cls(tuple(d["cidrs"]), tuple(d.get("query") or ()), tuple(w) if w else None)
 
-    def report(self, stats: Mapping, lives) -> dict:
-        """report["target"] (splunk/DESIGN.md 22.6)."""
+    def report(self, stats: Mapping, lives, baseline: bool = True) -> dict:
+        """report["target"] (splunk/DESIGN.md 22.6). baseline=False: a run without a baseline
+        (22.12), which names what it did not compare in without_baseline."""
         from .engine import _iso
         lives = list(lives)
         return {
@@ -337,6 +343,8 @@ class Target:
             "nets": sorted({x.entity for x in lives if x.kind == "net"}),
             "not_evaluated": list(NOT_EVALUATED),
             "partial": list(PARTIAL),
+            "baseline": "used" if baseline else "none",
+            "without_baseline": [] if baseline else list(WITHOUT_BASELINE),
         }
 
 
@@ -357,5 +365,5 @@ def target_of(p) -> Target | None:
 
 
 __all__ = ["TARGET_VERSION", "MAX_TARGETS", "MIN_PREFIX", "SEARCH_MIN_PREFIX", "NOT_EVALUATED",
-           "PARTIAL", "ERROR_CODES", "MESSAGES", "TargetError", "Target", "split_items",
+           "PARTIAL", "WITHOUT_BASELINE", "ERROR_CODES", "MESSAGES", "TargetError", "Target", "split_items",
            "parse_targets", "target_of"]

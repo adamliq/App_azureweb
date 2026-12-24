@@ -5,10 +5,12 @@
 //   node tools/parity_dump.mjs --dir DATA --out OUT [--config FILE] [--baseline a,b]
 //        [--live a,b] [--set key=JSON ...] [--learn] [--no-detail] [--no-tune-apply] [--stages]
 //        [--target-ip X ...] [--live-window a,b] [--ir-rewrite FROM=TO ...]
-//        [--context-input FILE]
+//        [--context-input FILE] [--no-baseline]
 //
 // --target-ip (repeatable, commas allowed) runs a targeted detect (splunk/DESIGN.md 22), as
 // `python -m webprint.ir run --target-ip`; --live-window (epoch seconds) is ir.run's live_window.
+// --no-baseline (needs --target-ip) is `ir run --no-baseline`: the target from the live window
+// alone, with no baseline built or tuned (splunk/DESIGN.md 22.12).
 // --ir-rewrite replaces a literal text in every IR file before the run (the IPv6 parity case).
 // --context-input is `ir run --context-input`: a Splunk context input v1 (DESIGN.md 28) feeds
 // its guarded ip_intel entries to the detect run and attaches report.context.
@@ -33,7 +35,7 @@ const imp = (m) => import(path.join(E, m));
 
 function args(argv) {
   const o = { set: [], detail: true, tuneApply: true, learn: false, stages: false, target: [],
-    liveWindow: null, rewrite: [], contextInput: null };
+    liveWindow: null, rewrite: [], contextInput: null, useBaseline: true };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const val = () => argv[++i];
@@ -47,6 +49,7 @@ function args(argv) {
     else if (a === "--no-detail") o.detail = false;
     else if (a === "--no-tune-apply") o.tuneApply = false;
     else if (a === "--stages") o.stages = true;
+    else if (a === "--no-baseline") o.useBaseline = false;
     else if (a === "--target-ip") o.target.push(val());
     else if (a === "--live-window") o.liveWindow = val().split(",").map(Number);
     else if (a === "--context-input") o.contextInput = val();
@@ -54,6 +57,8 @@ function args(argv) {
     else throw new Error(`unknown argument ${a}`);
   }
   if (!o.dir || !o.out) throw new Error("usage: parity_dump.mjs --dir DATA --out OUT [options]");
+  if (!o.useBaseline && !o.target.length) throw new Error("--no-baseline needs --target-ip");
+  if (!o.useBaseline && (o.baseline || o.stages || o.learn)) throw new Error("--no-baseline cannot be used with --baseline, --stages or --learn");
   return o;
 }
 
@@ -69,9 +74,9 @@ async function main() {
   await imp("patternrun.js");
   const man = fs.existsSync(path.join(o.dir, "manifest.json"))
     ? JSON.parse(fs.readFileSync(path.join(o.dir, "manifest.json"), "utf8")) : {};
-  const baseline = o.baseline || man.baseline;
+  const baseline = o.useBaseline ? o.baseline || man.baseline : [];
   const live = o.live || man.live;
-  if (!baseline || !live) throw new Error("no baseline/live files (pass --baseline and --live)");
+  if ((o.useBaseline && !baseline) || !live) throw new Error("no baseline/live files (pass --baseline and --live)");
   const cfgPath = o.config || (man.config ? path.join(o.dir, man.config) : null);
   const cfg = cfgPath ? JSON.parse(fs.readFileSync(cfgPath, "utf8")) : {};
   for (const s of o.set) {
@@ -90,7 +95,7 @@ async function main() {
   const t0 = Date.now();
   const res = await runIr({ contextInput, cfg, baseline: rd(baseline), live: rd(live), tuneApply: o.tuneApply,
     learn: o.learn, detail: o.detail, liveWindow: o.liveWindow,
-    target: o.target.length ? o.target.join(",") : null });
+    target: o.target.length ? o.target.join(",") : null, useBaseline: o.useBaseline });
   const ms = Date.now() - t0;
   const rep = canonical(res.report);
   fs.writeFileSync(path.join(o.out, "report.json"), rep);

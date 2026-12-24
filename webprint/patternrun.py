@@ -95,6 +95,7 @@ class PatternCtx:
         self.ps = ps
         self.detail = detail
         self.readonly = readonly
+        self.cold = False
         self.lib = cfg.layer("library")
         self.motifs = cfg.layer("motifs")
         self.arch = cfg.layer("archetypes")
@@ -122,7 +123,10 @@ class PatternCtx:
         return cls(cfg, PatternState())
 
     @classmethod
-    def for_detect(cls, state, detail: bool = False, readonly: bool = False) -> "PatternCtx":
+    def for_detect(cls, state, detail: bool = False, readonly: bool = False,
+                   cold: bool = False) -> "PatternCtx":
+        """cold=True: a targeted run without a baseline (splunk/DESIGN.md 22.12), whose motif
+        novelty and campaign "new" are None (not compared), never a default."""
         ps = state.patterns
         if ps is None:
             ps = PatternState()
@@ -130,7 +134,9 @@ class PatternCtx:
                 state.patterns = ps
         elif readonly:
             ps = copy.deepcopy(ps)
-        return cls(state.cfg, ps, state.embedder, detail, readonly)
+        ctx = cls(state.cfg, ps, state.embedder, detail, readonly)
+        ctx.cold = cold
+        return ctx
 
     def set_embedder(self, emb) -> None:
         self.emb = emb
@@ -571,6 +577,7 @@ class PatternRun:
         attachments; shared and novel motifs against the baseline count-min (13.6)."""
         cfg = self.cfg
         cms = self.ps.motif_cms
+        cold = self.ctx.cold
         flagged = {x.sid for j, x in enumerate(self.lives) if types[j]}
         cap = max(16, cfg.motif_capacity // MOTIF_SHARDS)
         shared, novel = [], []
@@ -602,7 +609,8 @@ class PatternRun:
                 keys = at[1].estimate()
                 self.motif_info[(m, kind)] = (keys, base)
                 row = {"motif": m, "kind": kind, "sessions": cnt, "entities": at[0].estimate(),
-                       "cluster_keys": keys, "baseline": base if base is not None else 0,
+                       "cluster_keys": keys,
+                       "baseline": None if cold else (base if base is not None else 0),
                        "first_seen": at[2], "error": err, "examples": list(at[5])}
                 if keys >= cfg.motif_shared_entities and (base is None or base <= cfg.motif_rare_max):
                     shared.append(row)
@@ -622,7 +630,8 @@ class PatternRun:
                 if base is None and cms is not None:
                     base = cms.estimate(m)
                 out.append({"motif": m, "kind": kind, "count": int(n),
-                            "novel": bool(base == 0) if cms is not None else False,
+                            "novel": (None if self.ctx.cold else
+                                      bool(base == 0) if cms is not None else False),
                             "shared_by": int(keys)})
         return out
 
@@ -651,7 +660,8 @@ class PatternRun:
             c.live_sessions = []
         run_tag = day_of(self.window[0]) if self.window else ""
         member_of, touched, new = CP.link(cands, ps, cfg, run_tag=run_tag)
-        self.new, self.touched = new, touched
+        # no campaign is "new" or "known" without a baseline: None, not compared
+        self.new, self.touched = (None if self.ctx.cold else new), touched
         members: dict[str, list[dict]] = {}
         for i, cid in member_of.items():
             cid = CP._resolve(ps, cid)

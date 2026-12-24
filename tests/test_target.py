@@ -26,6 +26,7 @@ from webprint.target import (
     NOT_EVALUATED,
     PARTIAL,
     SEARCH_MIN_PREFIX,
+    WITHOUT_BASELINE,
     Target,
     TargetError,
     parse_targets,
@@ -124,8 +125,14 @@ def test_payload_round_trip_and_report():
                    "window": {"start": "2026-12-14T00:00:00Z", "end": "2026-12-15T00:00:00Z"},
                    "requests": 5, "other_requests": 7, "claimed_requests": 0, "sessions": 3,
                    "nets": ["net:203.0.113.0/24"], "not_evaluated": list(NOT_EVALUATED),
-                   "partial": list(PARTIAL)}
+                   "partial": list(PARTIAL), "baseline": "used", "without_baseline": []}
     assert Target.parse(["1.2.3.4"]).report({}, [])["window"] is None
+    cold = t.report({}, [], baseline=False)
+    assert cold["baseline"] == "none" and cold["without_baseline"] == list(WITHOUT_BASELINE)
+    assert list(cold)[-2:] == ["baseline", "without_baseline"]
+    assert WITHOUT_BASELINE == ("outlier", "seen_before", "novelty", "rarity", "origin_bypass",
+                                "motif_novelty", "extras_novelty", "learned_prototypes",
+                                "archetype", "campaign_history", "completeness_baseline")
 
 
 # ============================================================================= keep rules
@@ -526,3 +533,142 @@ def test_ir_run_with_a_target(estate, tmp_path):
     assert any(a["entity"] == "ip:203.0.113.150" for a in res["report"]["anomalies"])
     with pytest.raises(ValueError):
         ir.run(cfg=cfg, baseline=[b], live=[l], target=["203.0.113.150"], learn=True)
+
+
+# ===================================================================== without a baseline
+
+def _cold(estate, ip="203.0.113.150", paths=None):
+    from webprint.analyst import analyse_all
+    from webprint.engine import State, aggs_from_paths, detect
+    cfg = Config.from_dict(json.loads((estate["dir"] / "config.json").read_text()))
+    cfg.workers = 1
+    st = State.cold(cfg)
+    tg = Target.parse([ip])
+    with aggs_from_paths(paths or estate["live"], cfg, target=tg) as r:
+        rep = detect(r, st, baseline=False)
+    analyse_all(rep, "heuristic", None, campaign_min_keys=cfg.campaign_min_keys)
+    assert len(st.store) == 0 and st.version == 0 and st.patterns is None
+    return rep
+
+
+NOVELTY = ("new_client", "novel_api_operation", "novel_country", "novel_host", "novel_method",
+           "novel_ja4", "novel_network", "novel_route", "novel_ua_family", "rare_route", "rare_ua",
+           "rare_ja4", "unusual_hour")
+
+
+def test_cold_targeted_run(estate):
+    rep = _cold(estate)
+    tg = rep["target"]
+    assert tg["baseline"] == "none" and tg["without_baseline"] == list(WITHOUT_BASELINE)
+    assert tg["sessions"] == len(rep["results"]) >= 1
+    rows = rep["results"] + rep["anomalies"]
+    assert all("OUTLIER" not in r["types"] for r in rows)
+    assert all(r["nn_score"] is None and r["nn_session"] is None
+               and r["own_history_score"] is None for r in rows)
+    assert rep["thresholds"]["outlier"] is None and rep["score_distribution"] == {}
+    assert not {s["kind"] for r in rows for s in r["signals"]} & set(NOVELTY)
+    for a in rep["anomalies"]:
+        assert not any("Very low similarity" in f["explanation"]
+                       for f in a["analysis"]["risk_factors"])
+        if a.get("campaign"):
+            assert a["campaign"]["new"] is None
+    (a,) = [a for a in rep["anomalies"] if a["entity"] == "ip:203.0.113.150"]
+    assert a["types"] == ["PATTERN"] and a["matched_patterns"][0]["id"] == "agentic_attack"
+    assert _verdict(a) == "likely_malicious"
+    assert all(c["new"] is None for c in rep["campaigns"]) and rep["campaigns"]
+    ips = rep["ips"]
+    assert ips["rows"] and all(r["baseline"] is None for r in ips["rows"])
+    assert ips["totals"]["baseline"] is None and ips["totals"]["new_malicious"] is None
+    assert ips["series"]["new"] is None
+    assert all(ips["compare"][s]["new"] is None for s in ("previous", "current"))
+    assert all(m["baseline"] is None for m in rep["motifs"]["shared"])
+    assert rep["motifs"]["novel"] == []
+    for r in rep["results"]:
+        assert all(m["novel"] is None for m in r.get("motifs") or ())
+
+
+def test_cold_targeted_run_is_deterministic(estate):
+    assert ir.canonical(_cold(estate)) == ir.canonical(_cold(estate))
+
+
+def test_cold_benign_ip_may_flag_nothing(estate):
+    full = estate["full"]
+    flagged = {a["entity"] for a in full["anomalies"]}
+    cands = sorted(r["entity"] for r in full["results"] if r["kind"] == "ip" and not r["types"]
+                   and r["entity"] not in flagged and r["entity"].count(".") == 3)
+    rep = _cold(estate, cands[len(cands) // 2][3:])
+    assert rep["target"]["sessions"] >= 1 and rep["anomalies"] == []
+    assert all(not r["types"] for r in rep["results"])
+
+
+def test_cold_detect_refusals(estate):
+    from webprint.engine import State, aggs_from_paths, detect
+    cfg = Config.from_dict(json.loads((estate["dir"] / "config.json").read_text()))
+    cfg.workers = 1
+    with aggs_from_paths(estate["live"][:1], cfg) as r:
+        with pytest.raises(ValueError, match="needs a target"):
+            detect(r, State.cold(cfg), baseline=False)
+    tg = Target.parse([TGT])
+    with aggs_from_paths(estate["live"][:1], cfg, target=tg) as r:
+        with pytest.raises(ValueError, match="empty state"):
+            detect(r, State.load(estate["state"]), baseline=False)
+    with aggs_from_paths(estate["live"][:1], cfg, target=tg) as r:
+        with pytest.raises(ValueError, match="never learns"):
+            detect(r, State.cold(cfg), baseline=False, learn=True)
+
+
+def test_cli_no_baseline(estate, tmp_path, capsys, monkeypatch):
+    from webprint.cli import main
+    monkeypatch.chdir(tmp_path)
+    rp = tmp_path / "r.json"
+    rc = main(["detect", *map(str, estate["live"]), "--config", str(estate["dir"] / "config.json"),
+               "--target-ip", TGT, "--no-baseline", "--report", str(rp), "--workers", "1"])
+    assert rc == 2
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["r.json"]       # no state dir
+    rep = json.loads(rp.read_text())
+    assert rep["target"]["baseline"] == "none" and rep["results"]
+    out = capsys.readouterr().out
+    assert f"Targeted (no baseline): {TGT}: " in out
+    assert "(outlier, seen-before and novelty not evaluated)" in out
+
+
+@pytest.mark.parametrize("args,msg", [
+    (["--no-baseline"], "--no-baseline needs --target-ip"),
+    (["--no-baseline", "--target-ip", TGT, "--state", "S"], "--no-baseline never reads a state"),
+    (["--no-baseline", "--target-ip", TGT, "--learn"], "never learns"),
+    (["--target-ip", TGT], "--state is required unless --no-baseline"),
+    (["--no-baseline", "--target-ip", "1.2.3.4:80"], "1.2.3.4:80"),
+])
+def test_cli_no_baseline_refusals(estate, tmp_path, args, msg, capsys, monkeypatch):
+    from webprint.cli import EXIT_USAGE, main
+    monkeypatch.chdir(tmp_path)
+    assert main(["detect", str(estate["live"][0]), *args]) == EXIT_USAGE
+    assert msg in capsys.readouterr().err
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_ir_run_without_a_baseline(estate, tmp_path):
+    d = estate["dir"]
+    b = tmp_path / "b.wpir.csv"
+    l, lx = tmp_path / "l.wpir.csv", tmp_path / "lx.wpir.csv"
+    ir.project_files([d / "live.jsonl", d / "live_extras.jsonl"], l, lx)
+    cfg = json.loads((d / "config.json").read_text())
+    w = (T0, T0 + 86400)
+    res = ir.run(cfg=cfg, baseline=[], live=[l, lx], live_window=w, target=[TGT],
+                 use_baseline=False)
+    assert res["tune"] is None and res["ir"]["baseline"] == {} and res["ir"]["live"]
+    t = res["report"]["target"]
+    assert t["baseline"] == "none" and t["window"]["start"] == "2026-12-14T00:00:00Z"
+    with pytest.raises(ValueError, match="needs a target"):
+        ir.run(cfg=cfg, baseline=[], live=[l, lx], use_baseline=False)
+    with pytest.raises(ValueError, match="no baseline input"):
+        ir.run(cfg=cfg, baseline=[b], live=[l, lx], target=[TGT], use_baseline=False)
+    rp = tmp_path / "r.json"
+    assert ir.main(["run", "--no-baseline", "--target-ip", TGT, "--live", str(l), str(lx),
+                    "--config", str(d / "config.json"), "--report", str(rp),
+                    "--canonical"]) == 0
+    assert json.loads(rp.read_text())["target"]["baseline"] == "none"
+    assert ir.main(["run", "--no-baseline", "--live", str(l), "--report", str(rp)]) == 2
+    assert ir.main(["run", "--no-baseline", "--target-ip", TGT, "--baseline", str(l),
+                    "--live", str(l), "--report", str(rp)]) == 2
+    assert ir.main(["run", "--live", str(l), "--report", str(rp)]) == 2

@@ -125,11 +125,12 @@ export function SessionPanel({ detail, onOpen, env, toast, api, onCampaign, onGr
         <dt>Window</dt><dd>{fmtTime(d.start)} {"\u2192"} {fmtTime(d.end)} ({fmtDur((d.end || d.start) - d.start)})</dd>
         <dt>Result</dt><dd><TypeBadges types={d.types} />{d.cisaInfo && <>{" "}<CisaBadge c={d.cisaInfo} showStrength /></>}</dd>
         {d.ctxLine && <><dt>Splunk</dt><dd class="wp-small" data-testid="ctx-compact">{d.ctxLine}</dd></>}
-        <dt>NN similarity</dt><dd>{fmtScore(d.nn_score)} (own history {fmtScore(d.own_history_score)}){d.nn_session ? <> to <button class="wp-link wp-mono" type="button" onClick={() => onOpen?.(d.nn_session)}>{d.nn_session}</button></> : ""}</dd>
+        <dt>NN similarity</dt><dd>{d.nn_score === null || d.nn_score === undefined ? <span class="wp-muted" data-testid="nn-not-evaluated">not evaluated (no baseline)</span>
+          : <>{fmtScore(d.nn_score)} (own history {fmtScore(d.own_history_score)}){d.nn_session ? <> to <button class="wp-link wp-mono" type="button" onClick={() => onOpen?.(d.nn_session)}>{d.nn_session}</button></> : ""}</>}</dd>
         {d.cluster && <><dt>Cluster</dt><dd>{d.cluster.id || d.cluster}{d.clusterInfo ? `: ${d.clusterInfo.size} sessions, similarity ${d.clusterInfo.min_similarity}\u2013${d.clusterInfo.max_similarity}` : ""}</dd></>}
         {d.campaign && <><dt>Campaign</dt><dd><button class="wp-link" type="button" onClick={() => onCampaign?.(d.campaign.id)}>{d.campaign.id}</button>
           {" "}{d.campaign.days ? `${plural(d.campaign.days, "day")}, ` : ""}{d.campaign.entities != null ? plural(d.campaign.entities, "entity", "entities") : "? entities"}, {d.campaign.networks != null ? plural(d.campaign.networks, "network") : "? networks"}
-          {d.campaign.agentic ? " \u00b7 adaptive automation (AI involvement unconfirmed)" : ""}{d.campaign.full_chain ? ` \u00b7 ${fullChainLabel(d.campaign.kill_chain?.full_chain ? d.campaign.kill_chain : d.campaign)}` : ""}{d.campaign.new ? " \u00b7 new" : ""}</dd></>}
+          {d.campaign.agentic ? " \u00b7 adaptive automation (AI involvement unconfirmed)" : ""}{d.campaign.full_chain ? ` \u00b7 ${fullChainLabel(d.campaign.kill_chain?.full_chain ? d.campaign.kill_chain : d.campaign)}` : ""}{d.campaign.new ? " \u00b7 new" : d.campaign.new === null ? " \u00b7 new or seen before: not compared" : ""}</dd></>}
         {d.outcome && <><dt>Outcome</dt><dd data-testid="session-outcome">{d.outcome.level
           ? <><b>{OUTCOME_LABEL[d.outcome.level] || d.outcome.level}</b>{d.outcome.because?.length ? `: ${d.outcome.because.slice(0, 3).join("; ")}` : ""}
             {d.outcome.missing?.length > 0 && <div class="wp-small wp-muted">{d.outcome.missing.join("; ")}</div>}</>
@@ -170,7 +171,7 @@ export function SessionPanel({ detail, onOpen, env, toast, api, onCampaign, onGr
       {d.motifs?.length > 0 && <>
         <h3>Motifs</h3>
         <div class="wp-table-wrap"><table class="wp-table"><thead><tr><th>Motif</th><th>Kind</th><th class="num">Count</th><th class="num">Shared by</th><th>Novel</th></tr></thead>
-          <tbody>{d.motifs.map((m, i) => <tr key={i}><td class="wp-mono" style={{ overflowWrap: "anywhere" }}>{m.motif}</td><td>{m.kind}</td><td class="num">{m.count}</td><td class="num">{m.shared_by}</td><td>{m.novel ? "yes" : ""}</td></tr>)}</tbody></table></div>
+          <tbody>{d.motifs.map((m, i) => <tr key={i}><td class="wp-mono" style={{ overflowWrap: "anywhere" }}>{m.motif}</td><td>{m.kind}</td><td class="num">{m.count}</td><td class="num">{m.shared_by}</td><td>{m.novel === null ? <span class="wp-muted" title="No baseline was used">not compared</span> : m.novel ? "yes" : ""}</td></tr>)}</tbody></table></div>
       </>}
       {d.related?.length > 0 && <>
         <h3>Related sessions</h3>

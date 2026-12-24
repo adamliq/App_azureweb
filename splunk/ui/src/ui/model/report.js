@@ -113,7 +113,8 @@ export class ReportModel {
       sessions: num(r.sessions) ?? rows.length, requests: num(r.requests), anomalies: r.anomalies.length,
       thresholds: r.thresholds || {}, counts, verdicts,
       clusters: (r.clusters || []).length,
-      campaigns: { total: camps.length, new: camps.filter((c) => c.new).length, agentic: camps.filter((c) => c.agentic).length,
+      // new: null when no campaign was compared with a baseline (a run without one, 22.12)
+      campaigns: { total: camps.length, new: camps.length && camps.every((c) => c.new === null) ? null : camps.filter((c) => c.new).length, agentic: camps.filter((c) => c.agentic).length,
         adaptive: camps.some((c) => c.classification) ? camps.filter((c) => ADAPTIVE_SET.has(c.classification?.primary)).length : null,
         ai_tooling: camps.some((c) => c.classification) ? camps.filter((c) => c.classification?.ai === "confirmed").length : null,
         full_chain: camps.filter((c) => c.kill_chain?.full_chain).length,

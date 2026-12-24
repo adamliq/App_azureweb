@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import {
   Target, TargetError, parseTargets, splitItems, MIN_PREFIX, SEARCH_MIN_PREFIX, MAX_TARGETS, NOT_EVALUATED, PARTIAL,
+  WITHOUT_BASELINE,
 } from "../src/engine/target.js";
 import { FLAG_BIT } from "../src/engine/route.js";
 import { Config } from "../src/engine/config.js";
@@ -136,8 +137,17 @@ test("target: keep, keepEntity, coversNet, contains, payload, report", () => {
     [{ entity: "net:198.51.100.0/24", kind: "net" }, { entity: "ip:203.0.113.150", kind: "ip" }, { entity: "net:198.51.100.0/24", kind: "net" }]);
   assert.deepEqual(rep, { version: 1, query: p.query, cidrs: p.cidrs,
     window: { start: "2026-12-14T00:00:00Z", end: "2026-12-15T00:00:00Z" }, requests: 5, other_requests: 7,
-    claimed_requests: 0, sessions: 3, nets: ["net:198.51.100.0/24"], not_evaluated: [...NOT_EVALUATED], partial: [...PARTIAL] });
+    claimed_requests: 0, sessions: 3, nets: ["net:198.51.100.0/24"], not_evaluated: [...NOT_EVALUATED], partial: [...PARTIAL],
+    baseline: "used", without_baseline: [] });
   assert.equal(Target.parse(["1.2.3.4"]).report({}, []).window, null);
+  // without a baseline (22.12): the same keys in the same order as Python
+  const cold = t.report({}, [], false);
+  assert.deepEqual(Object.keys(cold), Object.keys(rep));
+  assert.equal(cold.baseline, "none");
+  assert.deepEqual(cold.without_baseline, ["outlier", "seen_before", "novelty", "rarity", "origin_bypass", "motif_novelty",
+    "extras_novelty", "learned_prototypes", "archetype", "campaign_history", "completeness_baseline"]);
+  assert.deepEqual(cold.without_baseline, [...WITHOUT_BASELINE]);
+  assert.ok(Object.isFrozen(WITHOUT_BASELINE));
 });
 
 // ----------------------------------------------------------------------------- SPL text
@@ -407,7 +417,9 @@ test("engine: a targeted detect of the demo IR (FULL CHAIN), errors, lookup, sta
   // runs / openRun / lookup
   const runs = await m.runs({}, host);
   assert.equal(runs[0].label, "IP 203.0.113.150");
-  assert.deepEqual(runs[0].target, { query: ["203.0.113.150"], cidrs: ["203.0.113.150/32"] });
+  assert.deepEqual(runs[0].target, { query: ["203.0.113.150"], cidrs: ["203.0.113.150/32"], baseline: "used" });
+  assert.equal(rep.target.baseline, "used");
+  assert.deepEqual(rep.target.without_baseline, []);
   const sum = await m.openRun({ runId: r.runId }, host);
   assert.deepEqual(sum.target, rep.target);
   const lk = await m.lookup({ runId: r.runId, query: "203.0.113.150" }, host);
@@ -429,6 +441,76 @@ test("engine: a targeted detect of the demo IR (FULL CHAIN), errors, lookup, sta
   assert.equal(lf.coverage, "results");
   assert.ok(lf.sessions.total >= 3 && lf.sessions.columns.session_id.length === 2);
   assert.ok(lf.sessions.columns.risk[0] >= lf.sessions.columns.risk[1]);
+});
+
+// ------------------------------------------------------------- without a baseline (22.12)
+
+const NOVELTY = new Set(["new_client", "novel_api_operation", "novel_country", "novel_host", "novel_method", "novel_ja4",
+  "novel_network", "novel_route", "novel_ua_family", "rare_route", "rare_ua", "rare_ja4", "unusual_hour"]);
+
+test("engine: a targeted detect without a baseline (no state loaded), the guards, and the Python report", { timeout: 900_000 }, async (t) => {
+  const mpath = join(DEMO, "manifest.json");
+  if (!existsSync(mpath)) return t.skip("no demo data");
+  const man = JSON.parse(readFileSync(mpath, "utf8"));
+  const host = { args: {}, emit: () => {} };
+  const m = engineMethods();
+  const s = (host.wpEngine = new EngineSession());
+  s.resetConfig();
+  s.setConfig({ config: JSON.parse(readFileSync(join(DEMO, man.config), "utf8")), replace: false });
+  assert.equal(s.state, null);
+  await assert.rejects(m.detect({ files: man.live.map(file) }, host), /baseline/i);              // need()
+  await assert.rejects(m.detect({ files: man.live.map(file), baseline: false }, host), /needs a target/);
+  await assert.rejects(m.detect({ files: man.live.map(file), target: { ips: ["203.0.113.150"] }, learn: true, baseline: false }, host), /never learns/);
+  const cfg0 = s.cfg, tuned0 = s.tuned;
+  const tr = man.target_report_cold || man.target_report;
+  const r = await m.detect({ files: man.live.map(file), target: { ips: ["203.0.113.150"], window: tr.window }, detail: false, baseline: false }, host);
+  assert.equal(s.state, null, "a run without a baseline never creates a state");
+  assert.equal(s.cfg, cfg0);
+  assert.equal(s.tuned, tuned0);
+  const rep = s.model(r.runId).r;
+  assert.equal(r.target.baseline, "none");
+  assert.deepEqual(rep.target.without_baseline, [...WITHOUT_BASELINE]);
+  assert.equal(rep.target.sessions, rep.results.length);              // detail forced on
+  assert.equal(rep.thresholds.outlier, null);
+  assert.deepEqual(rep.score_distribution, {});
+  for (const x of [...rep.anomalies, ...rep.results]) {
+    assert.ok(!x.types.includes("OUTLIER"));
+    assert.equal(x.nn_score, null);
+    assert.equal(x.nn_session, null);
+    assert.ok(x.signals.every((g) => !NOVELTY.has(g.kind)), x.session_id);
+  }
+  const a = rep.anomalies.find((x) => x.entity === "ip:203.0.113.150");
+  assert.ok(a, "203.0.113.150 is still flagged, by its pattern");
+  assert.deepEqual(a.types, ["PATTERN"]);
+  assert.equal(a.analysis.verdict, "likely_malicious");
+  assert.ok(a.analysis.risk_factors.every((f) => !/Very low similarity/.test(f.explanation)));
+  assert.equal(a.campaign.new, null);
+  assert.ok(rep.campaigns.length && rep.campaigns.every((c) => c.new === null));
+  assert.ok(rep.ips.rows.every((x) => x.baseline === null));
+  assert.equal(rep.ips.totals.baseline, null);
+  assert.equal(rep.ips.totals.new_malicious, null);
+  assert.equal(rep.ips.series.new, null);
+  const runs = await m.runs({}, host);
+  assert.equal(runs[0].label, "IP 203.0.113.150 (no baseline)");
+  assert.equal(runs[0].target.baseline, "none");
+  if (man.target_report_cold) {
+    assert.equal(sha(s.exportRun({ runId: r.runId, format: "canonical" }).text), man.target_report_cold.canonical_sha256);
+  }
+  // two runs give the same bytes
+  const r2 = await m.detect({ files: man.live.map(file), target: { ips: ["203.0.113.150"], window: tr.window }, baseline: false }, host);
+  assert.equal(s.exportRun({ runId: r2.runId, format: "canonical" }).text, s.exportRun({ runId: r.runId, format: "canonical" }).text);
+
+  // with a baseline loaded, a run without it leaves the state, the config and the tune result as they were
+  await s.buildBaseline({ files: man.baseline.map(file), name: "demo" });
+  await s.tune({ apply: man.flow.tune_apply });
+  const st = s.state, cfg = s.cfg, tuned = s.tuned, ver = st.version, scfg = canonical(st.cfg.toDict());
+  const r3 = await m.detect({ files: man.live.map(file), target: { ips: ["203.0.113.150"], window: tr.window }, baseline: false }, host);
+  assert.equal(s.state, st);
+  assert.equal(s.cfg, cfg);
+  assert.equal(s.tuned, tuned);
+  assert.equal(st.version, ver);
+  assert.equal(canonical(st.cfg.toDict()), scfg);
+  assert.equal(s.exportRun({ runId: r3.runId, format: "canonical" }).text, s.exportRun({ runId: r.runId, format: "canonical" }).text);
 });
 
 // ------------------------------------------------------------------------------- lookup
@@ -513,6 +595,48 @@ test("runDemoTarget scores on a scratch state and always restores the analyst's 
     }
     const old = { has: (m) => m !== "stashState", call: async () => ({}) };
     await assert.rejects(runDemoTarget(old, "data/", ["1.2.3.4"]), /cannot keep the current state aside/);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("runDemoTarget without a baseline: the reference config inside stash / restore, no build or tune", async () => {
+  const { runDemoTarget } = await import("../src/ui/demo.js");
+  const { sha256Hex } = await import("../src/ui/demo.js");
+  const text = "{\"cold\":1}";
+  const man = { config: "config.json", baseline: ["b.csv"], live: ["l.csv"], flow: { tune_apply: true, detail: true },
+    target_report: { query: ["203.0.113.150"], window: [1, 2], canonical_sha256: "used" },
+    target_report_cold: { query: ["203.0.113.150"], window: [1, 2], canonical_sha256: await sha256Hex(text) } };
+  const realFetch = globalThis.fetch;
+  const fetched = [];
+  globalThis.fetch = async (url) => { fetched.push(String(url)); return { ok: true, json: async () => (String(url).endsWith("manifest.json") ? man : { a: 1 }),
+    arrayBuffer: async () => new ArrayBuffer(4) }; };
+  try {
+    const calls = [], args = {};
+    const api = { has: () => true, call: async (m, a) => {
+      calls.push(m); args[m] = a;
+      if (m === "detect") return { runId: "run-3", target: { query: ["203.0.113.150"], baseline: "none" } };
+      if (m === "exportRun") return { text };
+      return {};
+    } };
+    const r = await runDemoTarget(api, "data/", ["203.0.113.150"], { baseline: false });
+    assert.deepEqual(calls, ["stashState", "resetConfig", "setConfig", "detect", "restoreState", "exportRun"]);
+    assert.equal(args.detect.baseline, false);
+    assert.equal(args.detect.learn, false);
+    assert.equal(args.detect.detail, true);
+    assert.deepEqual(args.detect.target, { ips: ["203.0.113.150"], window: [1, 2] });
+    assert.ok(!fetched.some((u) => u.endsWith("b.csv")), "the baseline IR is not fetched");
+    assert.equal(r.badge.ok, true);
+    assert.equal(r.badge.text, "targeted run without a baseline identical to the Python engine");
+    // no target_report_cold in the manifest: no badge
+    delete man.target_report_cold;
+    const r2 = await runDemoTarget(api, "data/", ["203.0.113.150"], { baseline: false });
+    assert.equal(r2.badge, null);
+    // a failing detect still restores
+    const bad = { has: () => true, call: async (m) => { calls.push(m); if (m === "detect") throw new Error("detect failed"); return {}; } };
+    calls.length = 0;
+    await assert.rejects(runDemoTarget(bad, "data/", ["203.0.113.150"], { baseline: false }), /detect failed/);
+    assert.equal(calls.at(-1), "restoreState");
   } finally {
     globalThis.fetch = realFetch;
   }

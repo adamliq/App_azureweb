@@ -1928,7 +1928,7 @@ def run(*, cfg, baseline: Sequence[str | Path], live: Sequence[str | Path],
         live_window: tuple[float, float] | None = None, tune_apply: bool = True,
         learn: bool = False, detail: bool = True, state_dir: str | Path | None = None,
         workers: int = 1, results_out: str | Path | None = None, prog=None,
-        target=None, context_input: dict | None = None) -> dict:
+        target=None, context_input: dict | None = None, use_baseline: bool = True) -> dict:
     """The browser's default flow in Python, exactly as the CLI runs it: `webprint baseline`
     on the baseline IR, `webprint tune --apply` (or tune only), `webprint detect --detail`
     with the heuristic analyst on the live IR. Returns {"report", "tune", "ir": counters}.
@@ -1938,17 +1938,25 @@ def run(*, cfg, baseline: Sequence[str | Path], live: Sequence[str | Path],
     input only (DESIGN.md section 24); the baseline is always built from the full baseline
     IR, the window recorded is `live_window`, and the state is never saved after detect.
 
+    `use_baseline=False` (a targeted run without a baseline, splunk/DESIGN.md 22.12): needs a
+    target and no baseline input; no baseline is built, tuned or saved, and the live input is
+    analysed from the window alone on a fresh empty state with `cfg` as given ("tune": None).
+
     `context_input` (a validated ctx_input v1, DESIGN.md section 28): its guarded ip_intel
     entries are appended to the detect run's threat_ips (never the baseline's, never saved),
     and report.context and the rows' ctx are built from it after the analyst."""
-    from .analyst import analyse_all
     from .config import Config
-    from .engine import State, aggs_from_paths, build_baseline, detect, tune
+    from .engine import State, aggs_from_paths, build_baseline, tune
     from .target import Target
     if target is not None and not isinstance(target, Target):
         target = Target.parse(target if isinstance(target, str) else list(target), live_window)
     if target is not None and learn:
         raise ValueError("a targeted run never learns")
+    if not use_baseline:
+        if target is None:
+            raise ValueError("a run without a baseline needs a target")
+        if baseline:
+            raise ValueError("a run without a baseline takes no baseline input")
     if context_input is not None and learn:
         # as the JS engine: the run-scoped feed would reach the learned profiles and vectors
         raise ValueError("a run with Splunk context never learns: its ip_intel feed is for "
@@ -1961,9 +1969,17 @@ def run(*, cfg, baseline: Sequence[str | Path], live: Sequence[str | Path],
             shutil.rmtree(sdir)
         irstats: Counter = Counter()
         bfile, lfile = tmp / "baseline.jsonl", tmp / "live.jsonl"
-        write_records(baseline, bfile, window=baseline_window, stats=irstats)
+        if use_baseline:
+            write_records(baseline, bfile, window=baseline_window, stats=irstats)
         lstats: Counter = Counter()
         write_records(live, lfile, window=live_window, stats=lstats)
+        if not use_baseline:
+            # webprint detect --no-baseline --config C --target-ip T --detail
+            st = State.cold(Config.from_dict(cfg.to_dict()))
+            st.cfg.workers = workers
+            st.store.block_cells = st.cfg.score_block_cells
+            return _run_detect(st, lfile, tmp, results_out, prog, target, context_input,
+                               False, True, None, irstats, lstats, None, baseline=False)
         # webprint baseline --config C (execution flags only change speed)
         bcfg = Config.from_dict(cfg.to_dict())
         bcfg.workers = workers
@@ -1985,28 +2001,38 @@ def run(*, cfg, baseline: Sequence[str | Path], live: Sequence[str | Path],
         st.cfg = Config.from_dict(st.cfg.to_dict())
         st.cfg.workers = workers
         st.store.block_cells = st.cfg.score_block_cells
-        static = list(st.cfg.threat_ips)
-        if context_input is not None:
-            from . import context
-            st.cfg.threat_ips, _ = context.threat_list(context_input, static)
-        dout = Path(results_out) if results_out else tmp / "report.results.jsonl"
-        with aggs_from_paths([lfile], st.cfg, prog=prog, target=target) as r:
-            report = detect(r, st, learn=learn, detail=detail, detail_out=dout, prog=prog)
-        analyse_all(report, "heuristic", None, campaign_min_keys=st.cfg.campaign_min_keys)
-        st.cfg.threat_ips = static                # the feed is run-scoped: never saved
-        if context_input is not None:
-            context.attach(report, context_input, st.cfg.to_dict())
-        if target is None and (learn or st.patterns_changed):
-            st.save(sdir)
-        results = None
-        if report.get("results_file") and not results_out:
-            results = [json.loads(x) for x in dout.read_text(encoding="utf-8").splitlines()
-                       if x.strip()]
-        return {"report": report, "tune": tres, "results": results,
-                "ir": {"baseline": dict(sorted(irstats.items())),
-                       "live": dict(sorted(lstats.items()))}}
+        return _run_detect(st, lfile, tmp, results_out, prog, target, context_input, learn,
+                           detail, tres, irstats, lstats, sdir)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _run_detect(st, lfile, tmp, results_out, prog, target, context_input, learn, detail, tres,
+                irstats, lstats, sdir, baseline: bool = True) -> dict:
+    """run(): the detect step and the analyst on the live records."""
+    from .analyst import analyse_all
+    from .engine import aggs_from_paths, detect
+    static = list(st.cfg.threat_ips)
+    if context_input is not None:
+        from . import context
+        st.cfg.threat_ips, _ = context.threat_list(context_input, static)
+    dout = Path(results_out) if results_out else tmp / "report.results.jsonl"
+    with aggs_from_paths([lfile], st.cfg, prog=prog, target=target) as r:
+        report = detect(r, st, learn=learn, detail=detail, detail_out=dout, prog=prog,
+                        baseline=baseline)
+    analyse_all(report, "heuristic", None, campaign_min_keys=st.cfg.campaign_min_keys)
+    st.cfg.threat_ips = static                # the feed is run-scoped: never saved
+    if context_input is not None:
+        context.attach(report, context_input, st.cfg.to_dict())
+    if baseline and target is None and (learn or st.patterns_changed):
+        st.save(sdir)
+    results = None
+    if report.get("results_file") and not results_out:
+        results = [json.loads(x) for x in dout.read_text(encoding="utf-8").splitlines()
+                   if x.strip()]
+    return {"report": report, "tune": tres, "results": results,
+            "ir": {"baseline": dict(sorted(irstats.items())),
+                   "live": dict(sorted(lstats.items()))}}
 
 
 # ============================================================================== demo
@@ -2048,6 +2074,12 @@ def demo(out: str | Path, seed: int = 7, days: int = 10, workers: int = 1) -> di
         tcanon = canonical(tres["report"])
         tpath = out / "report.target.py.json.gz"
         _write_gz(tpath, tcanon)
+        # the same address without a baseline (splunk/DESIGN.md 22.12): the window alone
+        cres = run(cfg=json.loads(cfg_text), baseline=[], live=live, live_window=lw,
+                   target=list(DEMO_TARGET), workers=workers, use_baseline=False)
+        ccanon = canonical(cres["report"])
+        cpath = out / "report.target_cold.py.json.gz"
+        _write_gz(cpath, ccanon)
         manifest = {
             "ir": IR_VERSION, "webprint": __version__, "seed": seed, "days": days,
             "config": "config.json",
@@ -2064,6 +2096,11 @@ def demo(out: str | Path, seed: int = 7, days: int = 10, workers: int = 1) -> di
                               "canonical_sha256": hashlib.sha256(tcanon.encode("utf-8")).hexdigest(),
                               "sessions": tres["report"].get("sessions"),
                               "anomalies": len(tres["report"].get("anomalies") or [])},
+            "target_report_cold": {
+                "query": list(DEMO_TARGET), "window": list(lw), "file": cpath.name,
+                "canonical_sha256": hashlib.sha256(ccanon.encode("utf-8")).hexdigest(),
+                "sessions": cres["report"].get("sessions"),
+                "anomalies": len(cres["report"].get("anomalies") or [])},
         }
         (out / "manifest.json").write_text(json.dumps(manifest, indent=1, sort_keys=True) + "\n",
                                            encoding="utf-8")
@@ -2247,7 +2284,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--window")
     p = sub.add_parser("run", help="baseline → tune (apply) → detect → analyst on IR")
     p.add_argument("--config")
-    p.add_argument("--baseline", nargs="+", required=True)
+    p.add_argument("--baseline", nargs="+", help="the baseline IR (required unless --no-baseline)")
     p.add_argument("--live", nargs="+", required=True)
     p.add_argument("--baseline-window")
     p.add_argument("--live-window")
@@ -2264,6 +2301,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                         "entries to WEB-031 and adds report.context")
     p.add_argument("--target-ip", action="append", metavar="IP|CIDR",
                    help="targeted detect of the live input (repeatable, commas allowed)")
+    p.add_argument("--no-baseline", action="store_true",
+                   help="analyse --target-ip from the live window alone: no baseline is built "
+                        "or tuned (never with --baseline, --baseline-window, --no-tune, "
+                        "--tune-out, --state or --learn)")
     p = sub.add_parser("canonical", help="a report (or any JSON) in canonical form")
     p.add_argument("file")
     sub.add_parser("macros", help="the text of default/macros.conf")
@@ -2307,6 +2348,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         tgt = _target_arg(a.target_ip, a.learn, lw)
         if tgt is False:
             return 2
+        if a.no_baseline:
+            bad = [f for f, v in (("--baseline", a.baseline), ("--baseline-window",
+                                                               a.baseline_window),
+                                  ("--no-tune", a.no_tune), ("--tune-out", a.tune_out),
+                                  ("--state", a.state), ("--learn", a.learn)) if v]
+            if tgt is None or bad:
+                print("--no-baseline needs --target-ip" if tgt is None else
+                      f"--no-baseline cannot be used with {', '.join(bad)}", file=sys.stderr)
+                return 2
+        elif not a.baseline:
+            print("--baseline is required unless --no-baseline", file=sys.stderr)
+            return 2
         cfg = json.loads(Path(a.config).read_text(encoding="utf-8")) if a.config else {}
         ctx_in = None
         if a.context_input:
@@ -2319,11 +2372,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             for w in warns:
                 print(f"warning: {w}", file=sys.stderr)
         try:
-            res = run(cfg=cfg, baseline=a.baseline, live=a.live, context_input=ctx_in,
+            res = run(cfg=cfg, baseline=a.baseline or [], live=a.live, context_input=ctx_in,
                       baseline_window=_windows_arg(a.baseline_window),
                       live_window=lw,
                       tune_apply=not a.no_tune, learn=a.learn, state_dir=a.state,
-                      workers=a.workers, results_out=a.results, target=tgt)
+                      workers=a.workers, results_out=a.results, target=tgt,
+                      use_baseline=not a.no_baseline)
         except ValueError as e:
             if ctx_in is None:
                 raise

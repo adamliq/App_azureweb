@@ -60,6 +60,12 @@ export class State {
     if (this._embedder === null) this._embedder = new HashingEmbedder(this.store.dim, this.stop_tokens);
     return this._embedder;
   }
+  /** engine.State.cold: a fresh, empty, in-memory state for a targeted run without a baseline
+   * (splunk/DESIGN.md 22.12): nothing learned, nothing saved */
+  static cold(cfg) {
+    return new State(cfg, new ProfileStore(cfg),
+      new SparseStore({ dim: DIM, segmentRows: cfg.segment_rows, blockCells: cfg.score_block_cells }));
+  }
   /** What State.save followed by State.load changes in memory */
   settle() {
     this.profiles.settle();
@@ -310,7 +316,7 @@ async function clusters(lives, Q, nn, cfg, runtime = null) {
  * the pool or the GPU; the result is identical.
  */
 export async function detect(run, state, { learn = false, detail = false, patternReadonly = false,
-  episodes = null, runtime = null, progress = null, target = null } = {}) {
+  episodes = null, runtime = null, progress = null, target = null, baseline = true } = {}) {
   // a targeted run (engine/target.js, splunk/DESIGN.md 22.4): never learns, patterns read-only,
   // no CLUSTER, no populations / emerging, report.target
   if (target === null) target = run.target || null;
@@ -318,13 +324,23 @@ export async function detect(run, state, { learn = false, detail = false, patter
     if (learn) throw new Error("a targeted run never learns");
     patternReadonly = true;
   }
+  // without a baseline (22.12): a target and an empty state (State.cold); nothing is compared
+  // with past behaviour (no OUTLIER, novelty or seen-before) and the results are always kept
+  const cold = !baseline;
+  if (cold) {
+    if (target === null) throw new Error("a run without a baseline needs a target");
+    if (state.store.size || state.version || state.profiles.size || (state.patterns !== null && state.patterns !== undefined)) {
+      throw new Error("a run without a baseline needs an empty state (State.cold)");
+    }
+    detail = true;
+  }
   const cfg = state.cfg;
   const step = progress || (() => {});
   const batch = run.batch;
   const stats = run.parse_stats, window = run.window, nRequests = run.requests, sources = run.sources;
   if (episodes === null) episodes = [...(run.episodes || [])];
   const wafTrunc = run.blocks.truncated;
-  const pctx = cfg.patterns && PATTERNS ? PATTERNS.PatternCtx.forDetect(state, detail, patternReadonly, target !== null) : null;
+  const pctx = cfg.patterns && PATTERNS ? PATTERNS.PatternCtx.forDetect(state, detail, patternReadonly, target !== null, cold) : null;
   step("fingerprint");
   const emb = state.embedder;
   const items = [];
@@ -334,7 +350,7 @@ export async function detect(run, state, { learn = false, detail = false, patter
   run.parts.forEach((part, pno) => {
     const blk = [];
     for (const a of run.iterPart(part)) {
-      const fp = fingerprintAgg(a, state.profiles, cfg, batch);
+      const fp = fingerprintAgg(a, state.profiles, cfg, batch, null, { cold });
       blk.push({ a, fp, row: emb.embedOne(fp.tokens), part: pno });
     }
     const pats = pctx ? pctx.liveBlock(blk) : blk.map(() => [null, null]);
@@ -380,7 +396,7 @@ export async function detect(run, state, { learn = false, detail = false, patter
   const types = lives.map(() => []);
   for (let j = 0; j < lives.length; j++) {
     if (empty) nn[j] = -1.0;
-    if (nn[j] < cfg.outlier_threshold) types[j].push("OUTLIER");
+    if (nn[j] < cfg.outlier_threshold && !cold) types[j].push("OUTLIER");     // no OUTLIER without a baseline
   }
   step("clusters");
   const [cls, member, clTrunc] = target !== null ? [new Map(), new Map(), 0] : await clusters(lives, Q, nn, cfg, runtime);
@@ -411,7 +427,7 @@ export async function detect(run, state, { learn = false, detail = false, patter
     for (const i of byPeer.get(x.entity) || []) if (i !== j) related.add(lives[i].sid);
     const cl = member.get(j);
     const a = { session_id: x.sid, entity: x.entity, display: x.display, kind: x.kind, start: x.start, end: x.end,
-      requests: x.requests, types: types[j], nn_score: pyRound(nn[j], 6),
+      requests: x.requests, types: types[j], nn_score: cold ? null : pyRound(nn[j], 6),
       nn_session: nnRow[j] >= 0 ? store.sid(nnRow[j]) : null,
       own_history_score: own[j] === null ? null : pyRound(own[j], 6),
       cluster: cl ? cls.get(cl[0]).summary : null,
@@ -458,7 +474,7 @@ export async function detect(run, state, { learn = false, detail = false, patter
     window: window ? { start: isoZ(window[0]), end: isoZ(window[1]) } : null,
     parse_stats: new Map(Object.entries(stats).sort((x, y) => cmpStr(x[0], y[0]))),
     enrichment: enr.status,
-    thresholds: { outlier: cfg.outlier_threshold, cluster: cfg.cluster_threshold },
+    thresholds: { outlier: cold ? null : cfg.outlier_threshold, cluster: cfg.cluster_threshold },
     score_distribution: scores.length ? { p1: pyRound(percentile(scores, 1), 4), p50: pyRound(percentile(scores, 50), 4) } : {},
     clusters: [...cls.keys()].sort((x, y) => Number(x.slice(1)) - Number(y.slice(1))).map((c) => cls.get(c).summary),
     anomalies,
@@ -471,13 +487,14 @@ export async function detect(run, state, { learn = false, detail = false, patter
   const ser = RU.seriesNew(window);
   for (const x of lives) RU.seriesAdd(ser, x.start, x.requests, x.cls);
   report.classify.series = RU.seriesOut(ser);
-  if (target !== null) report.target = target.report(stats, lives);
+  if (target !== null) report.target = target.report(stats, lives, !cold);
   if (prun) prun.finish(report, anomalies);
   if (trunc) report.anomalies_truncated = trunc;
   if (clTrunc) report.clusters_truncated = clTrunc;
   if (wafTrunc) report.waf_index_truncated = wafTrunc;
   // report.assets (DESIGN.md 27) is set by ipstats.build; its summary line goes to the progress log
   report.ips = IPS.build({ fold: ipFold, lives, types, prun, run, state, report, window, targeted: target !== null,
+    compared: !cold,
     log: (line) => step({ stage: "assets", detail: line }) });
   cisa.reportFinal(report.cisa);
   if (detail) {
@@ -488,7 +505,7 @@ export async function detect(run, state, { learn = false, detail = false, patter
       const cl = member.get(j);
       const row = rowOf(Q, j);
       const r = { session_id: x.sid, entity: x.entity, display: x.display, kind: x.kind, start: x.start, end: x.end,
-        types: types[j], nn_score: pyRound(nn[j], 6), nn_session: nnRow[j] >= 0 ? store.sid(nnRow[j]) : null,
+        types: types[j], nn_score: cold ? null : pyRound(nn[j], 6), nn_session: nnRow[j] >= 0 ? store.sid(nnRow[j]) : null,
         own_history_score: own[j] === null ? null : pyRound(own[j], 6), cluster: cl ? cl[0] : null,
         signals: fpd ? fpd.signals.map(signalOut) : [],
         fingerprint: fpd ? Fingerprint.fromDict(fpd).text : "",

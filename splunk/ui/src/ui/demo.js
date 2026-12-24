@@ -57,35 +57,46 @@ export async function runDemo(api, dataBase, { progress = () => {}, signal = nul
  * the run fails or is cancelled. A targeted run never changes the state. When the target is the
  * manifest's, the canonical report is compared with Python's, giving a parity badge; otherwise
  * badge is null.
+ * baseline: false (22.12): the same reference config (still inside stash / restore, which puts
+ * the analyst's config back), but no baseline is built or tuned: the address is analysed from
+ * the window alone, and the badge compares with manifest.target_report_cold (none without it).
  */
-export async function runDemoTarget(api, dataBase, ips, { signal = null } = {}) {
+export async function runDemoTarget(api, dataBase, ips, { signal = null, baseline = true } = {}) {
   if (!api.has("stashState") || !api.has("restoreState")) throw new Error("this engine build cannot keep the current state aside");
   const man = await (await fetch(`${dataBase}manifest.json`, { credentials: "same-origin" })).json();
-  const tr = man.target_report || null;
+  const cold = baseline === false;
+  const tr = (cold ? man.target_report_cold : man.target_report) || null;
   const files = async (names) => Promise.all(names.map(async (n) => ({ name: n, data: await fetchBytes(`${dataBase}${n}`) })));
   const config = man.config ? await (await fetch(`${dataBase}${man.config}`)).json() : null;
-  const base = await files(man.baseline);
+  const base = cold ? [] : await files(man.baseline);
   const live = await files(man.live);
-  const window = Array.isArray(tr?.window) ? tr.window : null;
+  const win = man.target_report?.window ?? man.target_report_cold?.window;
+  const window = Array.isArray(win) ? win : null;
   await api.call("stashState");
   let run;
   try {
     // the reference config on top of the defaults, as runDemo sets it on a fresh page
     if (config && api.has("resetConfig")) await api.call("resetConfig");
     if (config && api.has("setConfig")) await api.call("setConfig", { config, replace: false });
-    await api.call("buildBaseline", { files: base, name: "demo", mode: "replace" }, { transfer: base.map((f) => f.data), signal });
-    await api.call("tune", { apply: man.flow?.tune_apply !== false }, { signal });
-    run = await api.call("detect", { files: live, learn: false, detail: man.flow?.detail !== false, target: { ips, window } },
-      { transfer: live.map((f) => f.data), signal });
+    if (cold) {
+      run = await api.call("detect", { files: live, learn: false, detail: true, target: { ips, window }, baseline: false },
+        { transfer: live.map((f) => f.data), signal });
+    } else {
+      await api.call("buildBaseline", { files: base, name: "demo", mode: "replace" }, { transfer: base.map((f) => f.data), signal });
+      await api.call("tune", { apply: man.flow?.tune_apply !== false }, { signal });
+      run = await api.call("detect", { files: live, learn: false, detail: man.flow?.detail !== false, target: { ips, window } },
+        { transfer: live.map((f) => f.data), signal });
+    }
   } finally {
     await api.call("restoreState");
   }
   let badge = null;
   if (tr && JSON.stringify(run.target?.query || []) === JSON.stringify(tr.query || []) && api.has("exportRun")) {
     const got = await sha256Hex((await api.call("exportRun", { runId: run.runId, format: "canonical" })).text);
+    const what = cold ? "targeted run without a baseline" : "targeted run";
     badge = got === tr.canonical_sha256
-      ? { ok: true, text: "targeted run identical to the Python engine", detail: `${(tr.query || []).join(", ")}: sha-256 ${got}` }
-      : { ok: false, text: "targeted run differs from the Python engine", detail: `browser ${got}, Python ${tr.canonical_sha256}` };
+      ? { ok: true, text: `${what} identical to the Python engine`, detail: `${(tr.query || []).join(", ")}: sha-256 ${got}` }
+      : { ok: false, text: `${what} differs from the Python engine`, detail: `browser ${got}, Python ${tr.canonical_sha256}` };
   }
   return { run, badge, window };
 }
@@ -94,6 +105,7 @@ export async function runDemoTarget(api, dataBase, ips, { signal = null } = {}) 
 export async function demoLiveWindow(dataBase) {
   try {
     const man = await (await fetch(`${dataBase}manifest.json`, { credentials: "same-origin" })).json();
-    return Array.isArray(man.target_report?.window) ? man.target_report.window : null;
+    const w = man.target_report?.window ?? man.target_report_cold?.window;
+    return Array.isArray(w) ? w : null;
   } catch { return null; }
 }

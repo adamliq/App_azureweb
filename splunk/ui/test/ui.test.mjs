@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync, mkdtempSync, readdirSync, statSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdtempSync, readdirSync, statSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -378,6 +378,44 @@ test("checkSearch and checkTarget validate with the grammar's messages", async (
   assert.equal(checkTarget("").ok, false);
   assert.equal(checkTarget("").message, "");
   assert.match(checkTarget(Array.from({ length: 17 }, (_, i) => `10.0.${i}.1`).join(",")).message, /At most 16/);
+});
+
+test("the banner and the Threat IPs model of a targeted run without a baseline (22.12)", async () => {
+  const { targetBanner } = await import("../src/ui/model/lookup.js");
+  const { TARGET_LABELS, targetWithoutBaseline, BASELINE_NOT_COMPARED } = await import("../src/ui/labels.js");
+  const { WITHOUT_BASELINE } = await import("../src/engine/target.js");
+  const { BASELINE_RANK } = await import("../src/ui/model/ips.js");
+  for (const k of WITHOUT_BASELINE) assert.ok(TARGET_LABELS.without_baseline[k], `label for ${k}`);
+  assert.equal(targetWithoutBaseline("outlier"), "outlier score (OUTLIER)");
+  assert.equal(BASELINE_NOT_COMPARED, "not compared");
+  assert.equal(BASELINE_RANK[null], undefined);           // sorts with rank 0, after returning
+  const base = { query: ["203.0.113.150"], cidrs: ["203.0.113.150/32"], window: null, requests: 9, sessions: 2,
+    not_evaluated: ["cluster"], partial: ["campaign"], claimed_requests: 0 };
+  const used = targetBanner(base);                         // an older run: no baseline key reads as used
+  assert.equal(used.noBaseline, false);
+  assert.deepEqual(used.withoutBaseline, []);
+  assert.equal(targetBanner({ ...base, baseline: "used", without_baseline: [] }).noBaseline, false);
+  const b = targetBanner({ ...base, baseline: "none", without_baseline: [...WITHOUT_BASELINE] });
+  assert.equal(b.noBaseline, true);
+  assert.equal(b.sessions, 2);
+  assert.deepEqual(b.withoutBaseline, WITHOUT_BASELINE.map((k) => TARGET_LABELS.without_baseline[k]));
+  // the Threat IPs model: compared false, the baseline split null
+  const p = join(DEMO, "report.target_cold.py.json.gz");
+  const rep = existsSync(p) ? JSON.parse(gunzipSync(readFileSync(p)).toString("utf8")) : null;
+  if (rep) {
+    const m = new ReportModel(rep, { runId: "c" });
+    const s = m.ipsSummary();
+    assert.equal(s.compared, false);
+    assert.equal(s.malicious.baseline, null);
+    assert.equal(m.summary().target.baseline, "none");
+    assert.equal(m.summary().campaigns.new, null);
+    const tb = targetBanner(m.summary().target);
+    assert.equal(tb.noBaseline, true);
+  }
+  const t = JSON.parse(gunzipSync(readFileSync(join(DEMO, "report.target.py.json.gz"))).toString("utf8"));
+  const mt = new ReportModel(t, { runId: "t" });
+  assert.equal(mt.ipsSummary().compared, true);
+  assert.notEqual(mt.summary().campaigns.new, null);
 });
 
 test("the targeted banner names the target, the window and what is not evaluated", async () => {

@@ -19,12 +19,20 @@ export function TargetBanner({ target, onInvestigate }) {
           </span>
           {onInvestigate && <button class="wp-btn sm" type="button" onClick={onInvestigate}>Investigate</button>}
         </div>
+        {b.noBaseline && <div class="line" data-testid="target-banner-nobaseline">
+          <span class="msgs"><b>No baseline:</b> nothing was compared with past behaviour. Not available: {b.withoutBaseline.join(", ")}.</span>
+        </div>}
+        {b.noBaseline && <div class="line">
+          <span class="msgs">Only sessions that match a pattern are flagged{b.sessions ? <>, so 0 flagged is possible. All {b.sessions.toLocaleString("en-US")} {b.sessions === 1 ? "session is" : "sessions are"} listed in Investigate.</> : "."}</span>
+        </div>}
         <details class="wp-details">
           <summary>What a targeted run leaves out</summary>
           <div class="wp-small">
             {b.notEvaluated.length > 0 && <div><b>Not evaluated:</b> {b.notEvaluated.join(", ")}.</div>}
             {b.partial.length > 0 && <div><b>Partial</b> (computed from the target's sessions and the baseline only): {b.partial.join(", ")}.</div>}
-            <div>Per-session results (outliers, patterns, signals, fingerprints, neighbours, kill chains) are complete. A targeted run never learns.</div>
+            {b.noBaseline && <div><b>Without a baseline</b> (nothing compared with past behaviour): {b.withoutBaseline.join(", ")}.</div>}
+            <div>{b.noBaseline ? "Patterns, signals, fingerprints and kill chains from the window are complete; outlier scores, neighbours, seen-before and novelty are not evaluated."
+              : "Per-session results (outliers, patterns, signals, fingerprints, neighbours, kill chains) are complete."} A targeted run never learns.</div>
           </div>
         </details>
       </div>
