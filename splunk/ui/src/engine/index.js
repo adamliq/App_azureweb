@@ -7,7 +7,7 @@
 // run's report, so the views see the same shapes for engine runs and imported Python reports.
 
 import { Config, FIELD_TYPES } from "./config.js";
-import { RecordReader } from "./records.js";
+import { RecordReader, Interner } from "./records.js";
 import { SLICE_CATEGORY, KEY as CISA_KEY, tables as cisaTables, matcherOfIds as cisaMatcherOfIds } from "./cisa.js";
 import { PlanBuilder } from "./plan.js";
 import { State, buildBaseline, detect, extendBaseline, tune } from "./pipeline.js";
@@ -293,6 +293,8 @@ export class EngineSession {
     const diag = new IrDiag();
     const onRow = (row) => diag.row(row);
     const onRecord = (rec) => pb.add(rec);
+    // one string table for the whole ingest (O2): text cells come out flat and repeated values shared
+    const interner = new Interner();
     let bytes = 0, next = 16 << 20, nextTick = 1 << 20;
     const tk = new Ticker(16);               // freeze gate (sleeping tabs) and page-thread yields
     if (files) {
@@ -301,7 +303,7 @@ export class EngineSession {
       const size = files.reduce((n, f) => n + (f.data?.byteLength || 0), 0);
       step({ stage: "ingest", unit: "bytes", ...(gz ? {} : { total: size, totalKind: "exact" }), done: 0, detail: `${files.length} file${files.length === 1 ? "" : "s"}` });
       for (const f of files) {
-        const rr = new RecordReader(onRecord, { onRow, slices: true });   // + its ~end tag record
+        const rr = new RecordReader(onRecord, { onRow, slices: true, interner });   // + its ~end tag record
         for await (const piece of fileTextPieces(f.data)) {
           rr.push(piece);
           await tk.maybe();
@@ -328,7 +330,7 @@ export class EngineSession {
         target: got.plan?.target || null };
       step({ stage: "parse", total: got.rows, totalKind: "estimate", unit: "records", done: 0 });
       for (let i = 0; i < got.texts.length; i++) {
-        const rr = new RecordReader(onRecord, { onRow });
+        const rr = new RecordReader(onRecord, { onRow, interner });
         rr.push(got.texts[i]);
         rr.end();
         got.texts[i] = null;                 // let the chunk go

@@ -26,6 +26,50 @@ for (const t of SLOTS.values()) {
   }
 }
 
+// O2 (splunk/PERFORMANCE.md "Memory guard"): a cell the reader cuts out of a text piece is a V8
+// sliced string (13 characters or more) that keeps the whole piece alive for as long as the
+// record sits in the shuffle. Every text cell of 13+ characters is therefore either interned
+// (one flat copy per distinct value, shared: resource ids, user agents, hosts) or copied flat
+// (values that hardly repeat: tracking references, times). Each slot starts interned and turns
+// to copying when most of its first values are new. Only string identity changes, never a value,
+// so records, reports and their bytes are the same.
+let SLOT_IX = 0;
+for (const t of SLOTS.values()) for (const sl of t.slots) sl.ix = SLOT_IX++;
+const SHORT = 13;               // V8 copies shorter substrings itself
+const PROBE = 512;              // values a slot is watched for before it may switch to copying
+
+/** A fresh flat (sequential) copy of a string; never a slice of its parent. */
+export const flatCopy = (s) => JSON.parse(JSON.stringify(s));
+
+/** Per-ingest string table of recordOf (bounded: cleared when full; at most `max` entries). */
+export class Interner {
+  constructor(max = 65536) {
+    this.map = new Map();
+    this.max = max;
+    this.seen = new Uint32Array(SLOT_IX);
+    this.miss = new Uint32Array(SLOT_IX);
+    this.copy = new Uint8Array(SLOT_IX);    // 1: the slot copies instead of interning
+    this.last = new Array(SLOT_IX).fill(""); // each slot's last value (a run of equal values skips the table)
+  }
+
+  cell(ix, s) {
+    if (s.length < SHORT) return s;
+    if (this.copy[ix]) return flatCopy(s);
+    const l = this.last[ix];
+    if (l === s) { this.seen[ix]++; return l; }
+    const m = this.map;
+    let v = m.get(s);
+    if (v !== undefined) { this.seen[ix]++; this.last[ix] = v; return v; }
+    v = flatCopy(s);
+    this.last[ix] = v;
+    if (m.size >= this.max) m.clear();
+    m.set(v, v);
+    const n = ++this.seen[ix], k = ++this.miss[ix];
+    if (n >= PROBE && k * 2 > n) this.copy[ix] = 1;
+    return v;
+  }
+}
+
 function setdefault(o, k, v) {
   if (Object.hasOwn(o, k)) return;
   // a plain store is the same own data property for every key but "__proto__" (the only
@@ -55,8 +99,9 @@ export function decodeTyped(type, s) {
   return v;
 }
 
-/** ir.row_to_record with Python value types; null for the sentinel and unknown codes. */
-export function recordOf(row) {
+/** ir.row_to_record with Python value types; null for the sentinel and unknown codes.
+ * `it` (an Interner): text cells come out flat (O2), not slices of the row's text piece. */
+export function recordOf(row, it = null) {
   const cat = row[0];
   const t = SLOTS.get(cat);
   if (t) {
@@ -67,7 +112,8 @@ export function recordOf(row) {
       const s = row[k + 1];
       if (!s) continue;
       const slot = sl[k];
-      const v = slot.type ? decodeTyped(slot.type, s) : s;
+      // a typed cell is parsed into new strings, except the text types (lastseg, rid)
+      const v = slot.type && slot.type !== "lastseg" && slot.type !== "rid" ? decodeTyped(slot.type, s) : it ? it.cell(slot.ix, s) : s;
       if (slot.fresh) (slot.level === "p" ? props : rec)[slot.name] = v;
       else setdefault(slot.level === "p" ? props : rec, slot.name, v);
     }
@@ -96,15 +142,17 @@ import { SLICE_CATEGORY } from "./cisa.js";
  *   const rr = new RecordReader((rec) => ...);  rr.push(piece); ...; rr.end();
  */
 export class RecordReader {
-  constructor(onRecord, { windows = null, stats = null, onRow = null, slices = false } = {}) {
+  constructor(onRecord, { windows = null, stats = null, onRow = null, slices = false, interner = undefined } = {}) {
     this.onRecord = onRecord;
     this.slices = slices;
+    // null: cells stay slices of the text (tests of the reader alone); default: a reader's own table
+    const it = interner === undefined ? new Interner() : interner;
     let filter = null;
     const r = this.reader = new IrReader((row) => {
       if (onRow) onRow(row);
       filter ??= makeRowFilter({ windows, meta: r.meta, stats });
       if (!filter(row)) return;
-      const rec = recordOf(row);
+      const rec = recordOf(row, it);
       if (rec === null) { if (stats) stats.ir_unknown_rows = (stats.ir_unknown_rows || 0) + 1; return; }
       onRecord(rec);
     });

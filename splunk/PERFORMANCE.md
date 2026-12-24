@@ -316,9 +316,39 @@ the smallest old space that fits falls from 464 MB to **254 MB**, the same as wi
 export (259 MB at 01db58d), so the export is no longer the ceiling; the T-MEM ceiling is now
 320 MB.
 
-Findings not acted on yet: parsed field values are V8 sliced strings that pin their ~17 KB
-parent text (48.8 of 50.2 MB of the sliced strings at 100k live rows); splitting a window into
-partitions that spill to OPFS; opt-in sampling (`allow: "sample"` is rejected for now).
+### Flat, interned text cells (O2)
+
+A cell the IR reader cuts out of a text piece is a V8 *sliced string* (13 characters or more):
+it keeps the whole piece alive for as long as the record is held (48.8 of 50.2 MB of the sliced
+strings at 100k live rows pinned their ~17 KB parent text). `recordOf` now takes an `Interner`,
+one per ingest: every text cell of 13+ characters is either interned (one flat copy per distinct
+value, shared: resource ids, user agents, hosts; a slot's last value is checked first) or copied
+flat (`JSON.parse(JSON.stringify(s))`, the copy that V8 always makes sequential), for slots
+whose first 512 values are mostly new (tracking references, times). The table holds at most
+65 536 values and is cleared when full. Typed cells are already new strings (JSON.parse copies).
+Only string identity changes, so records and reports are the same (records compared with and
+without the table on the demo IR; the demo and bench shas are unchanged).
+
+Chromium, `pipeline_bench.cjs --rung js`, one Analyse after baseline and tune (before = O-EXP):
+
+| Case | Peak worker heap before | after | Peak renderer RSS before | after | Total time before | after |
+|---|---|---|---|---|---|---|
+| 1M, Export JSON (Blob) | 1 472 MB | **982 MB** | 2 380 MB | 2 123 MB | 47.1 s | 48.7 s |
+| 1M, canonical digest | 1 477 MB | **960 MB** | 2 171 MB | 1 823 MB | 47.6 s | 49.7 s |
+| 1.5M, Export JSON (Blob) | 2 031 MB | **1 268 MB** | 3 357 MB | 2 394 MB | 66.5 s | 73.0 s |
+| 1.5M, no export (two runs each) | 2 008 / 2 007 MB | **1 259 / 1 286 MB** | 2 818 / 2 840 MB | 2 382 / 2 387 MB | 63.0 / 63.8 s | 66.2 / 65.1 s |
+
+Peaks per stage fall most where records are held: 1M buildBaseline ingest 560 -> 356 MB, JOIN
+787 -> 530 MB, REDUCE 930 -> 511 MB; detect JOIN 895 -> 627 MB, fingerprint 1 287 -> 982 MB.
+The peak is now the detect ingest (fetched text plus records) or fingerprinting. The time gate
+(+5%) holds: the reader alone is about 13% slower (Node, 500 160 baseline rows: 2.7 -> 3.1 s,
+four runs each), the whole run about 3-4% (1.5M, two runs each; single runs vary by more).
+Node T-MEM: the smallest old space falls from 254 to **170 MB** (ceiling now 224 MB); the heap
+retained after baseline+tune and three Analyses falls from 53, 200, 287, 288 MB to 27, 126,
+213, 214 MB.
+
+Findings not acted on yet: splitting a window into partitions that spill to OPFS; opt-in
+sampling (`allow: "sample"` is rejected for now).
 
 ## Sizing guidance
 
