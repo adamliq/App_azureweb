@@ -3135,7 +3135,11 @@ high-cardinality limit drops to about 1 million addresses per 4 GB worker, or 1.
 * `components/AssetStrip.jsx`, `AssetTable.jsx` (`role="grid"`, roving tabindex) and
   `AssetDetail.jsx` (the pinned detail, built from text nodes).
 * `views/assets.jsx`: controls, legend, caption, canvas keyboard with a polite live region,
-  notes, reason and re-run states.
+  notes, reason and re-run states. The "Anomalous IPs only" / "Anomalous or CISA IPs only"
+  toggle starts unchecked for every run (all columns, anomalous or not, are shown; the
+  caption, the "other" note and the counts follow the toggle). The engine still writes
+  `report.assets.defaults.anomalous_only` (report bytes and parity unchanged), but the UI no
+  longer uses it as the initial state.
 * `app.jsx`: the tab; `investigate(q, {hosts, resource, resourceName})`, with the filter kept in
   `#investigate?hosts=...`.
 * `engine/lookup.js`: an optional `hosts` filter.

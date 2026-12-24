@@ -296,7 +296,8 @@ async function assetsFlow(page, report, { shots = false } = {}) {
     out.shown = 0;
     return out;
   }
-  const anomalousOnly = !m.targeted;
+  // the "Anomalous IPs only" toggle starts unchecked for every run: every column is shown
+  const anomalousOnly = false;
   const shown = A.shownColumns(m, anomalousOnly);
   const other = A.otherColumn(m, shown);
   out.rows = m.rows.length; out.cols = m.cols.length; out.shown = shown.length; out.cells = m.cells.length;
@@ -855,7 +856,7 @@ function markdown(r) {
   if (r.threatIps) lines.push("", `Threat IPs on the full run: ${r.threatIps.row}; Azure resources ${r.threatIps.resources.join(", ")}; ${r.threatIps.links} portal links in the Metrics card.`);
   if (r.cisa) lines.push("", `CISA ARTEX on the full run: tile ${r.cisa.tile}, ${r.cisa.rows} Threat IPs row(s) (badge ${r.cisa.badge}), ${r.cisa.anomalies} anomalies with a CISA block, ids ${r.cisa.ids.join(", ")}; Settings: ${r.cisa.status.split(".")[0]}.`);
   if (r.cisaFixture) lines.push("", `CISA fixture report through the file input: ${r.cisaFixture.anomalies} anomalies with a CISA block, ${r.cisaFixture.anomIds} indicator ids in their session panels, ${r.cisaFixture.ids} ids in report.cisa, Threat IPs tile ${r.cisaFixture.tile}.`);
-  if (r.assets) lines.push("", `Asset engagement on the full run: ${r.assets.rows} rows (${r.assets.names.join(", ")}), ${r.assets.cols} columns in report.assets, ${r.assets.shown} shown (anomalous or CISA), ${r.assets.cells} table cells equal to the report; exact other ${r.assets.other.join(", ")}; caption "${r.assets.caption}"; pinned ${r.assets.detail}.`);
+  if (r.assets) lines.push("", `Asset engagement on the full run: ${r.assets.rows} rows (${r.assets.names.join(", ")}), ${r.assets.cols} columns in report.assets, ${r.assets.shown} shown (all columns; the anomalous-only toggle starts unchecked), ${r.assets.cells} table cells equal to the report; exact other ${r.assets.other.join(", ")}; caption "${r.assets.caption}"; pinned ${r.assets.detail}.`);
   for (const [k, v] of Object.entries(r.rungs || {})) if (v.target?.assets) lines.push("", `Assets on the targeted run (${k}): ${v.target.assets.rows} rows, ${v.target.assets.shown} columns, ${v.target.assets.cells} cells equal to the targeted report.`);
   if (r.classify) lines.push("", `Classification on the full run: the Overview matrix equals the report; matrix cell ${r.classify.cell} filters Anomalies; ${r.classify.unknown}; Investigate statement "${r.classify.statement}"; ${r.classify.hosts} hosts on Assets.`);
   if (r.search) lines.push("", `Header search on the full run: ${r.search.ip} -> Investigate, ${r.search.rows} session rows.`);

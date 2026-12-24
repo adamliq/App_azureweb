@@ -5919,8 +5919,10 @@ So "other" = `outcome_pairs` - Σ `oc` is exact and never negative.
 row it engaged (a virtual row through its Front Door key with blocked > 0). The Threat IPs
 resource filter matches `rows[].resources` or this map, so "other → Threat IPs" misses nobody
 whose list was cut. Usually empty. The UI orders columns by `max_risk` and derives the
-exact "other" column; its default filter is "Anomalous or CISA" (`anomalous > 0`, `cisa >= 2`
-or `cisa_attr`, exactly `cisa.qualifies`).
+exact "other" column; its optional filter is "Anomalous or CISA" (`anomalous > 0`, `cisa >= 2`
+or `cisa_attr`, exactly `cisa.qualifies`). The UI shows every column when a run opens (the
+toggle starts unchecked); `defaults.anomalous_only` is still written but no longer read as the
+initial state.
 
 Block: `version, unit, t0, buckets, series_step, detail, targeted, partial, reason, data {waf,
 cisa}, defaults {anomalous_only}, caps, layers, totals, rows, cols, groups, cells, ip_rows,

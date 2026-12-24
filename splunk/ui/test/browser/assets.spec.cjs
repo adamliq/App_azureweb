@@ -324,8 +324,20 @@ test("Assets: keyboard, find, Table equals the chart data, cell and other open I
     await page.waitForFunction(() => document.activeElement?.id === "tab-assets", null, { timeout: 5000 });
     assert.equal(await page.evaluate(() => location.hash), "#assets");
     await page.waitForSelector('[data-testid="asset-chart"]', { timeout: 60000 });
-    assert.match(await page.textContent('[data-testid="asset-caption"]'), new RegExp(`columns 1\\u2013\\d+ of ${shown.length} shown \\u00b7 ${m.cols.length} in report \\u00b7 rest in other`));
+    // every column is shown by default (the toggle starts unchecked, whatever defaults.anomalous_only says)
+    assert.equal(m.defaults.anomalous_only, true, "the engine still writes the old default");
+    assert.equal(await page.isChecked('[data-testid="asset-anomalous"]'), false);
+    const all0 = A.shownColumns(m, false);
+    assert.ok(all0.length > shown.length, `${all0.length} columns, ${shown.length} anomalous or CISA`);
+    assert.match(await page.textContent('[data-testid="asset-caption"]'), new RegExp(`columns 1\\u2013\\d+ of ${all0.length} shown \\u00b7 ${m.cols.length} in report \\u00b7 rest in other`));
+    assert.match(await page.textContent('[data-testid="asset-notes"]'), /addresses \(cut columns, and [\d,]+ thin-only addresses/);
+    assert.doesNotMatch(await page.textContent('[data-testid="asset-notes"]'), /got through but are not anomalous/);
     assert.match(await page.textContent(".wp-assets .controls"), /Anomalous or CISA IPs only/);
+    // checking the toggle narrows to the anomalous or CISA columns
+    await page.check('[data-testid="asset-anomalous"]');
+    await page.waitForFunction((n) => new RegExp(` of ${n} shown`).test(document.querySelector('[data-testid="asset-caption"]').textContent), shown.length, { timeout: 5000 });
+    assert.match(await page.textContent('[data-testid="asset-caption"]'), new RegExp(`columns 1\\u2013\\d+ of ${shown.length} shown \\u00b7 ${m.cols.length} in report \\u00b7 rest in other`));
+    assert.match(await page.textContent('[data-testid="asset-notes"]'), /addresses \(neither anomalous nor CISA, cut columns/);
     // strip: names as text, portal links with noopener in a new tab, backend "% blocked" as a dash
     const strip = await page.textContent('[data-testid="asset-strip"]');
     for (const x of m.rows) assert.ok(strip.includes(A.midEllipsis(x.display, 18)), x.display);
@@ -457,7 +469,11 @@ test("Assets: keyboard, find, Table equals the chart data, cell and other open I
     const fd = m.rows[0];
     await page.locator('[data-testid="asset-table"] td[data-row="0"][data-col="other"]').click();
     await page.waitForSelector('[data-testid="asset-ips"]');
-    assert.match(await page.textContent('[data-testid="asset-detail"]'), new RegExp(`Addresses ${other[0].ips.toLocaleString("en-US")}`));
+    // reopening the tab starts with every column shown again, so "other" is the all-columns one
+    assert.equal(await page.isChecked('[data-testid="asset-anomalous"]'), false);
+    const otherAll = A.otherColumn(m, A.shownColumns(m, false));
+    assert.match(await page.textContent('[data-testid="asset-detail"]'), new RegExp(`Addresses ${otherAll[0].ips.toLocaleString("en-US")}`));
+    assert.match(await page.textContent('[data-testid="asset-other-what"]'), /^Engagement not represented by a shown column: columns cut by the report caps, and thin-only sessions/);
     await page.click('[data-testid="asset-ips"]');
     await page.waitForSelector('[data-testid="ips-resource-chip"]', { timeout: 60000 });
     const onFd = rep.ips.rows.filter((x) => x.resources.some((y) => y.id === fd.id)).length;

@@ -295,7 +295,10 @@ export function AssetsView() {
     try { history.replaceState(null, "", hashOf("assets")); } catch { /* sandboxed */ }
   };
   const [metric, setMetric] = useState("requests");
-  const [anomalousOnly, setAnomalousOnly] = useState(true);
+  // Every column is shown when a run opens (anomalous and not): the "Anomalous IPs only" toggle
+  // starts unchecked for every run. report.assets.defaults.anomalous_only is still written by the
+  // engine (report bytes unchanged) but is no longer the initial state.
+  const [anomalousOnly, setAnomalousOnly] = useState(false);
   const [view, setView] = useState(() => (forcedColors() ? "table" : "chart"));
   const [pinned, setPinned] = useState(null);
   const [collapsed, setCollapsed] = useState(() => new Set());
@@ -308,7 +311,7 @@ export function AssetsView() {
   const wrap = useRef(null);
   const strip = useRef(null);
   const pinRef = useRef(null);
-  useEffect(() => { if (m?.available) { setAnomalousOnly(m.targeted ? false : m.defaults.anomalous_only !== false); setPinned(null); } }, [m]);
+  useEffect(() => { if (m?.available) { setAnomalousOnly(false); setPinned(null); } }, [m]);
   useLayoutEffect(() => {
     const e = wrap.current;
     if (!e || typeof ResizeObserver === "undefined") return undefined;
@@ -398,7 +401,7 @@ export function AssetsView() {
                 showOther={showOther} theme={theme} focusReq={focusReq} onPin={pin} marks={marks} />
             </div>
             : <div ref={wrap}><AssetTable m={m} shown={shown} rows={rows} other={other} showOther={showOther} pinned={pinned} onPin={pin} marks={marks} /></div>}
-          <div ref={pinRef}><AssetDetail m={m} pinned={pinned} other={other} onInvestigate={onInvestigate} onIps={onIps} onCampaign={openCampaign} onClose={() => setPinned(null)} ctx={esAll} /></div>
+          <div ref={pinRef}><AssetDetail m={m} pinned={pinned} other={other} onInvestigate={onInvestigate} onIps={onIps} onCampaign={openCampaign} onClose={() => setPinned(null)} ctx={esAll} anomalousOnly={anomalousOnly} /></div>
         </>}
         {(notes.length > 0 || (o0 && showOther && !m.reason)) && <div class="wp-anote" data-testid="asset-notes">
           {o0 && showOther && !m.reason && <p>Other on {r0.display}: {o0.ips === null ? DASH : fmtNum(o0.ips)} addresses ({anomalousOnly ? `${m.data.cisa ? "neither anomalous nor CISA" : "non-anomalous"}, ` : ""}cut columns, and {fmtNum(r0.thin_ips)} thin-only addresses that appear in no column).</p>}

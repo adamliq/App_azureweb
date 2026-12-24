@@ -18,7 +18,7 @@ export const multiDayOf = (m) => (m.buckets || 0) * (m.unit === "hour" ? 3600 : 
 
 const Kv = ({ k, children }) => <div><span class="k">{k}</span> {children}</div>;
 
-export function AssetDetail({ m, pinned, other, onInvestigate, onIps, onCampaign, onClose, ctx = null }) {
+export function AssetDetail({ m, pinned, other, onInvestigate, onIps, onCampaign, onClose, ctx = null, anomalousOnly = false }) {
   if (!pinned) return null;
   const multi = multiDayOf(m);
   if (pinned.kind === "other") {
@@ -35,7 +35,7 @@ export function AssetDetail({ m, pinned, other, onInvestigate, onIps, onCampaign
           <Kv k="Outcome (address pairs)">seen {fmtNum(o.oc[0])} {"\u00b7"} denied {fmtNum(o.oc[1])} {"\u00b7"} got through {fmtNum(o.oc[2])}</Kv>
           <Kv k="Distinct paths">{DASH} (not derivable for other)</Kv>
         </div>
-        <p class="wp-small wp-muted" style={{ margin: "6px 0 0" }}>Engagement not represented by a shown column: non-anomalous addresses, columns cut by the report caps, and thin-only sessions (also of shown addresses).</p>
+        <p class="wp-small wp-muted" style={{ margin: "6px 0 0" }} data-testid="asset-other-what">Engagement not represented by a shown column: {anomalousOnly ? `${m.data?.cisa ? "addresses neither anomalous nor CISA" : "non-anomalous addresses"}, ` : ""}columns cut by the report caps, and thin-only sessions (also of shown addresses).</p>
         <div class="act">
           {res && <button class="wp-btn sm primary" type="button" data-testid="asset-ips" onClick={() => onIps(res)}>Threat IPs on {row.display}{row.virtual ? " (blocked)" : ""}</button>}
           <button class="wp-btn sm" type="button" onClick={onClose}>Close</button>
