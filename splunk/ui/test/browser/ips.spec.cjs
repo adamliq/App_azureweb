@@ -118,6 +118,8 @@ test("Threat IPs: keyboard, tiles, table sort and filters, a row opens Investiga
     await page.focus("#tab-campaigns");
     await page.keyboard.press("ArrowRight");
     await page.waitForFunction(() => document.querySelector("#tab-ips")?.getAttribute("aria-selected") === "true");
+    // focus follows the selection (roving tabindex); wait for it rather than sampling once
+    await page.waitForFunction(() => document.activeElement?.id === "tab-ips", null, { timeout: 10000 });
     assert.equal(await page.evaluate(() => document.activeElement?.id), "tab-ips");
     assert.equal(await page.evaluate(() => location.hash), "#ips");
     await page.waitForSelector('[data-testid="ips-tiles"]', { timeout: 60000 });

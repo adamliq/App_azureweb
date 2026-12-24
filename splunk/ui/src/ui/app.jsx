@@ -218,8 +218,12 @@ export function App({ api, env, boot = null }) {
     if (to === undefined) return;
     e.preventDefault();
     const k = TABS[to][0];
+    // Every tab button is always rendered, so focus moves in the same tick as the key press
+    // (roving tabindex); the frame callback only re-asserts it if a re-render took it away.
+    const el = () => document.getElementById(`tab-${k}`);
+    el()?.focus();
     setTab(k);
-    requestAnimationFrame(() => document.getElementById(`tab-${k}`)?.focus());
+    requestAnimationFrame(() => { if (document.activeElement !== el()) el()?.focus(); });
   };
   const notes = bannerNotes({ caps, storage: init.storage, ladder, jobs: init.jobs || [], wasDiscarded: !!document.wasDiscarded, gpuLost, readOnlyRun: !!run?.readOnly });
   if (boot?.engineError) notes.unshift({ id: "engine", level: "error", text: `The browser engine did not start (${boot.engineError}). Imported reports still open read-only.` });
