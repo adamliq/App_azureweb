@@ -98,7 +98,7 @@ from the engine and should not be edited.
      Splunk; the browser receives only the ids. A "CISA IOC" badge (red strong, amber medium,
      grey weak; "@" when the listed address is the request's own, "shared" for a shared egress
      address) shows in Anomalies (filter "CISA IOC"), Investigate, Campaigns and Threat IPs
-     (tile "CISA ARTEX IOC"), and the session panel lists each indicator with a link to the rule.
+     (tile "CISA ARTEX indicator"), and the session panel lists each indicator with a link to the rule.
      Weak hits (the bare word "ARTEX", "zammad", a shared address) never make an anomaly on their
      own. Settings > Detection rules shows the rule's provenance, what these logs cannot show,
      the run's status, and turns matching off for the next analysis; set `cisa_suppress` to

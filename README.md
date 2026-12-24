@@ -357,7 +357,8 @@ risk relative to the run. Rows link to the Azure portal when the resource id is 
 
 **Columns** are the riskiest addresses and campaigns of the run (at most 128; a campaign with
 many members collapses into one column such as `K0015 ×40`), ordered by their highest risk.
-By default only *anomalous or CISA* columns are shown; the checkbox shows them all. Everything
+By default every column is shown, anomalous or not; the *Anomalous or CISA IPs only* checkbox
+(unchecked whenever a run opens) narrows them. Everything
 else is summed in an exact **other** column (its numbers are the row's totals minus the shown
 cells, so they never depend on scrolling).
 
@@ -445,7 +446,7 @@ near-miss corpus built to provoke them, only weak `:315` hits.
 
 **In the UI.** A **CISA IOC** badge (red, amber or grey with a 3-bar icon; `@` attributed,
 *shared* chip, dashed outline when only claimed, struck through when authorized) appears in
-Anomalies (filter *CISA IOC*), Investigate, Campaigns and Threat IPs (tile **CISA ARTEX IOC**,
+Anomalies (filter *CISA IOC*), Investigate, Campaigns and Threat IPs (tile **CISA ARTEX indicator**,
 which filters the table; a second control narrows by strength or role). The session panel's
 **CISA ARTEX indicators** section lists each id with its list, category, value (as text),
 confidence and sources, and links the id to the rule on github.com/cisagov. **Settings >
