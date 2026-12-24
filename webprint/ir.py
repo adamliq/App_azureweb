@@ -1925,10 +1925,12 @@ def _load_cfg(cfg):
 
 def run(*, cfg, baseline: Sequence[str | Path], live: Sequence[str | Path],
         baseline_window: Sequence[tuple[float, float]] | None = None,
-        live_window: tuple[float, float] | None = None, tune_apply: bool = True,
+        live_window: tuple[float, float] | Sequence[tuple[float, float]] | None = None,
+        tune_apply: bool = True,
         learn: bool = False, detail: bool = True, state_dir: str | Path | None = None,
         workers: int = 1, results_out: str | Path | None = None, prog=None,
-        target=None, context_input: dict | None = None, use_baseline: bool = True) -> dict:
+        target=None, context_input: dict | None = None, use_baseline: bool = True,
+        live_budget_rows: int | None = None) -> dict:
     """The browser's default flow in Python, exactly as the CLI runs it: `webprint baseline`
     on the baseline IR, `webprint tune --apply` (or tune only), `webprint detect --detail`
     with the heuristic analyst on the live IR. Returns {"report", "tune", "ir": counters}.
@@ -1944,12 +1946,31 @@ def run(*, cfg, baseline: Sequence[str | Path], live: Sequence[str | Path],
 
     `context_input` (a validated ctx_input v1, DESIGN.md section 28): its guarded ip_intel
     entries are appended to the detect run's threat_ips (never the baseline's, never saved),
-    and report.context and the rows' ctx are built from it after the analyst."""
+    and report.context and the rows' ctx are built from it after the analyst.
+
+    `live_window` may be several blocks ([(a, b), (c, d)]: rows whose time is in any of them).
+    `live_budget_rows` (a sampled live window, splunk/PERFORMANCE.md "Memory guard"): the blocks
+    are those the browser's plan chose within that row budget; the report then carries
+    report.sampling = {"live": {"blocks": [[a, b], ...], "budget_rows": N}}, as the browser's
+    does. It needs live_window and no target."""
     from .config import Config
     from .engine import State, aggs_from_paths, build_baseline, tune
     from .target import Target
+    blocks = _windows(live_window)
+    if live_budget_rows is not None:
+        if not blocks:
+            raise ValueError("a sampled live window (live_budget_rows) needs the live window's blocks")
+        if target is not None:
+            raise ValueError("a targeted run is never sampled")
+        if isinstance(live_budget_rows, bool) or not isinstance(live_budget_rows, int) \
+                or live_budget_rows <= 0:
+            raise ValueError("live_budget_rows must be a positive whole number")
+    if target is not None and len(blocks) > 1:
+        raise ValueError("a targeted run takes one live window")
     if target is not None and not isinstance(target, Target):
-        target = Target.parse(target if isinstance(target, str) else list(target), live_window)
+        one = live_window if blocks and isinstance(live_window[0], (int, float)) else (
+            blocks[0] if blocks else None)
+        target = Target.parse(target if isinstance(target, str) else list(target), one)
     if target is not None and learn:
         raise ValueError("a targeted run never learns")
     if not use_baseline:
@@ -1978,8 +1999,9 @@ def run(*, cfg, baseline: Sequence[str | Path], live: Sequence[str | Path],
             st = State.cold(Config.from_dict(cfg.to_dict()))
             st.cfg.workers = workers
             st.store.block_cells = st.cfg.score_block_cells
-            return _run_detect(st, lfile, tmp, results_out, prog, target, context_input,
-                               False, True, None, irstats, lstats, None, baseline=False)
+            return _sampled(_run_detect(st, lfile, tmp, results_out, prog, target, context_input,
+                                        False, True, None, irstats, lstats, None, baseline=False),
+                            blocks, live_budget_rows)
         # webprint baseline --config C (execution flags only change speed)
         bcfg = Config.from_dict(cfg.to_dict())
         bcfg.workers = workers
@@ -2001,10 +2023,19 @@ def run(*, cfg, baseline: Sequence[str | Path], live: Sequence[str | Path],
         st.cfg = Config.from_dict(st.cfg.to_dict())
         st.cfg.workers = workers
         st.store.block_cells = st.cfg.score_block_cells
-        return _run_detect(st, lfile, tmp, results_out, prog, target, context_input, learn,
-                           detail, tres, irstats, lstats, sdir)
+        return _sampled(_run_detect(st, lfile, tmp, results_out, prog, target, context_input,
+                                    learn, detail, tres, irstats, lstats, sdir),
+                        blocks, live_budget_rows)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _sampled(res: dict, blocks, budget_rows: int | None) -> dict:
+    """report.sampling of a sampled live window (additive; absent when not sampled)."""
+    if budget_rows is not None:
+        res["report"]["sampling"] = {"live": {"blocks": [[a, b] for a, b in blocks],
+                                              "budget_rows": budget_rows}}
+    return res
 
 
 def _run_detect(st, lfile, tmp, results_out, prog, target, context_input, learn, detail, tres,
@@ -2287,7 +2318,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--baseline", nargs="+", help="the baseline IR (required unless --no-baseline)")
     p.add_argument("--live", nargs="+", required=True)
     p.add_argument("--baseline-window")
-    p.add_argument("--live-window")
+    p.add_argument("--live-window", help="a,b or several blocks a,b;c,d (epoch seconds or ISO "
+                                         "times): live rows whose time is in any block")
+    p.add_argument("--live-budget-rows", type=int, metavar="N",
+                   help="the live window was sampled within N rows (the blocks of "
+                        "--live-window are the browser plan's): report.sampling records it")
     p.add_argument("--no-tune", action="store_true", help="tune, but do not apply")
     p.add_argument("--learn", action="store_true")
     p.add_argument("--report", required=True)
@@ -2346,7 +2381,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(json.dumps({"records": n, **st}, sort_keys=True))
         return 0
     if a.cmd == "run":
-        lw = _pair(a.live_window) if a.live_window else None
+        lws = _windows_arg(a.live_window) or None
+        if lws and len(lws) > 1 and a.target_ip:
+            print("--target-ip takes one --live-window block", file=sys.stderr)
+            return 2
+        if a.live_budget_rows is not None and (not lws or a.target_ip or a.live_budget_rows <= 0):
+            print("--live-budget-rows needs --live-window, a positive N and no --target-ip",
+                  file=sys.stderr)
+            return 2
+        lw = lws[0] if lws and len(lws) == 1 else lws
         tgt = _target_arg(a.target_ip, a.learn, lw)
         if tgt is False:
             return 2
@@ -2386,7 +2429,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         try:
             res = run(cfg=cfg, baseline=a.baseline or [], live=a.live, context_input=ctx_in, prog=prog,
                       baseline_window=_windows_arg(a.baseline_window),
-                      live_window=lw,
+                      live_window=lw, live_budget_rows=a.live_budget_rows,
                       tune_apply=not a.no_tune, learn=a.learn, state_dir=a.state,
                       workers=a.workers, results_out=a.results, target=tgt,
                       use_baseline=not a.no_baseline)

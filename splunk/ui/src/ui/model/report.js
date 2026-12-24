@@ -128,6 +128,7 @@ export class ReportModel {
       cisa: cisaSummary(r),
       classify: classifySummary(r),
       hasContext: !!ctxOf(r),
+      sampling: r.sampling && typeof r.sampling === "object" ? r.sampling : null,
     };
   }
 

@@ -4,8 +4,10 @@ import { useState } from "preact/hooks";
 import { capabilityNotes } from "../../app/esm.js";
 
 /** All notes for the current state; pure, so it is tested without a DOM. */
-export function bannerNotes({ caps, storage, ladder, jobs = [], wasDiscarded = false, gpuLost = null, readOnlyRun = false, crashed = null }) {
+export function bannerNotes({ caps, storage, ladder, jobs = [], wasDiscarded = false, gpuLost = null, readOnlyRun = false, crashed = null, sampled = null }) {
   const out = capabilityNotes(caps, storage);
+  // a sampled run (report.sampling): shown while it is the open run, never remembered as dismissed
+  if (sampled) out.push({ id: "sampled", level: "warn", text: sampled });
   // the breadcrumb of a job that never ended (splunk/PERFORMANCE.md "Memory guard"): counters only
   if (crashed) out.push({ id: "crashed", level: "warn", text: crashed, action: { label: "Open Data", tab: "data" } });
   if (gpuLost) out.push({ id: "gpulost", level: "warn", text: `The GPU device was lost (${gpuLost}); webprint continues on the next rung with identical results.` });

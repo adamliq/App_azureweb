@@ -299,6 +299,46 @@ export function DataView() {
       throw e;
     }
   }, { params: { source: "splunk", window: lw(), target: null, baseline: null, learn, detail: true, context: !!(env.inSplunk && !learn), ...(allow ? { allow } : {}) } });
+  // the memory guard's Split option: consecutive runs, learn off (the baseline is the same for
+  // each), each planned and analysed in turn; earlier parts go to browser storage (O8) or, without
+  // it, each report is downloaded as it finishes. One job, one phase per part.
+  const runSplit = (parts, { download: dl = false } = {}) => {
+    const ids = parts.map((w, i) => `Part ${i + 1} of ${parts.length}: ${fmtTime(w[0])} \u2013 ${fmtTime(w[1])}`);
+    return job("detect", async (signal, track) => {
+      const context = env.inSplunk ? { live: true, skipTi } : null;
+      let last = null;
+      for (let i = 0; i < parts.length; i++) {
+        track.phase(ids[i]);
+        const [a, b] = parts[i];
+        const p = await api.call("planIr", { purpose: "live", earliest: a, latest: b, extras: true }, { signal });
+        try {
+          last = await api.call("detect", { plan: p, learn: false, detail: true, baseline: name, ...(context ? { context } : {}) }, { signal });
+        } catch (e) {
+          if (e?.name === "MemoryGuardError") setGuard({ kind: "full", stopped: e.detail?.code === "mem_watchdog", mem: e.detail || {}, plan: p, window: [a, b] });
+          throw e;
+        }
+        if (dl) {
+          const r = await api.call("exportRun", { runId: last.runId, format: "json", as: "blob" }, { signal });
+          download(r.name.replace(/\.json$/, `.part${i + 1}of${parts.length}.json`), r.blob ?? r.text, r.mime);
+        }
+      }
+      if (last) openSummary(await api.openRun(last.runId));
+      toast(`Analysed the window in ${parts.length} parts: the runs are in the Runs list`, "info");
+    }, { params: { source: "splunk", window: lw(), target: null, baseline: null, learn: false, detail: true, context: !!env.inSplunk }, phases: ids });
+  };
+  // the memory guard's Sample option (opt-in): the window planned within the row budget as whole
+  // time blocks, run with allow "sample" (the report carries report.sampling; a banner shows it)
+  const runSample = (smp) => job("detect", async (signal) => {
+    const p = await api.call("planIr", { purpose: "live", earliest: lw()[0], latest: lw()[1], extras: true, budgetRows: smp.budgetRows }, { signal });
+    const context = env.inSplunk ? { live: true, skipTi } : null;
+    try {
+      const r = await api.call("detect", { plan: p, learn: false, detail: true, baseline: name, allow: "sample", ...(context ? { context } : {}) }, { signal });
+      openSummary(await api.openRun(r.runId));
+    } catch (e) {
+      if (e?.name === "MemoryGuardError") setGuard({ kind: "full", stopped: e.detail?.code === "mem_watchdog", mem: e.detail || {}, plan: p, window: lw() });
+      throw e;
+    }
+  }, { params: { source: "splunk", window: lw(), target: null, baseline: null, learn: false, detail: true, context: !!env.inSplunk, allow: "sample", budgetRows: smp.budgetRows } });
   // Analyse: the preflight first (Splunk), then the run, a confirmation (warn) or the choices (block)
   const detect = async () => {
     setGuard(null); setMemWarn(null);
@@ -374,7 +414,9 @@ export function DataView() {
         {guard && <MemoryGuard g={guard} onClose={() => setGuard(null)}
           onShorten={(w) => { setLwin({ earliest: isoLocal(w[0] * 1000), latest: isoLocal(w[1] * 1000) }); setGuard(null); toast("Window shortened: Analyse again", "info"); }}
           onTarget={(w) => { setGuard(null); analyseTarget?.("", { earliest: w[0], latest: w[1] }); }}
-          onOverride={() => { const p = guard.plan; setGuard(null); runDetect(p, { allow: "override", keepRuns: 1 }); }} />}
+          onOverride={() => { const p = guard.plan; setGuard(null); runDetect(p, { allow: "override", keepRuns: 1 }); }}
+          onSplit={(parts, o) => { setGuard(null); runSplit(parts, o); }}
+          onSample={(smp) => { setGuard(null); runSample(smp); }} />}
         {tune && <div style={{ marginTop: "8px" }}>
           <p class="wp-small">Leave-one-out similarity of {fmtNum(tune.sessions)} baseline sessions: p0.5 {fmtScore(tune.loo_p0_5)}, p1 {fmtScore(tune.loo_p1)}, p5 {fmtScore(tune.loo_p5)}, p50 {fmtScore(tune.loo_p50)}.
             Suggested OUTLIER threshold <b>{fmtScore(tune.suggested_outlier_threshold)}</b>.{tune.note ? ` ${tune.note}` : ""}</p>
@@ -398,7 +440,8 @@ export function DataView() {
         <ErrorNote error={runs.error} />
         {runs.data?.length ? <VirtualTable rows={runs.data} rowKey={(r) => r.runId} height={Math.min(260, 30 * (runs.data.length + 1) + 2)} label="Runs"
           onRowClick={(r) => api.openRun(r.runId).then(openSummary, (e) => toast(e.message, "error"))} columns={[
-            { key: "label", label: "Run", width: 200, render: (r) => r.label || r.runId, title: (r) => r.runId }, { key: "source", label: "From", width: 80, render: (r) => r.source || "engine" },
+            { key: "label", label: "Run", width: 200, render: (r) => `${r.label || r.runId}${r.released ? (r.spilled ? " (stored)" : " (released)") : ""}`,
+              title: (r) => (r.released ? `${r.runId}: ${r.spilled ? "kept in this browser's storage to free memory; opened from there" : "released to free memory; run it again"}` : r.runId) }, { key: "source", label: "From", width: 80, render: (r) => r.source || "engine" },
             { key: "sessions", label: "Sessions", width: 80, num: true, render: (r) => fmtNum(r.sessions) },
             { key: "anomalies", label: "Anomalies", width: 84, num: true, render: (r) => fmtNum(r.anomalies) },
             { key: "window", label: "Window (UTC)", width: 190, grow: true, render: (r) => (r.window ? `${shortTs(r.window.start)} \u2013 ${shortTs(r.window.end)}` : "\u2013"),

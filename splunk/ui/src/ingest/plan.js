@@ -216,6 +216,7 @@ export function makePlan(req, ctx) {
     // additive (the id and the slices do not depend on them): the rows per event used, the
     // padded fetch estimate and the live limit
     rowsPerEvent: o.rowsPerEvent, fetchEstRows: Math.round(fetchEstRows),
+    ...(purpose === "live" && Number.isFinite(budgetRows) ? { budgetRows } : {}),
     ...limitOf(purpose, estRows, o),
   };
 }
@@ -290,4 +291,27 @@ export function windowThatFits(census, earliest, latest, maxRows, { rowsPerEvent
     }
   }
   return best;
+}
+
+/**
+ * Consecutive windows covering [earliest, latest), each holding at most `maxRows` census rows
+ * (x rowsPerEvent), cut on whole hours: the memory guard's "Split into consecutive runs" option.
+ * → [[a, b], ...] in time order, or null when one hour alone is over maxRows or more than
+ * `maxParts` windows would be needed.
+ */
+export function splitWindows(census, earliest, latest, maxRows, { rowsPerEvent = 1, maxParts = 24 } = {}) {
+  if (!(latest > earliest) || !(maxRows > 0)) return null;
+  const hours = hourMap(census || []);
+  const rpe = Number(rowsPerEvent) > 0 ? Number(rowsPerEvent) : 1;
+  const out = [];
+  let a = earliest, sum = 0;
+  for (let h = Math.floor(earliest / HOUR) * HOUR; h < latest; h += HOUR) {
+    const x = Math.max(h, earliest), y = Math.min(h + HOUR, latest);
+    const rows = (hours.get(h) || 0) * rpe * (y - x) / HOUR;
+    if (rows > maxRows) return null;
+    if (sum + rows > maxRows && x > a) { out.push([a, x]); a = x; sum = 0; }
+    sum += rows;
+  }
+  out.push([a, latest]);
+  return out.length > maxParts ? null : out;
 }

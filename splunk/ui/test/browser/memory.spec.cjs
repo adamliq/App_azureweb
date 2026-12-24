@@ -3,7 +3,8 @@
 // with a census of Event Hub EVENTS that each hold k > 1 records (the k probe measures them).
 //  1. Analyse one IP without a baseline on an over-limit window: the choices without "Analyse one
 //     IP", the k-adjusted row count, nothing fetched.
-//  2. Analyse on an over-limit window: the probe ran before the census; the four choices; Shorten
+//  2. Analyse on an over-limit window: the probe ran before the census; the choices (Split into
+//     consecutive runs among them); Shorten
 //     sets the window; "Analyse one IP" fills that card's window; Run anyway needs the typed
 //     confirmation; nothing fetched.
 //  3. A plan that looks small but whose slices are not (the census undercounts): the watchdog stops
@@ -133,6 +134,12 @@ test("memory guard: refusal before the fetch with k > 1, the choices, Shorten, A
     assert.ok(mock.searches.findIndex((q) => /webprint_census|tstats/.test(q)) > 0);
     for (const id of ["mem-opt-shorten", "mem-opt-target", "mem-opt-cli", "mem-opt-override"]) assert.equal(await g.locator(`[data-testid="${id}"]`).count(), 1, id);
     assert.match(await g.locator('[data-testid="mem-guard-why"]').textContent(), /1,600,000 rows, more than the 750,000/);
+    // Split (O8): consecutive parts, learn off, kept in this browser's storage (OPFS here)
+    const split = g.locator('[data-testid="mem-opt-split"]');
+    assert.equal(await split.count(), 1, "the split option");
+    assert.match(await split.textContent(), /Split into \d+ consecutive runs.*learn off.*kept in this browser's storage/s);
+    assert.match(await g.locator('[data-testid="mem-split"]').textContent(), /^Run \d+ parts$/);
+    assert.equal(await g.locator('[data-testid="mem-split-download"]').isDisabled(), false);
     assert.equal(mock.fetched.length, 0, "refused before any fetch");
     await page.screenshot({ path: path.join(OUT, "mem-guard.png"), fullPage: false });
     // Run anyway needs the typed confirmation

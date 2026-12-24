@@ -820,5 +820,78 @@ def test_cisa_fixture_report_identical(tmp_path):
     assert rep["cisa"]["status"] == "on" and len(want) > 90 and not (want - got), sorted(want - got)
     assert sum(1 for a in rep["anomalies"] if a.get("cisa")) >= 5
 
+
+# ------------------------------------------------------------------- sampled live (allow "sample")
+
+SAMPLED = UI / "tools" / "sampled_dump.mjs"
+
+
+@needs_node
+@pytest.mark.parametrize("budget,block_hours", [(20000, 2), (30000, 3)])
+def test_sampled_live_identical(tmp_path, budget, block_hours):
+    """Sampled live (splunk/PERFORMANCE.md "Memory guard"): the browser engine fetches a sampled
+    plan's slices padded on _time and keeps each row by its own record time (the slice's window,
+    inside a block); `ir run --live-window "a,b;c,d" --live-budget-rows N` on the same slices,
+    as `ir fetch` writes them, keeps the rows whose time is in a block. First the rows: the JS
+    records equal Python's read_ir of the slices with the blocks, and every row of the live IR
+    whose time is in a block is there exactly once (the pad covers the _time skew). Then the
+    reports: byte-identical, with report.sampling in both."""
+    from webprint import ir
+    out = tmp_path / "js"
+    p = subprocess.run([NODE, str(SAMPLED), "--dir", str(DEMO), "--out", str(out), "--budget", str(budget),
+                        "--block-hours", str(block_hours)], cwd=str(UI), capture_output=True, text=True,
+                       timeout=1800)
+    assert p.returncode == 0, p.stderr[-4000:]
+    plan = json.loads((out / "plan.json").read_text(encoding="utf-8"))
+    blocks = [tuple(b) for b in plan["blocks"]]
+    assert len(blocks) >= 2 and plan["sampling"] == {"live": {"blocks": plan["blocks"],
+                                                              "budget_rows": budget}}
+    slices = [out / "slices" / f for f in plan["files"]]
+    # the rows: the same records in the same order as the JS engine read them
+    py_recs = list(ir.read_ir(slices, window=blocks, slices=True))
+    assert ir.canonical(py_recs) == (out / "records.json").read_text(encoding="utf-8")
+    # ... and they are the live IR's rows inside the blocks, each once (the pad covers the skew)
+    whole = [r for r in ir.read_ir([DEMO / f for f in FILES[2:]], window=blocks)]
+    key = lambda r: json.dumps(r, sort_keys=True)  # noqa: E731
+    assert sorted(map(key, (r for r in py_recs if r.get("category") != "webprint:slice"))) == \
+        sorted(map(key, whole))
+    assert 0 < len(whole) < sum(1 for _ in ir.read_ir([DEMO / f for f in FILES[2:]]))
+    # the reports
+    cfg = json.loads((DEMO / "config.json").read_text(encoding="utf-8"))
+    res = ir.run(cfg=cfg, baseline=[DEMO / f for f in FILES[:2]], live=slices, live_window=blocks,
+                 live_budget_rows=budget)
+    py = ir.canonical(res["report"])
+    assert_same(py, (out / "report.json").read_text(encoding="utf-8"), "sampled live report")
+    rep = json.loads(py)
+    assert rep["sampling"]["live"]["budget_rows"] == budget
+    assert [tuple(b) for b in rep["sampling"]["live"]["blocks"]] == blocks
+
+
+def test_live_window_blocks_and_budget_cli(tmp_path):
+    """`ir run --live-window "a,b;c,d" --live-budget-rows N`: report.sampling only with the budget;
+    the budget needs the blocks and no target; a target takes one block."""
+    from webprint import ir
+    man = json.loads((DEMO / "manifest.json").read_text(encoding="utf-8"))
+    base = ["run", "--config", str(DEMO / man["config"]), "--baseline", *[str(DEMO / f) for f in FILES[:2]],
+            "--live", *[str(DEMO / f) for f in FILES[2:]], "--canonical"]
+    t0 = 1797206400
+    w = f"{t0},{t0 + 4 * 3600};{t0 + 8 * 3600},{t0 + 12 * 3600}"
+    r1 = tmp_path / "a.json"
+    assert ir.main(base + ["--live-window", w, "--live-budget-rows", "12345", "--report", str(r1)]) == 0
+    rep = json.loads(r1.read_text(encoding="utf-8"))
+    assert rep["sampling"] == {"live": {"blocks": [[t0, t0 + 4 * 3600], [t0 + 8 * 3600, t0 + 12 * 3600]],
+                                        "budget_rows": 12345}}
+    r2 = tmp_path / "b.json"
+    assert ir.main(base + ["--live-window", w, "--report", str(r2)]) == 0
+    rep2 = json.loads(r2.read_text(encoding="utf-8"))
+    assert "sampling" not in rep2
+    assert {k: v for k, v in rep.items() if k != "sampling"} == rep2, "the blocks alone are the same run"
+    assert ir.main(base + ["--live-budget-rows", "5", "--report", str(r2)]) == 2
+    assert ir.main(base + ["--live-window", w, "--live-budget-rows", "0", "--report", str(r2)]) == 2
+    assert ir.main(base + ["--live-window", w, "--target-ip", "203.0.113.150", "--report", str(r2)]) == 2
+    with pytest.raises(ValueError):
+        ir.run(cfg={}, baseline=[], live=[], live_budget_rows=5)
+
+
 if __name__ == "__main__":  # pragma: no cover
     sys.exit(pytest.main([__file__, "-q"]))

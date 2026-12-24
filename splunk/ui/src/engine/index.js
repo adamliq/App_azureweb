@@ -29,6 +29,7 @@ import { PAD_DEFAULT } from "../ingest/spl.js";
 import { Tracker, planStages } from "./progress.js";
 import { estimate, deviceBudget, verdict, rowsThatFit, MEM } from "./memmodel.js";
 import { Watchdog, MemoryGuardError, preflight as memPreflight, allowOf, planRows } from "./watchdog.js";
+import { spillRun, loadRun } from "./runspill.js";
 
 export { runIr } from "./run.js";
 export { Config } from "./config.js";
@@ -45,6 +46,9 @@ export { portalUrl, parseResourceId, resourceEntry } from "./azres.js";
 export { LIBRARY, LIBRARY_VERSION, Matcher, buildView } from "./patterns.js";
 export { estimate, deviceBudget, verdict, rowsThatFit, MEM } from "./memmodel.js";
 export { Watchdog, MemoryGuardError } from "./watchdog.js";
+
+/** Free storage a run spill needs before it is tried (O8); below it the run is released as a stub */
+const SPILL_MIN_FREE = 256 * 2 ** 20;
 
 /** openRun (and the views) on a run released to free memory (splunk/PERFORMANCE.md "Memory guard") */
 export class RunReleased extends Error {
@@ -179,6 +183,10 @@ export class EngineSession {
     this.memGuard = true;
     this.released = new Map();
     this.keepRuns = 2;
+    // O8: released runs are written here (vdb/fs.js, this tab's runs/ folder) and read back when
+    // opened; null (tests, no storage): a released run is a stub only, as before
+    this.spillFs = null;
+    this.loading = new Map();
   }
 
   // ------------------------------------------------------------------ memory guard
@@ -209,8 +217,10 @@ export class EngineSession {
    * Release the engine runs beyond the newest `keep - 1` (the run about to start is the last
    * one kept). A run whose Splunk context post-pass is still pending is never released; the
    * current run moves to the newest kept one. → released run ids. listRuns keeps their stubs.
+   * O8: with storage (spillFs), a released run's report is written there first (spilled: true)
+   * and openRun reads it back; a run that cannot be written is released as a stub only.
    */
-  releaseRuns(keep = this.keepRuns) {
+  async releaseRuns(keep = this.keepRuns) {
     const ids = [...this.runs.keys()];
     const out = [];
     const room = Math.max(0, keep - 1);
@@ -220,8 +230,11 @@ export class EngineSession {
       const m = this.runs.get(id);
       const s = m.summary();
       const t = m.r?.target;
-      this.released.set(id, { runId: id, label: m.label, source: m.source, readOnly: false, sessions: s.sessions, anomalies: s.anomalies, window: s.window,
-        target: t ? { query: t.query, cidrs: t.cidrs, baseline: t.baseline || "used" } : null, released: true });
+      const stub = { runId: id, label: m.label, source: m.source, readOnly: false, sessions: s.sessions, anomalies: s.anomalies, window: s.window,
+        target: t ? { query: t.query, cidrs: t.cidrs, baseline: t.baseline || "used" } : null, released: true };
+      const path = await this.spillOne(id, m, cr);
+      if (path) Object.assign(stub, { spilled: true, path, gen: cr ? cr.gen + 1 : 0 });
+      this.released.set(id, stub);
       if (cr) cr.gen++;
       this.runs.delete(id);
       this.ctxRuns.delete(id);
@@ -229,6 +242,64 @@ export class EngineSession {
     }
     if (this.current !== null && !this.runs.has(this.current)) this.current = [...this.runs.keys()].pop() ?? null;
     return out;
+  }
+
+  /** Write one run to spillFs (O8) → its path, or null (no storage, full, or a value it cannot keep). */
+  async spillOne(id, m, cr) {
+    const fs = this.spillFs;
+    if (!fs) return null;
+    if (m.spillPath) return m.spillPath;        // read back and unchanged since: the file is current
+    const path = `${id}.wprun.gz`;
+    try {
+      const e = typeof fs.estimate === "function" ? await fs.estimate().catch(() => null) : null;
+      if (e && Number(e.quota) > 0 && Number(e.quota) - Number(e.usage || 0) < SPILL_MIN_FREE) return null;
+      const ctx = cr ? { feedSha: cr.feedSha ?? null, input: cr.input ?? null, error: cr.error ?? null, window: cr.window ?? null,
+        fetchWindow: cr.fetchWindow ?? null, target: cr.target ?? null } : null;
+      await spillRun(fs, path, m.r, { label: m.label, source: m.source, readOnly: !!m.readOnly, ctx });
+      return path;
+    } catch { return null; }
+  }
+
+  /**
+   * The run's model, read back from storage first when it was spilled (O8): the run becomes the
+   * newest kept one and the oldest beyond keepRuns are released (spilled) in its place.
+   */
+  async load(runId) {
+    const id = runId || this.current;
+    if (this.runs.has(id)) return this.runs.get(id);
+    const stub = this.released.get(id);
+    if (!stub || !stub.spilled || !this.spillFs) return this.model(runId);
+    if (!this.loading.has(id)) {
+      this.loading.set(id, (async () => {
+        try {
+          const { report, meta } = await loadRun(this.spillFs, stub.path);
+          if (this.runs.has(id)) return this.runs.get(id);
+          const model = new ReportModel(report, { runId: id, label: meta?.label ?? stub.label, source: meta?.source ?? "engine", readOnly: !!meta?.readOnly });
+          model.spillPath = stub.path;
+          await this.releaseRuns(this.keepRuns);
+          this.released.delete(id);
+          this.runs.set(id, model);
+          const c = meta?.ctx;
+          this.ctxRuns.set(id, { gen: stub.gen || 0, pending: false, input: c?.input ?? null, feedSha: c?.feedSha ?? null, error: c?.error ?? null,
+            ...(c?.input ? { window: c.window, fetchWindow: c.fetchWindow, target: c.target } : {}) });
+          if (this.current === null) this.current = id;
+          return model;
+        } finally { this.loading.delete(id); }
+      })());
+    }
+    return this.loading.get(id);
+  }
+
+  /** Remove a run (kept or released) and its spilled file */
+  async deleteRun(runId) {
+    const stub = this.released.get(runId);
+    const m = this.runs.get(runId);
+    const path = stub?.path || m?.spillPath || null;
+    const deleted = this.runs.delete(runId) || this.released.delete(runId);
+    this.ctxRuns.delete(runId);
+    if (this.current === runId) this.current = [...this.runs.keys()].pop() ?? null;
+    if (path && this.spillFs) await this.spillFs.remove(path).catch(() => {});
+    return deleted;
   }
 
   /**
@@ -247,7 +318,7 @@ export class EngineSession {
     return { est: est.peak, retained: est.retained, parts: est.parts, budget: budget.bytes, budgetSource: budget.source, deviceGB: budget.deviceGB,
       verdict: verdict(est.peak, budget), fits: plan && plan.limitRows ? Math.min(fits, plan.limitRows) : fits, limitRows: plan?.limitRows ?? null,
       overLimit: !!plan?.overLimit, liveRows: live, fetchRows: fetch, rowsPerEvent: plan?.rowsPerEvent ?? null, runs: this.runs.size,
-      keepRuns: this.keepRuns, model: MEM.version };
+      keepRuns: this.keepRuns, spill: !!this.spillFs, model: MEM.version };
   }
 
   getConfig() { return { config: this.cfg.toDict(), state: this.state ? this.state.cfg.toDict() : null }; }
@@ -338,6 +409,7 @@ export class EngineSession {
       const got = await collect(source, plan, { purpose: what === "buildBaseline" ? "baseline" : "live", signal, progress: step, preflight, watchdog, onText });
       this.lastFetch = { what, plan: got.plan, slices: got.slices, rows: got.rows, bytes: got.bytes,
         target: got.plan?.target || null };
+      pb.fetchedPlan = got.plan;
       step({ stage: "parse", total: pb.records, totalKind: "exact", unit: "records", done: pb.records, detail: "parsed while fetching" });
       // ir.read_ir(slices=True): one record per complete slice with its ~end f29 (the chunks
       // carry no sentinel; the splitter kept the tag), from which report.cisa.status is derived
@@ -428,9 +500,21 @@ export class EngineSession {
     // the budget (unless allow is "override"), and the watchdog stops a run heading over it.
     // Counters only: a run's report is the same with the guard on or off.
     const allowed = allowOf(allow);
+    // sampled live (allow "sample", opt-in): the window is planned within its row budget as whole
+    // time blocks and the report says so (report.sampling); never for a targeted run, never silently
+    if (allowed === "sample" && tgt) throw new Error("a targeted run is never sampled: shorten the window instead");
+    const sampleCheck = (p) => {
+      if (p?.purpose === "live" && p.sampled && allowed !== "sample") throw new Error("this live plan samples the window within a row budget: pass allow \"sample\" to run it (the report then says so)");
+    };
     const keep = Number.isInteger(keepRuns) && keepRuns >= 1 ? Math.min(keepRuns, 8) : allowed ? 1 : this.keepRuns;
-    const released = this.releaseRuns(keep);
-    if (released.length) step({ warn: { code: "runs_released", text: `released ${released.length} earlier run${released.length === 1 ? "" : "s"} to free memory (export runs you want to keep)` }, quiet: true });
+    const released = await this.releaseRuns(keep);
+    if (released.length) {
+      const stored = released.filter((id) => this.released.get(id)?.spilled).length;
+      const n = (k) => `${k} earlier run${k === 1 ? "" : "s"}`;
+      const text = stored === released.length ? `moved ${n(stored)} to this browser's storage to free memory (opened again from there)`
+        : `released ${n(released.length - stored)} to free memory (export runs you want to keep)${stored ? `; moved ${n(stored)} to this browser's storage` : ""}`;
+      step({ warn: { code: "runs_released", text }, quiet: true });
+    }
     const guard = this.memGuardFor({ learn, detail, cold, allow: allowed, kind: target !== null && target !== undefined ? (cold ? "cold" : "targeted") : "full", step, tr });
     // without a baseline: a local State.cold, never assigned to this.state
     const st = cold ? State.cold(Config.fromDict(this.cfg.toDict())) : this.state;
@@ -458,7 +542,8 @@ export class EngineSession {
     const pb = new PlanBuilder(st.cfg, { purpose: "detect", target: tgt, progress: step });
     let report;
     try {
-      await this.ingest("detect", { files, plan }, pb, { source, step, signal, preflight: guard?.preflight || null, watchdog: guard?.wd || null });
+      await this.ingest("detect", { files, plan }, pb, { source, step, signal, watchdog: guard?.wd || null,
+        preflight: (p) => { sampleCheck(p); return guard?.preflight ? guard.preflight(p) : undefined; } });
       tr?.put("records", pb.records);
       const tick = new Ticker(16);
       const run = await pb.finishAsync(() => tick.maybe());
@@ -472,6 +557,12 @@ export class EngineSession {
       step({ stage: "analyst", done: report.anomalies.length, quiet: true });
     } finally { st.cfg.threat_ips = static0; }    // the feed is run-scoped: never saved
     if (report.results_file) { report.results = report._results; delete report._results; delete report.results_file; }
+    // report.sampling (additive; present only when sampled): the blocks analysed and the budget,
+    // as `python -m webprint.ir run --live-window "a,b;c,d" --live-budget-rows N` writes it
+    const fp = pb.fetchedPlan;
+    if (allowed === "sample" && fp?.purpose === "live" && fp.sampled) {
+      report.sampling = { live: { blocks: (fp.blocks || [fp.window]).map(([a, b]) => [a, b]), budget_rows: fp.budgetRows ?? null } };
+    }
     if (ctxIn) {
       step({ stage: "attach", quiet: true });
       if (live) ctxIn.scope_ips = CTX.scope(report, st.cfg.toDict(), CTX.settingsFromDict(ctxIn.settings).settings).ips;
@@ -544,6 +635,7 @@ export class EngineSession {
         : "this run was scored with an ip_intel feed that this context input does not carry: refresh the context instead");
     }
     CTX.attach(m.r, v.input, cfg);
+    m.spillPath = null;                 // the report changed: a spilled copy is stale
     Object.assign(cr, { input: v.input, pending: false, error: null, window: v.input.window, fetchWindow: v.input.fetch_window, target: v.input.target });
     return { applied: true, warnings: v.warnings };
   }
@@ -559,13 +651,16 @@ export class EngineSession {
   }
 
   listRuns() {
-    const stubs = [...this.released.values()].reverse();
-    return [...this.runs.values()].reverse().map((m) => {
+    // newest first by run number (a run read back from storage keeps its place)
+    const num = (id) => Number(String(id).replace(/^run-/, "")) || 0;
+    const kept = [...this.runs.values()].map((m) => {
       const s = m.summary();
       const t = m.r?.target;
       return { runId: m.runId, label: m.label, source: m.source, readOnly: false, sessions: s.sessions,
         anomalies: s.anomalies, window: s.window, target: t ? { query: t.query, cidrs: t.cidrs, baseline: t.baseline || "used" } : null };
-    }).concat(stubs);
+    });
+    const stubs = [...this.released.values()].map(({ path, gen, ...x }) => x);
+    return kept.concat(stubs).sort((a, b) => num(b.runId) - num(a.runId));
   }
 
   /**
@@ -610,12 +705,32 @@ export function jobParams(op, a = {}, o = {}) {
     out.learn = !!a.learn;
     out.detail = a.detail !== false;
     out.context = !!o.context;
-    if (a.allow === "override") out.allow = "override";
+    if (a.allow === "override" || a.allow === "sample") out.allow = a.allow;
   }
   if (op === "planIr") { out.source = "splunk"; out.purpose = a.purpose || "baseline"; if (Number.isFinite(Number(a.earliest)) && Number.isFinite(Number(a.latest))) out.window = [Number(a.earliest), Number(a.latest)]; }
   const budget = Number(p?.budgetRows ?? a.budgetRows);
   if (Number.isFinite(budget) && budget > 0) out.budgetRows = budget;
   return out;
+}
+
+/**
+ * This tab's folder for spilled runs (O8): runs/t<base36 ms>-<random>. A tab cannot know when it
+ * closes, so folders of tabs started more than RUN_DIR_TTL ago are removed when a new one opens.
+ */
+const RUN_DIR_TTL = 24 * 3600e3;
+export function spillDir(ufs, now = Date.now()) {
+  const tag = `t${now.toString(36)}-${Math.floor(Math.random() * 36 ** 4).toString(36)}`;
+  Promise.resolve().then(async () => {
+    const seen = new Set();
+    for (const p of await ufs.list("runs").catch(() => [])) {
+      const d = String(p).split("/")[1] || "";
+      const m = /^t([0-9a-z]+)-/.exec(d);
+      if (!m || seen.has(d) || d === tag) continue;
+      seen.add(d);
+      if (now - parseInt(m[1], 36) > RUN_DIR_TTL) await ufs.remove(`runs/${d}`).catch(() => {});
+    }
+  }).catch(() => {});
+  return ufs.sub(`runs/${tag}`);
 }
 
 /** The context settings file of this Splunk user (design ctx 8). */
@@ -635,7 +750,14 @@ const VIEW_METHODS = ["overview", "anomalies", "facets", "session", "explain", "
 
 /** The engine-worker methods (worker/host.js registerMethods): fn(args, host, {signal}) */
 export function engineMethods() {
-  const sess = (host) => (host.wpEngine ||= new EngineSession());
+  const sess = (host) => {
+    if (!host.wpEngine) {
+      host.wpEngine = new EngineSession();
+      // O8: this tab's spilled runs, under the user's folder; older tabs' folders are removed
+      if (host.ufs && typeof host.ufs.sub === "function") host.wpEngine.spillFs = spillDir(host.ufs);
+    }
+    return host.wpEngine;
+  };
   // the memory budget's inputs: deviceMemory (workers expose it), the page's heap limit and the
   // Settings value (init args.mem), the pool's workers (they share the renderer's cage)
   const memEnv = (host) => {
@@ -790,14 +912,16 @@ export function engineMethods() {
       return { enabled: settings.enabled, inSplunk: !!source(host), warnings, probe: host.wpCtx?.probed || null, run,
         jobs: { slots: jobSem(host).n, free: jobSem(host).free } };
     },
-    ctxFetch: async (a, host) => postpass(host, a?.runId),
+    ctxFetch: async (a, host) => { await sess(host).load(a?.runId); return postpass(host, a?.runId); },
     ctxApply: async (a, host) => {
       const s = sess(host);
+      await s.load(a?.runId);
       const res = s.ctxApply(a?.runId, a?.input);
       changed(host, s.model(a?.runId).runId, s.ctxRuns.get(s.model(a?.runId).runId));
       return res;
     },
     ctxExportInput: async (a, host) => {
+      await sess(host).load(a?.runId);
       const [m, cr] = sess(host).ctxRun(a?.runId);
       if (!cr.input) throw new Error("this run has no Splunk context input");
       return { name: `${m.runId}.ctx_input.json`, mime: "application/json", text: JSON.stringify(cr.input, null, 1) };
@@ -866,7 +990,7 @@ export function engineMethods() {
     runs: async (a, host) => sess(host).listRuns(),
     openRun: async (a, host) => {
       const s = sess(host);
-      const model = s.model(a?.runId);
+      const model = await s.load(a?.runId);
       s.current = model.runId;
       const sum = model.summary();
       if (!("target" in sum)) sum.target = model.r?.target || null;
@@ -875,22 +999,22 @@ export function engineMethods() {
     // search the run for an IP, a range, an entity or a text (splunk/DESIGN.md 22.8); answered
     // by ReportModel.lookup when the page model has it, else by engine/lookup.js directly
     lookup: async (a, host) => {
-      const model = sess(host).model(a?.runId);
+      const model = await sess(host).load(a?.runId);
       const q = { ...(a || {}) };
       if (typeof model.lookup === "function") return model.lookup(q);
       return lookupReport(model.r, q, { raw: !!host.args?.splunk });
     },
-    deleteRun: async (a, host) => ({ deleted: sess(host).runs.delete(a?.runId) || sess(host).released.delete(a?.runId) }),
+    deleteRun: async (a, host) => ({ deleted: await sess(host).deleteRun(a?.runId) }),
     // the preflight's estimate for the page (splunk/PERFORMANCE.md "Memory guard"): a plan from
     // planIr, or the files' size; no fetch, no state change
     memEstimate: async (a, host) => { const s = sess(host); s.memEnv = memEnv(host); return s.memEstimate(a || {}); },
     // the Settings value (GB; null for automatic); kept for this engine
     setMemBudget: async (a, host) => { const g = Number(a?.budgetGB); host.wpMemBudgetGB = g > 0 && g <= 64 ? g : null; const s = sess(host); s.memEnv = memEnv(host); return s.memBudget(); },
-    exportRun: async (a, host) => sess(host).exportRun(a || {}),
+    exportRun: async (a, host) => { await sess(host).load(a?.runId); return sess(host).exportRun(a || {}); },
   };
   for (const name of VIEW_METHODS) {
     m[name] = async (a, host) => {
-      const model = sess(host).model(a?.runId);
+      const model = await sess(host).load(a?.runId);
       return model[name]({ ...(a || {}) });
     };
   }

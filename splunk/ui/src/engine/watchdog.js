@@ -25,11 +25,12 @@ export class MemoryGuardError extends Error {
 }
 
 export const WARN_AT = 0.85, ABORT_AT = 1.15, ABORT_ROWS = 1.25;
-// "sample" (plan within a row budget, disclosed in report.sampling) comes with the sampled-live
-// parity proof (PERFORMANCE.md "Memory guard", not done): until then only "override" is accepted
-const ALLOW = new Set(["override"]);
+// "override": run past the limit and the estimate (the watchdog still stops the run);
+// "sample": the live window is planned within a row budget (whole time blocks, disclosed as
+// report.sampling; PERFORMANCE.md "Memory guard"): the sampled plan is still checked here
+const ALLOW = new Set(["override", "sample"]);
 
-/** The allow value of an RPC argument: "override" | null */
+/** The allow value of an RPC argument: "override" | "sample" | null */
 export const allowOf = (a) => (ALLOW.has(a) ? a : null);
 
 /** {live, fetch}: the rows a plan keeps after parse and the rows it fetches (pad rows included) */
@@ -54,10 +55,11 @@ export function preflight(plan, ctx) {
   const allow = allowOf(ctx.allow);
   const base = { rows: liveRows, liveRows, estBytes: est.peak, budget: ctx.budget?.bytes ?? null, budgetSource: ctx.budget?.source ?? null,
     limitRows: plan.limitRows ?? null, fits: ctx.fits ?? null, verdict: v, allow, window: plan.window || null, kind: ctx.kind || null, stage: "plan" };
-  if (!allow && plan.overLimit) {
+  const over = allow === "override";
+  if (!over && plan.overLimit) {
     throw new MemoryGuardError(`the window holds about ${Math.round(liveRows).toLocaleString("en-US")} rows, more than the ${Number(plan.limitRows).toLocaleString("en-US")} one Analyse in a browser tab supports`, { ...base, code: "over_limit" });
   }
-  if (!allow && v === "block") {
+  if (!over && v === "block") {
     throw new MemoryGuardError(`the window needs about ${fmtGB(est.peak)} of memory, more than the ${fmtGB(ctx.budget.bytes)} this tab can use`, { ...base, code: "over_budget" });
   }
   return { est, verdict: v };
@@ -118,7 +120,7 @@ export class Watchdog {
     this.subFn?.({ est: est.peak, budget: b, pct: Math.round((100 * est.peak) / b) });
     const lim = this.plan?.limitRows;
     const rowsNow = this.c.liveRows ?? this.c.rows;
-    const overRows = !this.allow && lim > 0 && rowsNow > ABORT_ROWS * lim;
+    const overRows = this.allow !== "override" && lim > 0 && rowsNow > ABORT_ROWS * lim;
     if (est.peak > this.abortBytes || overRows) {
       const err = new MemoryGuardError(overRows
         ? `stopped at ${stage}: ${Math.round(rowsNow).toLocaleString("en-US")} rows, well over the ${Number(lim).toLocaleString("en-US")} one Analyse supports`

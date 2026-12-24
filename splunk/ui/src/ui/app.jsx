@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback, useRef, useMemo } from "preact/hooks"
 import { createContext } from "preact";
 import { fmtNum, rungLabel, storageLabel } from "./format.js";
 import { CapabilityBanner, bannerNotes } from "./components/CapabilityBanner.jsx";
+import { samplingText } from "./components/MemoryGuard.jsx";
 import { Progress, viewOf } from "./components/Progress.jsx";
 import { progressSinks } from "./model/api.js";
 import { mergeSnap, stepOf, summaryText, jobTitle, PHASE_LABEL } from "./jobs.js";
@@ -413,7 +414,7 @@ export function App({ api, env, boot = null }) {
     requestAnimationFrame(() => { if (document.activeElement !== el()) el()?.focus(); });
   };
   const notes = bannerNotes({ caps, storage: init.storage, ladder, jobs: init.jobs || [], wasDiscarded: !!document.wasDiscarded, gpuLost, readOnlyRun: !!run?.readOnly,
-    crashed: crashed ? crumbText(crashed, { stageLabel, fmtNum }) : null });
+    crashed: crashed ? crumbText(crashed, { stageLabel, fmtNum }) : null, sampled: run?.sampling ? samplingText(run.sampling) : null });
   if (boot?.engineError) notes.unshift({ id: "engine", level: "error", text: `The browser engine did not start (${boot.engineError}). Imported reports still open read-only.` });
   const ctx = { api, engine, env, run, setRun: openRunSummary, ladder, setLadder, caps, runOp, toast, openSession, openCampaign, openPattern, jobs, bgJob, jobHistory,
     showGraph, focus, setFocus, setTab, logs, theme, render, badge, setBadge, init, investigate, analyseTarget, openIps, ctxGen, bumpCtx: () => setCtxGen((g) => g + 1) };

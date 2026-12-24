@@ -2,10 +2,12 @@
 // over the live limit or the memory estimate (before anything is fetched), and when the watchdog
 // stopped a run. Shorten the window (one click sets it), analyse one IP instead, run the window
 // in the CLI (text only: the data stays under the organisation's control), or run anyway after a
-// typed confirmation (the watchdog still applies). Splitting and sampling come later.
+// typed confirmation (the watchdog still applies), split the window into consecutive runs
+// (learn off; each run is kept in browser storage or downloaded), or sample whole time blocks
+// within a row budget (opt-in, disclosed in the report as report.sampling).
 import { useEffect, useRef, useState } from "preact/hooks";
 import { fmtNum } from "../format.js";
-import { windowThatFits } from "../../ingest/plan.js";
+import { windowThatFits, splitWindows, planBlocks } from "../../ingest/plan.js";
 
 const GB = 2 ** 30;
 const gb = (b) => (Number.isFinite(Number(b)) ? `${(Number(b) / GB).toFixed(1)} GB` : "?");
@@ -39,16 +41,57 @@ export function shortenOptions(g) {
   return { newest: [w[1] - secs, w[1]], first: [w[0], w[0] + secs] };
 }
 
-/** The CLI text of a window (copyable; nothing is sent anywhere). */
-export function cliText(w, { target = null, cold = false } = {}) {
+/**
+ * The consecutive windows the Split option offers (a full window with a census only): each
+ * fits with a 10 % margin; null when an hour alone is too large or more than 24 runs are needed.
+ */
+export function splitOptions(g) {
+  const w = g?.window, p = g?.plan;
+  const fits = Number(g?.fits);
+  if (g?.kind !== "full" || !Array.isArray(w) || !(w[1] > w[0]) || !(fits > 0) || !p || !Array.isArray(p.census) || !p.census.length) return null;
+  const parts = splitWindows(p.census, w[0], w[1], fits * 0.9, { rowsPerEvent: p.rowsPerEvent || 1 });
+  return parts && parts.length > 1 ? parts : null;
+}
+
+/**
+ * The Sample option (a full window with a census only): whole time blocks within 90 % of the rows
+ * that fit, as the engine plans them (planBlocks). → {blocks, estRows, budgetRows} or null when
+ * nothing would be sampled or no block fits.
+ */
+export function sampleOptions(g) {
+  const w = g?.window, p = g?.plan;
+  const fits = Number(g?.fits);
+  if (g?.kind !== "full" || !Array.isArray(w) || !(w[1] > w[0]) || !(fits > 0) || !p || !Array.isArray(p.census) || !p.census.length) return null;
+  const budgetRows = Math.max(1, Math.floor(fits * 0.9));
+  const sel = planBlocks(p.census, w[0], w[1], { budgetRows, rowsPerEvent: p.rowsPerEvent || 1 });
+  if (!sel.sampled || sel.overBudget || !sel.blocks.length) return null;
+  return { blocks: sel.blocks, estRows: sel.estRows, budgetRows };
+}
+
+/** The CLI text of a window (copyable; nothing is sent anywhere). `sample`: {blocks, budgetRows}. */
+export function cliText(w, { target = null, cold = false, sample = null } = {}) {
   const [a, b] = Array.isArray(w) ? w : ["EARLIEST", "LATEST"];
   const t = target && target.length ? target.map((x) => ` --target-ip ${x}`).join("") : "";
+  const head = "# on a machine permitted to export this data from Splunk (it stays under your organisation's control)";
+  if (sample && sample.blocks?.length) {
+    // the blocks are fetched one by one; the run keeps the rows whose time is in a block
+    return [head, ...sample.blocks.map(([x, y], i) => `python -m webprint.ir fetch --url https://SPLUNKD_HOST:8089 --earliest ${x} --latest ${y} --out live/block${i + 1}`),
+      `python -m webprint.ir run --config config.json --baseline baseline/*.wpir.csv* --live live/*/*.wpir.csv* --live-window "${sample.blocks.map(([x, y]) => `${x},${y}`).join(";")}" --live-budget-rows ${sample.budgetRows} --report report.json`].join("\n");
+  }
   return [
-    "# on a machine permitted to export this data from Splunk (it stays under your organisation's control)",
+    head,
     `python -m webprint.ir fetch --url https://SPLUNKD_HOST:8089 --earliest ${a} --latest ${b} --out live${t}`,
     cold ? `python -m webprint.ir run --no-baseline --config config.json --live live/*.wpir.csv* --live-window ${a},${b}${t} --report report.json`
       : `python -m webprint.ir run --config config.json --baseline baseline/*.wpir.csv* --live live/*.wpir.csv* --live-window ${a},${b}${t} --report report.json`,
   ].join("\n");
+}
+
+/** The banner text of a sampled run (report.sampling) */
+export function samplingText(sm) {
+  const l = sm?.live;
+  if (!l || !Array.isArray(l.blocks)) return null;
+  const n = l.blocks.length;
+  return `Sampled run: ${n} time block${n === 1 ? "" : "s"} of the window within ${fmtNum(l.budget_rows)} rows (${l.blocks.map(([a, b]) => `${iso(a).slice(5)} \u2013 ${iso(b).slice(11)}`).join(", ")} UTC). Sessions outside the blocks are not in this report, and sessions crossing a block edge are cut.`;
 }
 
 /**
@@ -56,9 +99,10 @@ export function cliText(w, { target = null, cold = false } = {}) {
  * the error's detail: est/estBytes, budget, verdict, overLimit, limitRows, liveRows/rows, fits),
  * plan, window, target (CIDRs, only for the CLI text)}
  */
-export function MemoryGuard({ g, onShorten, onTarget, onOverride, onClose }) {
+export function MemoryGuard({ g, onShorten, onTarget, onOverride, onClose, onSplit = null, onSample = null }) {
   const [typed, setTyped] = useState("");
   const [copied, setCopied] = useState(false);
+  const [dl, setDl] = useState(false);
   const head = useRef(null);
   useEffect(() => { head.current?.focus(); }, [g]);
   if (!g) return null;
@@ -67,6 +111,10 @@ export function MemoryGuard({ g, onShorten, onTarget, onOverride, onClose }) {
   const rows = m.liveRows ?? m.rows;
   const over = m.overLimit || m.code === "over_limit";
   const sh = shortenOptions({ ...g, fits: m.fits, rows });
+  const parts = onSplit ? splitOptions({ ...g, fits: m.fits }) : null;
+  const smp = onSample ? sampleOptions({ ...g, fits: m.fits }) : null;
+  // without browser storage a released run cannot be opened again: each report is downloaded
+  const mustDl = !m.spill;
   const why = g.stopped
     ? `The run was stopped${m.stage ? ` during ${m.stage}` : ""} before the tab ran out of memory: it was heading for about ${gb(est)}, more than the ${gb(budget)} this tab can use. Nothing was saved.`
     : over ? `This window holds about ${fmtNum(rows)} rows, more than the ${fmtNum(m.limitRows)} one Analyse in a browser tab supports (about ${gb(est)} of memory, ${gb(budget)} available). Nothing was fetched.`
@@ -86,6 +134,14 @@ export function MemoryGuard({ g, onShorten, onTarget, onOverride, onClose }) {
           </> : <span class="wp-muted">Not even one hour of this window fits: use one of the options below.</span>}</li>
         {g.kind === "full" && <li data-testid="mem-opt-target"><b>Analyse one IP</b> over this window: only its web rows are fetched.{" "}
           <button class="wp-btn sm" type="button" data-testid="mem-target" onClick={() => onTarget(g.window)}>Analyse one IP</button></li>}
+        {parts && <li data-testid="mem-opt-split"><b>Split into {parts.length} consecutive runs</b> ({parts.map((x) => `${iso(x[0]).slice(5)}–${iso(x[1]).slice(11)}`).join(", ")}),
+          one after another with learn off, so the baseline is the same for every run. {mustDl ? "This browser cannot keep earlier runs in its storage, so each report is downloaded as it finishes." : "Earlier runs are kept in this browser's storage and open from the Runs list."}{" "}
+          Sessions that cross a boundary are cut in two. Each run is the CLI's <span class="wp-mono">--live-window a,b</span> run of its part.{" "}
+          <label class="wp-check"><input type="checkbox" data-testid="mem-split-download" checked={mustDl || dl} disabled={mustDl} onChange={(e) => setDl(e.currentTarget.checked)} /> Download each report (JSON)</label>{" "}
+          <button class="wp-btn sm" type="button" data-testid="mem-split" onClick={() => onSplit(parts, { download: mustDl || dl })}>Run {parts.length} parts</button></li>}
+        {smp && <li data-testid="mem-opt-sample"><b>Sample whole time blocks</b> within {fmtNum(smp.budgetRows)} rows: {smp.blocks.length} block{smp.blocks.length === 1 ? "" : "s"} of the window (about {fmtNum(smp.estRows)} rows), learn off.
+          The report says it was sampled (a banner, and <span class="wp-mono">report.sampling</span>); sessions outside the blocks are not analysed. The CLI gives the same report with <span class="wp-mono">--live-window "a,b;c,d" --live-budget-rows {smp.budgetRows}</span>.{" "}
+          <button class="wp-btn sm" type="button" data-testid="mem-sample" onClick={() => onSample(smp)}>Analyse a sample</button></li>}
         <li data-testid="mem-opt-cli"><b>Run it in the CLI</b> on a machine with more memory (the same report, byte for byte):
           <pre class="wp-pre" data-testid="mem-cli">{cliText(g.window, { target: g.target, cold: g.kind === "cold" })}</pre>
           <button class="wp-btn sm" type="button" onClick={copy}>{copied ? "Copied" : "Copy"}</button></li>

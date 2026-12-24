@@ -14,7 +14,7 @@ import { build } from "esbuild";
 import { MEM, estimate, deviceBudget, verdict, rowsThatFit } from "../src/engine/memmodel.js";
 import { Watchdog, MemoryGuardError, preflight, planRows } from "../src/engine/watchdog.js";
 import { kProbeSearch, parseKProbe, kOf, censusSearch, extrasCensusSearch } from "../src/ingest/spl.js";
-import { makePlan, applyLimit, planLiveRows, windowThatFits, DEFAULTS } from "../src/ingest/plan.js";
+import { makePlan, applyLimit, planLiveRows, windowThatFits, splitWindows, DEFAULTS } from "../src/ingest/plan.js";
 import { SplunkSource } from "../src/ingest/splunk.js";
 import { SplunkClient } from "../src/ingest/rest.js";
 import { collect } from "../src/ingest/collect.js";
@@ -126,6 +126,22 @@ test("windowThatFits: the newest or the first whole hours within a row budget", 
   assert.deepEqual(windowThatFits(census, T0, T0 + 4 * 3600, 70, { rowsPerEvent: 0.1 }), [T0 + 7200, T0 + 4 * 3600]);
   assert.equal(windowThatFits(census, T0, T0 + 4 * 3600, 399), null, "not even the newest hour");
   assert.deepEqual(windowThatFits(census, T0, T0 + 4 * 3600, 1e9), [T0, T0 + 4 * 3600]);
+});
+
+test("splitWindows: consecutive whole-hour windows within a row budget", () => {
+  const census = [[T0, 100], [T0 + 3600, 200], [T0 + 7200, 300], [T0 + 10800, 400]];
+  const W = [T0, T0 + 4 * 3600];
+  assert.deepEqual(splitWindows(census, ...W, 500), [[T0, T0 + 7200], [T0 + 7200, T0 + 10800], [T0 + 10800, T0 + 4 * 3600]]);
+  assert.deepEqual(splitWindows(census, ...W, 700), [[T0, T0 + 10800], [T0 + 10800, T0 + 4 * 3600]]);
+  assert.deepEqual(splitWindows(census, ...W, 1e9), [W]);
+  assert.equal(splitWindows(census, ...W, 399), null, "one hour alone is too large");
+  assert.deepEqual(splitWindows(census, ...W, 50, { rowsPerEvent: 0.1 }), [[T0, T0 + 7200], [T0 + 7200, T0 + 10800], [T0 + 10800, T0 + 4 * 3600]]);
+  assert.equal(splitWindows(census, ...W, 100, { maxParts: 3 }), null, "more parts than allowed");
+  // the parts tile the window: consecutive, the whole window, each within the budget
+  const parts = splitWindows(census, T0 + 1800, T0 + 4 * 3600 - 900, 400);
+  assert.equal(parts[0][0], T0 + 1800);
+  assert.equal(parts.at(-1)[1], T0 + 4 * 3600 - 900);
+  for (let i = 1; i < parts.length; i++) assert.equal(parts[i][0], parts[i - 1][1]);
 });
 
 // ------------------------------------------------------- mock Splunk, k > 1 (records per event)
@@ -365,7 +381,7 @@ test("breadcrumb: counters only (no address, no query), parse drops unknown fiel
 test("MemoryGuard helpers: Shorten from the census or the measured share; the CLI text", async () => {
   const dir = mkdtempSync(join(tmpdir(), "wp-mg-"));
   const entry = join(dir, "e.mjs");
-  writeFileSync(entry, `export { shortenOptions, cliText, CONFIRM } from ${JSON.stringify(join(UI, "src", "ui", "components", "MemoryGuard.jsx"))};\nexport { preflightWindow, memLine } from ${JSON.stringify(join(UI, "src", "ui", "views", "data.jsx"))};`);
+  writeFileSync(entry, `export { shortenOptions, splitOptions, sampleOptions, samplingText, cliText, CONFIRM } from ${JSON.stringify(join(UI, "src", "ui", "components", "MemoryGuard.jsx"))};\nexport { preflightWindow, memLine } from ${JSON.stringify(join(UI, "src", "ui", "views", "data.jsx"))};`);
   const out = join(dir, "b.mjs");
   await build({ entryPoints: [entry], outfile: out, bundle: true, format: "esm", platform: "node", write: true, logLevel: "silent",
     jsx: "automatic", jsxImportSource: "preact", loader: { ".css": "text", ".json": "json" },
@@ -378,6 +394,25 @@ test("MemoryGuard helpers: Shorten from the census or the measured share; the CL
   assert.deepEqual(M.shortenOptions({ plan: { census, rowsPerEvent: 1, estRows: 1000, liveEstRows: 2000 }, window: w, fits: 1400 }).newest, [T0 + 7200, T0 + 4 * 3600], "extras scale with the window");
   assert.deepEqual(M.shortenOptions({ window: w, fits: 500, rows: 1000 }), { newest: [T0 + 7200, T0 + 4 * 3600], first: [T0, T0 + 7200] });
   assert.deepEqual(M.shortenOptions({ window: w, fits: 0, rows: 1000 }), { newest: null, first: null });
+  // Split: full windows with a census only, each part within 90 % of what fits
+  assert.deepEqual(M.splitOptions({ kind: "full", plan: { census, rowsPerEvent: 1 }, window: w, fits: 560 }), [[T0, T0 + 7200], [T0 + 7200, T0 + 10800], [T0 + 10800, T0 + 4 * 3600]]);
+  assert.equal(M.splitOptions({ kind: "targeted", plan: { census, rowsPerEvent: 1 }, window: w, fits: 560 }), null);
+  assert.equal(M.splitOptions({ kind: "full", window: w, fits: 560 }), null, "no census (a stopped run)");
+  assert.equal(M.splitOptions({ kind: "full", plan: { census, rowsPerEvent: 1 }, window: w, fits: 1e9 }), null, "one part is no split");
+  // Sample: 12 h blocks of a week (one tile per stratum), only when blocks fit and something is cut
+  const week = Array.from({ length: 7 * 24 }, (_, i) => [T0 + i * 3600, 100]);
+  const ww = [T0, T0 + 7 * 86400];
+  const smp = M.sampleOptions({ kind: "full", plan: { census: week, rowsPerEvent: 1 }, window: ww, fits: 6000 });
+  assert.equal(smp.budgetRows, 5400);
+  assert.ok(smp.blocks.length >= 1 && smp.estRows <= 5400 && smp.estRows > 0, JSON.stringify(smp));
+  assert.equal(M.sampleOptions({ kind: "full", plan: { census: week, rowsPerEvent: 1 }, window: ww, fits: 1e9 }), null, "nothing to sample");
+  assert.equal(M.sampleOptions({ kind: "full", plan: { census: week, rowsPerEvent: 1 }, window: ww, fits: 500 }), null, "no block fits");
+  assert.equal(M.sampleOptions({ kind: "cold", plan: { census: week, rowsPerEvent: 1 }, window: ww, fits: 6000 }), null);
+  const sc = M.cliText(ww, { sample: smp });
+  assert.match(sc, new RegExp(`--live-window "${smp.blocks.map(([a, b]) => `${a},${b}`).join(";")}" --live-budget-rows 5400`));
+  assert.equal((sc.match(/ir fetch/g) || []).length, smp.blocks.length);
+  assert.match(M.samplingText({ live: { blocks: smp.blocks, budget_rows: 5400 } }), /^Sampled run: \d+ time blocks? of the window within 5,400 rows/);
+  assert.equal(M.samplingText(null), null);
   const cli = M.cliText(w, { target: ["203.0.113.150/32"], cold: true });
   assert.match(cli, /python -m webprint\.ir fetch --url https:\/\/SPLUNKD_HOST:8089 --earliest 1765065600 --latest 1765080000 --out live --target-ip 203\.0\.113\.150\/32/);
   assert.match(cli, /run --no-baseline .* --live-window 1765065600,1765080000/);
