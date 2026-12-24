@@ -430,3 +430,50 @@ def test_bench_sink_and_report_writer(tmp_path):
     assert (tmp_path / "r.json").read_bytes() == (tmp_path / "r2.json").read_bytes()
     print(f"report: write_pretty {t1:.2f} s, json.dumps + write_text {t2:.2f} s "
           f"({(tmp_path / 'r.json').stat().st_size >> 20} MB)")
+
+
+# ------------------------------------------------------------- execution metrics budget (H.6)
+
+_XM_BENCH = r'''
+import json, resource, sys, time
+from pathlib import Path
+from webprint import aggregate
+if sys.argv[1] == "off":
+    class _Off:
+        def __init__(self, cfg): pass
+        def add(self, *a): pass
+        def finish(self, step_head): return None
+    aggregate.XAcc = _Off
+from webprint import ir
+d = Path(sys.argv[2])
+cfg = json.loads((d / "config.json").read_text(encoding="utf-8"))
+cfg["workers"] = 1
+t = time.perf_counter()
+ir.run(cfg=cfg, baseline=[d / "baseline.wpir.csv.gz", d / "baseline_extras.wpir.csv.gz"],
+       live=[d / "live.wpir.csv.gz", d / "live_extras.wpir.csv.gz"])
+print(json.dumps({"s": time.perf_counter() - t,
+                  "rss": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss}))
+'''
+
+
+@pytest.mark.skipif(not BENCH, reason="set WEBPRINT_BENCH=1 to run micro-benchmarks")
+def test_bench_execution_metrics_budget():
+    """Classification design H.6: the execution metrics add at most 8% detect wall time and 10%
+    peak RSS on the synth demo (whole ir.run, one worker; best of three runs each, in fresh
+    processes, with XAcc stubbed out for the reference)."""
+    import subprocess
+    import sys
+    from pathlib import Path
+    d = Path(__file__).resolve().parents[1] / "docs" / "demo" / "data"
+    res: dict = {"on": [], "off": []}
+    for _ in range(3):
+        for mode in ("off", "on"):
+            out = subprocess.run([sys.executable, "-c", _XM_BENCH, mode, str(d)], capture_output=True,
+                                 text=True, check=True, cwd=str(d.parents[2]))
+            res[mode].append(json.loads(out.stdout.strip().splitlines()[-1]))
+    s_on, s_off = min(x["s"] for x in res["on"]), min(x["s"] for x in res["off"])
+    m_on, m_off = min(x["rss"] for x in res["on"]), min(x["rss"] for x in res["off"])
+    print(f"\nexecution metrics: detect {s_off:.2f}s -> {s_on:.2f}s ({s_on / s_off - 1:+.1%}), "
+          f"peak RSS {m_off // 1024} -> {m_on // 1024} MB ({m_on / m_off - 1:+.1%})")
+    assert s_on <= s_off * 1.08
+    assert m_on <= m_off * 1.10

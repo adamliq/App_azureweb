@@ -212,6 +212,19 @@ def template(path: str) -> tuple[str, tuple[str, ...]]:
 
 
 @lru_cache(maxsize=ROUTE_CACHE)
+def route_family(route: str) -> str:
+    """The family of a route template (classification metrics, C.9): the template up to its
+    first placeholder segment ("/a/{id}/b" -> "/a/"), otherwise its parent directory
+    ("/admin/login.php" -> "/admin/", "/" -> "/"). Pure string work, no regular expression."""
+    segs = route.split("/")
+    for i, s in enumerate(segs):
+        if s.startswith("{"):
+            return "/".join(segs[:i]) + "/"
+    i = route.rfind("/")
+    return route[:i + 1] if i >= 0 else route
+
+
+@lru_cache(maxsize=ROUTE_CACHE)
 def redacted_path(path: str) -> str:
     """The path with {email} and {b64} segments replaced by their placeholder (section 5.2)."""
     segs = path.split("/")

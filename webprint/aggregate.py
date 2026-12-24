@@ -52,6 +52,7 @@ from .config import (
     subnet_of,
 )
 from . import cisa
+from .xmetrics import XAcc
 from .enrich import net_key
 from .parser import WebRequest
 from .route import FLAG_BIT, PAYLOAD_KINDS
@@ -63,7 +64,8 @@ if TYPE_CHECKING:  # pragma: no cover
 
 _intern = sys.intern
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2              # 2: xm (execution metrics); 1 still reads (xm None)
+SCHEMA_READ = (1, 2)
 AGGS_FORMAT = 2                 # aggregate files: header line + one session per line (12.1)
 
 # Caps (section 2.2 / 2.6)
@@ -102,6 +104,7 @@ _LOGIN_OK = frozenset({301, 302, 303})
 # step symbols of the probe stage (section 13.2): an "E" after one of these is exploitation
 _PROBE_SYMS = frozenset(i for i, s in enumerate(STEP_SYMBOLS) if s in "BMPlK")
 _SYM_A = STEP_SYMBOLS.index("A") if "A" in STEP_SYMBOLS else -1
+_SYM_F = STEP_SYMBOLS.index("F")
 
 # Counter fields of the flat counter dict (field number -> SessionAgg attribute)
 _FIELDS = ("categories", "hosts", "resources", "methods", "status_classes", "ua_families", "ja4s",
@@ -311,6 +314,9 @@ class SessionAgg:
     # Absent in older aggregates (read as partial)
     edge_rm: list = field(default_factory=list)
     rid_rules: dict = field(default_factory=dict)
+    # execution metrics (schema 2, DESIGN.md 13.14): xmetrics.XAcc.finish(), None in schema-1
+    # aggregates (their sessions are "older_aggregate" for the classification)
+    xm: dict | None = None
 
     def to_dict(self) -> dict:
         """Equal to dataclasses.asdict (plus "v"), about 10x faster: the values are plain
@@ -343,8 +349,9 @@ class SessionAgg:
 
     @classmethod
     def from_dict(cls, d: dict) -> "SessionAgg":
-        """Rejects a different "v" with ValueError (no silent misreads); unknown keys ignored."""
-        if d.get("v") != SCHEMA_VERSION:
+        """Reads schema 1 and 2 (a schema-1 aggregate has xm None); rejects any other "v" with
+        ValueError (no silent misreads); unknown keys ignored."""
+        if d.get("v") not in SCHEMA_READ:
             raise ValueError(f"SessionAgg schema version {d.get('v')!r}, expected {SCHEMA_VERSION}")
         known = cls.__dataclass_fields__
         kw = {k: v for k, v in d.items() if k in known}
@@ -738,7 +745,7 @@ class SessionAcc:
                  "s5xx_aa", "waf_through", "waf_through_ok", "bytes_in", "bytes_out", "sni",
                  "old_tls", "http10", "static_n", "last_ok", "scanner", "agent", "mot", "probed",
                  "sig", "oksig", "joined", "fb", "oab", "fwd", "addr", "nblk", "rids", "cx",
-                 "rrules", "rrules_over")
+                 "rrules", "rrules_over", "xm")
 
     def __init__(self, view: View, start: float, cfg: Config | None = None) -> None:
         cfg = cfg if cfg is not None else _default_cfg()
@@ -789,6 +796,7 @@ class SessionAcc:
         self.oksig: dict | None = {}
         m = _motifs()
         self.mot = m.MotifAcc(cfg) if m is not None else None
+        self.xm = XAcc(cfg) if m is not None else None
 
     # -- counters
     def _cnt(self, f: int, v: str, w: int = 1) -> None:
@@ -1058,8 +1066,10 @@ class SessionAcc:
         key = (host, method, route)
         edges = self.edges
         e = edges.get(key)
+        new_e = False
         if e is None:
             if len(edges) < p.ecap:
+                new_e = True
                 e = edges[key] = EdgeAcc(r, len(edges))
             else:
                 e = edges.get(OTHER_EDGE)
@@ -1143,6 +1153,8 @@ class SessionAcc:
         if mot is not None:
             sym = _MOT[0].step_symbol(r, self.probed)
             mot.add(r, e.idx, sym, ts)
+            if sym != _SYM_F:
+                self.xm.add(r, sym, ts, new_e)
             if not self.probed and (sym in _PROBE_SYMS or (sym == _SYM_A and method not in _READ_METHODS)):
                 self.probed = True
 
@@ -1219,6 +1231,7 @@ class SessionAcc:
             agg.period_edge = f"{e.method} {e.route}"
         if self.mot is not None:
             self.mot.finish(agg, edge_accs, cfg)
+            agg.xm = self.xm.finish(agg.step_head)
         return agg
 
 

@@ -213,6 +213,15 @@ export const template = memo((path) => {
 }, 131072);
 
 /** The path with {email}/{b64}/{jwt}/{token} segments replaced by their placeholder. */
+/** route.route_family: the template up to its first placeholder segment, else the parent
+ * directory ("/a/{id}/b" -> "/a/", "/admin/login.php" -> "/admin/", "/" -> "/") */
+export const routeFamily = memo((route) => {
+  const segs = route.split("/");
+  for (let i = 0; i < segs.length; i++) if (segs[i].startsWith("{")) return segs.slice(0, i).join("/") + "/";
+  const i = route.lastIndexOf("/");
+  return i >= 0 ? route.slice(0, i + 1) : route;
+});
+
 export const redactedPath = memo((path) => {
   const segs = path.split("/");
   let changed = false;

@@ -288,6 +288,23 @@ the SPL text; the SPL vectors live in `tests/fixtures/ir/vectors.json` (regenera
   `report.context` (the docker test uses it to compute the scope).
 * No new tolerances: the context block holds integers, strings and fixed-format times only.
 
+## Execution metrics: `SessionAgg.xm`, `classification`, `report.classify` (2026-12-24)
+
+Classification stage 3 (`webprint/xmetrics.py`, twin `src/engine/xmetrics.js`). The aggregate
+schema is 2: `SessionAgg.xm` holds the bounded per-session accumulator output (rate windows,
+gap Welford sums, bursts, concurrency heap, reaction matrix, recovery ring, first limit event);
+schema-1 dicts read with `xm` null and give `completeness.missing = ["older_aggregate"]`.
+Features gain the C.* metric keys; each anomaly gains `classification` (metrics subset and
+telemetry completeness); the report gains `classify.telemetry` from the parse counters `f_*`.
+No score, verdict, ranking or campaign changes (only additive keys on the demo).
+
+| Check | Where | Result |
+|---|---|---|
+| 232 metric streams (about 32 hand-built edge cases and 200 seeded random with random config overrides): `xm`, `metrics`, `aggToDict` v2 round trip, v1 read | `splunk/ui/test/classify.test.mjs` against `generated/xmetric_vectors.json` | pass |
+| Route families, completeness and telemetry vectors | `classify.test.mjs` | pass |
+| Property loops (500 cases each) against list references, bounded state, schema 1 | `tests/test_xmetrics.py` | pass |
+| Demo report byte-identical with the new keys | `test_demo_report_identical`, `test_demo_stage[...]` | pass |
+
 ## Tolerances
 
 None in use. `splunk/ui/test/parity_tolerances.json` keeps one reviewed, inactive T1 entry for

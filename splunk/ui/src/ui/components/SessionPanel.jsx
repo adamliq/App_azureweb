@@ -4,7 +4,7 @@ import { Card, Empty, Verdict, Risk, TypeBadges, CopyButton, FamilyTag, Investig
 import { VirtualTable } from "./VirtualTable.jsx";
 import { PatternEvidence } from "./Explain.jsx";
 import { fmtNum, fmtScore, fmtTime, fmtBytes, fmtDur, plural } from "../format.js";
-import { sigLabel, stageLabel, fullChainLabel, OUTCOME_LABEL, AXIS_NOTE } from "../labels.js";
+import { sigLabel, stageLabel, fullChainLabel, OUTCOME_LABEL, AXIS_NOTE, EXEC_NOTE, EXEC_METRICS, TC_CAP_NOTE } from "../labels.js";
 import { rawEventsSpl } from "../env.js";
 import { CisaBadge, CisaSection } from "./CisaBadge.jsx";
 
@@ -37,6 +37,27 @@ const EDGE_COLUMNS = [
   { key: "bytes_out", label: "Out", width: 70, num: true, render: (r) => fmtBytes(r.bytes_out) },
   { key: "sensitive", label: "Sensitive", width: 90, render: (r) => r.sensitive || "" },
 ];
+
+/** Execution metrics and telemetry completeness of an anomaly (classification C, stage 3) */
+function Execution({ c }) {
+  const m = c?.metrics || {};
+  const comp = c?.completeness;
+  const fmt = (v) => (v === null || v === undefined ? "unknown" : typeof v === "boolean" ? (v ? "yes" : "no")
+    : typeof v === "number" ? fmtNum(v, Number.isInteger(v) ? 0 : 2) : String(v));
+  return (
+    <>
+      <h3 title={EXEC_NOTE}>Execution (how it ran)</h3>
+      <div class="wp-ev" data-testid="session-exec">
+        {EXEC_METRICS.filter(([k]) => k in m).map(([k, label]) => (
+          <span class={`wp-tag${m[k] === null ? " wp-muted" : ""}`} key={k}>{label} {fmt(m[k])}</span>))}
+      </div>
+      {comp && <div class="wp-small wp-muted" data-testid="session-tc">
+        Telemetry completeness {fmtNum(comp.tc, 2)} ({comp.res === "ms" ? "millisecond" : "1-second"} timestamps)
+        {comp.cap ? ` \u00b7 ${TC_CAP_NOTE[comp.cap] || comp.cap}` : ""}
+        {comp.missing?.length ? ` \u00b7 missing: ${comp.missing.join(", ")}` : ""}</div>}
+    </>
+  );
+}
 
 export function SessionPanel({ detail, onOpen, env, toast, api, onCampaign, onGraph, onInvestigate }) {
   if (!detail) return <Empty title="Select a session">Pick a row to see its triage, signals, matched patterns and nearest baseline sessions.</Empty>;
@@ -91,6 +112,7 @@ export function SessionPanel({ detail, onOpen, env, toast, api, onCampaign, onGr
         </>
       )}
       {d.cisaInfo && <CisaSection info={d.cisaInfo} />}
+      {d.classification && <Execution c={d.classification} />}
       <h3>Key signals</h3>
       {d.signals?.length ? d.signals.map((s, i) => (
         <div class="wp-sig" key={i}><span class="sev">{s.pillar || "signal"} {"\u00b7"} sev {s.severity ?? "?"}</span><span><b>{sigLabel(s.kind)}</b>{s.text ? `: ${s.text}` : ""}</span></div>

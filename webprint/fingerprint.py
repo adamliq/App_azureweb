@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Iterable
 from .config import (APIM_KEY_ERRORS, APIM_QUOTA_ERRORS, APIM_TOKEN_ERRORS, GOOD_BOTS,
                      WRITE_METHODS, NetClassifier, is_browser, is_scanner, is_scripted)
 from .waf import ATTACK_GROUPS
+from . import xmetrics
 
 if TYPE_CHECKING:  # imports for annotations only; baseline imports aggregate, not us
     from .aggregate import Edge, SessionAgg
@@ -354,8 +355,38 @@ def fingerprint_agg(agg: "SessionAgg", profiles: "ProfileStore | None", cfg: "Co
         c.sigs = [s for s in c.sigs if s.kind not in PER_CLIENT_SIGNALS]
     sigs = sorted(c.sigs, key=lambda s: (-s.severity, _ORDER.get(s.kind, 99)))
     feats = features_of(agg, cfg, c.hist)
+    if agg.xm:
+        _known_routes(c, feats)
     return Fingerprint(agg.session_id, agg.entity, agg.display, agg.kind, agg.start, agg.end,
                        feats, sigs, tokens_of(agg, sigs, feats.get("timing", "")))
+
+
+KNOWN_ROUTES_MAX = 64      # busiest non-static routes whose store-wide popularity is read
+
+
+def _known_routes(c: "_Ctx", feats: dict) -> None:
+    """C.12 targeting: the share of the session's busiest non-static routes (<= 64, by requests)
+    that at least pop_min_entities other entities use and that were not all answered 404; None
+    (and targeting None) without an established baseline."""
+    a = c.agg
+    ready = c.profiles is not None and c.profiles.established(a.start)
+    feats["baseline_ready"] = ready
+    if not ready:
+        feats["known_route_share"] = None
+        feats["targeting"] = None
+        return
+    need = int(c.cfg.pop_min_entities)
+    n = known = 0
+    for e in a.edges:
+        if e.host == OTHER or e.static:
+            continue
+        if n >= KNOWN_ROUTES_MAX:
+            break
+        n += 1
+        if e.s404 < e.requests and c.popularity("route", f"{e.method} {e.route}") >= need:
+            known += 1
+    feats["known_route_share"] = round(known / n, 3) if n else None
+    feats["targeting"] = xmetrics.targeting(known if n else None, n, feats.get("nf_share"))
 
 
 # Signals that describe one client's behaviour. On a shared key (below) they are judged on the
@@ -939,6 +970,9 @@ def features_of(agg: "SessionAgg", cfg: "Config", history: int = 0) -> dict:
         "stages": stages,
         "mutation_examples": list(a.mutation_examples),
     }
+    met = xmetrics.metrics(a, cfg)
+    if met is not None:
+        f.update(met)
     if a.bots:
         f["bots"] = dict(sorted(a.bots.items()))   # the analyst's good-bot cap reads it
     if a.kind == "net":

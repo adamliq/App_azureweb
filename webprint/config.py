@@ -620,6 +620,18 @@ class Config:
     mutation_min_routes: int = 2
     aspnet_min_routes: int = 3
     tilde_min: int = 5
+    # execution metrics (DESIGN.md 13.14; never change a score in this version)
+    pause_s: float = 30.0             # a gap at least this is a pause (and caps active time)
+    idle_s: float = 300.0             # a gap at least this is an idle period
+    burst_gap: float = 1.0            # a burst: >= burst_min consecutive gaps below burst_gap
+    burst_min: int = 5
+    rate_deque_cap: int = 4096        # requests kept per sliding rate window (then saturated)
+    conc_cap: int = 64                # in-flight requests tracked per session (then saturated)
+    cv_min_gaps: int = 10             # gaps needed for the session gap CV
+    rca_min: int = 5                  # reactions per trigger class (and after 2xx/3xx) needed
+    rca_dep_min: float = 0.3          # reaction dependence counted as response-conditioned
+    recover_k: int = 5                # a 2xx/3xx on the family within this many requests
+    pop_min_entities: int = 3         # baseline entities that make a route "known"
     archetype_k: int = 48
     archetype_sample: int = 200_000
     archetype_init: int = 20_000

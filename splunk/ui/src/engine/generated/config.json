@@ -783,6 +783,72 @@
    "type": "int"
   },
   {
+   "default": 30.0,
+   "exec": false,
+   "name": "pause_s",
+   "type": "float"
+  },
+  {
+   "default": 300.0,
+   "exec": false,
+   "name": "idle_s",
+   "type": "float"
+  },
+  {
+   "default": 1.0,
+   "exec": false,
+   "name": "burst_gap",
+   "type": "float"
+  },
+  {
+   "default": 5,
+   "exec": false,
+   "name": "burst_min",
+   "type": "int"
+  },
+  {
+   "default": 4096,
+   "exec": false,
+   "name": "rate_deque_cap",
+   "type": "int"
+  },
+  {
+   "default": 64,
+   "exec": false,
+   "name": "conc_cap",
+   "type": "int"
+  },
+  {
+   "default": 10,
+   "exec": false,
+   "name": "cv_min_gaps",
+   "type": "int"
+  },
+  {
+   "default": 5,
+   "exec": false,
+   "name": "rca_min",
+   "type": "int"
+  },
+  {
+   "default": 0.3,
+   "exec": false,
+   "name": "rca_dep_min",
+   "type": "float"
+  },
+  {
+   "default": 5,
+   "exec": false,
+   "name": "recover_k",
+   "type": "int"
+  },
+  {
+   "default": 3,
+   "exec": false,
+   "name": "pop_min_entities",
+   "type": "int"
+  },
+  {
    "default": 48,
    "exec": false,
    "name": "archetype_k",

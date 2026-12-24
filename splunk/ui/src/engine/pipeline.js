@@ -24,6 +24,7 @@ import { signalIds } from "./catalogue.js";
 import { heuristicRisk, cisaCorroborated, attackOutcome } from "./analyst.js";
 import * as IPS from "./ipstats.js";
 import * as cisa from "./cisa.js";
+import * as xmetrics from "./xmetrics.js";
 import { PyRandom } from "./pyrandom.js";
 import { SparseStore, takeCsr, normCsr } from "../vdb/store.js";
 import { scoreRow } from "../vdb/links.js";
@@ -398,6 +399,7 @@ export async function detect(run, state, { learn = false, detail = false, patter
       byPeer.get(p).push(j);
     }
   }
+  const tctx = xmetrics.runContext(stats, sources);
   const build = (j) => {
     const x = lives[j];
     const fpd = fps.get(x.sid) || null;
@@ -423,6 +425,7 @@ export async function detect(run, state, { learn = false, detail = false, patter
       a.cisa.corroborated = cisaCorroborated(a);
     }
     a.outcome = attackOutcome(a);
+    a.classification = xmetrics.classificationBlock(a.features, tctx);
     return a;
   };
   let trunc = 0;
@@ -451,6 +454,7 @@ export async function detect(run, state, { learn = false, detail = false, patter
   };
   // report.cisa (DESIGN.md 26.6): the parse counters now, the sessions with ipstats.build
   report.cisa = cisa.reportBase(cisa.forCfg(cfg), report.parse_stats);
+  report.classify = xmetrics.reportBlock(report.parse_stats);
   if (target !== null) report.target = target.report(stats, lives);
   if (prun) prun.finish(report, anomalies);
   if (trunc) report.anomalies_truncated = trunc;

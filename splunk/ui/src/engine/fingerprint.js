@@ -13,6 +13,7 @@ import { fixed, fmtG, fmtThousands, pyRound, pyRoundInt, reprFloat, fromHex } fr
 import { strftime, utcParts } from "./pytime.js";
 import TABLES from "./generated/tables.json" with { type: "json" };
 import * as cisa from "./cisa.js";
+import * as xmetrics from "./xmetrics.js";
 
 export const NOVELTY_KINDS = new Set(["ip", "key", "user"]);
 // ------------------------------------------------------------------------ batch popularity
@@ -228,8 +229,33 @@ export function fingerprintAgg(agg, profiles, cfg, batch = null, firstUse = null
   const sigs = c.sigs.map((s, i) => [s, i]).sort((x, y) => (y[0].severity - x[0].severity) ||
     ((ORDER.get(x[0].kind) ?? 99) - (ORDER.get(y[0].kind) ?? 99)) || (x[1] - y[1])).map((x) => x[0]);
   const feats = featuresOf(agg, cfg, c.hist);
+  if (agg.xm) knownRoutes(c, feats);
   return new Fingerprint(agg.session_id, agg.entity, agg.display, agg.kind, agg.start, agg.end, feats, sigs,
     tokensOf(agg, sigs, feats.get("timing") || ""));
+}
+
+export const KNOWN_ROUTES_MAX = 64;
+
+/** fingerprint._known_routes: C.12 known-route share and targeting (null without a baseline) */
+function knownRoutes(c, feats) {
+  const a = c.agg;
+  const ready = !!c.profiles && c.profiles.established(a.start);
+  feats.set("baseline_ready", ready);
+  if (!ready) {
+    feats.set("known_route_share", null);
+    feats.set("targeting", null);
+    return;
+  }
+  const need = Math.trunc(c.cfg.pop_min_entities);
+  let n = 0, known = 0;
+  for (const e of a.edges) {
+    if (e.host === OTHER || e.static) continue;
+    if (n >= KNOWN_ROUTES_MAX) break;
+    n++;
+    if (e.s404 < e.requests && c.popularity("route", `${e.method} ${e.route}`) >= need) known++;
+  }
+  feats.set("known_route_share", n ? pyRound(known / n, 3) : null);
+  feats.set("targeting", xmetrics.targeting(n ? known : null, n, feats.get("nf_share")));
 }
 
 function sharedAttributable(c) {
@@ -764,6 +790,8 @@ export function featuresOf(agg, cfg, history = 0) {
     ["stages", stages],
     ["mutation_examples", [...a.mutation_examples]],
   ]);
+  const met = xmetrics.metrics(a, cfg);
+  if (met !== null) for (const [k, v] of met) f.set(k, v);
   if (a.bots.size) f.set("bots", sortedMap(a.bots));
   if (a.kind === "net") f.set("targets", sortedMap(a.targets));
   return f;

@@ -35,7 +35,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable, Iterator, Sequence
 
-from . import __version__, cisa, ipstats, jsonio, parallel
+from . import __version__, cisa, ipstats, jsonio, parallel, xmetrics
 from .aggregate import (BlockIndex, SessionAgg, acc_factory, drop_benign_nets, iter_aggs,
                         mark_distributed, mark_waf_then_success, projections)
 from .baseline import FirstUse, ProfileStore
@@ -973,6 +973,8 @@ def _detect(run, aggs_by_part, parts, work, state, batch, stats, window, n_reque
     fps = _read_fps(work, len(parts), wanted if not detail else None)
     fp_of = fps.get
 
+    tctx = xmetrics.run_context(stats, sources)
+
     def build(j: int) -> dict:
         x = lives[j]
         fpd = fp_of(x.sid, {})
@@ -1006,6 +1008,7 @@ def _detect(run, aggs_by_part, parts, work, state, batch, stats, window, n_reque
             a["cisa"]["corroborated"] = cisa_corroborated(a)
         from .analyst import attack_outcome
         a["outcome"] = attack_outcome(a)
+        a["classification"] = xmetrics.classification_block(a["features"], tctx)
         return a
 
     trunc = 0
@@ -1041,6 +1044,7 @@ def _detect(run, aggs_by_part, parts, work, state, batch, stats, window, n_reque
     enr.close()
     # report.cisa (DESIGN.md 26.6): the parse counters now, the sessions with ipstats.build
     report["cisa"] = cisa.report_base(cisa.for_cfg(cfg), report["parse_stats"])
+    report["classify"] = xmetrics.report_block(report["parse_stats"])
     if target is not None:
         report["target"] = target.report(stats, lives)
     if prun is not None:

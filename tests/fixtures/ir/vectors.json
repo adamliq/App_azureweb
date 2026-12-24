@@ -4212,7 +4212,8 @@
       "cisa": null,
       "edge_rm": [],
       "rid_rules": {},
-      "v": 1
+      "xm": null,
+      "v": 2
      },
      {
       "session_id": "ip:198.51.100.7@20261214T020000Z",
@@ -4374,7 +4375,8 @@
       "cisa": null,
       "edge_rm": [],
       "rid_rules": {},
-      "v": 1
+      "xm": null,
+      "v": 2
      },
      {
       "session_id": "ip:203.0.113.150@20261214T120000Z",
@@ -4545,7 +4547,8 @@
       "cisa": null,
       "edge_rm": [],
       "rid_rules": {},
-      "v": 1
+      "xm": null,
+      "v": 2
      },
      {
       "session_id": "ip:198.51.100.9@20261214T135320Z",
@@ -4712,7 +4715,8 @@
       "cisa": null,
       "edge_rm": [],
       "rid_rules": {},
-      "v": 1
+      "xm": null,
+      "v": 2
      },
      {
       "session_id": "ip:2001:db8:5::96@20261214T164000Z",
@@ -4883,7 +4887,8 @@
       "cisa": null,
       "edge_rm": [],
       "rid_rules": {},
-      "v": 1
+      "xm": null,
+      "v": 2
      }
     ],
     "pats": [
@@ -7907,7 +7912,8 @@
       "cisa": null,
       "edge_rm": [],
       "rid_rules": {},
-      "v": 1
+      "xm": null,
+      "v": 2
      },
      {
       "session_id": "ip:198.51.100.7@20261214T010140Z",
@@ -8067,7 +8073,8 @@
       "cisa": null,
       "edge_rm": [],
       "rid_rules": {},
-      "v": 1
+      "xm": null,
+      "v": 2
      }
     ],
     "thin": {
@@ -9102,7 +9109,8 @@
       "cisa": null,
       "edge_rm": [],
       "rid_rules": {},
-      "v": 1
+      "xm": null,
+      "v": 2
      },
      {
       "session_id": "ip:198.51.100.7@20261215T000000Z",
@@ -9262,7 +9270,8 @@
       "cisa": null,
       "edge_rm": [],
       "rid_rules": {},
-      "v": 1
+      "xm": null,
+      "v": 2
      },
      {
       "session_id": "ip:203.0.113.150@20261216T000000Z",
@@ -9422,7 +9431,8 @@
       "cisa": null,
       "edge_rm": [],
       "rid_rules": {},
-      "v": 1
+      "xm": null,
+      "v": 2
      }
     ],
     "types": [
@@ -10458,7 +10468,8 @@
       "cisa": null,
       "edge_rm": [],
       "rid_rules": {},
-      "v": 1
+      "xm": null,
+      "v": 2
      },
      {
       "session_id": "ip:192.0.2.2@20261214T000001Z",
@@ -10618,7 +10629,8 @@
       "cisa": null,
       "edge_rm": [],
       "rid_rules": {},
-      "v": 1
+      "xm": null,
+      "v": 2
      },
      {
       "session_id": "ip:192.0.2.3@20261214T000002Z",
@@ -10778,7 +10790,8 @@
       "cisa": null,
       "edge_rm": [],
       "rid_rules": {},
-      "v": 1
+      "xm": null,
+      "v": 2
      },
      {
       "session_id": "ip:198.51.100.1@20261214T000003Z",
@@ -10938,7 +10951,8 @@
       "cisa": null,
       "edge_rm": [],
       "rid_rules": {},
-      "v": 1
+      "xm": null,
+      "v": 2
      },
      {
       "session_id": "ip:198.51.100.2@20261214T000004Z",
@@ -11098,7 +11112,8 @@
       "cisa": null,
       "edge_rm": [],
       "rid_rules": {},
-      "v": 1
+      "xm": null,
+      "v": 2
      },
      {
       "session_id": "ip:198.51.100.3@20261214T000005Z",
@@ -11258,7 +11273,8 @@
       "cisa": null,
       "edge_rm": [],
       "rid_rules": {},
-      "v": 1
+      "xm": null,
+      "v": 2
      }
     ],
     "types": [
@@ -12462,7 +12478,8 @@
       "cisa": null,
       "edge_rm": [],
       "rid_rules": {},
-      "v": 1
+      "xm": null,
+      "v": 2
      },
      {
       "session_id": "ip:203.0.113.5|curl@20261214T000200Z",
@@ -12622,7 +12639,8 @@
       "cisa": null,
       "edge_rm": [],
       "rid_rules": {},
-      "v": 1
+      "xm": null,
+      "v": 2
      },
      {
       "session_id": "ip:203.0.113.5|Chrome@20261214T000640Z",
@@ -12782,7 +12800,8 @@
       "cisa": null,
       "edge_rm": [],
       "rid_rules": {},
-      "v": 1
+      "xm": null,
+      "v": 2
      }
     ],
     "types": [
@@ -13623,7 +13642,8 @@
       "cisa": null,
       "edge_rm": [],
       "rid_rules": {},
-      "v": 1
+      "xm": null,
+      "v": 2
      },
      {
       "session_id": "ip:198.51.100.31@20261214T000000Z",
@@ -13785,7 +13805,8 @@
       "cisa": null,
       "edge_rm": [],
       "rid_rules": {},
-      "v": 1
+      "xm": null,
+      "v": 2
      },
      {
       "session_id": "ip:198.51.100.32@20261214T000000Z",
@@ -13945,7 +13966,8 @@
       "cisa": null,
       "edge_rm": [],
       "rid_rules": {},
-      "v": 1
+      "xm": null,
+      "v": 2
      }
     ]
    },
@@ -16990,7 +17012,8 @@
       "cisa": null,
       "edge_rm": [],
       "rid_rules": {},
-      "v": 1
+      "xm": null,
+      "v": 2
      }
     ],
     "types": [
@@ -17783,7 +17806,8 @@
       "cisa": null,
       "edge_rm": [],
       "rid_rules": {},
-      "v": 1
+      "xm": null,
+      "v": 2
      }
     ],
     "types": [
@@ -19007,7 +19031,8 @@
       "cisa": null,
       "edge_rm": [],
       "rid_rules": {},
-      "v": 1
+      "xm": null,
+      "v": 2
      },
      {
       "session_id": "ip:198.51.100.7@20261214T000010Z",
@@ -19169,7 +19194,8 @@
       "cisa": null,
       "edge_rm": [],
       "rid_rules": {},
-      "v": 1
+      "xm": null,
+      "v": 2
      }
     ],
     "types": [
@@ -20202,7 +20228,8 @@
       "cisa": null,
       "edge_rm": [],
       "rid_rules": {},
-      "v": 1
+      "xm": null,
+      "v": 2
      }
     ],
     "thin": {
@@ -21645,7 +21672,8 @@
       "cisa": null,
       "edge_rm": [],
       "rid_rules": {},
-      "v": 1
+      "xm": null,
+      "v": 2
      },
      {
       "session_id": "ip:198.51.100.7@20261214T100005Z",
@@ -21805,7 +21833,8 @@
       "cisa": null,
       "edge_rm": [],
       "rid_rules": {},
-      "v": 1
+      "xm": null,
+      "v": 2
      }
     ]
    },
@@ -22830,7 +22859,8 @@
       },
       "edge_rm": [],
       "rid_rules": {},
-      "v": 1
+      "xm": null,
+      "v": 2
      },
      {
       "session_id": "ip:38.244.50.120@20261214T000140Z",
@@ -23011,7 +23041,8 @@
       },
       "edge_rm": [],
       "rid_rules": {},
-      "v": 1
+      "xm": null,
+      "v": 2
      },
      {
       "session_id": "ip:198.51.100.41@20261214T000320Z",
@@ -23192,7 +23223,8 @@
       },
       "edge_rm": [],
       "rid_rules": {},
-      "v": 1
+      "xm": null,
+      "v": 2
      },
      {
       "session_id": "ip:104.28.225.223@20261214T000500Z",
@@ -23373,7 +23405,8 @@
       },
       "edge_rm": [],
       "rid_rules": {},
-      "v": 1
+      "xm": null,
+      "v": 2
      },
      {
       "session_id": "ip:198.51.100.50@20261214T000030Z",
@@ -23533,7 +23566,8 @@
       "cisa": null,
       "edge_rm": [],
       "rid_rules": {},
-      "v": 1
+      "xm": null,
+      "v": 2
      }
     ],
     "types": [

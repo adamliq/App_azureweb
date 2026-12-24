@@ -5,6 +5,7 @@
 // (start, entity)) and the merged projections, with the cross-session marks applied on
 // iteration.
 
+import { countFields } from "./xmetrics.js";
 import { crc } from "./hash.js";
 import { parseRecord, inc } from "./parser.js";
 import { Enricher } from "./enrich.js";
@@ -83,6 +84,7 @@ function emitViews(sp, r, seq, cfg, vs = null, target = null, stats = null) {
       return;
     }
   }
+  if (stats !== null) countFields(inc, stats, r);   // telemetry of the requests analysed
   const n = cfg.partitions;
   for (let i = 0; i < vs.length; i++) {
     if (keep !== null && !keep.has(i)) continue;

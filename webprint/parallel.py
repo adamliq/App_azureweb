@@ -58,6 +58,7 @@ from .correlate import (BFact, Patch, apply_patch, b_fact, join_b_group, join_ke
                         join_t_group, premark, rid2_target)
 from .enrich import Enricher
 from .fingerprint import BatchStats, _BatchAcc
+from .xmetrics import count_fields
 from .parser import WebRequest, expand_paths, iter_chunk, parse_record, unwire, wire
 from .sessionize import Sessionizer, View, views
 from .waf import WafHit
@@ -356,6 +357,8 @@ def _emit_views(sp: Spiller, r: WebRequest, seq: tuple, cfg: Config, vs=None, ta
             if target.claims(r):
                 stats["target_claimed_requests"] += 1
             return
+    if stats is not None:
+        count_fields(stats, r)     # telemetry of the requests analysed (kept ones when targeted)
     w = wire(r)
     nparts = cfg.partitions
     for n, v in enumerate(vs):

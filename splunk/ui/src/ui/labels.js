@@ -53,6 +53,16 @@ export const BASIS_NOTE = {
 export const OUTCOME_LABEL = { attempted: "Attempted", indicated: "Indicated (status-inferred)", confirmed: "Confirmed (host telemetry)" };
 export const AXIS_LABEL = { attack: "attack", execution: "execution" };
 export const AXIS_NOTE = "Execution factor: describes how the traffic was run (tempo, adaptation), not whether it is malicious. It still counts towards the score in this release.";
+export const EXEC_NOTE = "How the traffic was run (rates, timing, concurrency, reactions to failures). Descriptive only: these values change no score, verdict or ranking.";
+/** Execution metric labels (classification C.1-C.6), in display order */
+export const EXEC_METRICS = [
+  ["r60_max", "Peak req/min"], ["r900_max", "Peak req/15 min"], ["bursts", "Bursts"], ["gap_cv", "Gap CV"],
+  ["conc_max", "Max in flight"], ["disc_rate", "New routes/min"], ["params_n", "Parameters"],
+  ["rca_classes", "Failure kinds reacted to"], ["rca_dep_max", "Reaction dependence"],
+  ["recover_classes", "Failure kinds recovered"], ["post_limit", "After first limit"],
+  ["known_route_share", "Known routes"], ["targeting", "Targeting"],
+];
+export const TC_CAP_NOTE = { low: "telemetry too sparse: execution findings capped at low", medium: "partial telemetry: execution findings capped at medium" };
 /** "FULL CHAIN (observed)", "FULL CHAIN (web-inferred)", or "FULL CHAIN" for a report without the basis */
 export function fullChainLabel(kc, short = false) {
   const head = short ? "FULL" : "FULL CHAIN";

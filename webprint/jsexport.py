@@ -20,7 +20,7 @@ from pathlib import Path
 from .config import Config, EXEC_FIELDS
 
 FILES = ("config.json", "tables.json", "library.json", "catalogue.json", "vectors.json",
-         "classify_vectors.json")
+         "classify_vectors.json", "xmetric_vectors.json")
 
 
 def _ftype(t) -> str:
@@ -288,6 +288,30 @@ def classify_vectors(seed: int = 23) -> dict:
     return {"kill_chain": kcs, "anomalies": anoms}
 
 
+def xmetric_vectors() -> dict:
+    """Stage 3 vectors (generated/xmetric_vectors.json, one stream per line): execution metrics
+    over hand-built and seeded request streams (webprint.xvectors) and route families."""
+    from . import xvectors
+    from .route import route_family
+    streams = [xvectors.expected(st) for st in xvectors.metric_streams()]
+    fams = {r: route_family(r) for r in xvectors.ROUTE_FAMILY_CASES}
+    return {"fields": list(xvectors.FIELDS), "route_family": fams, "streams": streams}
+
+
+def _compact(doc: dict) -> str:
+    """Top-level keys sorted; a list of dicts written one compact item per line."""
+    out = []
+    for k in sorted(doc):
+        v = doc[k]
+        if isinstance(v, list) and v and isinstance(v[0], dict):
+            body = "[\n" + ",\n".join(json.dumps(x, sort_keys=True, separators=(",", ":"),
+                                                   ensure_ascii=True) for x in v) + "\n]"
+        else:
+            body = json.dumps(v, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+        out.append(json.dumps(k) + ":" + body)
+    return "{\n" + ",\n".join(out) + "\n}\n"
+
+
 def write(out: Path) -> list[Path]:
     out.mkdir(parents=True, exist_ok=True)
     docs = {"config.json": config_table(), "tables.json": tables(), "vectors.json": vectors()}
@@ -297,11 +321,15 @@ def write(out: Path) -> list[Path]:
         docs["library.json"] = []
     docs["catalogue.json"] = catalogue()
     docs["classify_vectors.json"] = classify_vectors()
+    docs["xmetric_vectors.json"] = xmetric_vectors()
     paths = []
     for name in FILES:
         p = out / name
-        p.write_text(json.dumps(docs[name], sort_keys=True, indent=1, ensure_ascii=True) + "\n",
-                     encoding="utf-8")
+        if name == "xmetric_vectors.json":
+            p.write_text(_compact(docs[name]), encoding="utf-8")
+        else:
+            p.write_text(json.dumps(docs[name], sort_keys=True, indent=1, ensure_ascii=True) + "\n",
+                         encoding="utf-8")
         paths.append(p)
     return paths
 

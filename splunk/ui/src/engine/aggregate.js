@@ -18,13 +18,15 @@ import { pyRound, fromHex, pySum } from "./pyfmt.js";
 import TABLES from "./generated/tables.json" with { type: "json" };
 import { ridKey } from "./azres.js";
 import * as cisa from "./cisa.js";
+import { XAcc } from "./xmetrics.js";
 
 /** distinct resource ids per ip: session (resource_ids); the requests of further ids go under
  * OTHER_RID (aggregate.RID_SESSION_CAP) */
 export const RID_SESSION_CAP = 32;
 export const OTHER_RID = "(other)";
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;   // 2: xm (execution metrics); 1 still reads (xm null)
+export const SCHEMA_READ = new Set([1, 2]);
 export const FIELD_CAP = 64, IDS_CAP = 4096, QSET_CAP = 1024, QKEYS_CAP = 16, EDGE_ERRORS_CAP = 16;
 export const ROUTES_CAP = 65536, SENS_ROUTES = 5, SENS_OK = 10, XFF_IPS = 64, SMALL_SET = 16;
 export const PEERS_TOP = 16, IVH_BUCKETS = 32, OTHER = "(other)", WAF_SUCCESS_MAX = 10;
@@ -41,6 +43,7 @@ const LOGIN_FAIL = new Set([400, 401, 403, 429]);
 const LOGIN_OK = new Set([301, 302, 303]);
 const PROBE_SYMS = new Set(STEP_SYMBOLS.map((s, i) => ("BMPlK".includes(s) ? i : -1)).filter((i) => i >= 0));
 const SYM_A = STEP_SYMBOLS.indexOf("A");
+const SYM_F = STEP_SYMBOLS.indexOf("F");
 
 export const FIELDS = ["categories", "hosts", "resources", "methods", "status_classes", "ua_families",
   "ja4s", "ips", "nets", "asns", "countries", "apis", "subscriptions", "tls", "http_versions", "cache",
@@ -107,6 +110,8 @@ const AGG_DEFAULTS = [
   // asset engagement (DESIGN.md 27): per sorted edge, a uint32 bit mask over the session's
   // non-(other) rid keys in code point order; per rid key the WAF rule labels (front requests)
   ["edge_rm", () => []], ["rid_rules", map],
+  // execution metrics (schema 2, DESIGN.md 13.14): XAcc.finish(), null in schema-1 aggregates
+  ["xm", () => null],
 ];
 export const AGG_FIELDS = AGG_DEFAULTS.map(([n]) => n);
 
@@ -135,7 +140,7 @@ export function aggToDict(a) {
 }
 const MAP_FIELDS = new Set(AGG_DEFAULTS.filter(([, d]) => d === map).map(([n]) => n));
 export function aggFromDict(d) {
-  if (d.v !== SCHEMA_VERSION) throw new Error(`SessionAgg schema version ${d.v}, expected ${SCHEMA_VERSION}`);
+  if (!SCHEMA_READ.has(d.v)) throw new Error(`SessionAgg schema version ${d.v}, expected ${SCHEMA_VERSION}`);
   const kw = {};
   for (const n of AGG_FIELDS) {
     if (!Object.hasOwn(d, n)) continue;
@@ -501,6 +506,7 @@ export class SessionAcc {
     this.sig = new Map();          // signature key -> [tuple, count]
     this.oksig = new Map();
     this.mot = new MotifAcc(cfg);
+    this.xm = new XAcc(cfg);
     // 23.3: first block, ok after it, forwarded (ip: views), blocked requests (thin tallies)
     this.fb = 0.0; this.oab = 0; this.fwd = 0; this.nblk = 0;
     this.addr = view.kind === "ip" ? view.entity.slice(3).split("|", 1)[0] : "";
@@ -687,8 +693,9 @@ export class SessionAcc {
     const ekey = host + SEP + method + SEP + route;
     const edges = this.edges;
     let e = edges.get(ekey);
+    let newE = false;
     if (e === undefined) {
-      if (edges.size < p.ecap) edges.set(ekey, e = new EdgeAcc(r, edges.size));
+      if (edges.size < p.ecap) { edges.set(ekey, e = new EdgeAcc(r, edges.size)); newE = true; }
       else {
         const ok2 = OTHER_EDGE.join(SEP);
         e = edges.get(ok2);
@@ -779,6 +786,7 @@ export class SessionAcc {
     const mot = this.mot;
     const sym = stepSymbol(r);
     mot.add(r, e.idx, sym, ts);
+    if (sym !== SYM_F) this.xm.add(r, sym, ts, newE);
     if (!this.probed && (PROBE_SYMS.has(sym) || (sym === SYM_A && !READ_METHODS.has(method)))) this.probed = true;
   }
 
@@ -859,6 +867,7 @@ export class SessionAcc {
       agg.period_edge = `${e.method} ${e.route}`;
     }
     this.mot.finish(agg, edgeAccs, cfg);
+    agg.xm = this.xm.finish(agg.step_head);
     return agg;
   }
 }

@@ -242,6 +242,9 @@ def test_emit_views_filter_and_counters():
                          None, t, st)
     parallel._emit_views(sp, premark(req(), cfg), (0, 0, 2), cfg, None, t, st)
     assert len(sp.recs) == 1
+    # the telemetry counters (f_*, classification stage 3) count the kept request only
+    assert st.pop("f_requests") == 1 and st.pop("f_ua", 0) <= 1
+    assert {k: v for k, v in st.items() if not k.startswith("f_")} == st
     assert st == Counter(target_requests=1, target_other_requests=2, target_claimed_requests=1)
     sp2 = _Sp()
     parallel._emit_views(sp2, r, (0, 0, 0), cfg, vs)         # untargeted: every view
