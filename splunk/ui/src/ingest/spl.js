@@ -46,6 +46,32 @@ export function extrasCensusSearch(defs = null) {
   return expandMacros("| `" + MACROS.extrasCensus + "` | eval t=_time | fields t count", defs);
 }
 
+/**
+ * The k probe (splunk/PERFORMANCE.md "Memory guard"): the census counts Event Hub *events*, the
+ * IR search expands each into its *records* (`webprint_records` mvexpands the records array), so
+ * one census event can be many IR rows. The probe reads the newest `n` events of the window and
+ * counts both: rows events, records. `n` is a whole number the code chooses, never user text.
+ */
+export const KPROBE_EVENTS = 2000;
+export function kProbeSearch(defs = null, { n = KPROBE_EVENTS } = {}) {
+  const k = Math.max(1, Math.min(100_000, Math.floor(Number(n) || KPROBE_EVENTS)));
+  return expandMacros("`webprint_base` | head " + k + " | streamstats count as wp_ev | `webprint_records` | stats count as records dc(wp_ev) as events", defs);
+}
+
+/** {events, records, k}: k = records per event (2 decimals, so k = 1 plans keep their ids); 1 without a sample */
+export function parseKProbe(text) {
+  const o = csvObjects(text)[0] || {};
+  const events = Number(o.events), records = Number(o.records);
+  if (!(Number.isFinite(events) && events > 0) || !(Number.isFinite(records) && records >= 0)) return { events: 0, records: 0, k: 1 };
+  return { events, records, k: kOf(records, events) };
+}
+
+/** records / events rounded to 2 decimals, at least 0.01 */
+export function kOf(records, events) {
+  if (!(events > 0) || !(records >= 0)) return 1;
+  return Math.max(0.01, Math.round((records / events) * 100) / 100);
+}
+
 /** Events per hour (tstats): rows t (epoch), count. With `target`, only the target's events. */
 export function censusSearch(defs = null, { target = null } = {}) {
   if (target && target.length) return expandMacros(targetCensusSearch(target), defs);

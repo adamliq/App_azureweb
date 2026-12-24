@@ -35,16 +35,50 @@ export const isPlanned = (plan) => !!plan && Array.isArray(plan.slices);
  * slice that is retried drops what it delivered before (onDiscard), so a chunk is never counted
  * twice. → {plan, texts (in plan order), slices: [{id, rows, bytes, complete}], rows, bytes}
  */
-export async function collect(source, plan, { purpose, signal, progress = () => {}, concurrency = 2, ...opts } = {}) {
+/** The searches source.plan(req) runs (the plan stage's total) */
+export function planSearches(source, req) {
+  const f = source?.constructor?.planSearches;
+  if (typeof f === "function") return f(req, { probeK: source.probeK !== false });
+  return Array.isArray(req?.target) && req.target.length && req.extras !== false ? 3 : 2;
+}
+
+/**
+ * The memory guard of collect (splunk/PERFORMANCE.md "Memory guard"):
+ *   preflight(plan): after planning and before any fetch; throws to refuse (MemoryGuardError)
+ *   watchdog: an engine/watchdog.js Watchdog, told the fetched rows and bytes at every chunk;
+ *     when it trips, the fetch is aborted through an AbortController chained to `signal` (so the
+ *     other slice's fetch stops and its search job is cancelled) and its error is thrown
+ */
+export async function collect(source, plan, { purpose, signal, progress = () => {}, concurrency = 2, preflight = null, watchdog = null, ...opts } = {}) {
   // progress v2 (DESIGN.md 8.4): every call names its stage ("plan" or "fetch"); totals are
   // exact (searches, slices) or the plan's estimate (rows), never invented
   if (!isPlanned(plan)) {
     const targeted = Array.isArray(plan.target) && plan.target.length;
-    progress({ stage: "plan", detail: "census and skew", total: targeted && plan.extras !== false ? 3 : 2, unit: "searches", done: 0 });
-    plan = await source.plan({ purpose: purpose || plan?.purpose || "baseline", earliest: Number(plan.earliest), latest: Number(plan.latest),
-      budgetRows: plan.budgetRows, extras: plan.extras !== false,
-      ...(targeted ? { target: plan.target } : {}) }, { signal, onSearch: () => progress({ stage: "plan", inc: 1, quiet: true }) });
+    const req = { purpose: purpose || plan?.purpose || "baseline", earliest: Number(plan.earliest), latest: Number(plan.latest),
+      budgetRows: plan.budgetRows, extras: plan.extras !== false, ...(targeted ? { target: plan.target } : {}) };
+    progress({ stage: "plan", detail: "census and skew", total: planSearches(source, req), unit: "searches", done: 0 });
+    plan = await source.plan(req, { signal, onSearch: () => progress({ stage: "plan", inc: 1, quiet: true }) });
   }
+  if (plan.kProbe?.error) progress({ stage: "plan", quiet: true, warn: { code: "k_probe", text: "the records-per-event probe failed; estimates count one row per event" } });
+  else if (plan.rowsPerEvent > 1) progress({ stage: "plan", quiet: true, detail: `${plan.rowsPerEvent} records per event` });
+  // the refusal comes before any fetch (a pre-planned plan is checked here as well)
+  if (preflight) await preflight(plan);
+  // a tripped watchdog aborts every slice of the plan, not only the one that tripped it
+  const ctl = new AbortController();
+  const onOuter = () => ctl.abort(signal.reason);
+  if (signal) { if (signal.aborted) ctl.abort(signal.reason); else signal.addEventListener("abort", onOuter, { once: true }); }
+  let guardErr = null;
+  const guard = (fn) => {
+    if (!watchdog || guardErr) return;
+    try { fn(); } catch (e) {
+      if (e?.name !== "MemoryGuardError") throw e;
+      guardErr = e;
+      ctl.abort();
+      throw e;
+    }
+  };
+  // the k re-check: measured rows of the web slices done against their padded estimate
+  let measRows = 0, measEst = 0, revised = false;
   const dec = new TextDecoder("utf-8");
   const bySlice = new Map();
   let done = 0, rows = 0, bytes = 0, pages = 0;
@@ -64,14 +98,16 @@ export async function collect(source, plan, { purpose, signal, progress = () => 
   source.onWarn = (m) => progress({ stage: "fetch", quiet: true, sub: sub(), warn: { code: "fallback", text: m } });
   let res;
   try {
-    res = await runPlan(source, plan, { ...opts, concurrency, signal, semaphore: source.semaphore || null,
+    res = await runPlan(source, plan, { ...opts, concurrency, signal: ctl.signal, semaphore: source.semaphore || null,
       onChunk: (c, slice) => {
+        if (guardErr) throw guardErr;
         if (!bySlice.has(slice.id)) bySlice.set(slice.id, []);
         bySlice.get(slice.id).push(dec.decode(c.bytes));
         const l = live.get(slice.id) || [0, 0];
         l[0] += c.rows || 0; l[1] += c.bytes.length;
         live.set(slice.id, l);
         liveRows += c.rows || 0; liveBytes += c.bytes.length;
+        guard(() => watchdog.rows(liveRows, liveBytes, "fetch"));
         progress({ stage: "fetch", done: liveRows, sub: sub(), count: null });
       },
       onDiscard: (slice) => {
@@ -88,9 +124,29 @@ export async function collect(source, plan, { purpose, signal, progress = () => 
       },
       onSlice: (r) => {
         done++; rows += r.rows || 0; bytes += r.bytes || 0;
+        const w = r.slice.window ? r.slice.window[1] - r.slice.window[0] : 0;
+        if (r.slice.kind === "web" && r.slice.estRows > 0 && w > 0) {
+          measRows += r.rows || 0;
+          measEst += r.slice.estRows * (r.slice.latest - r.slice.earliest) / w;
+          const ratio = measEst > 0 ? measRows / measEst : 1;
+          watchdog?.revise(ratio);
+          // more than 1.5x off the estimate (k moved, or wider hours): re-projected, once
+          if (!revised && (ratio > 1.5 || ratio < 1 / 1.5) && Number.isFinite(est) && est > 0) {
+            revised = true;
+            progress({ stage: "fetch", quiet: true, total: Math.round(est * ratio), totalKind: "estimate",
+              warn: { code: "estimate_revised", text: `the first slice held ${ratio.toFixed(1)}x the estimated rows; the estimate is now about ${fmtN(est * ratio)} rows` } });
+          }
+          guard(() => watchdog.rows(liveRows, liveBytes, "fetch"));
+        }
         progress({ stage: "fetch", done: liveRows, sub: sub(), detail: `${r.slice.id}: ${r.rows} rows` });
       } });
-  } finally { Object.assign(source, hooks); }
+  } catch (e) {
+    throw guardErr || e;
+  } finally {
+    Object.assign(source, hooks);
+    signal?.removeEventListener?.("abort", onOuter);
+  }
+  if (guardErr) throw guardErr;
   progress({ stage: "fetch", done: rows, count: { rowsFetched: rows, bytesFetched: bytes } });
   const texts = [];
   for (const r of res) texts.push(...(bySlice.get(r.slice.id) || []));

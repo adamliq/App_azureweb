@@ -188,7 +188,7 @@ test("T4: stage plans for every job and mode", () => {
 
 const haveDemo = existsSync(join(DEMO, "manifest.json"));
 
-test("T1: canonical reports and the baseline are identical with progress on and off (full, targeted, no baseline, append)", { skip: !haveDemo && "no demo data", timeout: 1_800_000 }, async () => {
+test("T1: canonical reports and the baseline are identical with progress and the memory guard on and off (full, targeted, no baseline, append)", { skip: !haveDemo && "no demo data", timeout: 1_800_000 }, async () => {
   const man = JSON.parse(readFileSync(join(DEMO, "manifest.json"), "utf8"));
   const cfg = JSON.parse(readFileSync(join(DEMO, man.config), "utf8"));
   const win = (man.target_report_cold || man.target_report).window;
@@ -197,6 +197,8 @@ test("T1: canonical reports and the baseline are identical with progress on and 
   const jitter = () => { seed = (seed * 1103515245 + 12345) % 2147483648; t += (seed % 997) / 3; return t; };
   const flow = async (on) => {
     const s = new EngineSession();
+    // the memory guard (preflight, watchdog) is on with progress and off without: same bytes
+    s.memGuard = on;
     s.resetConfig();
     s.setConfig({ config: cfg, replace: false });
     const evs = [];

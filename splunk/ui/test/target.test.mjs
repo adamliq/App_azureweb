@@ -324,8 +324,11 @@ test("SplunkSource: targeted census and web search, unfiltered extras, target on
   const g = fakeSplunk();
   const plain = await collect(new SplunkSource({ client: g.client }), { earliest: T0, latest: T0 + 7200 }, { purpose: "live" });
   assert.equal(plain.plan.target, undefined);
-  assert.ok(g.searches.every((s) => !/TERM|cidrmatch|tstats count where|webprint_extras_census/.test(s)));
-  assert.equal(plain.plan.extrasEvents, undefined);
+  assert.ok(g.searches.every((s) => !/TERM|cidrmatch|tstats count where/.test(s)));
+  // a full live window counts its extras too (inside its census; shown apart, PERFORMANCE.md "Memory guard")
+  assert.equal(plain.plan.extrasEvents, 15);
+  assert.equal(plain.plan.liveEstRows, plain.plan.estRows, "a full window's census already holds the extras");
+  assert.equal(got.plan.liveEstRows, got.plan.estRows + got.plan.extrasEstRows, "a targeted plan adds the extras it fetches whole");
   await assert.rejects(src.plan({ purpose: "baseline", earliest: T0, latest: T0 + 60, target: cidrs }), /baseline/);
   // the plan id depends on the target
   const ctx = { census: [[T0, 10]], pad: 60 };
@@ -510,7 +513,10 @@ test("engine: a targeted detect without a baseline (no state loaded), the guards
   assert.equal(s.tuned, tuned);
   assert.equal(st.version, ver);
   assert.equal(canonical(st.cfg.toDict()), scfg);
-  assert.equal(s.exportRun({ runId: r3.runId, format: "canonical" }).text, s.exportRun({ runId: r.runId, format: "canonical" }).text);
+  // the first run was released to free memory (S5: two runs are kept); its stub is still listed
+  assert.equal(s.exportRun({ runId: r3.runId, format: "canonical" }).text, s.exportRun({ runId: r2.runId, format: "canonical" }).text);
+  assert.throws(() => s.exportRun({ runId: r.runId, format: "canonical" }), (e) => e.name === "RunReleased");
+  assert.equal((await m.runs({}, host)).find((x) => x.runId === r.runId)?.released, true);
 });
 
 // ------------------------------------------------------------------------------- lookup

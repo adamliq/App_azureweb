@@ -1,8 +1,9 @@
 // SplunkSource (splunk/DESIGN.md sections 6 and 7.1): census → skew → slices, each slice's IR
 // streamed from search/v2/jobs/export, or from a search job when export does not work here.
 import { SplunkClient, SplunkError, isTransient } from "./rest.js";
-import { irSearch, censusSearch, extrasCensusSearch, skewSearch, parseCensus, parseSkew, padFromSkew, PAD_DEFAULT } from "./spl.js";
-import { makePlan, DEFAULTS } from "./plan.js";
+import { irSearch, censusSearch, extrasCensusSearch, skewSearch, parseCensus, parseSkew, padFromSkew, PAD_DEFAULT,
+  kProbeSearch, parseKProbe, kOf } from "./spl.js";
+import { makePlan, applyLimit, DEFAULTS } from "./plan.js";
 import { readAll } from "./gunzip.js";
 
 const dec = new TextDecoder();
@@ -25,7 +26,10 @@ export class SplunkSource {
     this.padOverride = o.padOverride ?? null;
     this.cisa = o.cisa !== false;
     this.planOpts = { sliceRows: o.sliceRows ?? DEFAULTS.sliceRows, blockHours: o.blockHours ?? DEFAULTS.blockHours,
-                      idleGap: o.idleGap ?? DEFAULTS.idleGap, seed: o.seed ?? DEFAULTS.seed };
+                      idleGap: o.idleGap ?? DEFAULTS.idleGap, seed: o.seed ?? DEFAULTS.seed,
+                      ...(o.limitRows ? { limitRows: o.limitRows } : {}) };
+    // the k probe before every plan (PERFORMANCE.md "Memory guard"); false keeps rowsPerEvent
+    this.probeK = o.probeK !== false;
     this.rowsPerEvent = 1;
     this.log = o.log || (() => {});
     this.fallbackReason = null;
@@ -66,11 +70,37 @@ export class SplunkSource {
     return parseSkew(await this._small(skewSearch(this.macros), { earliest, latest, signal }));
   }
 
+  /**
+   * Records per census event (the k probe): the newest KPROBE_EVENTS events of the window,
+   * counted as events and as IR records. → {events, records, k}; sets rowsPerEvent, which
+   * makePlan multiplies into every estimate (and the plan key, so k = 1 keeps the ids).
+   */
+  async kProbe(earliest, latest, signal) {
+    const p = parseKProbe(await this._small(kProbeSearch(this.macros), { earliest, latest, signal }));
+    if (p.events > 0) this.rowsPerEvent = p.k;
+    return p;
+  }
+
+  /** The searches plan() runs for `req` (the progress total) */
+  static planSearches(req, { probeK = true } = {}) {
+    const target = Array.isArray(req?.target) && req.target.length;
+    return 2 + (probeK ? 1 : 0) + (req?.extras !== false && (target || req?.purpose === "live") ? 1 : 0);
+  }
+
   /** req: {purpose, earliest, latest, budgetRows?, extras, target?: CIDRs}; a target runs the
-   * targeted census, so the slices of a targeted plan are few and large. */
+   * targeted census, so the slices of a targeted plan are few and large. A live plan carries the
+   * live limit (limitRows, overLimit) and the extra-source census (extrasEvents, extrasEstRows). */
   async plan(req, { signal, onSearch = null } = {}) {
     const target = Array.isArray(req.target) && req.target.length ? req.target : null;
     if (target && req.purpose === "baseline") throw new Error("a baseline takes no target");
+    let kp = null;
+    if (this.probeK) {
+      try { kp = await this.kProbe(req.earliest, req.latest, signal); } catch (e) {
+        if (e?.name === "AbortError") throw e;
+        kp = { error: String(e?.message || e).slice(0, 120) };
+      }
+      onSearch?.();
+    }
     const census = await this.census(req.earliest, req.latest, signal, target);
     onSearch?.();
     // The skew search samples 5 000 events; the docker run found its extremes (1 069 s) far
@@ -82,14 +112,18 @@ export class SplunkSource {
     const pad = this.padOverride ?? PAD_DEFAULT;
     const plan = makePlan(req, { ...this.planOpts, census, pad, rowsPerEvent: this.rowsPerEvent, source: "splunk" });
     plan.census = census;
+    if (kp) plan.kProbe = kp;
     // a targeted plan fetches every extra-source event of the window (T4): count them, so the
-    // estimate does not look cheap on a tenant whose Graph or Key Vault logs are large
-    if (target && req.extras) {
+    // estimate does not look cheap on a tenant whose Graph or Key Vault logs are large. A full
+    // live window counts them too (they are inside its census; shown apart in the estimate).
+    if (req.extras && (target || req.purpose === "live")) {
       const a = Math.floor(req.earliest / 3600) * 3600, b = Math.ceil(req.latest / 3600) * 3600;
       const xc = parseCensus(await this._small(extrasCensusSearch(this.macros), { earliest: a, latest: b, signal }));
       plan.extrasEvents = xc.reduce((n, [, c]) => n + c, 0);
+      plan.extrasEstRows = Math.round(plan.extrasEvents * this.rowsPerEvent);
       onSearch?.();
     }
+    applyLimit(plan, this.planOpts);
     plan.skew = skew;
     plan.suggestedPad = padFromSkew(skew);
     const worst = Math.max(...[skew.p01, skew.p99, skew.max, skew.min].filter((x) => x !== null).map(Math.abs), 0);
@@ -125,7 +159,7 @@ export class SplunkSource {
 
   /** Re-estimate after the first slice (rows per census event, section 6.4). */
   measured(rows, events) {
-    if (events > 0) this.rowsPerEvent = Math.max(0.01, rows / events);
+    if (events > 0) this.rowsPerEvent = kOf(rows, events);
     return this.rowsPerEvent;
   }
 }

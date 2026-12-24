@@ -8,6 +8,7 @@ import { Progress, viewOf } from "./components/Progress.jsx";
 import { progressSinks } from "./model/api.js";
 import { mergeSnap, stepOf, summaryText, jobTitle, PHASE_LABEL } from "./jobs.js";
 import { stageLabel } from "../engine/progress.js";
+import { crumbOf, saveCrumb, loadCrumb, clearCrumb, crumbText } from "./breadcrumb.js";
 import { OverviewView } from "./views/overview.jsx";
 import { AnomaliesView } from "./views/anomalies.jsx";
 import { PatternsView } from "./views/patterns.jsx";
@@ -67,6 +68,8 @@ export function App({ api, env, boot = null }) {
   const [ladder, setLadder] = useState(init.ladder || null);
   const [caps] = useState(init.caps || null);
   const [gpuLost, setGpuLost] = useState(null);
+  // a breadcrumb left by a job that never ended (the tab ran out of memory): splunk/PERFORMANCE.md "Memory guard"
+  const [crashed, setCrashed] = useState(() => loadCrumb());
   const [tab, setTabState] = useState(() => {
     const h = parseHash(location.hash).tab;
     return TABS.some(([k]) => k === h) ? h : null;
@@ -196,6 +199,7 @@ export function App({ api, env, boot = null }) {
     const key = `${holder.id || ""}:${next.job ?? ""}:${sid}`;
     if (sid && key !== j.lastStage) {
       j.lastStage = key;
+      saveCrumb(crumbOf(j, next));
       const { n, m } = stepOf(next.stages);
       setLive(j, m ? `Step ${n} of ${m}: ${stageLabel(sid)}` : stageLabel(sid));
       logLine("info", `${j.title}: ${stageLabel(sid)}${next.cur.detail ? ` (${next.cur.detail})` : ""}`);
@@ -269,7 +273,9 @@ export function App({ api, env, boot = null }) {
     j.failedStage = status === "done" ? null : failedChild?.summary?.failedStage || last?.cur?.id || (curPhase ? null : null);
     if (status !== "done" && !j.failedStage && curPhase && !failedChild) j.failedPhase = curPhase.id;
     const items = Array.isArray(err?.errors) ? err.errors.slice(0, 10).map(String) : failedChild?.summary?.error?.items || null;
-    j.error = err ? { name: err.name || "Error", message: err.message || String(err), items, more: Array.isArray(err?.errors) && err.errors.length > 10 ? err.errors.length - 10 : 0 } : null;
+    j.error = err ? { name: err.name || "Error", message: err.message || String(err), items, more: Array.isArray(err?.errors) && err.errors.length > 10 ? err.errors.length - 10 : 0,
+      detail: err.detail ?? failedChild?.summary?.error?.detail ?? null } : null;
+    if (crumbOf(j)) clearCrumb();
     const withSum = [...views].reverse().find((x) => x.summary?.outcome) || null;
     j.outcome = withSum?.summary?.outcome || null;
     j.counts = { ...(withSum?.summary?.counts || last?.counts || {}) };
@@ -406,7 +412,8 @@ export function App({ api, env, boot = null }) {
     setTab(k);
     requestAnimationFrame(() => { if (document.activeElement !== el()) el()?.focus(); });
   };
-  const notes = bannerNotes({ caps, storage: init.storage, ladder, jobs: init.jobs || [], wasDiscarded: !!document.wasDiscarded, gpuLost, readOnlyRun: !!run?.readOnly });
+  const notes = bannerNotes({ caps, storage: init.storage, ladder, jobs: init.jobs || [], wasDiscarded: !!document.wasDiscarded, gpuLost, readOnlyRun: !!run?.readOnly,
+    crashed: crashed ? crumbText(crashed, { stageLabel, fmtNum }) : null });
   if (boot?.engineError) notes.unshift({ id: "engine", level: "error", text: `The browser engine did not start (${boot.engineError}). Imported reports still open read-only.` });
   const ctx = { api, engine, env, run, setRun: openRunSummary, ladder, setLadder, caps, runOp, toast, openSession, openCampaign, openPattern, jobs, bgJob, jobHistory,
     showGraph, focus, setFocus, setTab, logs, theme, render, badge, setBadge, init, investigate, analyseTarget, openIps, ctxGen, bumpCtx: () => setCtxGen((g) => g + 1) };
@@ -436,7 +443,7 @@ export function App({ api, env, boot = null }) {
           </button>))}
       </nav>
       </div>
-      <CapabilityBanner notes={notes} onAction={setTab} runKey={run?.runId || ""} />
+      <CapabilityBanner notes={notes} onAction={setTab} runKey={run?.runId || ""} onDismiss={(id) => { if (id === "crashed") { clearCrumb(); setCrashed(null); } }} />
       <TargetBanner target={run?.target} onInvestigate={tab === "investigate" ? null : () => investigate((run.target.query?.length ? run.target.query : run.target.cidrs || []).join(" "))} />
       <main class="wp-main" id="wp-panel" role="tabpanel" tabIndex={-1} aria-labelledby={`tab-${tab}`}>
         {tab === "overview" && <OverviewView />}

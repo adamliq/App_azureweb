@@ -104,6 +104,8 @@ export function Progress({ job, others = [], now = Date.now(), onCancel, onDismi
             </li>)) : <StageRows stages={stages} />}
         </ol>
         {sub && splunkLine(sub) && <div class="ln wp-small" data-testid="job-splunk" title={splunkLine(sub)}>{splunkLine(sub)}</div>}
+        {sub?.mem && Number.isFinite(sub.mem.est) && Number.isFinite(sub.mem.budget) && <div class="ln wp-small" data-testid="job-mem">
+          Memory (estimated) {(sub.mem.est / 2 ** 30).toFixed(1)} of {(sub.mem.budget / 2 ** 30).toFixed(1)} GB</div>}
         {(showCompute || (expanded && v?.compute)) && <div class="ln wp-small" data-testid="job-compute">{computeLine(v?.compute)}</div>}
         {warns.length > 0 && <ul class="warns" aria-label="Warnings">{warns.map((w, i) => <li key={`${w.code}-${i}`}>{"\u26a0"} {w.text || w.code}{w.n > 1 ? ` \u00d7${w.n}` : ""}</li>)}</ul>}
         {COUNT_LABEL.some(([k]) => counts[k] !== undefined) && <dl class="counts">{COUNT_LABEL.filter(([k]) => counts[k] !== undefined).flatMap(([k, lab]) => [

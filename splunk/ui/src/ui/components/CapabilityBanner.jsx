@@ -4,8 +4,10 @@ import { useState } from "preact/hooks";
 import { capabilityNotes } from "../../app/esm.js";
 
 /** All notes for the current state; pure, so it is tested without a DOM. */
-export function bannerNotes({ caps, storage, ladder, jobs = [], wasDiscarded = false, gpuLost = null, readOnlyRun = false }) {
+export function bannerNotes({ caps, storage, ladder, jobs = [], wasDiscarded = false, gpuLost = null, readOnlyRun = false, crashed = null }) {
   const out = capabilityNotes(caps, storage);
+  // the breadcrumb of a job that never ended (splunk/PERFORMANCE.md "Memory guard"): counters only
+  if (crashed) out.push({ id: "crashed", level: "warn", text: crashed, action: { label: "Open Data", tab: "data" } });
   if (gpuLost) out.push({ id: "gpulost", level: "warn", text: `The GPU device was lost (${gpuLost}); webprint continues on the next rung with identical results.` });
   if (caps && caps.secure && caps.gpu === null && ladder && !ladder.available?.gpu) {
     out.push({ id: "nogpu", level: "info", text: "No GPU acceleration here (virtual desktop or policy): same results, large analyses run slower." });
@@ -27,7 +29,7 @@ function loadDismissed() {
   try { return new Set(JSON.parse(localStorage.getItem(STORE) || "[]")); } catch { return new Set(); }
 }
 
-export function CapabilityBanner({ notes, onAction, runKey = "" }) {
+export function CapabilityBanner({ notes, onAction, runKey = "", onDismiss = null }) {
   const [closed, setClosed] = useState(() => new Set());
   const [kept, setKept] = useState(loadDismissed);
   const shown = notes.filter((n) => !closed.has(n.id) && !(n.level === "info" && kept.has(keyOf(n, runKey))));
@@ -46,7 +48,8 @@ export function CapabilityBanner({ notes, onAction, runKey = "" }) {
       {loud.map((n) => (
         <div key={n.id} class={`wp-banner ${n.level}`} role="alert" data-banner={n.id}>
           <span>{n.text}</span>
-          <button class="wp-iconbtn x" type="button" aria-label="Dismiss" onClick={() => setClosed((s) => new Set([...s, n.id]))}>{"\u2715"}</button>
+          {n.action && onAction && <button class="wp-btn sm" type="button" data-testid={`banner-${n.id}-action`} onClick={() => onAction(n.action.tab)}>{n.action.label}</button>}
+          <button class="wp-iconbtn x" type="button" aria-label="Dismiss" onClick={() => { setClosed((s) => new Set([...s, n.id])); onDismiss?.(n.id); }}>{"\u2715"}</button>
         </div>))}
       {info.length > 0 && <div class="wp-banner info compact" role="status">
         <span class="msgs">{info.map((n) => <span key={n.id} data-banner={n.id}>{n.text}</span>)}</span>

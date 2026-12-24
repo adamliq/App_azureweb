@@ -1,0 +1,121 @@
+// Memory model of one Analyse in the browser (splunk/PERFORMANCE.md "Memory guard"). Pure
+// functions of counts: no browser memory API decides anything (performance.memory is page-only
+// and measureUserAgentSpecificMemory needs cross-origin isolation, which Splunk Web lacks).
+//
+// All isolates of a renderer (the engine worker, the pool workers, the page) share one pointer
+// cage of about 4 GB; an out-of-memory in any of them kills the tab ("Aw, Snap") and cannot be
+// caught, so every guard acts on an estimate before the work. The constants are calibrated in
+// headless Chromium with bench/pipeline_bench.cjs (the files path, js rung, P = 3; MEM.version
+// names the calibration in PERFORMANCE.md) and are deliberately on the high side.
+//
+// Nothing here enters a report, a state or a digest: an estimate only refuses or warns.
+
+const MiB = 2 ** 20, GiB = 2 ** 30;
+
+export const MEM = Object.freeze({
+  version: 1,
+  fixed: 32 * MiB,          // the engine worker after boot (modules, tables, the store's empty arenas)
+  liveRow: 1900,            // one live IR row at the detect peak (MAP output, JOIN, fingerprint), 525 B rows
+  refRowBytes: 525,         // the IR text width the constants were measured at (bench/gen_ir.sh rows)
+  liveByte: 2,              // per IR text byte beyond refRowBytes (parsed values grow with the text)
+  textByte: 1.15,           // fetched text held before parse (one-byte strings, chunk arrays)
+  mapRow: 900,              // a parsed row while the fetched text is still held (MAP output so far)
+  session: 15_000,          // one live session in the kept report (detail: results, vectors, neighbours)
+  sessionNoDetail: 8_000,   // the same without results
+  baseSession: 2_500,       // one baseline session held in the state (store row, profile share)
+  learnSession: 2_500,      // the state's growth per learned session
+  rowsPerSession: 30,       // live rows per session when no sessions are counted yet
+  poolWorker: 8 * MiB,      // one pool worker's own heap (kernels, scratch)
+  cage: 3.2 * GiB,          // what the engine may use of the ~4 GB cage (the page and pool keep the rest)
+});
+
+const num = (x, d = 0) => (Number.isFinite(Number(x)) && Number(x) >= 0 ? Number(x) : d);
+
+/**
+ * The peak and the retained bytes of one Analyse.
+ *   liveRows: IR rows kept after parse (web and extras: the plan's live estimate)
+ *   fetchRows: rows fetched as text (the pad rows included; default liveRows)
+ *   bytesPerRow: IR text bytes per row (default MEM.refRowBytes; from the fetch once known)
+ *   sessions: live sessions (default liveRows / rowsPerSession)
+ *   baseSessions: sessions held by the baseline state (0 without one: cold)
+ *   detail, learn, poolWorkers, retainedRunBytes (earlier runs kept), cold
+ * → {bytes (= peak), peak, retained, parts: {fixed, fetch, map, join, report, baseline, runs, pool, learn}, sessions}
+ */
+export function estimate({ liveRows = 0, fetchRows = null, bytesPerRow = null, sessions = null, baseSessions = 0,
+  detail = true, learn = false, poolWorkers = 0, retainedRunBytes = 0, cold = false, m = MEM } = {}) {
+  const rows = num(liveRows);
+  const fetched = fetchRows === null || fetchRows === undefined ? rows : Math.max(num(fetchRows), 0);
+  const bpr = bytesPerRow === null || bytesPerRow === undefined || !(Number(bytesPerRow) > 0) ? m.refRowBytes : Number(bytesPerRow);
+  const sess = sessions === null || sessions === undefined ? Math.ceil(rows / m.rowsPerSession) : num(sessions);
+  const perRow = m.liveRow + m.liveByte * Math.max(0, bpr - m.refRowBytes);
+  const parts = {
+    fixed: m.fixed,
+    fetch: fetched * bpr * m.textByte,                 // the fetched text, before parse
+    map: rows * m.mapRow,                              // the rows parsed while the text is still held
+    join: rows * perRow,                               // the detect peak
+    report: sess * (detail || cold ? m.session : m.sessionNoDetail),
+    baseline: cold ? 0 : num(baseSessions) * m.baseSession,
+    runs: num(retainedRunBytes),
+    pool: num(poolWorkers) * m.poolWorker,
+    learn: learn && !cold ? sess * m.learnSession : 0,
+  };
+  const held = parts.fixed + parts.baseline + parts.runs + parts.pool;
+  const work = Math.max(parts.fetch + parts.map, parts.join + parts.report + parts.learn);
+  const peak = Math.round(held + work);
+  const retained = Math.round(held + parts.report);
+  for (const k of Object.keys(parts)) parts[k] = Math.round(parts[k]);
+  return { bytes: peak, peak, retained, parts, sessions: sess, version: m.version };
+}
+
+/**
+ * The bytes one Analyse may use: the smallest of the cage share, deviceMemory x 0.35 GB (the
+ * value is capped at 8, so 8 means 8 or more) and the page's heap limit x 0.8 (passed in init:
+ * workers do not expose it); 2 GB when none is known. A setting (GB) replaces all of them.
+ *   env: {deviceMemory, heapLimit, budgetGB}
+ * → {bytes, source: "setting" | "cage" | "device" | "heap" | "default", deviceGB, heapLimit}
+ */
+export function deviceBudget({ deviceMemory = null, heapLimit = null, budgetGB = null } = {}, m = MEM) {
+  const dm = Number(deviceMemory) > 0 ? Number(deviceMemory) : null;
+  const hl = Number(heapLimit) > 0 ? Number(heapLimit) : null;
+  if (Number(budgetGB) > 0) return { bytes: Math.round(Number(budgetGB) * GiB), source: "setting", deviceGB: dm, heapLimit: hl };
+  if (dm === null && hl === null) return { bytes: 2 * GiB, source: "default", deviceGB: null, heapLimit: null };
+  const cands = [["cage", m.cage]];
+  if (dm !== null) cands.push(["device", dm * 0.35 * GiB]);
+  if (hl !== null) cands.push(["heap", hl * 0.8]);
+  let best = cands[0];
+  for (const c of cands) if (c[1] < best[1]) best = c;
+  return { bytes: Math.round(best[1]), source: best[0], deviceGB: dm, heapLimit: hl };
+}
+
+/** "ok" (at most 70 % of the budget) | "warn" (at most 100 %) | "block" */
+export function verdict(estBytes, budget) {
+  const b = typeof budget === "object" && budget !== null ? budget.bytes : budget;
+  if (!(b > 0)) return "ok";
+  if (estBytes <= 0.7 * b) return "ok";
+  if (estBytes <= b) return "warn";
+  return "block";
+}
+
+/**
+ * The most live rows whose peak stays within `frac` of the budget (the inverse of estimate,
+ * with the other terms of `ctx` fixed); fetchRows scale with the rows (ctx.fetchRatio, default 1).
+ */
+export function rowsThatFit(budget, ctx = {}, { frac = 1 } = {}) {
+  const b = (typeof budget === "object" && budget !== null ? budget.bytes : budget) * frac;
+  const ratio = num(ctx.fetchRatio, 1) || 1;
+  const sessRatio = ctx.liveRows > 0 && ctx.sessions > 0 ? ctx.sessions / ctx.liveRows : null;
+  const at = (rows) => estimate({ ...ctx, liveRows: rows, fetchRows: rows * ratio, sessions: sessRatio === null ? null : Math.ceil(rows * sessRatio) }).peak;
+  if (!(b > 0) || at(0) > b) return 0;
+  let lo = 0, hi = 1024;
+  while (at(hi) <= b && hi < 2 ** 40) { lo = hi; hi *= 2; }
+  while (hi - lo > 1) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (at(mid) <= b) lo = mid; else hi = mid;
+  }
+  return lo;
+}
+
+/** "1.4 GB" */
+export function fmtGB(bytes) {
+  return `${(Number(bytes) / GiB).toFixed(Number(bytes) >= 10 * GiB ? 0 : 1)} GB`;
+}

@@ -6,7 +6,12 @@
 // processes' RSS (/proc), sampled every 250 ms; the page thread's long tasks.
 //
 //   node bench/pipeline_bench.cjs --data DIR [--rung auto|gpu|wasm|js|single|main]
-//        [--base dist-dir-url-path/] [--label x] [--json OUT] [--no-gpu]
+//        [--base dist-dir-url-path/] [--label x] [--json OUT] [--no-gpu] [--no-export] [--detects N] [--gc]
+//
+// --no-export skips the canonical export (bench and demo path only; Analyse alone is the user
+// path); --detects N runs Analyse N times in a row (earlier runs are released, PERFORMANCE.md
+// "Memory guard"); --gc collects garbage in every worker (CDP) before and after each Analyse and
+// reports the retained heap (retainedMB). The per-stage peaks name the engine's last stage.
 //
 // DIR holds baseline.wpir.csv.gz, baseline_extras.wpir.csv.gz, live.wpir.csv.gz,
 // live_extras.wpir.csv.gz and config.json (bench/gen_ir.sh --split). --base is the folder the
@@ -81,6 +86,11 @@ async function workerHeaps(browser) {
       }
       return res;
     },
+    /** collect garbage in every worker, then the heap in use (MB, summed): the retained heap */
+    async gc() {
+      for (const s of sessions.values()) await send(s.sessionId, "HeapProfiler.collectGarbage");
+      return Object.values(await this.sample()).reduce((a, b) => a + b, 0);
+    },
     close: () => cdp.detach().catch(() => {}),
   };
 }
@@ -107,7 +117,7 @@ async function workerHeaps(browser) {
       const sum = Object.values(h).reduce((a, b) => a + b, 0);
       const r = chromiumRss();
       // the engine's last progress stage, so a crash (heap limit) can be placed
-      const stage = livePage ? await livePage.evaluate(() => { const p = (window.__webprintEvents || []).filter((e) => e.type === "progress"); return p.length ? String(p[p.length - 1].stage ?? p[p.length - 1].cur?.id) : null; }).catch(() => null) : null;
+      const stage = livePage ? await livePage.evaluate(() => { const p = (window.__webprintEvents || []).filter((e) => e.type === "progress"); const e = p[p.length - 1]; return e ? `${e.op ? `${e.op}/` : ""}${e.stage ?? e.cur?.id}` : null; }).catch(() => null) : null;
       samples.push({ t: Date.now(), workerHeapMB: Math.round(sum), rendererMB: Math.round(r.renderer), gpuMB: Math.round(r.gpu), stage });
       peak = { workerHeapMB: Math.max(peak.workerHeapMB, sum), rendererMB: Math.max(peak.rendererMB, r.renderer), gpuMB: Math.max(peak.gpuMB, r.gpu) };
       await new Promise((r2) => setTimeout(r2, 250));
@@ -119,9 +129,11 @@ async function workerHeaps(browser) {
     const { page } = await openHarness(browser, srv.url, q, { timeout: 180000 });
     res.bootMs = Date.now() - t0;
     livePage = page;
+    // --gc: the retained worker heap after each Analyse (garbage collected through CDP)
+    if (argv.includes("--gc")) await page.exposeFunction("__wpBenchGc", async () => Math.round(await heaps.gc()));
     res.init = await page.evaluate(() => ({ ms: window.__webprint.init.ms, rung: window.__webprint.init.ladder.rung, P: window.__webprint.init.ladder.P,
       decision: window.__webprint.init.ladder.decision || null, mode: window.__webprintMode }));
-    const out = await page.evaluate(async ({ cfg, bfiles, lfiles }) => {
+    const out = await page.evaluate(async ({ cfg, bfiles, lfiles, noExport, nDetect }) => {
       const { client } = window.__webprint;
       const ev = window.__webprintEvents;
       const long = [];
@@ -159,22 +171,25 @@ async function workerHeaps(browser) {
       const base = await timed("buildBaseline", () => client.call("buildBaseline", { files: bf }));
       const tune = await timed("tune", () => client.call("tune", { apply: true }));
       const lf = await timed("fetch live", () => Promise.all(lfiles.map(get)));
-      const det = await timed("detect", () => client.call("detect", { files: lf, detail: true }));
+      let det = null;
+      const retained = [];
+      if (window.__wpBenchGc) retained.push(await window.__wpBenchGc());
+      for (let i = 0; i < nDetect; i++, window.__wpBenchGc && retained.push(await window.__wpBenchGc())) det = await timed(i ? `detect ${i + 1}` : "detect", () => client.call("detect", { files: nDetect > 1 ? lf.map((f) => ({ name: f.name, data: f.data.slice(0) })) : lf, detail: true }));
       await timed("view overview", () => client.call("overview", {}));
       await timed("view anomalies (page 1)", () => client.call("anomalies", { offset: 0, limit: 100 }));
       await timed("view patterns", () => client.call("patterns", {}));
       await timed("view campaigns", () => client.call("campaigns", {}));
       await timed("view graph", () => client.call("graph", {}));
-      const exp = await timed("export canonical", () => client.call("exportRun", { format: "canonical" }));
+      const exp = noExport ? null : await timed("export canonical", () => client.call("exportRun", { format: "canonical" }));
       clearInterval(hb);
       const longs = long.slice();               // the bench's own digest below is not counted
-      const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(exp.text))), (x) => x.toString(16).padStart(2, "0")).join("");
+      const digest = exp ? Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(exp.text))), (x) => x.toString(16).padStart(2, "0")).join("") : null;
       const st = await client.call("status");
-      return { stages, baseline: base, tune: { queries: tune.queries, threshold: tune.suggested_outlier_threshold }, sessions: det.sessions,
-        anomalies: det.anomalies, report_sha256: digest, reportBytes: exp.text.length, ladder: st.ladder,
+      return { stages, retainedMB: retained, baseline: base, tune: { queries: tune.queries, threshold: tune.suggested_outlier_threshold }, sessions: det.sessions,
+        anomalies: det.anomalies, report_sha256: digest, reportBytes: exp ? exp.text.length : null, ladder: st.ladder,
         page: { longTasks: longs.filter((x) => x.type === "longtask").length, longestTaskMs: Math.round(Math.max(0, ...longs.map((x) => x.d))),
           loaf: longs.filter((x) => x.type === "long-animation-frame").length, heartbeatWorstLateMs: Math.round(worst) } };
-    }, { cfg, bfiles: files("baseline"), lfiles: files("live") });
+    }, { cfg, bfiles: files("baseline"), lfiles: files("live"), noExport: argv.includes("--no-export"), nDetect: Math.max(1, Number(arg("detects", 1)) || 1) });
     Object.assign(res, out);
     const cs = await page.context().newCDPSession(page);
     await cs.send("Performance.enable").catch(() => {});
@@ -190,6 +205,13 @@ async function workerHeaps(browser) {
     await sampler;
     res.peak = { workerHeapMB: Math.round(peak.workerHeapMB), rendererRssMB: Math.round(peak.rendererMB), gpuRssMB: Math.round(peak.gpuMB) };
     res.samples = samples.length;
+    const per = {};
+    for (const x of samples) {
+      const k = x.stage || "(none)";
+      const q = per[k] || (per[k] = { n: 0, workerHeapMB: 0, rendererMB: 0 });
+      q.n++; q.workerHeapMB = Math.max(q.workerHeapMB, x.workerHeapMB); q.rendererMB = Math.max(q.rendererMB, x.rendererMB);
+    }
+    res.perStagePeak = per;
     await heaps.close();
     await browser.close();
     await srv.close();
@@ -202,6 +224,8 @@ async function workerHeaps(browser) {
   res.totalMs = total;
   for (const s of res.stages) console.error(`${s.stage.padEnd(26)} ${String(s.ms).padStart(8)} ms   ${s.sub.length > 1 ? s.sub.map(([k, v]) => `${k.split(":")[1]} ${v}`).join(", ") : ""}`);
   console.error(`total ${total} ms  rung ${res.ladder?.rung} P=${res.ladder?.P}  sessions ${res.sessions}  anomalies ${res.anomalies}  sha ${res.report_sha256}`);
+  for (const [k, v] of Object.entries(res.perStagePeak)) console.error(`  peak in ${k.padEnd(14)} worker heap ${String(v.workerHeapMB).padStart(6)} MB, renderer RSS ${String(v.rendererMB).padStart(6)} MB (${v.n} samples)`);
+  if (res.retainedMB?.length) console.error(`retained worker heap after baseline+tune and each Analyse: ${res.retainedMB.join(", ")} MB`);
   console.error(`peak worker heap ${res.peak.workerHeapMB} MB, renderer RSS ${res.peak.rendererRssMB} MB, page: ${JSON.stringify(res.page)}`);
   if (arg("json")) fs.writeFileSync(arg("json"), JSON.stringify(res, null, 1) + "\n");
   void crypto;

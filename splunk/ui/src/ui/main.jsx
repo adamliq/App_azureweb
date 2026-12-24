@@ -30,8 +30,14 @@ export async function startEngine(env, { timeoutMs = 8000 } = {}) {
   const rung = o.rung || stored || "auto";
   const engine = new EngineClient(env.staticBase);
   await engine.start({ forceMainThread: rung === "main", pagePool: o.pool === "page" ? 2 : 0, timeoutMs });
+  // the memory guard's budget inputs (splunk/PERFORMANCE.md "Memory guard"): the page's heap
+  // limit (workers do not expose it) and the Settings value in GB (a number, nothing identifying)
+  let budgetGB = null;
+  try { budgetGB = Number(localStorage.getItem("webprint:memBudgetGB")) || null; } catch { /* storage blocked */ }
+  const heapLimit = Number(globalThis.performance?.memory?.jsHeapSizeLimit) || null;
   const init = await engine.init({
     user: env.user, source: env.source, rung, pool: typeof o.pool === "number" ? o.pool : undefined, storage: o.storage || "auto",
+    mem: { heapLimit, budgetGB },
     splunk: env.inSplunk ? { root: env.root, locale: env.locale, app: env.app, splunkdPath: env.splunkdPath, csrf: env.csrf } : null,
   });
   return { engine, init };

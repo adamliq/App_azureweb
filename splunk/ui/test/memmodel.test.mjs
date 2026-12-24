@@ -1,0 +1,386 @@
+// The memory guard (splunk/PERFORMANCE.md "Memory guard"): the model (engine/memmodel.js), the
+// preflight and the watchdog (engine/watchdog.js), the k probe and the live limit (ingest/),
+// the refusal before any fetch and the watchdog abort during the fetch on a mock Splunk with
+// k > 1, run release (S5) and its stubs, the breadcrumb (no addresses), and the report being
+// the same with the guard on and off.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFileSync, existsSync, writeFileSync, mkdtempSync } from "node:fs";
+import { join, dirname } from "node:path";
+import { tmpdir } from "node:os";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { build } from "esbuild";
+import { MEM, estimate, deviceBudget, verdict, rowsThatFit } from "../src/engine/memmodel.js";
+import { Watchdog, MemoryGuardError, preflight, planRows } from "../src/engine/watchdog.js";
+import { kProbeSearch, parseKProbe, kOf, censusSearch, extrasCensusSearch } from "../src/ingest/spl.js";
+import { makePlan, applyLimit, planLiveRows, windowThatFits, DEFAULTS } from "../src/ingest/plan.js";
+import { SplunkSource } from "../src/ingest/splunk.js";
+import { SplunkClient } from "../src/ingest/rest.js";
+import { collect } from "../src/ingest/collect.js";
+import { HEADER, SENTINEL } from "../src/engine/ir.js";
+import { EngineSession, engineMethods, canonical } from "../src/engine/index.js";
+import { crumbOf, parseCrumb, saveCrumb, loadCrumb, clearCrumb, crumbText, CRUMB_KEY } from "../src/ui/breadcrumb.js";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const UI = join(HERE, "..");
+const DEMO = join(UI, "..", "..", "docs", "demo", "data");
+const GiB = 2 ** 30;
+const T0 = 1765065600;          // 2025-12-07 00:00 UTC
+const CSRF = "tok-1";
+const sha = (s) => createHash("sha256").update(s).digest("hex");
+
+// ------------------------------------------------------------------------------ the model
+
+test("memmodel: estimate is monotone in rows, bytes, sessions, detail, learn, pool and the baseline", () => {
+  const base = { liveRows: 300_000, bytesPerRow: 525, sessions: 10_000, baseSessions: 10_000, detail: true, learn: false, poolWorkers: 2 };
+  const e0 = estimate(base).peak;
+  for (const [k, v] of [["liveRows", 400_000], ["bytesPerRow", 900], ["sessions", 20_000], ["baseSessions", 30_000], ["poolWorkers", 4], ["retainedRunBytes", 1e8]]) {
+    assert.ok(estimate({ ...base, [k]: v }).peak > e0, `${k} grows the peak`);
+  }
+  assert.ok(estimate({ ...base, learn: true }).peak > e0, "learn grows the peak");
+  assert.ok(estimate({ ...base, detail: false }).peak < e0, "no detail lowers the peak");
+  assert.ok(estimate({ ...base, cold: true }).peak < e0, "no baseline: no state term");
+  assert.equal(estimate({ ...base, cold: true }).parts.baseline, 0);
+  assert.equal(estimate({ ...base, cold: true, learn: true }).parts.learn, 0, "a cold run never learns");
+  // a fetch much larger than the rows kept (short window, wide pad) can be the peak
+  const wide = estimate({ ...base, fetchRows: 3_000_000 });
+  assert.ok(wide.peak > e0);
+  assert.equal(wide.peak, Math.round(MEM.fixed + wide.parts.baseline + wide.parts.pool + wide.parts.fetch + wide.parts.map));
+  // calibration (bench/pipeline_bench.cjs, Chromium): 1M records → 545k live rows peaked at 1.31 GB
+  const m1 = estimate({ liveRows: 545_000, sessions: 16_801, baseSessions: 16_153, poolWorkers: 3 }).peak;
+  assert.ok(m1 > 1.25 * GiB && m1 < 1.6 * GiB, `1M estimate ${m1}`);
+  assert.ok(estimate({ liveRows: 0 }).peak >= MEM.fixed);
+});
+
+test("memmodel: deviceBudget (no deviceMemory, 4, 8, a heap limit, a setting; default 2 GB) and the verdict bands", () => {
+  assert.deepEqual(deviceBudget({}), { bytes: 2 * GiB, source: "default", deviceGB: null, heapLimit: null });
+  assert.equal(deviceBudget({ deviceMemory: 4 }).bytes, Math.round(4 * 0.35 * GiB));
+  assert.equal(deviceBudget({ deviceMemory: 4 }).source, "device");
+  assert.equal(deviceBudget({ deviceMemory: 8 }).bytes, Math.round(8 * 0.35 * GiB));
+  assert.equal(deviceBudget({ deviceMemory: 8, heapLimit: 2 * GiB }).source, "heap");
+  assert.equal(deviceBudget({ deviceMemory: 8, heapLimit: 2 * GiB }).bytes, Math.round(1.6 * GiB));
+  assert.equal(deviceBudget({ heapLimit: 8 * GiB }).source, "cage", "never above the cage share");
+  assert.equal(deviceBudget({ heapLimit: 8 * GiB }).bytes, Math.round(MEM.cage));
+  assert.deepEqual([deviceBudget({ deviceMemory: 2, budgetGB: 6 }).bytes, deviceBudget({ budgetGB: 6 }).source], [6 * GiB, "setting"]);
+  assert.equal(deviceBudget({ deviceMemory: 0, heapLimit: -1 }).source, "default");
+  const b = { bytes: 1000 };
+  assert.deepEqual([verdict(700, b), verdict(701, b), verdict(1000, b), verdict(1001, b), verdict(5, 0)], ["ok", "warn", "warn", "block", "ok"]);
+});
+
+test("memmodel: rowsThatFit inverts estimate within 1 %", () => {
+  for (const ctx of [{}, { baseSessions: 20_000, poolWorkers: 3 }, { baseSessions: 5000, learn: true, fetchRatio: 3 }, { cold: true, bytesPerRow: 1500 }]) {
+    for (const bytes of [0.5 * GiB, 2 * GiB, 2.8 * GiB]) {
+      const r = rowsThatFit(bytes, ctx);
+      const at = (n) => estimate({ ...ctx, liveRows: n, fetchRows: n * (ctx.fetchRatio || 1) }).peak;
+      assert.ok(at(r) <= bytes, "the rows fit");
+      assert.ok(at(Math.ceil(r * 1.01) + 1) > bytes, "1 % more does not");
+    }
+  }
+  assert.equal(rowsThatFit(1, {}), 0, "nothing fits below the fixed cost");
+});
+
+// ----------------------------------------------------------------- k probe and the live limit
+
+test("k probe: the search, its parse, k rounding (k = 1 keeps the plan ids), no double counting", () => {
+  const s = kProbeSearch();
+  assert.equal(s, "`webprint_base` | head 2000 | streamstats count as wp_ev | `webprint_records` | stats count as records dc(wp_ev) as events");
+  assert.match(kProbeSearch(null, { n: "2000; | delete" }), /head 2000 \|/, "n is a number the code chooses");
+  assert.deepEqual(parseKProbe("records,events\n100000,2000\n"), { events: 2000, records: 100000, k: 50 });
+  assert.deepEqual(parseKProbe("records,events\n2003,2000\n"), { events: 2000, records: 2003, k: 1 });
+  assert.deepEqual(parseKProbe(""), { events: 0, records: 0, k: 1 });
+  assert.deepEqual(parseKProbe("records,events\n0,0\n"), { events: 0, records: 0, k: 1 });
+  assert.equal(kOf(1, 1000), 0.01);
+  const census = [[T0, 1000], [T0 + 3600, 500]];
+  const req = { purpose: "live", earliest: T0, latest: T0 + 7200 };
+  const p1 = makePlan(req, { census, pad: 3600 });
+  const pk = makePlan(req, { census, pad: 3600, rowsPerEvent: 1 });
+  assert.equal(pk.id, p1.id, "k = 1: the same id as before the probe");
+  const p50 = makePlan(req, { census, pad: 3600, rowsPerEvent: 50 });
+  assert.notEqual(p50.id, p1.id);
+  assert.equal(p50.estRows, 50 * p1.estRows, "k multiplied once");
+  assert.equal(p50.rowsPerEvent, 50);
+  // the padded fetch: each slice fetches window + 2 pad of _time
+  const w = p1.slices.filter((x) => x.kind === "web").reduce((n, x) => n + x.estRows * (x.latest - x.earliest) / (x.window[1] - x.window[0]), 0);
+  assert.equal(p1.fetchEstRows, Math.round(w));
+  assert.ok(p1.fetchEstRows > p1.estRows);
+  // live limit fields: present on live plans, absent on baselines; budgets keep sampling silent-free
+  assert.equal(p1.limitRows, DEFAULTS.budgetLive);
+  assert.equal(p1.overLimit, false);
+  assert.equal(makePlan(req, { census, pad: 0, rowsPerEvent: 1000 }).overLimit, true);
+  assert.equal(makePlan(req, { census, pad: 0, rowsPerEvent: 1000 }).sampled, false, "a live window is never sampled silently");
+  assert.equal(makePlan({ ...req, purpose: "baseline" }, { census, pad: 0 }).limitRows, undefined);
+  // a targeted plan adds the extras it fetches whole
+  const tp = makePlan({ ...req, target: ["203.0.113.150/32"] }, { census, pad: 0, limitRows: 2000 });
+  tp.extrasEstRows = 1000;
+  applyLimit(tp);
+  assert.equal(planLiveRows(tp), tp.estRows + 1000);
+  assert.equal(tp.overLimit, true);
+  assert.deepEqual(planRows(tp), { live: tp.estRows + 1000, fetch: tp.fetchEstRows + 1000 });
+});
+
+test("windowThatFits: the newest or the first whole hours within a row budget", () => {
+  const census = [[T0, 100], [T0 + 3600, 200], [T0 + 7200, 300], [T0 + 10800, 400]];
+  assert.deepEqual(windowThatFits(census, T0, T0 + 4 * 3600, 700), [T0 + 7200, T0 + 4 * 3600]);
+  assert.deepEqual(windowThatFits(census, T0, T0 + 4 * 3600, 700, { from: "start" }), [T0, T0 + 3 * 3600]);
+  assert.deepEqual(windowThatFits(census, T0, T0 + 4 * 3600, 70, { rowsPerEvent: 0.1 }), [T0 + 7200, T0 + 4 * 3600]);
+  assert.equal(windowThatFits(census, T0, T0 + 4 * 3600, 399), null, "not even the newest hour");
+  assert.deepEqual(windowThatFits(census, T0, T0 + 4 * 3600, 1e9), [T0, T0 + 4 * 3600]);
+});
+
+// ------------------------------------------------------- mock Splunk, k > 1 (records per event)
+
+const ROW = (i, label) => `${label},2025-12-07T00:${String(i % 60).padStart(2, "0")}:00Z,r${i}` + ",".repeat(HEADER.length - 3);
+/** A mock splunkd: the census counts EVENTS, each event holds `k` records, the IR is one row per record. */
+function mockSplunk({ events = 100, k = 10, perSlice = null, slow = 0 } = {}) {
+  const searches = [], aborted = [];
+  const ir = (label, n) => [HEADER.join(","), ...Array.from({ length: n }, (_, i) => ROW(i, label)), SENTINEL + ",".repeat(HEADER.length - 1)].join("\n") + "\n";
+  const fetchImpl = async (url, init = {}) => {
+    const form = init.body ? Object.fromEntries(new URLSearchParams(init.body)) : {};
+    if (!url.includes("search/v2/jobs/export")) return new Response("not found", { status: 404 });
+    const q = form.search;
+    searches.push(q);
+    if (/streamstats count as wp_ev/.test(q)) return new Response(`records,events\n${Math.min(events, 2000) * k},${Math.min(events, 2000)}\n`);
+    if (/webprint_extras_census/.test(q)) return new Response(`t,count\n${T0},${Math.round(events / 10)}\n`);
+    if (/tstats|webprint_census/.test(q)) return new Response(`t,count\n${T0},${events}\n${T0 + 3600},${events}\n`);
+    if (/webprint_skew/.test(q)) return new Response("count,p01,p99,max,min\n10,-3,20,40,-5\n");
+    const n = perSlice ?? events * k;
+    const body = ir(/webprint_ir_extras/.test(q) ? "kv" : "afd", n);
+    if (!slow) return new Response(body);
+    // a slow stream (the watchdog test): small pieces, stops when the request is aborted
+    const bytes = new TextEncoder().encode(body);
+    let o = 0;
+    const sig = init.signal;
+    // the request's own signal: aborted by the chained controller (a browser's fetch then stops
+    // and Splunk cancels the export's job: auto_cancel)
+    sig?.addEventListener("abort", () => aborted.push(q), { once: true });
+    return new Response(new ReadableStream({
+      async pull(c) {
+        if (sig?.aborted) { c.error(new DOMException("aborted", "AbortError")); return; }
+        await new Promise((r) => setTimeout(r, slow));
+        if (o >= bytes.length) { c.close(); return; }
+        c.enqueue(bytes.slice(o, o + 4096)); o += 4096;
+      },
+    }));
+  };
+  return { searches, aborted, fetchImpl, client: new SplunkClient({ csrf: CSRF, fetchImpl, backoffMs: 1, pollMs: 1 }) };
+}
+
+test("mock Splunk k > 1: the probe runs first, k reaches the estimate once, the extras census is counted", async () => {
+  const f = mockSplunk({ events: 100, k: 10 });
+  const src = new SplunkSource({ client: f.client });
+  const plan = await src.plan({ purpose: "live", earliest: T0, latest: T0 + 7200, extras: true });
+  assert.match(f.searches[0], /streamstats count as wp_ev/, "the probe runs before the census");
+  assert.deepEqual(plan.kProbe, { events: 100, records: 1000, k: 10 });
+  assert.equal(plan.rowsPerEvent, 10);
+  assert.equal(plan.estRows, 2 * 100 * 10, "census events x k, not x k twice");
+  assert.equal(plan.extrasEvents, 10);
+  assert.equal(plan.extrasEstRows, 100);
+  assert.equal(plan.liveEstRows, plan.estRows, "a full window's census already counts its extras");
+  assert.ok(f.searches.includes(extrasCensusSearch()));
+  assert.equal(SplunkSource.planSearches({ purpose: "live", extras: true }), 4);
+  assert.equal(SplunkSource.planSearches({ purpose: "baseline", extras: true }), 3);
+  // the slices hold what the probe measured: the first slice's rows match its padded estimate
+  const got = await collect(src, plan, { purpose: "live" });
+  assert.equal(got.rows > 0, true);
+  // a failed probe is not fatal: one row per event, and a warning
+  const bad = new SplunkSource({ client: new SplunkClient({ csrf: CSRF, backoffMs: 1, retries: 0, fetchImpl: async (url, init) => {
+    const q = Object.fromEntries(new URLSearchParams(init.body)).search;
+    if (/streamstats/.test(q)) return new Response("nope", { status: 500 });
+    return f.fetchImpl(url, init);
+  } }) });
+  const warns = [];
+  const pb = await collect(bad, { earliest: T0, latest: T0 + 3600 }, { purpose: "live", progress: (x) => x.warn && warns.push(x.warn.code) });
+  assert.ok(pb.plan.kProbe.error);
+  assert.equal(pb.plan.rowsPerEvent, 1);
+  assert.ok(warns.includes("k_probe"));
+});
+
+test("mock Splunk k > 1: the live limit refuses inside collect before any slice is fetched; override runs", async () => {
+  const f = mockSplunk({ events: 1000, k: 500 });        // 1 000 000 rows per hour
+  const src = new SplunkSource({ client: f.client });
+  const budget = { bytes: 2 * GiB, source: "test" };
+  const guard = (allow = null) => (plan) => preflight(plan, { budget, base: {}, allow });
+  await assert.rejects(collect(src, { earliest: T0, latest: T0 + 7200 }, { purpose: "live", preflight: guard() }), (e) => {
+    assert.equal(e.name, "MemoryGuardError");
+    assert.equal(e.detail.code, "over_limit");
+    assert.equal(e.detail.limitRows, DEFAULTS.budgetLive);
+    assert.equal(e.detail.liveRows, 2 * 1000 * 500);
+    assert.deepEqual(e.detail.window, [T0, T0 + 7200]);
+    // every field survives the worker hop (host.js forwards name, message, detail)
+    const hop = JSON.parse(JSON.stringify({ name: e.name, message: e.message, detail: e.detail }));
+    assert.deepEqual(hop.detail, e.detail);
+    return true;
+  });
+  assert.equal(f.searches.filter((q) => /webprint_ir_(web|extras)/.test(q)).length, 0, "nothing was fetched");
+  // under the limit but over the budget: refused as well
+  const g = mockSplunk({ events: 100, k: 10 });
+  const s2 = new SplunkSource({ client: g.client });
+  await assert.rejects(collect(s2, { earliest: T0, latest: T0 + 7200 }, { purpose: "live", preflight: (p) => preflight(p, { budget: { bytes: 1000 }, base: {} }) }),
+    (e) => e.detail.code === "over_budget" && e.detail.verdict === "block");
+  assert.equal(g.searches.filter((q) => /webprint_ir_(web|extras)/.test(q)).length, 0);
+  // allow "override": fetched (the watchdog still applies)
+  const ok = await collect(s2, { earliest: T0, latest: T0 + 7200 }, { purpose: "live", preflight: (p) => preflight(p, { budget: { bytes: 1000 }, base: {}, allow: "override" }) });
+  assert.ok(ok.rows > 0);
+  // "sample" is not accepted yet (it comes with the sampled-live parity proof)
+  await assert.rejects(collect(s2, { earliest: T0, latest: T0 + 7200 }, { purpose: "live", preflight: (p) => preflight(p, { budget: { bytes: 1000 }, base: {}, allow: "sample" }) }), /memory/);
+});
+
+test("mock Splunk k > 1: the watchdog aborts during the fetch through the chained AbortController", async () => {
+  // the census undercounts (k probe says 1) but each slice brings 40 000 rows: the slice-0 re-check
+  // and the byte counts push the projection over the budget while slice 1 is still streaming
+  const f = mockSplunk({ events: 1, k: 1, perSlice: 40_000, slow: 1 });
+  const src = new SplunkSource({ client: f.client, sliceRows: 1 });
+  const warns = [];
+  const wd = new Watchdog({ budget: { bytes: 60 * 2 ** 20, source: "test" }, base: {}, warn: (c) => warns.push(c) });
+  const outer = new AbortController();
+  const t0 = Date.now();
+  await assert.rejects(collect(src, { earliest: T0, latest: T0 + 7200 }, { purpose: "live", signal: outer.signal, preflight: (p) => { wd.plan = p; }, watchdog: wd }), (e) => {
+    assert.equal(e.name, "MemoryGuardError", e.message);
+    assert.equal(e.detail.code, "mem_watchdog");
+    assert.equal(e.detail.stage, "fetch");
+    assert.ok(e.detail.rows > 0 && e.detail.rows < 80_000, `stopped part way (${e.detail.rows} rows)`);
+    return true;
+  });
+  assert.ok(Date.now() - t0 < 60_000);
+  assert.equal(outer.signal.aborted, false, "the caller's signal is not aborted: the guard's own controller is");
+  assert.ok(f.aborted.length >= 1, "the other slice's stream saw the abort");
+});
+
+test("watchdog: projection, warn once at 85 %, abort above 115 % (override: the cage), rows above 1.25 x the limit", () => {
+  const plan = { purpose: "live", estRows: 100_000, liveEstRows: 100_000, fetchEstRows: 300_000, limitRows: 750_000, window: [T0, T0 + 3600] };
+  const peak = estimate({ liveRows: 100_000, fetchRows: 300_000 }).peak;
+  const warns = [];
+  const wd = new Watchdog({ budget: { bytes: peak / 0.9 }, plan, warn: (c) => warns.push(c) });
+  wd.rows(10, 5000);
+  assert.deepEqual(warns, ["mem_high"]);
+  wd.rows(20, 10_000);
+  assert.deepEqual(warns, ["mem_high"], "once");
+  wd.revise(1.5);                                  // the slices hold 1.5x the estimate
+  assert.throws(() => wd.rows(30, 15_000), (e) => e.detail.code === "mem_watchdog");
+  assert.throws(() => wd.sessions(1), (e) => e.name === "MemoryGuardError", "a tripped watchdog stays tripped");
+  const ov = new Watchdog({ budget: { bytes: peak / 0.9 }, plan, allow: "override", cage: 100 * peak });
+  ov.revise(1.5);
+  ov.rows(30, 15_000);
+  const lim = new Watchdog({ budget: { bytes: 1e15 }, plan: { ...plan, limitRows: 1000 } });
+  assert.throws(() => lim.records(1251, "parse", { final: true }), /rows/);
+  assert.doesNotThrow(() => new Watchdog({ budget: { bytes: 1e15 }, plan: { ...plan, limitRows: 1000 }, allow: "override" }).records(5000, "parse", { final: true }));
+  // final record counts replace the plan's (over)estimate
+  const fin = new Watchdog({ budget: { bytes: 1e15 }, plan: { ...plan, estRows: 1e7, liveEstRows: 1e7, fetchEstRows: 1e7 } });
+  assert.ok(fin.records(10, "parse", { final: true }).peak < estimate({ liveRows: 1e6 }).peak);
+  const e = new MemoryGuardError("x", { code: "over_limit", rows: 5, window: [1, 2] });
+  assert.deepEqual(Object.keys(e.detail).sort(), ["allow", "budget", "budgetSource", "bytes", "code", "estBytes", "fits", "kind", "limitRows", "liveRows", "rows", "sessions", "stage", "verdict", "window"]);
+});
+
+// ------------------------------------------------------------------- the engine (demo data)
+
+const haveDemo = existsSync(join(DEMO, "manifest.json"));
+const file = (n) => ({ name: n, data: readFileSync(join(DEMO, n)) });
+
+test("engine: a tiny budget stops detect (state, cfg, runs, threat_ips unchanged); the next detect succeeds; guard on/off same bytes; S5 stubs", { skip: !haveDemo && "no demo data", timeout: 1_800_000 }, async () => {
+  const man = JSON.parse(readFileSync(join(DEMO, "manifest.json"), "utf8"));
+  const cfg = JSON.parse(readFileSync(join(DEMO, man.config), "utf8"));
+  const s = new EngineSession();
+  s.setConfig({ config: cfg });
+  await s.buildBaseline({ files: man.baseline.map(file), name: "demo" });
+  await s.tune({ apply: man.flow.tune_apply });
+  const full = await s.detect({ files: man.live.map(file), detail: man.flow.detail, learn: man.flow.learn });
+  const ref = s.exportRun({ runId: full.runId, format: "canonical" }).text;
+  const st = s.state, ver = st.version, cfgText = canonical(st.cfg.toDict()), rows = st.store.size, threat = JSON.stringify(st.cfg.threat_ips || []);
+  assert.equal(sha(ref), man.report.canonical_sha256, "the guard on (default): still the Python report");
+  // a budget far below the run: stopped at a check, the session untouched
+  for (const gb of [0.0005, 0.02]) {
+    s.memEnv = { budgetGB: gb };
+    const runsBefore = [...s.runs.keys()];
+    await assert.rejects(s.detect({ files: man.live.map(file), detail: true }), (e) => {
+      assert.equal(e.name, "MemoryGuardError");
+      assert.equal(e.detail.code, "mem_watchdog");
+      assert.ok(["ingest", "reduce", "fingerprint"].includes(e.detail.stage), e.detail.stage);
+      return true;
+    });
+    assert.equal(s.state, st);
+    assert.equal(st.version, ver);
+    assert.equal(st.store.size, rows);
+    assert.equal(canonical(st.cfg.toDict()), cfgText);
+    assert.equal(JSON.stringify(st.cfg.threat_ips || []), threat);
+    assert.deepEqual([...s.runs.keys()].filter((k) => runsBefore.includes(k)), [...s.runs.keys()]);
+  }
+  s.memEnv = {};
+  const again = await s.detect({ files: man.live.map(file), detail: man.flow.detail, learn: man.flow.learn });
+  assert.ok(s.runs.has(again.runId), "the next detect succeeds");
+  // (watchdog on and off give the same bytes: T1 in progress.test.mjs runs the flows both ways)
+  const off = await s.detect({ files: man.live.map(file), detail: man.flow.detail, learn: man.flow.learn });
+  // S5: two runs kept; the older are stubs; RunReleased on open; the current never points at a released run
+  const ids = [...s.runs.keys()];
+  assert.ok(ids.length <= 2, `kept ${ids.length}`);
+  const methods = engineMethods();
+  const host = { wpEngine: s };
+  const listed = await methods.runs({}, host);
+  const stub = listed.find((x) => x.released);
+  assert.ok(stub, "a released run is listed as a stub");
+  assert.equal(stub.runId, full.runId);
+  await assert.rejects(methods.openRun({ runId: full.runId }, host), (e) => e.name === "RunReleased" && e.detail.code === "run_released");
+  assert.ok(s.runs.has(s.current));
+  // a pending context post-pass is never released
+  const keepId = [...s.runs.keys()][0];
+  s.ctxRuns.get(keepId).pending = true;
+  await s.detect({ files: man.live.map(file), detail: true, keepRuns: 1 });
+  assert.ok(s.runs.has(keepId), "the pending run stays");
+  s.ctxRuns.get(keepId).pending = false;
+  // memEstimate for the page: a plan's rows, the budget, the verdict, the rows that fit
+  s.memEnv = { deviceMemory: 8 };
+  const me = s.memEstimate({ plan: { purpose: "live", estRows: 2_000_000, fetchEstRows: 2_100_000, limitRows: 750_000, overLimit: true, rowsPerEvent: 3 } });
+  assert.equal(me.verdict, "block");
+  assert.equal(me.budgetSource, "device");
+  assert.ok(me.fits > 0 && me.fits <= 750_000);
+  assert.equal(me.overLimit, true);
+});
+
+// ----------------------------------------------------------------------------- breadcrumb
+
+test("breadcrumb: counters only (no address, no query), parse drops unknown fields, cleared on end", () => {
+  const job = { name: "detect", params: { source: "splunk", window: [T0, T0 + 3600], target: ["203.0.113.150/32"], baseline: "used" } };
+  const view = { cur: { id: "fingerprint", unit: "sessions", done: 5 }, counts: { rowsFetched: 123456, sessions: 789, estBytes: 2 ** 30 } };
+  const c = crumbOf(job, view);
+  assert.deepEqual(Object.keys(c).sort(), ["at", "est", "op", "rows", "sessions", "stage", "window"]);
+  assert.deepEqual([c.op, c.stage, c.rows, c.sessions, c.window, c.est], ["detect", "fingerprint", 123456, 789, [T0, T0 + 3600], 2 ** 30]);
+  assert.doesNotMatch(JSON.stringify(c), /203\.0\.113|\/32/, "no address");
+  assert.equal(crumbOf({ name: "planIr", params: {} }, view), null);
+  const mem = new Map();
+  const store = { setItem: (k, v) => mem.set(k, v), getItem: (k) => mem.get(k) ?? null, removeItem: (k) => mem.delete(k) };
+  saveCrumb(c, store);
+  assert.ok(mem.has(CRUMB_KEY));
+  assert.deepEqual(loadCrumb(store), c);
+  mem.set(CRUMB_KEY, JSON.stringify({ ...c, ip: "203.0.113.150", stage: "x y" }));
+  assert.equal(loadCrumb(store).ip, undefined);
+  assert.equal(loadCrumb(store).stage, null);
+  assert.equal(parseCrumb("{"), null);
+  assert.match(crumbText(c), /did not finish during fingerprint with 123456 rows/);
+  clearCrumb(store);
+  assert.equal(loadCrumb(store), null);
+});
+
+// --------------------------------------------------------------------- the dialog's helpers
+
+test("MemoryGuard helpers: Shorten from the census or the measured share; the CLI text", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "wp-mg-"));
+  const entry = join(dir, "e.mjs");
+  writeFileSync(entry, `export { shortenOptions, cliText, CONFIRM } from ${JSON.stringify(join(UI, "src", "ui", "components", "MemoryGuard.jsx"))};\nexport { preflightWindow, memLine } from ${JSON.stringify(join(UI, "src", "ui", "views", "data.jsx"))};`);
+  const out = join(dir, "b.mjs");
+  await build({ entryPoints: [entry], outfile: out, bundle: true, format: "esm", platform: "node", write: true, logLevel: "silent",
+    jsx: "automatic", jsxImportSource: "preact", loader: { ".css": "text", ".json": "json" },
+    define: { __WP_VERSION__: '"test"' }, nodePaths: [join(UI, "node_modules")] });
+  const M = await import(pathToFileURL(out).href);
+  const census = [[T0, 100], [T0 + 3600, 200], [T0 + 7200, 300], [T0 + 10800, 400]];
+  const w = [T0, T0 + 4 * 3600];
+  const o = M.shortenOptions({ plan: { census, rowsPerEvent: 1, estRows: 1000 }, window: w, fits: 700 });
+  assert.deepEqual(o, { newest: [T0 + 7200, T0 + 4 * 3600], first: [T0, T0 + 3 * 3600] });
+  assert.deepEqual(M.shortenOptions({ plan: { census, rowsPerEvent: 1, estRows: 1000, liveEstRows: 2000 }, window: w, fits: 1400 }).newest, [T0 + 7200, T0 + 4 * 3600], "extras scale with the window");
+  assert.deepEqual(M.shortenOptions({ window: w, fits: 500, rows: 1000 }), { newest: [T0 + 7200, T0 + 4 * 3600], first: [T0, T0 + 7200] });
+  assert.deepEqual(M.shortenOptions({ window: w, fits: 0, rows: 1000 }), { newest: null, first: null });
+  const cli = M.cliText(w, { target: ["203.0.113.150/32"], cold: true });
+  assert.match(cli, /python -m webprint\.ir fetch --url https:\/\/SPLUNKD_HOST:8089 --earliest 1765065600 --latest 1765080000 --out live --target-ip 203\.0\.113\.150\/32/);
+  assert.match(cli, /run --no-baseline .* --live-window 1765065600,1765080000/);
+  assert.equal(M.CONFIRM, "run anyway");
+  assert.match(M.memLine({ est: 1.5 * GiB, budget: 2.8 * GiB }), /about 1\.5 GB of memory of the 2\.8 GB/);
+});

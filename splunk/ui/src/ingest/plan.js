@@ -10,6 +10,9 @@ export const DEFAULTS = Object.freeze({
   // in memory and every worker of the tab shares one ~4 GB JavaScript heap; 20M rows crashed it
   budgetBaseline: 1_000_000, blockHours: 12, idleGap: 1800, seed: 0, rowsPerEvent: 1,
   extrasMaxSlice: 86_400,
+  // the live limit (PERFORMANCE.md "Sizing" and "Memory guard"): above it a live window is
+  // refused before any fetch unless the caller overrides; never sampled silently
+  budgetLive: 750_000,
 });
 
 /** FNV-1a 32-bit of a string, as 8 hex digits. */
@@ -190,6 +193,13 @@ export function makePlan(req, ctx) {
       }
     }
   }
+  // rows fetched as text: the slices are padded on _time and the pad rows are dropped only when
+  // parsed (the slice's own window), so the fetch holds more rows than the window (uniform rate)
+  let fetchEstRows = 0;
+  for (const sl of slices) {
+    const w = sl.window[1] - sl.window[0];
+    if (sl.kind === "web" && w > 0) fetchEstRows += sl.estRows * (sl.latest - sl.earliest) / w;
+  }
   const key = JSON.stringify([purpose, earliest, latest, budgetRows === Infinity ? null : budgetRows,
     !!req.extras, pad, o.sliceRows, o.blockHours, o.idleGap, o.seed, o.rowsPerEvent, census,
     ...(target ? [target] : [])]);
@@ -198,7 +208,40 @@ export function makePlan(req, ctx) {
     sampled: sel.sampled, ...(sel.sampled ? { blocks: sel.blocks } : {}),
     ...(sel.overBudget ? { overBudget: true } : {}), source: o.source || null,
     ...(target ? { target } : {}),
+    // additive (the id and the slices do not depend on them): the rows per event used, the
+    // padded fetch estimate and the live limit
+    rowsPerEvent: o.rowsPerEvent, fetchEstRows: Math.round(fetchEstRows),
+    ...limitOf(purpose, estRows, o),
   };
+}
+
+/** {limitRows, overLimit} of a live plan ({} for a baseline, which samples within its budget) */
+function limitOf(purpose, rows, o) {
+  if (purpose !== "live") return {};
+  const limitRows = Number(o.limitRows ?? o.budgetLive);
+  if (!(limitRows > 0)) return {};
+  return { limitRows, overLimit: rows > limitRows };
+}
+
+/**
+ * The rows a live plan brings into memory: its web rows, plus (a targeted plan, whose census
+ * counts only the target's events) the extra-source rows, which are fetched whole. A full
+ * window's census already counts every event, extras included.
+ */
+export function planLiveRows(plan) {
+  if (!plan) return 0;
+  const web = Number(plan.estRows) || 0;
+  return Math.round(web + (plan.target && plan.target.length ? Number(plan.extrasEstRows) || 0 : 0));
+}
+
+/** Set the live limit fields from the plan's rows (after the extras census); returns the plan */
+export function applyLimit(plan, o = {}) {
+  if (!plan || plan.purpose !== "live") return plan;
+  const limitRows = Number(o.limitRows ?? plan.limitRows ?? DEFAULTS.budgetLive);
+  plan.limitRows = limitRows;
+  plan.liveEstRows = planLiveRows(plan);
+  plan.overLimit = plan.liveEstRows > limitRows;
+  return plan;
 }
 
 /** The windows the Python side takes for the same plan (`--baseline-window`). */
@@ -213,4 +256,33 @@ export function planWindowsArg(plan) {
 export function rowsPerEvent(sliceRows, sliceEvents) {
   if (!(sliceEvents > 0) || !(sliceRows >= 0)) return 1;
   return Math.max(0.01, sliceRows / sliceEvents);
+}
+
+/**
+ * The part of [earliest, latest) whose census rows (x rowsPerEvent) stay within `maxRows`, on
+ * whole hours: from "end" (the newest part: earliest moves later) or "start" (latest moves
+ * earlier). → [a, b] or null when not even one hour fits. The memory guard's "Shorten" option.
+ */
+export function windowThatFits(census, earliest, latest, maxRows, { rowsPerEvent = 1, from = "end" } = {}) {
+  if (!(latest > earliest) || !(maxRows > 0)) return null;
+  const hours = hourMap(census || []);
+  const rpe = Number(rowsPerEvent) > 0 ? Number(rowsPerEvent) : 1;
+  const h0 = Math.floor(earliest / HOUR) * HOUR, h1 = Math.ceil(latest / HOUR) * HOUR;
+  let sum = 0, best = null;
+  if (from === "start") {
+    for (let h = h0; h < h1; h += HOUR) {
+      const a = Math.max(h, earliest), b = Math.min(h + HOUR, latest);
+      sum += (hours.get(h) || 0) * rpe * (b - a) / HOUR;
+      if (sum > maxRows) break;
+      best = [earliest, b];
+    }
+  } else {
+    for (let h = h1 - HOUR; h >= h0; h -= HOUR) {
+      const a = Math.max(h, earliest), b = Math.min(h + HOUR, latest);
+      sum += (hours.get(h) || 0) * rpe * (b - a) / HOUR;
+      if (sum > maxRows) break;
+      best = [a, latest];
+    }
+  }
+  return best;
 }

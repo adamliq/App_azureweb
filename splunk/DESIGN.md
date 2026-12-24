@@ -664,6 +664,16 @@ Target: >= 150 MB/s per worker on ASCII-heavy rows (section 18).
 * The plan is deterministic for the same census and settings, and the Python side receives the
   same blocks as windows (`ir.run --baseline-window` accepts a list), so sampling never breaks
   parity.
+* **k probe**: the census counts Event Hub events, the IR search mvexpands their records.
+  `SplunkSource.plan()` first measures k = records/event on 2 000 events (`kProbeSearch`) and
+  plans with `rowsPerEvent = k` (`plan.kProbe`, `plan.fetchEstRows` with the slice pads). A
+  failed probe warns `k_probe` and plans with k = 1.
+* **Live limit**: `limitRows` (default 750 000, `budgetLive`) is a live plan's ceiling of live
+  rows, the web rows plus the extras of a targeted or live run (`planLiveRows`). `collect()`
+  asks the preflight before any fetch; over the limit or the device budget it throws a
+  `MemoryGuardError` (`detail.code` "over_limit" or "over_budget") unless the job carries
+  `allow: "override"`. The watchdog stops a run that outgrows its estimate (PERFORMANCE.md
+  "Memory guard"). Neither changes a report that completes.
 
 ---
 

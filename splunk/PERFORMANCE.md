@@ -203,6 +203,87 @@ the live window's sessions, aggregates and report are all held at once. The anal
 machine also needs memory for the OS, the other tabs and Splunk Web. A 16 GB laptop works at
 1M records. An 8 GB laptop should stay at half that.
 
+## Memory guard
+
+An out-of-memory in a tab cannot be caught: the renderer dies and takes the page with it. So
+the guard works from estimates **before** the memory is used. It has three parts.
+
+* **Preflight and the live limit (S2/S3).** `SplunkSource.plan()` first runs a **k probe**
+  (`` `webprint_base` | head 2000 | streamstats count as wp_ev | `webprint_records` | stats count as records dc(wp_ev) as events ``).
+  The census counts Event Hub *events*, but the IR search expands each event into its *records*,
+  so k = records/event. Before this change k was never measured, and a "1M-row" plan could be
+  tens of millions of rows. The probe's k becomes `rowsPerEvent` of the plan. For live and
+  targeted plans the extras census is counted too. `collect()` then asks the preflight, before
+  any fetch, and refuses with a `MemoryGuardError` ("over_limit" above **750 000 live rows**,
+  "over_budget" above the device budget). The Data view shows the choices: shorten the window
+  (the newest or the first hours that fit, from the census), analyse one IP, the Python CLI
+  command, or run anyway after typing "run anyway". A failed probe warns `k_probe` and plans
+  with k = 1, as before.
+* **Watchdog (S4).** During the run, `Watchdog` projects the peak from what has arrived (rows
+  and bytes per fetch chunk, records while parsing, sessions after REDUCE, results before the
+  build) and stops the job above 1.15x the budget (or 1.25x the live limit). It aborts the
+  fetch through an `AbortController` chained to the job's own. After the first slice it
+  re-checks k against the census (warning `estimate_revised` when they differ by more than
+  1.5x). After the pattern pass it stops only when that pass is read-only, so a stopped run never
+  leaves the state half-changed. The job panel says "Stopped before running out of memory
+  during <stage>". A breadcrumb in localStorage (`webprint:lastJob`, no addresses: the op,
+  stage, rows, sessions, window, estimate) is written at each stage and cleared when the job
+  ends. If the tab dies, the next load shows "did not finish during <stage>".
+* **Release earlier runs (S5) and drop the parts (O3).** Before an Analyse, the session keeps
+  only the newest run (two after it), except context runs whose post-pass is still pending.
+  A released run is listed as a stub, and opening it says so (`RunReleased`). `api.js` keeps
+  its own reports as before. `run.parts` is dropped after fingerprinting when the run does not
+  learn. Neither changes a report's bytes (the demo shas are unchanged).
+
+The budget is `min(cage 3.2 GiB, deviceMemory x 0.35 GiB, jsHeapSizeLimit x 0.8)`, or 2 GiB
+when the browser reports neither. Settings can override it. Above 70% of it the Data view
+warns and offers "Analyse, keep one run". The model is `MEM` in `src/engine/memmodel.js`
+(version 1, calibrated with `bench/pipeline_bench.cjs` in Chromium, js rung P=3, no export):
+
+| Constant | Value | What it is |
+|---|---|---|
+| fixed | 32 MiB | the engine worker after boot |
+| liveRow | 1 900 B | one live IR row at the detect peak (MAP, JOIN, fingerprint), at 525 B/row |
+| liveByte / textByte | 2 / 1.15 | scaling for wider rows; the fetched text while it is held |
+| mapRow | 900 B | MAP output per row while the text is still held |
+| session / sessionNoDetail | 15 000 / 8 000 B | one live session in a kept report |
+| baseSession / learnSession | 2 500 B | one baseline session held; the growth per learned one |
+| poolWorker | 8 MiB | one pool worker's own heap |
+
+Model against measurement (peak worker heap, after):
+
+| Records | Live rows | Sessions | Model | Measured |
+|---|---|---|---|---|
+| 300 000 | ~150 000 | 6 005 | 426 MiB | 395 MB |
+| 1 000 000 | ~545 000 | 16 801 | 1 322 MiB | 1 227 MB |
+| 1 500 000 | ~800 000 | 24 654 | 1 915 MiB | 1 901 MB |
+
+Before and after (Chromium, `pipeline_bench.cjs --rung js --no-export`, one Analyse after
+baseline and tune; base = 7342317):
+
+| Case | Worker heap before | after | Renderer RSS before | after |
+|---|---|---|---|---|
+| 300 000 | 450 MB | 395 MB | 868 MB | 811 MB |
+| 1 000 000 | 1 309 MB | 1 227 MB | 1 943 MB | 1 767 MB |
+| 1 500 000 | 2 018 MB | 1 901 MB | 2 784 MB | 2 758 MB |
+| 1 000 000, three Analyses | 2 518 MB | 2 488 MB | 3 701 MB | 3 664 MB |
+| 1 000 000, three Analyses, `--gc` | 1 716 MB | 1 625 MB | 2 772 MB | 2 176 MB |
+
+Retained worker heap after garbage collection (`--gc`), after baseline+tune and after each of
+three Analyses at 1M: before 42, 318, 569, **822** MB; after 42, 318, 569, **570** MB. The third
+Analyse no longer adds a run. The single-run peak falls by about 6% (O3). The guard itself
+does not lower the peak: it refuses or stops the windows that would not fit.
+
+T-MEM (`test/memory.test.mjs`, `bench/mem_fit.mjs`) runs baseline, tune, Analyse and the
+canonical export on the 100 000-record bench IR in a Node main isolate with
+`--max-old-space-size` at the ceiling in `test/fixtures/mem_ceiling.json` (512 MB; the minimum
+measured is 464 MB, before and after). It checks the golden sha, and that three Analyses keep
+the retained heap within 10% (Node: 200, 287, 287 MB after; 200, 286, 373 MB before).
+
+Findings not acted on yet: parsed field values are V8 sliced strings that pin their ~17 KB
+parent text (48.8 of 50.2 MB of the sliced strings at 100k live rows); splitting a window into
+partitions that spill to OPFS; opt-in sampling (`allow: "sample"` is rejected for now).
+
 ## Sizing guidance
 
 These are for one browser tab, at about 30 requests per session. Scale the session figures by
@@ -213,7 +294,7 @@ your estate's own ratio.
 | up to 150 000 requests | ~6 000 | any, 8 GB | ~17 s for the whole run, ~1.5 GB renderer |
 | up to 500 000 requests | ~17 000 | 16 GB recommended | ~40-55 s, ~3 GB renderer |
 | up to 750 000 requests | ~25 000 | 16 GB, few other tabs | ~65 s, ~3.8 GB renderer, close to the limit |
-| over 750 000 requests | | | not supported in one tab: split the window (fewer hours), or filter in SPL first, or use the Python CLI |
+| over 750 000 requests | | | not supported in one tab, and refused before the fetch (see "Memory guard"): shorten the window, analyse one IP, or use the Python CLI |
 
 Each figure assumes a baseline of about the same size is loaded. A larger baseline costs
 little in detect, because its store is typed arrays. It does cost time in buildBaseline, and

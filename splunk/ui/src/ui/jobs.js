@@ -28,6 +28,7 @@ export const COUNT_LABEL = [
   ["rowsFetched", "Rows fetched"], ["bytesFetched", "Bytes fetched"], ["records", "Records parsed"], ["sessions", "Sessions"],
   ["fingerprints", "Fingerprinted"], ["embedded", "Vectors embedded"], ["patterns", "Pattern matches"], ["campaigns", "Campaigns"],
   ["flagged", "Flagged"], ["classified", "Classified"], ["addresses", "IP addresses"], ["opfsBytes", "Saved to browser storage"],
+  ["estBytes", "Memory (estimated)"],
 ];
 
 export const RUNG_LABEL = { gpu: "WebGPU", wasm: "WebAssembly", js: "JavaScript", single: "JavaScript", main: "JavaScript", page: "JavaScript" };
@@ -157,6 +158,12 @@ export function summaryText(job) {
   if (st === "cancelled") {
     const kept = job.name === "buildBaseline" || job.name === "importState" ? " The baseline in use is unchanged." : " Nothing was saved.";
     return `Cancelled${at ? ` during ${at}` : ""} after ${secsText(secs)}.${kept}`;
+  }
+  if (st === "failed" && job.error?.name === "MemoryGuardError") {
+    // the memory guard (splunk/PERFORMANCE.md "Memory guard"): refused before the fetch, or stopped by the watchdog
+    const code = job.error.detail?.code;
+    return code === "mem_watchdog" ? `Stopped before running out of memory${at ? ` during ${at}` : ""}: ${job.error.message}. Nothing was saved.`
+      : `Not started: ${job.error.message}. Nothing was fetched.`;
   }
   if (st === "failed") return `Failed${at ? ` during ${at}` : ""}: ${job.error?.message || "error"}`;
   const o = job.outcome || {};

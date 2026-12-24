@@ -329,7 +329,7 @@ async function clusters(lives, Q, nn, cfg, runtime = null) {
  * the pool or the GPU; the result is identical.
  */
 export async function detect(run, state, { learn = false, detail = false, patternReadonly = false,
-  episodes = null, runtime = null, progress = null, target = null, baseline = true } = {}) {
+  episodes = null, runtime = null, progress = null, target = null, baseline = true, watchdog = null } = {}) {
   // a targeted run (engine/target.js, splunk/DESIGN.md 22.4): never learns, patterns read-only,
   // no CLUSTER, no populations / emerging, report.target
   if (target === null) target = run.target || null;
@@ -377,6 +377,9 @@ export async function detect(run, state, { learn = false, detail = false, patter
       if (b.a.kind === "ip") ipFold.add(b.a, b.pat ? b.pat[1] : null, state.profiles.get(b.a.entity) !== undefined);
     });
   });
+  // the aggregates are not read after the fingerprints unless the run learns ([...run] below):
+  // drop them for the rest of the run (PERFORMANCE.md "Memory guard", O3; the report is the same)
+  if (!learn) run.parts = [];
   items.sort((x, y) => byStartEntity(x.a, y.a));
   const lives = [];
   const fps = new Map();
@@ -421,6 +424,11 @@ export async function detect(run, state, { learn = false, detail = false, patter
   if (target === null) step({ stage: "clusters", detail: `${types.filter((t) => t.length).length} outliers` });   // full runs only
   const [cls, member, clTrunc] = target !== null ? [new Map(), new Map(), 0] : await clusters(lives, Q, nn, cfg, runtime);
   for (const c of cls.values()) for (const j of c.members) if (!types[j].includes("CLUSTER")) types[j].push("CLUSTER");
+  // the memory watchdog (engine/watchdog.js), counters only (it never changes a value): the
+  // sessions and the report they make are known here, before the pattern pass may change the
+  // state; later checks run only when nothing of the state can have changed (read-only patterns)
+  watchdog?.results(lives.length, detail, "fingerprint");
+  const canStop = !pctx || patternReadonly;
   let prun = null;
   if (pctx) {
     step({ stage: "patterns", total: lives.length, unit: "sessions" });
@@ -469,6 +477,7 @@ export async function detect(run, state, { learn = false, detail = false, patter
     a.classification = classify.classifyAnomaly(a, cfg, tctx, verdictOf(heuristicRisk(a)));
     return a;
   };
+  if (canStop) watchdog?.flagged(flagged.length, "classify");
   let trunc = 0;
   let anomalies = flagged.map((j, i) => {
     if (((i + 1) & 63) === 0) quiet({ stage: "classify", done: i + 1 });
@@ -529,6 +538,7 @@ export async function detect(run, state, { learn = false, detail = false, patter
   quiet({ stage: "ips", count: { addresses: report.ips?.rows?.length ?? 0 } });
   quiet({ stage: "results", total: detail ? lives.length : anomalies.length, unit: detail ? "sessions" : "anomalies" });
   cisa.reportFinal(report.cisa);
+  if (canStop) watchdog?.results(lives.length, detail, "results");
   if (detail) {
     const results = lives.map((x, j) => {
       const fpd = fps.get(x.sid) || null;

@@ -26,6 +26,8 @@ import * as CTX from "./context.js";
 import { ContextFetcher, Semaphore, makeInput } from "../ingest/context.js";
 import { PAD_DEFAULT } from "../ingest/spl.js";
 import { Tracker, planStages } from "./progress.js";
+import { estimate, deviceBudget, verdict, rowsThatFit, MEM } from "./memmodel.js";
+import { Watchdog, MemoryGuardError, preflight as memPreflight, allowOf, planRows } from "./watchdog.js";
 
 export { runIr } from "./run.js";
 export { Config } from "./config.js";
@@ -40,6 +42,17 @@ export * as ipstats from "./ipstats.js";
 export * as assets from "./assets.js";
 export { portalUrl, parseResourceId, resourceEntry } from "./azres.js";
 export { LIBRARY, LIBRARY_VERSION, Matcher, buildView } from "./patterns.js";
+export { estimate, deviceBudget, verdict, rowsThatFit, MEM } from "./memmodel.js";
+export { Watchdog, MemoryGuardError } from "./watchdog.js";
+
+/** openRun (and the views) on a run released to free memory (splunk/PERFORMANCE.md "Memory guard") */
+export class RunReleased extends Error {
+  constructor(runId) {
+    super(`run ${runId} was released to free memory for a later Analyse: export runs you want to keep, or run it again`);
+    this.name = "RunReleased";
+    this.detail = { code: "run_released", runId };
+  }
+}
 
 // ------------------------------------------------------------------------------ files
 
@@ -159,6 +172,81 @@ export class EngineSession {
     this.current = null;
     this.seq = 0;
     this.ctxRuns = new Map();     // runId -> {gen, pending, input, feedSha, error, window, fetchWindow, target}
+    // the memory guard (splunk/PERFORMANCE.md "Memory guard"): the budget's inputs (the host sets
+    // them per call), on/off (off only in tests: it never changes a report), released run stubs
+    this.memEnv = {};
+    this.memGuard = true;
+    this.released = new Map();
+    this.keepRuns = 2;
+  }
+
+  // ------------------------------------------------------------------ memory guard
+
+  /** the bytes this tab may use for one Analyse */
+  memBudget() { return deviceBudget(this.memEnv || {}); }
+
+  /** about how many bytes a kept run's report holds */
+  runBytes(m) {
+    const s = m.summary();
+    return (Number(s.sessions) || 0) * MEM.session;
+  }
+
+  /** estimate() inputs other than the rows: the state, the kept runs, the pool, learn and detail */
+  memBase({ learn = false, detail = true, cold = false, keep = null } = {}) {
+    let runs = 0;
+    const ids = [...this.runs.keys()];
+    const room = keep === null ? ids.length : Math.max(0, keep - 1);
+    ids.forEach((id, i) => {
+      const cr = this.ctxRuns.get(id);
+      if (i >= ids.length - room || (cr && (cr.pending || cr.fetching))) runs += this.runBytes(this.runs.get(id));
+    });
+    return { baseSessions: cold || !this.state ? 0 : this.state.store.size, detail: detail || cold, learn: !!learn && !cold, cold,
+      poolWorkers: Number(this.memEnv?.poolWorkers) || 0, retainedRunBytes: runs };
+  }
+
+  /**
+   * Release the engine runs beyond the newest `keep - 1` (the run about to start is the last
+   * one kept). A run whose Splunk context post-pass is still pending is never released; the
+   * current run moves to the newest kept one. → released run ids. listRuns keeps their stubs.
+   */
+  releaseRuns(keep = this.keepRuns) {
+    const ids = [...this.runs.keys()];
+    const out = [];
+    const room = Math.max(0, keep - 1);
+    for (const id of ids.slice(0, Math.max(0, ids.length - room))) {
+      const cr = this.ctxRuns.get(id);
+      if (cr && (cr.pending || cr.fetching)) continue;
+      const m = this.runs.get(id);
+      const s = m.summary();
+      const t = m.r?.target;
+      this.released.set(id, { runId: id, label: m.label, source: m.source, readOnly: false, sessions: s.sessions, anomalies: s.anomalies, window: s.window,
+        target: t ? { query: t.query, cidrs: t.cidrs, baseline: t.baseline || "used" } : null, released: true });
+      if (cr) cr.gen++;
+      this.runs.delete(id);
+      this.ctxRuns.delete(id);
+      out.push(id);
+    }
+    if (this.current !== null && !this.runs.has(this.current)) this.current = [...this.runs.keys()].pop() ?? null;
+    return out;
+  }
+
+  /**
+   * The memory estimate of a planned (or bare) live window for the page's preflight dialog:
+   * {est, budget, verdict, fits, limitRows, overLimit, liveRows, parts}. `plan` from planIr.
+   */
+  memEstimate({ plan = null, learn = false, detail = true, baseline = true, files = null } = {}) {
+    const cold = baseline === false;
+    const base = this.memBase({ learn, detail, cold, keep: this.keepRuns });
+    const budget = this.memBudget();
+    let live = 0, fetch = 0;
+    if (plan) ({ live, fetch } = planRows(plan));
+    else if (files) live = fetch = Math.round((Number(files.bytes) || 0) / MEM.refRowBytes);
+    const est = estimate({ ...base, liveRows: live, fetchRows: fetch });
+    const fits = rowsThatFit(budget, { ...base, fetchRatio: live > 0 ? fetch / live : 1 }, { frac: 1 });
+    return { est: est.peak, retained: est.retained, parts: est.parts, budget: budget.bytes, budgetSource: budget.source, deviceGB: budget.deviceGB,
+      verdict: verdict(est.peak, budget), fits: plan && plan.limitRows ? Math.min(fits, plan.limitRows) : fits, limitRows: plan?.limitRows ?? null,
+      overLimit: !!plan?.overLimit, liveRows: live, fetchRows: fetch, rowsPerEvent: plan?.rowsPerEvent ?? null, runs: this.runs.size,
+      keepRuns: this.keepRuns, model: MEM.version };
   }
 
   getConfig() { return { config: this.cfg.toDict(), state: this.state ? this.state.cfg.toDict() : null }; }
@@ -200,7 +288,7 @@ export class EngineSession {
    * files (each decompressed and decoded piece by piece), or the slices of a Splunk plan fetched
    * now. The IR diagnostics are counted in the same pass. Records are never all held.
    */
-  async ingest(what, { files, plan }, pb, { source = null, step = () => {}, signal = null } = {}) {
+  async ingest(what, { files, plan }, pb, { source = null, step = () => {}, signal = null, preflight = null, watchdog = null } = {}) {
     const diag = new IrDiag();
     const onRow = (row) => diag.row(row);
     const onRecord = (rec) => pb.add(rec);
@@ -223,15 +311,18 @@ export class EngineSession {
           }
           if (bytes >= next) {
             next = bytes + (16 << 20);
+            // the watchdog: records so far, projected over the rest of the files when their size is known
+            if (watchdog) watchdog.records(gz || !(bytes > 0) ? pb.records : Math.round(pb.records * Math.max(1, size / bytes)), "ingest");
             step({ stage: "ingest", detail: `${Math.round(bytes / 2 ** 20)} MB read, ${pb.records} records` });
           }
         }
         rr.end();
       }
       step({ stage: "ingest", done: bytes, detail: `${Math.round(bytes / 2 ** 20)} MB read, ${pb.records} records` });
+      watchdog?.records(pb.records, "ingest", { final: true });
     } else if (plan) {
       if (!source) throw new Error(`${what}: Splunk windows need the app running inside Splunk Web; elsewhere pass IR files`);
-      const got = await collect(source, plan, { purpose: what === "buildBaseline" ? "baseline" : "live", signal, progress: step });
+      const got = await collect(source, plan, { purpose: what === "buildBaseline" ? "baseline" : "live", signal, progress: step, preflight, watchdog });
       this.lastFetch = { what, plan: got.plan, slices: got.slices, rows: got.rows, bytes: got.bytes,
         target: got.plan?.target || null };
       step({ stage: "parse", total: got.rows, totalKind: "estimate", unit: "records", done: 0 });
@@ -240,12 +331,14 @@ export class EngineSession {
         rr.push(got.texts[i]);
         rr.end();
         got.texts[i] = null;                 // let the chunk go
+        if (watchdog && (i & 15) === 15) watchdog.records(pb.records, "parse");
         step({ stage: "parse", done: pb.records });
         await tk.maybe();
       }
       // ir.read_ir(slices=True): one record per complete slice with its ~end f29 (the chunks
       // carry no sentinel; the splitter kept the tag), from which report.cisa.status is derived
       for (const s of got.slices) if (s.complete) onRecord({ category: SLICE_CATEGORY, [CISA_KEY]: s.endTag || "" });
+      watchdog?.records(pb.records, "parse", { final: true });
     } else throw new Error(`${what}: no files and no plan`);
     this.lastIr = diag.result();
     return pb;
@@ -303,7 +396,7 @@ export class EngineSession {
    * on a fresh empty state with the current config; this.state, this.cfg and this.tuned are not
    * touched, and no baseline needs to be loaded.
    */
-  async detect({ files = null, plan = null, learn = false, detail = true, target = null, context = null, baseline = true } = {}, { runtime = null, step = () => {}, source = null, signal = null, ctx = null, tr = null } = {}) {
+  async detect({ files = null, plan = null, learn = false, detail = true, target = null, context = null, baseline = true, allow = null, keepRuns = null } = {}, { runtime = null, step = () => {}, source = null, signal = null, ctx = null, tr = null } = {}) {
     const cold = baseline === false;
     if (cold) {
       if (target === null || target === undefined) throw new Error("a run without a baseline needs a target");
@@ -326,6 +419,15 @@ export class EngineSession {
         } else plan = { ...plan, target: [...tgt.cidrs] };
       }
     } else if (plan && isPlanned(plan) && plan.target) throw new Error("a targeted plan needs the target");
+    // the memory guard (splunk/PERFORMANCE.md "Memory guard"): earlier runs are released first
+    // (S5), then a Splunk window is refused before any fetch when it is over the live limit or
+    // the budget (unless allow is "override"), and the watchdog stops a run heading over it.
+    // Counters only: a run's report is the same with the guard on or off.
+    const allowed = allowOf(allow);
+    const keep = Number.isInteger(keepRuns) && keepRuns >= 1 ? Math.min(keepRuns, 8) : allowed ? 1 : this.keepRuns;
+    const released = this.releaseRuns(keep);
+    if (released.length) step({ warn: { code: "runs_released", text: `released ${released.length} earlier run${released.length === 1 ? "" : "s"} to free memory (export runs you want to keep)` }, quiet: true });
+    const guard = this.memGuardFor({ learn, detail, cold, allow: allowed, kind: target !== null && target !== undefined ? (cold ? "cold" : "targeted") : "full", step, tr });
     // without a baseline: a local State.cold, never assigned to this.state
     const st = cold ? State.cold(Config.fromDict(this.cfg.toDict())) : this.state;
     st.cfg = Config.fromDict(st.cfg.toDict());
@@ -352,12 +454,13 @@ export class EngineSession {
     const pb = new PlanBuilder(st.cfg, { purpose: "detect", target: tgt, progress: step });
     let report;
     try {
-      await this.ingest("detect", { files, plan }, pb, { source, step, signal });
+      await this.ingest("detect", { files, plan }, pb, { source, step, signal, preflight: guard?.preflight || null, watchdog: guard?.wd || null });
       tr?.put("records", pb.records);
       const tick = new Ticker(16);
       const run = await pb.finishAsync(() => tick.maybe());
       tr?.put("sessions", run.sessions);
-      report = await detect(run, st, { learn, detail, runtime, progress: step, baseline: !cold, tracker: tr });
+      guard?.wd.sessions(run.sessions, "reduce");
+      report = await detect(run, st, { learn, detail, runtime, progress: step, baseline: !cold, tracker: tr, watchdog: guard?.wd || null });
       // detect() may have changed the state (learned sessions, the pattern pass): from here on the
       // steps are quiet (no cancellation point), so a cancel never leaves a half-changed state
       step({ stage: "analyst", total: report.anomalies.length, unit: "anomalies", done: 0, quiet: true });
@@ -385,6 +488,31 @@ export class EngineSession {
       out.context = { feed: feed !== null, warnings: ctxWarnings, pending: !!live };
     } else this.ctxRuns.set(runId, { gen: 0, pending: false, input: null, feedSha: null, error: null });
     return out;
+  }
+
+  /**
+   * The preflight and the watchdog of one Analyse (null with the guard off). The preflight
+   * checks a live Splunk plan before any fetch; the watchdog's warnings and its estimate go to
+   * the progress tracker (warn mem_estimate / mem_high, cur.sub.mem, counts.estBytes).
+   */
+  memGuardFor({ learn, detail, cold, allow, kind, step, tr }) {
+    if (!this.memGuard) return null;
+    const budget = this.memBudget();
+    const base = this.memBase({ learn, detail, cold });
+    const warn = (code, text) => step({ warn: { code, text }, quiet: true });
+    const wd = new Watchdog({ budget, base, allow, cage: MEM.cage, warn,
+      sub: (m) => { tr?.set({ sub: { mem: m } }); tr?.put("estBytes", m.est); } });
+    const preflight = (plan) => {
+      if (plan?.purpose !== "live") return;
+      wd.plan = plan;
+      const fits = rowsThatFit(budget, { ...base, fetchRatio: planRows(plan).live > 0 ? planRows(plan).fetch / planRows(plan).live : 1 });
+      const r = memPreflight(plan, { budget, base, allow, kind, fits: plan.limitRows ? Math.min(fits, plan.limitRows) : fits });
+      tr?.put("estBytes", r.est.peak);
+      tr?.set({ sub: { mem: { est: r.est.peak, budget: budget.bytes, pct: Math.round((100 * r.est.peak) / budget.bytes) } } });
+      if (r.verdict === "warn") warn("mem_estimate", `this window needs about ${(r.est.peak / 2 ** 30).toFixed(1)} GB of the ${(budget.bytes / 2 ** 30).toFixed(1)} GB this tab can use`);
+      if (allow === "override" && (plan.overLimit || r.verdict === "block")) warn("mem_override", "run anyway: over the memory estimate; the watchdog still stops the run before the tab runs out of memory");
+    };
+    return { budget, base, wd, preflight };
   }
 
   // ------------------------------------------------------------------ Splunk context (design ctx 2, 7)
@@ -419,17 +547,21 @@ export class EngineSession {
 
   model(runId) {
     const m = this.runs.get(runId || this.current);
-    if (!m) throw new Error(`no run ${runId}`);
+    if (!m) {
+      if (this.released.has(runId)) throw new RunReleased(runId);
+      throw new Error(`no run ${runId}`);
+    }
     return m;
   }
 
   listRuns() {
+    const stubs = [...this.released.values()].reverse();
     return [...this.runs.values()].reverse().map((m) => {
       const s = m.summary();
       const t = m.r?.target;
       return { runId: m.runId, label: m.label, source: m.source, readOnly: false, sessions: s.sessions,
         anomalies: s.anomalies, window: s.window, target: t ? { query: t.query, cidrs: t.cidrs, baseline: t.baseline || "used" } : null };
-    });
+    }).concat(stubs);
   }
 
   exportRun({ runId = null, format = "json", includeContext = false } = {}) {
@@ -460,6 +592,7 @@ export function jobParams(op, a = {}, o = {}) {
     out.learn = !!a.learn;
     out.detail = a.detail !== false;
     out.context = !!o.context;
+    if (a.allow === "override") out.allow = "override";
   }
   if (op === "planIr") { out.source = "splunk"; out.purpose = a.purpose || "baseline"; if (Number.isFinite(Number(a.earliest)) && Number.isFinite(Number(a.latest))) out.window = [Number(a.earliest), Number(a.latest)]; }
   const budget = Number(p?.budgetRows ?? a.budgetRows);
@@ -485,6 +618,16 @@ const VIEW_METHODS = ["overview", "anomalies", "facets", "session", "explain", "
 /** The engine-worker methods (worker/host.js registerMethods): fn(args, host, {signal}) */
 export function engineMethods() {
   const sess = (host) => (host.wpEngine ||= new EngineSession());
+  // the memory budget's inputs: deviceMemory (workers expose it), the page's heap limit and the
+  // Settings value (init args.mem), the pool's workers (they share the renderer's cage)
+  const memEnv = (host) => {
+    const nav = typeof navigator !== "undefined" ? navigator : null;
+    const st = host.rt?.status?.();
+    const g = host.wpMemBudgetGB ?? Number(host.args?.mem?.budgetGB);
+    return { deviceMemory: Number(nav?.deviceMemory) > 0 ? Number(nav.deviceMemory) : null,
+      heapLimit: Number(host.args?.mem?.heapLimit) > 0 ? Number(host.args.mem.heapLimit) : null,
+      budgetGB: g > 0 ? g : null, poolWorkers: Number(st?.poolWorkers ?? st?.P) > 1 ? Number(st.poolWorkers ?? st.P) : 0 };
+  };
   // progress v2 (DESIGN.md 8.4): one Tracker per RPC call, routed by the call id x.id
   const tracked = async (host, x, op, a, o, fn, outcome = null) => {
     const p = planStages(op, a, o);
@@ -503,6 +646,8 @@ export function engineMethods() {
       if (Array.isArray(e?.errors)) info.items = e.errors.slice(0, 10).map(String);
       if (Array.isArray(e?.errors) && e.errors.length > 10) info.more = e.errors.length - 10;
       else if (e?.slice?.id) info.items = [String(e.slice.id)];
+      // the memory guard's numbers (no address, no query: counts, bytes, the window, the stage)
+      if ((e?.name === "MemoryGuardError" || e?.name === "RunReleased") && e.detail) info.detail = { ...e.detail };
       tr.end(e?.name === "AbortError" ? "cancelled" : "failed", null, info);
       throw e;
     } finally { host.wpTrackers.delete(tr); }
@@ -689,6 +834,7 @@ export function engineMethods() {
       (out) => (out ? { sessions: out.sessions, queries: out.queries, threshold: out.suggested_outlier_threshold } : null)),
     detect: async (a, host, x = {}) => {
       const s = sess(host), args = a || {};
+      s.memEnv = memEnv(host);
       let ctxOn = false;
       if (args.context?.input) ctxOn = "input";
       else if (args.context && !args.learn) { try { ctxOn = (await loadCtxSettings(host)).settings.enabled && !!source(host) ? "live" : false; } catch { ctxOn = false; } }
@@ -716,7 +862,12 @@ export function engineMethods() {
       if (typeof model.lookup === "function") return model.lookup(q);
       return lookupReport(model.r, q, { raw: !!host.args?.splunk });
     },
-    deleteRun: async (a, host) => ({ deleted: sess(host).runs.delete(a?.runId) }),
+    deleteRun: async (a, host) => ({ deleted: sess(host).runs.delete(a?.runId) || sess(host).released.delete(a?.runId) }),
+    // the preflight's estimate for the page (splunk/PERFORMANCE.md "Memory guard"): a plan from
+    // planIr, or the files' size; no fetch, no state change
+    memEstimate: async (a, host) => { const s = sess(host); s.memEnv = memEnv(host); return s.memEstimate(a || {}); },
+    // the Settings value (GB; null for automatic); kept for this engine
+    setMemBudget: async (a, host) => { const g = Number(a?.budgetGB); host.wpMemBudgetGB = g > 0 && g <= 64 ? g : null; const s = sess(host); s.memEnv = memEnv(host); return s.memBudget(); },
     exportRun: async (a, host) => sess(host).exportRun(a || {}),
   };
   for (const name of VIEW_METHODS) {

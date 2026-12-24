@@ -11,6 +11,25 @@ import { download, readMaybeGzip } from "../download.js";
 import { runDemo, runDemoTarget, demoLiveWindow } from "../demo.js";
 import { checkTarget, targetEstimateText } from "../model/lookup.js";
 import { targetParams } from "../../engine/target.js";
+import { MemoryGuard } from "../components/MemoryGuard.jsx";
+
+/**
+ * The preflight of a Splunk window (splunk/PERFORMANCE.md "Memory guard"): the plan (k probe,
+ * census, skew, extras census) and the engine's memory estimate, as one "Estimating the window"
+ * job. → {plan, mem} or null (the job panel showed the error).
+ */
+export async function preflightWindow(api, runOp, req, { learn = false, baseline = true, params = {} } = {}) {
+  if (!api.has("planIr") || !api.has("memEstimate")) return { plan: null, mem: null };
+  return runOp("planIr", async (signal) => {
+    const plan = await api.call("planIr", req, { signal });
+    const mem = await api.call("memEstimate", { plan, learn, detail: true, baseline }, { signal });
+    return { plan, mem };
+  }, { params: { source: "splunk", window: [req.earliest, req.latest], ...params } }).catch(() => null);
+}
+
+/** "about 1.2 GB of the 2.8 GB this tab can use" */
+export const memLine = (m) => (m && Number.isFinite(m.est) && Number.isFinite(m.budget)
+  ? `about ${(m.est / 2 ** 30).toFixed(1)} GB of memory of the ${(m.budget / 2 ** 30).toFixed(1)} GB this tab can use` : "");
 
 const NEEDS_ENGINE = "Needs the browser engine, which this build does not include yet.";
 
@@ -26,9 +45,9 @@ export function classifyFile(name, head = "") {
   return "unknown";
 }
 
-function Btn({ api, method, children, onClick, primary, disabled, disabledTitle = "" }) {
+function Btn({ api, method, children, onClick, primary, disabled, disabledTitle = "", testid = undefined }) {
   const ok = api.has(method);
-  return <button class={`wp-btn${primary ? " primary" : ""}`} type="button" disabled={!ok || disabled} title={!ok ? NEEDS_ENGINE : disabled ? disabledTitle : ""} onClick={onClick}>{children}</button>;
+  return <button class={`wp-btn${primary ? " primary" : ""}`} type="button" data-testid={testid} disabled={!ok || disabled} title={!ok ? NEEDS_ENGINE : disabled ? disabledTitle : ""} onClick={onClick}>{children}</button>;
 }
 
 // The form keeps its values while the analyst visits other tabs (the view remounts).
@@ -65,6 +84,7 @@ function TargetCard({ loaded, saved, NO_BASELINE, refresh, openSummary }) {
   const [busy, setBusy] = useState(false);
   const [files, setFiles] = useState([]);
   const [demoWin, setDemoWin] = useState(null);
+  const [guard, setGuard] = useState(null);           // the memory guard's choices
   // "Use baseline" (22.12): on by default when a baseline is loaded; forced off without one
   const [useBaseline, setUseBaseline] = useState(!!loaded);
   useEffect(() => setUseBaseline(!!loaded), [loaded]);
@@ -91,11 +111,24 @@ function TargetCard({ loaded, saved, NO_BASELINE, refresh, openSummary }) {
   const needFiles = !splunk && !demo;
   const why = !api.has("detect") ? NEEDS_ENGINE : useBaseline && !loaded ? NO_BASELINE : !chk.ok ? (chk.message || "Enter an IP address or a CIDR range")
     : !winOk ? "The window ends before it starts" : needFiles && !files.length ? "Choose the live IR files to analyse" : busy ? "Running" : "";
-  const estimate = () => runOp("planIr", async (signal) => setEst(await api.call("planIr", { purpose: "live", earliest: toEpoch(twin.earliest), latest: toEpoch(twin.latest), extras: true, target: { ips: chk.query } }, { signal })),
-    { params: { source: "splunk", window: [toEpoch(twin.earliest), toEpoch(twin.latest)], target: targetParams(chk.query) } })
-    .catch(() => null);
-  const analyse = async () => {
+  const treq = () => ({ purpose: "live", earliest: toEpoch(twin.earliest), latest: toEpoch(twin.latest), extras: true, target: { ips: chk.query } });
+  // Estimate is the preflight: the targeted census, the extras census and the memory estimate
+  const estimate = async () => {
+    const pre = await preflightWindow(api, runOp, treq(), { baseline: useBaseline, params: { target: targetParams(chk.query) } });
+    if (pre?.plan) setEst({ ...pre.plan, mem: pre.mem });
+  };
+  const guardOf = (pre, stopped = false) => ({ kind: useBaseline ? "targeted" : "cold", stopped, mem: pre.mem, plan: pre.plan, window: [toEpoch(twin.earliest), toEpoch(twin.latest)],
+    target: chk.ok ? chk.cidrs : null });
+  const analyse = async (opts = {}) => {
     if (why) return;
+    setGuard(null);
+    let plan = null;
+    if (splunk && !opts.allow) {
+      const pre = await preflightWindow(api, runOp, treq(), { baseline: useBaseline, params: { target: targetParams(chk.query) } });
+      if (!pre) return;
+      if (pre.mem && (pre.mem.verdict === "block" || pre.mem.overLimit)) { setGuard(guardOf(pre)); return; }
+      plan = pre.plan;
+    } else if (splunk) plan = opts.plan || null;
     setBusy(true);
     try {
       // the job panel's title and parameters (progress v2); the demo run has page phases
@@ -108,7 +141,13 @@ function TargetCard({ loaded, saved, NO_BASELINE, refresh, openSummary }) {
           const r = await runDemoTarget(api, globalThis.WEBPRINT_DEMO_DATA || "data/", chk.query, { signal, baseline: useBaseline, phase: track.phase });
           runId = r.run.runId; badge = r.badge;
         } else if (splunk) {
-          runId = (await api.call("detect", { plan: { earliest: toEpoch(twin.earliest), latest: toEpoch(twin.latest) }, learn: false, detail: true, target: { ips: chk.query }, baseline: useBaseline }, { signal })).runId;
+          try {
+            runId = (await api.call("detect", { plan: plan || { earliest: toEpoch(twin.earliest), latest: toEpoch(twin.latest) }, learn: false, detail: true, target: { ips: chk.query }, baseline: useBaseline,
+              ...(opts.allow ? { allow: opts.allow, keepRuns: 1 } : {}) }, { signal })).runId;
+          } catch (e) {
+            if (e?.name === "MemoryGuardError") setGuard(guardOf({ mem: e.detail || {}, plan }, e.detail?.code === "mem_watchdog"));
+            throw e;
+          }
         } else {
           const data = await Promise.all(files.map(async (f) => ({ name: f.name, data: await f.arrayBuffer() })));
           runId = (await api.call("detect", { files: data, learn: false, detail: true, target: { ips: chk.query }, baseline: useBaseline }, { transfer: data.map((f) => f.data), signal })).runId;
@@ -155,7 +194,11 @@ function TargetCard({ loaded, saved, NO_BASELINE, refresh, openSummary }) {
           {busy && <span class="wp-small wp-muted" role="status">Analysing {chk.query.join(", ")}{"…"} <span class="wp-muted">(see the progress panel)</span></span>}
           {!busy && why && why !== chk.message && <span class="wp-small wp-muted">{why}</span>}
         </div>
-        {est && <p class="wp-small" data-testid="target-estimate">{targetEstimateText(est, { fmtNum, fmtBytes })}</p>}
+        {est && <p class="wp-small" data-testid="target-estimate">{targetEstimateText(est, { fmtNum, fmtBytes })}{est.mem ? ` In memory: ${memLine(est.mem)}${est.mem.verdict === "block" || est.mem.overLimit ? " (too large for this tab)" : ""}.` : ""}</p>}
+        {guard && <MemoryGuard g={guard} onClose={() => setGuard(null)}
+          onShorten={(w) => { setTwin({ earliest: fromEpoch(w[0]), latest: fromEpoch(w[1]) }); setEst(null); setGuard(null); toast("Window shortened: Analyse again", "info"); }}
+          onTarget={() => setGuard(null)}
+          onOverride={() => { const p = guard.plan; setGuard(null); analyse({ allow: "override", plan: p }); }} />}
       </div>
     </Card>
     </div>
@@ -163,7 +206,7 @@ function TargetCard({ loaded, saved, NO_BASELINE, refresh, openSummary }) {
 }
 
 export function DataView() {
-  const { api, env, runOp, toast, setRun, setBadge, init, logs, run, bumpCtx } = useContext(Ctx);
+  const { api, env, runOp, toast, setRun, setBadge, init, logs, run, bumpCtx, analyseTarget } = useContext(Ctx);
   // Splunk context (design ctx 2): skip the ip_intel pre-pass for one run
   const [skipTi, setSkipTi] = useState(false);
   const now = Date.now();
@@ -176,6 +219,8 @@ export function DataView() {
   const [plan, setPlan] = useKept("plan", null);
   const [tune, setTune] = useKept("tune", null);
   const [over, setOver] = useState(false);
+  const [guard, setGuard] = useState(null);        // the memory guard's choices (splunk/PERFORMANCE.md "Memory guard")
+  const [memWarn, setMemWarn] = useState(null);    // a window near the budget: confirm first
   const [tick, setTick] = useState(0);
   const runs = useAsync(() => api.runs(), [tick]);
   const diag = useAsync(() => (api.has("irDiagnostics") ? api.call("irDiagnostics") : null), [tick]);
@@ -240,12 +285,31 @@ export function DataView() {
     { params: { source: "splunk", window: bw(), budgetRows: budget } });
   const build = (mode) => job("buildBaseline", (signal) => api.call("buildBaseline", { plan: plan && plan.window?.[0] === toEpoch(bwin.earliest) && plan.window?.[1] === toEpoch(bwin.latest) ? plan : { earliest: toEpoch(bwin.earliest), latest: toEpoch(bwin.latest), budgetRows: budget }, name, mode }, { signal }),
     { params: { source: "splunk", mode, baselineName: name, window: bw(), budgetRows: budget } });
-  const detect = () => job("detect", async (signal) => {
+  const lw = () => [toEpoch(lwin.earliest), toEpoch(lwin.latest)];
+  const runDetect = (plan, { allow = null, keepRuns = null } = {}) => job("detect", async (signal) => {
     // inside Splunk the engine adds the Splunk context when Settings turned it on (a learning run never does)
     const context = env.inSplunk && !learn ? { live: true, skipTi } : null;
-    const r = await api.call("detect", { plan: { earliest: toEpoch(lwin.earliest), latest: toEpoch(lwin.latest) }, learn, detail: true, baseline: name, ...(context ? { context } : {}) }, { signal });
-    openSummary(await api.openRun(r.runId));
-  }, { params: { source: "splunk", window: [toEpoch(lwin.earliest), toEpoch(lwin.latest)], target: null, baseline: null, learn, detail: true, context: !!(env.inSplunk && !learn) } });
+    try {
+      const r = await api.call("detect", { plan: plan || { earliest: lw()[0], latest: lw()[1] }, learn, detail: true, baseline: name, ...(context ? { context } : {}),
+        ...(allow ? { allow } : {}), ...(keepRuns ? { keepRuns } : {}) }, { signal });
+      openSummary(await api.openRun(r.runId));
+    } catch (e) {
+      // refused before the fetch, or stopped by the watchdog: the choices, filled in with what was counted
+      if (e?.name === "MemoryGuardError") setGuard({ kind: "full", stopped: e.detail?.code === "mem_watchdog", mem: e.detail || {}, plan: plan?.slices ? plan : null, window: lw() });
+      throw e;
+    }
+  }, { params: { source: "splunk", window: lw(), target: null, baseline: null, learn, detail: true, context: !!(env.inSplunk && !learn), ...(allow ? { allow } : {}) } });
+  // Analyse: the preflight first (Splunk), then the run, a confirmation (warn) or the choices (block)
+  const detect = async () => {
+    setGuard(null); setMemWarn(null);
+    if (env.source !== "splunk") return runDetect(null);
+    const pre = await preflightWindow(api, runOp, { purpose: "live", earliest: lw()[0], latest: lw()[1], extras: true }, { learn });
+    if (!pre) return null;
+    if (!pre.mem) return runDetect(null);
+    if (pre.mem.verdict === "block" || pre.mem.overLimit) { setGuard({ kind: "full", mem: pre.mem, plan: pre.plan, window: lw() }); return null; }
+    if (pre.mem.verdict === "warn") { setMemWarn(pre); return null; }
+    return runDetect(pre.plan);
+  };
   const doTune = (apply) => job("tune", async (signal) => setTune(await api.call("tune", { apply }, { signal })));
   const exportState = (b) => job("exportState", async (signal) => { const r = await api.call("exportState", { baseline: b }, { signal }); download(r.name, new Uint8Array(r.data), "application/gzip"); });
 
@@ -292,17 +356,25 @@ export function DataView() {
 
       <Card title="Analyse" sub="Score a live window against the baseline. Learn adds the window to the baseline afterwards; re-score never learns.">
         <div class="wp-row">
-          <label class="wp-field">From (UTC)<input type="datetime-local" value={lwin.earliest} onInput={(e) => setLwin({ ...lwin, earliest: e.target.value })} /></label>
-          <label class="wp-field">To (UTC)<input type="datetime-local" value={lwin.latest} onInput={(e) => setLwin({ ...lwin, latest: e.target.value })} /></label>
+          <label class="wp-field">From (UTC)<input type="datetime-local" data-testid="live-earliest" value={lwin.earliest} onInput={(e) => setLwin({ ...lwin, earliest: e.target.value })} /></label>
+          <label class="wp-field">To (UTC)<input type="datetime-local" data-testid="live-latest" value={lwin.latest} onInput={(e) => setLwin({ ...lwin, latest: e.target.value })} /></label>
           <label class="wp-check"><input type="checkbox" checked={learn} onChange={(e) => setLearn(e.target.checked)} /> learn</label>
           {env.inSplunk && <label class="wp-check" title="Run without the Splunk ip_intel pre-pass: WEB-031 uses the static threat_ips list only"><input type="checkbox" checked={skipTi} onChange={(e) => setSkipTi(e.target.checked)} data-testid="ctx-skip-ti" /> skip Splunk TI for this run</label>}
         </div>
         <div class="wp-row">
-          <Btn api={api} method="detect" primary={hasBaseline} disabled={!hasBaseline} disabledTitle={NO_BASELINE} onClick={detect}>Analyse</Btn>
+          <Btn api={api} method="detect" primary={hasBaseline} disabled={!hasBaseline} disabledTitle={NO_BASELINE} onClick={detect} testid="live-analyse">Analyse</Btn>
           <Btn api={api} method="tune" disabled={!hasBaseline} disabledTitle={NO_BASELINE} onClick={() => doTune(false)}>Tune</Btn>
           <Btn api={api} method="tune" disabled={!tune} disabledTitle="Run Tune first" onClick={() => doTune(true)}>Apply suggested threshold</Btn>
         </div>
         {!hasBaseline && api.has("detect") && <p class="wp-small wp-muted" style={{ margin: "6px 0 0" }}>Build a baseline (or import a state archive) first; Analyse scores a window against it.</p>}
+        {memWarn && <div class="wp-banner warn" role="alert" data-testid="mem-warn" style={{ marginTop: "8px" }}>
+          <span>This window needs {memLine(memWarn.mem)} ({fmtNum(memWarn.mem.liveRows)} rows). Earlier runs are released first; export the ones you want to keep.</span>
+          <button class="wp-btn sm primary" type="button" data-testid="mem-warn-run" onClick={() => { const p = memWarn.plan; setMemWarn(null); runDetect(p, { keepRuns: 1 }); }}>Analyse</button>
+          <button class="wp-btn sm" type="button" onClick={() => setMemWarn(null)}>Cancel</button></div>}
+        {guard && <MemoryGuard g={guard} onClose={() => setGuard(null)}
+          onShorten={(w) => { setLwin({ earliest: isoLocal(w[0] * 1000), latest: isoLocal(w[1] * 1000) }); setGuard(null); toast("Window shortened: Analyse again", "info"); }}
+          onTarget={(w) => { setGuard(null); analyseTarget?.("", { earliest: w[0], latest: w[1] }); }}
+          onOverride={() => { const p = guard.plan; setGuard(null); runDetect(p, { allow: "override", keepRuns: 1 }); }} />}
         {tune && <div style={{ marginTop: "8px" }}>
           <p class="wp-small">Leave-one-out similarity of {fmtNum(tune.sessions)} baseline sessions: p0.5 {fmtScore(tune.loo_p0_5)}, p1 {fmtScore(tune.loo_p1)}, p5 {fmtScore(tune.loo_p5)}, p50 {fmtScore(tune.loo_p50)}.
             Suggested OUTLIER threshold <b>{fmtScore(tune.suggested_outlier_threshold)}</b>.{tune.note ? ` ${tune.note}` : ""}</p>

@@ -590,3 +590,11 @@ abbr.wp-basis { text-decoration: none; font-size: 10px; font-weight: 700; border
   .wp-tcbar i.lo, .wp-tclegend i.lo { background: CanvasText; } .wp-tcbar i.mid, .wp-tclegend i.mid { background: GrayText; } .wp-tcbar i.hi, .wp-tclegend i.hi { background: Highlight; }
   .wp-tclegend i.wp-swatch { forced-color-adjust: none; border: 1px solid CanvasText; }
 }
+
+/* the memory guard's choices (splunk/PERFORMANCE.md "Memory guard") */
+.wp-memguard { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--border-strong); border-left: 4px solid var(--warning); border-radius: 8px; background: var(--surface-1); }
+.wp-memguard h3 { margin: 0 0 6px; font-size: 14px; }
+.wp-memguard h3:focus { outline: 2px solid var(--accent); outline-offset: 2px; }
+.wp-memguard-opts { margin: 6px 0; padding-left: 20px; }
+.wp-memguard-opts li { margin: 6px 0; }
+.wp-memguard-opts .wp-pre { white-space: pre-wrap; word-break: break-all; margin: 4px 0; max-height: 120px; overflow: auto; }

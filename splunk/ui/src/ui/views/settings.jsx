@@ -107,8 +107,34 @@ function Ladder() {
         <div class="wp-small wp-muted">{Object.entries(mem.local || {}).map(([k, v]) => `${k} ${fmtBytes(v)}`).join(", ") || "engine worker: nothing held"}
           {Object.keys(mem.workers || {}).length ? ` \u00b7 ${Object.keys(mem.workers).length} pool workers reporting` : ""}</div>
       </div> : <p class="wp-small wp-muted">{"\u2013"}</p>}
+      <MemBudget />
     </div>
   );
+}
+
+/** The memory guard's budget (splunk/PERFORMANCE.md "Memory guard"): automatic, or a number of GB. */
+function MemBudget() {
+  const { api, toast } = useContext(Ctx);
+  const [gb, setGb] = useState(() => { try { return localStorage.getItem("webprint:memBudgetGB") || ""; } catch { return ""; } });
+  const cur = useAsync(() => (api.has("setMemBudget") ? api.call("setMemBudget", { budgetGB: Number(gb) || null }) : null), []);
+  const apply = async (v) => {
+    const n = Number(v);
+    const val = n > 0 && n <= 64 ? String(n) : "";
+    setGb(val);
+    try { if (val) localStorage.setItem("webprint:memBudgetGB", val); else localStorage.removeItem("webprint:memBudgetGB"); } catch { /* storage blocked */ }
+    if (api.has("setMemBudget")) {
+      const b = await api.call("setMemBudget", { budgetGB: Number(val) || null });
+      toast(`Memory budget for one Analyse: ${(b.bytes / 2 ** 30).toFixed(1)} GB (${b.source === "setting" ? "set here" : "automatic"})`, "info");
+    }
+  };
+  const b = cur.data;
+  return <div data-testid="mem-budget">
+    <h3>Memory budget</h3>
+    <p class="wp-small">One Analyse may use {b ? <b>{(b.bytes / 2 ** 30).toFixed(1)} GB</b> : "\u2013"}{b ? ` (${b.source === "setting" ? "set here" : b.source === "device" ? `${b.deviceGB} GB device memory or more` : b.source === "heap" ? "the page's heap limit" : b.source === "cage" ? "the tab's memory cage" : "default"})` : ""}.
+      A window estimated above it is not started; the choices are to shorten it, analyse one IP or run it in the CLI. Raise it only on a machine with more memory: the tab still crashes past about 4 GB.</p>
+    <div class="wp-row"><label class="wp-field">Budget (GB, empty: automatic)<input type="number" min="0.5" max="64" step="0.5" value={gb} data-testid="mem-budget-gb"
+      onChange={(e) => apply(e.currentTarget.value)} /></label></div>
+  </div>;
 }
 
 function Config() {
