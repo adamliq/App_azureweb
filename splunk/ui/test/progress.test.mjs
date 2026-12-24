@@ -177,6 +177,11 @@ test("T4: stage plans for every job and mode", () => {
   assert.deepEqual(p, { source: "files", files: 1, window: [1, 2], target: [TGT], baseline: "none", learn: false, detail: true, context: false });
   assert.deepEqual(jobParams("buildBaseline", { plan: { earliest: 10, latest: 20, budgetRows: 5 }, name: "b", mode: "append" }, {}),
     { source: "splunk", window: [10, 20], mode: "append", baselineName: "b", budgetRows: 5 });
+  // the target is the validated CIDRs only, never the text as typed ([] when any item is invalid)
+  assert.deepEqual(jobParams("detect", { target: { ips: ["Authorization: Splunk abcdef0123", "not-an-ip"] } }).target, []);
+  assert.deepEqual(jobParams("detect", { target: { ips: [TGT, "x"] } }).target, []);
+  assert.deepEqual(jobParams("detect", { target: { ips: " 10.1.2.0/24, 2001:db8::1 " } }).target, ["10.1.2.0/24", "2001:db8::1"]);
+  assert.deepEqual(jobParams("detect", { target: [TGT, `${TGT}/32`] }).target, [TGT]);
 });
 
 // ---------------------------------------------------------------------- T1 (and T4 on real runs)
@@ -291,6 +296,25 @@ test("T4: engineMethods detect without a baseline: routed by call id, skipped st
   assert.ok(fl.summary.error.message);
 });
 
+test("T5: a cancel after detect() changed the state is not a cancellation point: the run completes and is stored", { skip: !haveDemo && "no demo data", timeout: 900_000 }, async () => {
+  const man = JSON.parse(readFileSync(join(DEMO, "manifest.json"), "utf8"));
+  const cfg = JSON.parse(readFileSync(join(DEMO, man.config), "utf8"));
+  for (const at of ["analyst"]) {
+    const ctl = new AbortController();
+    const host = { args: {}, emit: (e) => { if (e.type === "progress" && e.cur?.id === at && !ctl.signal.aborted) ctl.abort(); } };
+    const m = engineMethods();
+    const s = (host.wpEngine = new EngineSession());
+    s.resetConfig();
+    s.setConfig({ config: cfg, replace: false });
+    await s.buildBaseline({ files: man.baseline.map(file), name: "demo" });
+    const rows = s.state.store.size;
+    const r = await m.detect({ files: man.live.map(file), learn: true, detail: true }, host, { id: 9, signal: ctl.signal });
+    assert.ok(ctl.signal.aborted, `aborted at ${at}`);
+    assert.ok(s.state.store.size > rows, "the run learned");
+    assert.ok(s.runs.has(r.runId), "the learning run is stored, not half-done");
+  }
+});
+
 // ----------------------------------------------------------------------------------- T7
 
 test("T7: the engine client routes progress only to the call it belongs to; v1 events still reach listeners", () => {
@@ -338,7 +362,10 @@ test("jobs.js: titles, params line, counts, rate/ETA, Splunk and compute lines, 
   assert.equal(computeLine({ rung: "gpu", P: 4, fellBack: "lost" }), "Compute: WebGPU lost \u2192 WebAssembly \u00b7 4 workers");
   assert.deepEqual(stepOf([{ state: "done" }, { state: "skipped" }, { state: "current" }, { state: "pending" }]), { n: 2, m: 3 });
   assert.equal(summaryText({ name: "detect", status: "done", secs: 9, params: { baseline: "none" }, outcome: { sessions: 214, anomalies: 0 }, counts: { flagged: 0 } }),
-    "Done in 9 s \u00b7 214 sessions \u00b7 none matched a pattern (no baseline: only pattern matches are flagged). All 214 sessions are listed in Investigate.");
+    "Done in 9 s \u00b7 214 sessions \u00b7 0 flagged (no baseline: only a strong attack match flags a session)");
+  // the elapsed clock and the summary round the same way (down): 1.6 s is 0:01 and "1 s"
+  assert.equal(summaryText({ name: "detect", status: "done", secs: 1.6, outcome: { sessions: 4 }, counts: { flagged: 2 } }), "Done in 1 s \u00b7 4 sessions \u00b7 2 flagged");
+  assert.equal(summaryText({ name: "tune", status: "done", secs: 119.6 }), "Done in 1 min 59 s");
   assert.equal(summaryText({ name: "detect", status: "done", secs: 41.2, outcome: { sessions: 5120 }, counts: { flagged: 12, patterns: 4, campaigns: 1 } }),
     "Done in 41 s \u00b7 5,120 sessions \u00b7 12 flagged \u00b7 4 pattern matches \u00b7 1 campaign");
   assert.equal(summaryText({ name: "detect", status: "cancelled", secs: 12, failedStage: "fetch" }), "Cancelled during Fetching from Splunk after 12 s. Nothing was saved.");

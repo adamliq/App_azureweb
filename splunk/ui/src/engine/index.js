@@ -18,7 +18,7 @@ import "./patternrun.js";
 import { registerMethods } from "../worker/host.js";
 import { IrReader, SCHEMA, DROP } from "./ir.js";
 import { collect, splunkSource, isPlanned } from "../ingest/collect.js";
-import { Target, TargetError } from "./target.js";
+import { Target, TargetError, targetParams } from "./target.js";
 import { lookupReport } from "./lookup.js";
 import { Ticker } from "../compute/sched.js";
 import { ReportModel } from "../ui/model/report.js";
@@ -358,13 +358,15 @@ export class EngineSession {
       const run = await pb.finishAsync(() => tick.maybe());
       tr?.put("sessions", run.sessions);
       report = await detect(run, st, { learn, detail, runtime, progress: step, baseline: !cold, tracker: tr });
-      step({ stage: "analyst", total: report.anomalies.length, unit: "anomalies", done: 0 });
+      // detect() may have changed the state (learned sessions, the pattern pass): from here on the
+      // steps are quiet (no cancellation point), so a cancel never leaves a half-changed state
+      step({ stage: "analyst", total: report.anomalies.length, unit: "anomalies", done: 0, quiet: true });
       analyseAll(report, { campaignMinKeys: st.cfg.campaign_min_keys });
-      step({ stage: "analyst", done: report.anomalies.length });
+      step({ stage: "analyst", done: report.anomalies.length, quiet: true });
     } finally { st.cfg.threat_ips = static0; }    // the feed is run-scoped: never saved
     if (report.results_file) { report.results = report._results; delete report._results; delete report.results_file; }
     if (ctxIn) {
-      step("attach");
+      step({ stage: "attach", quiet: true });
       if (live) ctxIn.scope_ips = CTX.scope(report, st.cfg.toDict(), CTX.settingsFromDict(ctxIn.settings).settings).ips;
       CTX.attach(report, ctxIn, st.cfg.toDict());
     }
@@ -445,14 +447,15 @@ export function jobParams(op, a = {}, o = {}) {
   const p = a.plan || null;
   const w = p ? [Number(p.earliest ?? p.window?.[0]), Number(p.latest ?? p.window?.[1])] : null;
   const t = a.target ?? null;
-  const ips = t === null ? null : (Array.isArray(t) ? t : typeof t === "string" ? [t] : Array.isArray(t.ips) ? t.ips : typeof t.ips === "string" ? [t.ips] : []);
+  // as detect's Target.parse: an array of items, or one string split into items
+  const ips = t === null ? null : (Array.isArray(t) || typeof t === "string" ? t : Array.isArray(t.ips) || typeof t.ips === "string" ? t.ips : []);
   const out = { source: a.files ? "files" : p ? "splunk" : null };
   if (a.files) out.files = a.files.length;
   if (w && w.every(Number.isFinite)) out.window = w;
   else if (Array.isArray(t?.window) && t.window.length === 2 && t.window.every((x) => Number.isFinite(Number(x)))) out.window = t.window.map(Number);
   if (op === "buildBaseline") { out.mode = a.mode === "append" ? "append" : "replace"; out.baselineName = typeof a.name === "string" ? a.name.slice(0, 64) : "baseline"; }
   if (op === "detect") {
-    out.target = ips ? ips.slice(0, 16).map((x) => String(x).slice(0, 64)) : null;
+    out.target = ips ? targetParams(ips) : null;
     out.baseline = a.baseline === false ? "none" : ips ? "used" : null;
     out.learn = !!a.learn;
     out.detail = a.detail !== false;

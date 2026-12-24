@@ -2376,8 +2376,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         prog = None
         if getattr(a, "progress", False):
             from .progress import stderr as _pstderr
+            from .target import split_items, target_params
+            # the validated CIDRs only, never the text as typed (an invalid target fails in run())
             prog = _pstderr("ir-run", {"source": "files", "files": len(a.live) + len(a.baseline or []),
-                                       "target": list(a.target_ip) if a.target_ip else None,
+                                       "target": target_params([x for v in a.target_ip for x in split_items(v)])
+                                       if a.target_ip else None,
                                        "baseline": "none" if a.no_baseline else
                                        ("used" if a.target_ip else None)})
         try:

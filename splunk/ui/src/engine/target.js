@@ -145,6 +145,16 @@ export function parseTargets(items, minPrefix = MIN_PREFIX) {
   return { cidrs, query, errors };
 }
 
+/**
+ * The target of a job's parameters: the validated CIDRs only (a single address without its
+ * /32 or /128), never the text as typed; [] when any item is invalid (the job then fails).
+ */
+export function targetParams(ips) {
+  const { cidrs, errors } = parseTargets(typeof ips === "string" ? ips : ips.map(String));
+  if (errors.length) return [];
+  return cidrs.map((c) => c.replace(c.includes(":") ? /\/128$/ : /\/32$/, ""));
+}
+
 /** engine._iso: %Y-%m-%dT%H:%M:%SZ of an epoch time (microseconds rounded half-even first) */
 function iso(t) {
   let s = Math.floor(t);

@@ -336,7 +336,7 @@ test("targeted run without a baseline: the toggle is forced off, the banner says
     assert.equal(canon, man.target_report_cold.canonical_sha256, "byte-identical to Python's ir run --no-baseline --target-ip");
     const banner = await page.textContent('[data-testid="target-banner"]');
     assert.match(banner, /No baseline: nothing was compared with past behaviour\. Not available: outlier score \(OUTLIER\), seen before/);
-    assert.match(banner, /Only sessions that match a pattern are flagged, so 0 flagged is possible\. All 1 session is listed in Investigate\./);
+    assert.match(banner, /Only a strong attack match \(an attack pattern or a threat indicator\) flags a session; a benign or weak pattern match does not, so 0 flagged is possible\. All 1 session is listed in Investigate\./);
     // Threat IPs: seen-before is "not compared", never "new"
     await page.click("#tab-ips");
     await page.waitForSelector('[data-testid="ips-tiles"]', { timeout: 60000 });

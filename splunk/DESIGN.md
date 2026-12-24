@@ -829,15 +829,26 @@ the bar of the current stage (indeterminate without a total); the stage label an
 the latest warning; Details (persisted in `localStorage wp.jobPanel.expanded`): every stage with
 its time and count, skipped ones with their reason, the demo phases with their engine stages
 indented, the Splunk search job, the compute rung, all warnings, the counts. A finished job keeps
-its summary ("Done in 41 s · 5,120 sessions · 12 flagged …"; a run without a baseline and 0
-flagged says why and links to Investigate; "Cancelled during Fetching from Splunk after 12 s";
-"Failed during …" with the error items) until × or the next job; the last 10 are kept. Cancel
-aborts only its own job ("Cancelling…", then the summary); "+1 running" switches between jobs
-and the end of one never hides the other. Stage changes and warnings go to the Data view's
+its summary ("Done in 41 s · 5,120 sessions · 12 flagged …"; seconds rounded down, as the
+elapsed clock; a run without a baseline and 0 flagged says "0 flagged (no baseline: only a strong
+attack match flags a session)", never that no pattern matched, with "All N sessions are listed in
+Investigate" as a link on its own line; "Cancelled during Fetching from Splunk after 12 s";
+"Failed during …" with the error items) until × or the next job; the last 10 are kept; × puts
+the focus back on the control that started the job (or the tab panel). Cancel aborts only its
+own job ("Cancelling…", then the summary): a job whose function takes the signal passes it to
+each of its engine calls and never sends cancel-all, even in a page phase with no engine call
+yet; only a job that ignores the signal (bench, graph) falls back to cancel-all. Once `detect()`
+has changed the state (learned sessions, the pattern pass), the later steps (analyst, attach)
+are quiet: no cancellation point, so a late cancel lets the run finish and be stored. The params
+carry the target as validated CIDRs only (a single address without /32 or /128; `[]` when an
+item is invalid), never the text as typed (`targetParams`, Python `target_params`). "+1 running"
+switches between jobs and the end of one never hides the other. Stage changes and warnings go to the Data view's
 Engine log. Accessibility: `role="region"`, one polite live region that speaks stage changes,
 first warnings and the end, at most 3 times a second; `role="progressbar"` with values (or
 `aria-valuetext="Working"`); fixed line heights, tabular numbers and reserved lines, so ticks
-never shift the layout; the panel grows upwards; `prefers-reduced-motion` gives a static bar.
+never shift the layout; the panel grows upwards; `prefers-reduced-motion` gives a static bar;
+the header's 24 px buttons and their focus ring are never clipped; in forced colours the track has
+a CanvasText border and the bar is Highlight.
 The page re-renders at most every 250 ms, and a 1 s timer runs only while a job runs. The
 Splunk context post-pass is a background job (`op: ctxPostpass`) shown in the Threat IPs chip.
 
@@ -2506,8 +2517,10 @@ panel say "not compared"; Overview shows "n/a" for outliers and the similarity h
 **0 flagged is possible.** A targeted run with an empty store marked every session OUTLIER. A
 cold run flags only PATTERN (and CAMPAIGN) sessions, so `report.anomalies`, the Threat IPs
 `anomalies` counts and the targeted assets (counted over anomalous rows) can all be empty while
-`report.results` lists every session. The banner says so ("Only sessions that match a pattern are
-flagged, so 0 flagged is possible. All N sessions are listed in Investigate.") and lists the
+`report.results` lists every session. A benign or weak pattern match is listed but not flagged.
+The banner says so ("Only a strong attack match (an attack pattern or a threat indicator) flags a
+session; a benign or weak pattern match does not, so 0 flagged is possible. All N sessions are
+listed in Investigate.") and lists the
 `without_baseline` labels (`TARGET_LABELS.without_baseline`) after "No baseline: nothing was
 compared with past behaviour". The CLI prints `Targeted (no baseline): <query>: R requests,
 flagged k of n sessions (outlier, seen-before and novelty not evaluated)`.

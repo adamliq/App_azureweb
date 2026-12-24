@@ -10,6 +10,7 @@ import { fmtNum, fmtBytes, fmtTime, fmtPct, fmtScore } from "../format.js";
 import { download, readMaybeGzip } from "../download.js";
 import { runDemo, runDemoTarget, demoLiveWindow } from "../demo.js";
 import { checkTarget, targetEstimateText } from "../model/lookup.js";
+import { targetParams } from "../../engine/target.js";
 
 const NEEDS_ENGINE = "Needs the browser engine, which this build does not include yet.";
 
@@ -91,14 +92,14 @@ function TargetCard({ loaded, saved, NO_BASELINE, refresh, openSummary }) {
   const why = !api.has("detect") ? NEEDS_ENGINE : useBaseline && !loaded ? NO_BASELINE : !chk.ok ? (chk.message || "Enter an IP address or a CIDR range")
     : !winOk ? "The window ends before it starts" : needFiles && !files.length ? "Choose the live IR files to analyse" : busy ? "Running" : "";
   const estimate = () => runOp("planIr", async (signal) => setEst(await api.call("planIr", { purpose: "live", earliest: toEpoch(twin.earliest), latest: toEpoch(twin.latest), extras: true, target: { ips: chk.query } }, { signal })),
-    { params: { source: "splunk", window: [toEpoch(twin.earliest), toEpoch(twin.latest)], target: chk.query } })
+    { params: { source: "splunk", window: [toEpoch(twin.earliest), toEpoch(twin.latest)], target: targetParams(chk.query) } })
     .catch(() => null);
   const analyse = async () => {
     if (why) return;
     setBusy(true);
     try {
       // the job panel's title and parameters (progress v2); the demo run has page phases
-      const params = { source: demo ? "demo" : splunk ? "splunk" : "files", target: chk.query, baseline: useBaseline ? "used" : "none", learn: false, detail: true, context: false,
+      const params = { source: demo ? "demo" : splunk ? "splunk" : "files", target: targetParams(chk.query), baseline: useBaseline ? "used" : "none", learn: false, detail: true, context: false,
         ...(splunk ? { window: [toEpoch(twin.earliest), toEpoch(twin.latest)] } : demo && demoWin ? { window: demoWin } : {}), ...(needFiles ? { files: files.length } : {}) };
       const phases = demo ? (useBaseline ? ["read", "baseline", "tune", "detect", "restore", "verify"] : ["read", "detect", "restore", "verify"]) : null;
       await runOp("detect", async (signal, track) => {
@@ -147,7 +148,7 @@ function TargetCard({ loaded, saved, NO_BASELINE, refresh, openSummary }) {
             : chk.ok ? <span class="wp-muted">Target: <span class="wp-mono">{chk.cidrs.join(", ")}</span></span> : null}
         </div>
         {!useBaseline && <p class="wp-small wp-muted" data-testid="target-nobaseline" style={{ margin: "4px 0 0" }}>
-          {loaded ? "" : useBaselineTitle(false, saved) + " "}Uses the current settings (Front Door, trusted proxies), not the baseline's tuned settings. Only sessions that match a pattern are flagged, so 0 flagged is possible.</p>}
+          {loaded ? "" : useBaselineTitle(false, saved) + " "}Uses the current settings (Front Door, trusted proxies), not the baseline's tuned settings. Only a strong attack match (an attack pattern or a threat indicator) flags a session, so 0 flagged is possible.</p>}
         <div class="wp-row" style={{ marginTop: "6px" }}>
           <button class="wp-btn primary" type="button" data-testid="target-analyse" disabled={!!why} title={why} onClick={() => { setTouched(true); analyse(); }}>Analyse</button>
           {splunk && <button class="wp-btn" type="button" disabled={!api.has("planIr") || !chk.ok || !winOk} title={!chk.ok ? chk.message || "Enter an IP address" : "Count the target's web rows and the extra-source events the run would fetch"} onClick={estimate}>Estimate</button>}

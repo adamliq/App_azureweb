@@ -146,7 +146,8 @@ export function stepOf(stages) {
 }
 
 const plural = (n, one, many = `${one}s`) => `${fmtNum(n)} ${Number(n) === 1 ? one : many}`;
-const secsText = (s) => (s < 60 ? `${Math.max(0, Math.round(s))} s` : `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`);
+/** Whole seconds, rounded down as the panel's elapsed clock (elapsedText) is: both show the same time. */
+export const secsText = (s) => { s = Math.max(0, Math.floor(Number(s) || 0)); return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`; };
 
 /** The summary sentence of a finished job (DESIGN.md 8.4, summary state). */
 export function summaryText(job) {
@@ -169,7 +170,8 @@ export function summaryText(job) {
     const parts = [`Done in ${secsText(secs)}`];
     if (sessions !== undefined && sessions !== null) parts.push(plural(sessions, "session"));
     if (job.params?.baseline === "none" && !flagged) {
-      return `${parts.join(" \u00b7 ")} \u00b7 none matched a pattern (no baseline: only pattern matches are flagged). All ${plural(sessions ?? 0, "session")} are listed in Investigate.`;
+      // 0 flagged: no session was flagged (a benign or weak pattern match may still be listed)
+      return `${parts.join(" \u00b7 ")} \u00b7 0 flagged (no baseline: only a strong attack match flags a session)`;
     }
     if (flagged !== undefined && flagged !== null) parts.push(`${fmtNum(flagged)} flagged`);
     if (c.patterns) parts.push(plural(c.patterns, "pattern match", "pattern matches"));

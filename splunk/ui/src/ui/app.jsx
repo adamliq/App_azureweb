@@ -291,7 +291,12 @@ export function App({ api, env, boot = null }) {
     const id = `job${++jobSeq.current}`;
     // a new job replaces the summaries of finished ones; running jobs stay
     for (const [k, x] of jobsRef.current) if (TERMINAL.includes(x.status)) jobsRef.current.delete(k);
-    const job = { id, name, params, demo, status: "running", t0: Date.now(), ctl, child: null, warnSeen: new Set(), warnCodes: new Set(), lastStage: null,
+    // a job whose fn takes the signal passes it to every engine call it makes, so its Cancel needs
+    // only the abort; one whose fn ignores it (bench, graph, ...) can only be stopped by cancel-all
+    // the control that started the job: focus goes back to it when its summary is dismissed
+    const ae = typeof document !== "undefined" ? document.activeElement : null;
+    const origin = ae && ae !== document.body && !ae.closest?.('[data-testid="job-panel"]') ? ae : null;
+    const job = { id, name, params, demo, origin, status: "running", t0: Date.now(), ctl, child: null, signalled: fn.length > 0, warnSeen: new Set(), warnCodes: new Set(), lastStage: null,
       phases: phases ? phases.map((p) => ({ id: p, state: "pending", child: null })) : null };
     job.title = title || jobTitle(name, params || {}, { demo });
     job.live = job.title;
@@ -336,15 +341,28 @@ export function App({ api, env, boot = null }) {
     j.status = "cancelling";
     setLive(j, "Cancelling");
     j.ctl.abort();
-    // a job whose engine calls carry no signal (bench) can only be stopped by cancel-all
-    if (!viewOf(j) && engine && api.has("cancel")) engine.call("cancel", {}).catch(() => {});
+    // a job whose engine calls carry no signal (bench) can only be stopped by cancel-all; a job
+    // that passes its signal never cancels another job's calls (even in a phase with no call yet)
+    if (!j.signalled && !viewOf(j) && engine && api.has("cancel")) engine.call("cancel", {}).catch(() => {});
     scheduleJobs(true);
   }, [engine, scheduleJobs]);
   const dismissJob = useCallback((job) => {
+    const origin = jobsRef.current.get(job.id)?.origin || null;
+    const hadFocus = !!document.activeElement?.closest?.('[data-testid="job-panel"]');
     jobsRef.current.delete(job.id);
     const run = [...jobsRef.current.values()].reverse().find((x) => !TERMINAL.includes(x.status));
     setActiveId(run ? run.id : null);
     scheduleJobs(true);
+    // the panel goes away with the focus in it: put the focus back on the control that started
+    // the job when it is still there and usable, else on the tab panel (never on <body>)
+    if (hadFocus) {
+      requestAnimationFrame(() => {
+        const ae = document.activeElement;
+        if (ae && ae !== document.body && ae.isConnected) return;
+        const ok = origin?.isConnected && !origin.disabled && origin.getClientRects().length > 0;
+        (ok ? origin : document.getElementById("wp-panel"))?.focus({ preventScroll: !ok });
+      });
+    }
   }, [scheduleJobs]);
   const activeJob = jobs.find((j) => j.id === activeId) || [...jobs].reverse().find((j) => !TERMINAL.includes(j.status)) || null;
   const otherJobs = jobs.filter((j) => j !== activeJob && !TERMINAL.includes(j.status));
@@ -420,7 +438,7 @@ export function App({ api, env, boot = null }) {
       </div>
       <CapabilityBanner notes={notes} onAction={setTab} runKey={run?.runId || ""} />
       <TargetBanner target={run?.target} onInvestigate={tab === "investigate" ? null : () => investigate((run.target.query?.length ? run.target.query : run.target.cidrs || []).join(" "))} />
-      <main class="wp-main" id="wp-panel" role="tabpanel" aria-labelledby={`tab-${tab}`}>
+      <main class="wp-main" id="wp-panel" role="tabpanel" tabIndex={-1} aria-labelledby={`tab-${tab}`}>
         {tab === "overview" && <OverviewView />}
         {tab === "anomalies" && <AnomaliesView />}
         {tab === "patterns" && <PatternsView />}

@@ -144,7 +144,10 @@
 .wp-progress { font-size: 12.5px; max-height: calc(100vh - 40px); display: flex; flex-direction: column; }
 .wp-progress .ln { height: 18px; line-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .wp-progress .tnum, .wp-progress .el { font-variant-numeric: tabular-nums; }
-.wp-progress .hd { display: flex; align-items: center; gap: 8px; height: 24px; line-height: 24px; }
+.wp-progress .hd { display: flex; align-items: center; gap: 8px; height: 24px; line-height: 24px; overflow: visible; }
+/* the header's buttons fit its 24px line (border and padding included) and their focus ring is
+   never clipped: the header does not hide its overflow, only the title truncates */
+.wp-progress .hd .wp-btn, .wp-progress .hd .wp-iconbtn { flex: none; box-sizing: border-box; height: 24px; line-height: 16px; padding-top: 3px; padding-bottom: 3px; }
 .wp-progress .hd .ttl { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wp-progress .hd .el { flex: none; color: var(--text-secondary); }
 .wp-progress .hd .wp-btn[aria-disabled="true"] { opacity: .65; cursor: default; }
@@ -179,6 +182,14 @@
   .wp-progress .track.indeterminate i { animation: none; width: 100% !important;
     background: repeating-linear-gradient(45deg, var(--accent) 0 8px, transparent 8px 16px); }
   .wp-progress .track i { transition: none; }
+}
+/* forced colours: the track is outlined and the bar drawn in Highlight (backgrounds are dropped) */
+@media (forced-colors: active) {
+  .wp-progress .track { border: 1px solid CanvasText; background: Canvas; height: 8px; }
+  .wp-progress .track i, .wp-progress.end .track i { forced-color-adjust: none; background: Highlight; }
+}
+@media (forced-colors: active) and (prefers-reduced-motion: reduce) {
+  .wp-progress .track.indeterminate i { background: repeating-linear-gradient(45deg, Highlight 0 8px, Canvas 8px 16px); }
 }
 .wp-toasts { position: fixed; left: 20px; bottom: 20px; z-index: 60; display: flex; flex-direction: column; gap: 8px; max-width: min(520px, calc(100vw - 420px)); }
 .wp-toast { background: var(--surface-1); border: 1px solid var(--border-strong); border-left: 4px solid var(--accent); border-radius: 8px;

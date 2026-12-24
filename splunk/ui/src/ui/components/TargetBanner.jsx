@@ -23,7 +23,7 @@ export function TargetBanner({ target, onInvestigate }) {
           <span class="msgs"><b>No baseline:</b> nothing was compared with past behaviour. Not available: {b.withoutBaseline.join(", ")}.</span>
         </div>}
         {b.noBaseline && <div class="line">
-          <span class="msgs">Only sessions that match a pattern are flagged{b.sessions ? <>, so 0 flagged is possible. All {b.sessions.toLocaleString("en-US")} {b.sessions === 1 ? "session is" : "sessions are"} listed in Investigate.</> : "."}</span>
+          <span class="msgs">Only a strong attack match (an attack pattern or a threat indicator) flags a session; a benign or weak pattern match does not{b.sessions ? <>, so 0 flagged is possible. All {b.sessions.toLocaleString("en-US")} {b.sessions === 1 ? "session is" : "sessions are"} listed in Investigate.</> : "."}</span>
         </div>}
         <details class="wp-details">
           <summary>What a targeted run leaves out</summary>

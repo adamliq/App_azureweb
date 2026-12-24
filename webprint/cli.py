@@ -366,7 +366,7 @@ def _stderr_tty() -> bool:
         return False
 
 
-def _prog(args, op: str):
+def _prog(args, op: str, target=None):
     """Progress lines on stderr with --progress, or when stderr is a terminal (not with
     --no-progress). Only stderr: stdout and every written file are the same either way."""
     from .progress import stderr
@@ -378,10 +378,10 @@ def _prog(args, op: str):
     if op == "baseline":
         params["mode"] = "append" if getattr(args, "append", False) else "replace"
     if op == "detect":
-        tgt = getattr(args, "target_ip", None)
-        params["target"] = list(tgt) if tgt else None
+        from .target import target_params
+        params["target"] = target_params(target.query) if target is not None else None
         cold = bool(getattr(args, "no_baseline", False))
-        params["baseline"] = "none" if cold else ("used" if tgt else None)
+        params["baseline"] = "none" if cold else ("used" if target is not None else None)
         params["learn"] = bool(getattr(args, "learn", False))
     return stderr(op, params)
 
@@ -596,7 +596,7 @@ def cmd_detect(args) -> int:
     static = list(st.cfg.threat_ips)
     if ctx_in is not None:
         st.cfg.threat_ips, _ = context.threat_list(ctx_in, static)   # this run only
-    prog = _prog(args, "detect")
+    prog = _prog(args, "detect", target)
     detail_out = None
     if (args.detail or cold) and args.report:
         detail_out = Path(args.report).with_suffix(".results.jsonl")

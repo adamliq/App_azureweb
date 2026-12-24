@@ -80,8 +80,11 @@ export function Progress({ job, others = [], now = Date.now(), onCancel, onDismi
         : <div class="track" role="progressbar" aria-label={label} aria-valuemin="0" aria-valuemax="100" aria-valuenow={String(Math.round(pct))}><i style={{ width: `${pct}%` }} /></div>}
       <div class="ln lbl"><b data-testid="job-stage">{label}</b><span class="wp-muted tnum" data-testid="job-step">{stepText}</span></div>
       {terminal
-        ? <div class="sum" data-testid="job-summary" title={job.summaryText}>{job.summaryText}
-            {job.cold0 && onInvestigate && <> <button class="wp-link" type="button" onClick={() => onInvestigate(job)}>Open Investigate</button></>}</div>
+        ? <>
+          <div class="sum" data-testid="job-summary" title={job.summaryText}>{job.summaryText}</div>
+          {job.cold0 && onInvestigate && <div class="ln"><button class="wp-link" type="button" data-testid="job-investigate" onClick={() => onInvestigate(job)}>
+            {typeof job.outcome?.sessions === "number" ? `All ${fmtNum(job.outcome.sessions)} session${job.outcome.sessions === 1 ? " is" : "s are"} listed in Investigate` : "Open Investigate"}</button></div>}
+        </>
         : <>
           <div class="ln tnum" data-testid="job-counts" title={cur?.detail || undefined}>{countsLine(cur, counts)}</div>
           <div class="ln tnum wp-muted" data-testid="job-rate" style={{ visibility: rate ? "visible" : "hidden" }}>{rate || "\u00a0"}</div>

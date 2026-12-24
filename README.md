@@ -137,7 +137,7 @@ engine's byte for byte. Click an image for full size. To try it yourself, open t
 | [![Classification](screenshots/28-classification-overview.png)](screenshots/28-classification-overview.png) | [![Classification in Anomalies](screenshots/29-classification-anomalies.png)](screenshots/29-classification-anomalies.png) |
 | **Classification in Investigate**: `203.0.113.150`'s sessions with Attack and Execution columns, the execution mix, the highest tier and the statement of its riskiest session ("High-confidence automated attack with adaptive behaviour; AI involvement unconfirmed.") | **Classification by host** (Assets): per edge host, sessions by attack tier and execution, the unknown share, mean telemetry completeness and AI tooling recorded from host evidence only |
 | [![Classification in Investigate](screenshots/30-classification-investigate.png)](screenshots/30-classification-investigate.png) | [![Classification by host](screenshots/31-classification-assets.png)](screenshots/31-classification-assets.png) |
-| **Analyse one IP without a baseline**: *Use baseline* unticked on the demo (it is checked when a baseline is loaded, and forced off and explained when none is): the address is analysed from the window alone, with the current settings; only pattern matches are flagged, so 0 flagged is possible (browser harness, not the docker e2e) | **Job panel, mid-run**: *Run the demo again* while it builds the demo baseline: the phase and step, the current stage (here joining sources, 25 of 128 shards), and Details with every phase and engine stage, its count and time, the compute rung and the running counts (browser harness) |
+| **Analyse one IP without a baseline**: *Use baseline* unticked on the demo (it is checked when a baseline is loaded, and forced off and explained when none is): the address is analysed from the window alone, with the current settings; only a strong attack match flags a session (a benign pattern match does not), so 0 flagged is possible (browser harness, not the docker e2e) | **Job panel, mid-run**: *Run the demo again* while it builds the demo baseline: the phase and step, the current stage (here joining sources, 25 of 128 shards), and Details with every phase and engine stage, its count and time, the compute rung and the running counts (browser harness) |
 | [![Use baseline off](screenshots/32-data-use-baseline.png)](screenshots/32-data-use-baseline.png) | [![Job panel](screenshots/33-job-panel.png)](screenshots/33-job-panel.png) |
 
 ## Overview
@@ -296,8 +296,9 @@ webprint detect wp_demo/live.jsonl wp_demo/live_extras.jsonl --config wp_demo/co
 ```
 
 Nothing is compared with past behaviour, so there is no outlier score, no seen-before and no
-novelty, and only sessions that match a pattern are flagged (0 flagged is possible; every session
-is in the report's `results`).
+novelty, and only a strong attack match (an attack pattern or a threat indicator) flags a session;
+a benign or weak pattern match does not (0 flagged is possible; every session is in the report's
+`results`).
 
 For IR files, `python -m webprint.ir run ... --target-ip 203.0.113.150` analyses the live input
 only (add `--no-baseline` and drop `--baseline` to run without one), and `python -m webprint.ir fetch ... --target-ip 203.0.113.150` pulls only the target's web

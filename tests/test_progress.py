@@ -159,6 +159,7 @@ def test_cli_progress_is_a_side_channel(estate, tmp_path, capsys):
                                         "results", "analyst", "done"}
     assert det[0]["params"]["baseline"] is None
     assert cold_l[0]["params"]["baseline"] == "none"
+    assert cold_l[0]["params"]["target"] == ["203.0.113.150"], "the validated CIDRs, never the text as typed"
     assert cold_l[-1]["skipped"] == {"neighbours": "no baseline", "clusters": "no baseline"}
     assert "neighbours" not in {m["step"] for m in cold_l}
     assert cold_l[-1]["counts"]["flagged"] >= 0
@@ -176,6 +177,15 @@ def test_ir_run_progress(tmp_path, capsys):
     ls = _lines(capsys.readouterr().err)
     assert ls and ls[-1]["status"] == "done"
     assert ls[-1]["skipped"]["neighbours"] == "no baseline"
+    assert ls[0]["params"]["target"] == ["203.0.113.150"]
+
+
+def test_target_params_are_validated_cidrs_only():
+    from webprint.target import target_params
+    assert target_params(["Authorization: Splunk abcdef0123", "not-an-ip"]) == []
+    assert target_params(["203.0.113.150", "x"]) == []
+    assert target_params(" 10.1.2.0/24, 2001:db8::1 ") == ["10.1.2.0/24", "2001:db8::1"]
+    assert target_params(["203.0.113.150", "203.0.113.150/32"]) == ["203.0.113.150"]
 
 
 def test_cli_progress_on_a_terminal_unless_no_progress(monkeypatch):

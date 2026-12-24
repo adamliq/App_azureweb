@@ -71,6 +71,20 @@ test("job panel: the demo run's phases, steps, live region, fixed height, summar
     assert.equal(await page.locator('[data-testid="job-live"]').getAttribute("aria-live"), "polite");
     // mid-run: the baseline phase with an engine stage, collapsed and expanded, light and dark
     await page.waitForFunction(() => /Phase [2-4] of 5 · step \d+ of \d+/.test(document.querySelector('[data-testid="job-step"]')?.textContent || ""), null, { timeout: 120000 });
+    // the header's Cancel button (and its focus ring) fits the header: nothing is clipped
+    const fit = await page.evaluate(() => {
+      const hd = document.querySelector('[data-testid="job-panel"] .hd');
+      const b = document.querySelector('[data-testid="job-cancel"]');
+      if (!hd || !b) return null;
+      b.focus();
+      const h = hd.getBoundingClientRect(), r = b.getBoundingClientRect();
+      return { top: r.top - h.top, bottom: h.bottom - r.bottom, clip: getComputedStyle(hd).overflow, scroll: hd.scrollHeight - hd.clientHeight };
+    });
+    if (fit) {
+      assert.ok(fit.top >= -0.5 && fit.bottom >= -0.5, `Cancel inside the header: ${JSON.stringify(fit)}`);
+      assert.equal(fit.clip, "visible", "the focus ring is never clipped");
+    }
+    await page.evaluate(() => document.activeElement?.blur());
     await page.screenshot({ path: path.join(OUT, "job-collapsed-light.png") });
     await panel.screenshot({ path: path.join(OUT, "job-panel-collapsed.png") });
     await page.click('[data-testid="job-details"]');
@@ -151,5 +165,46 @@ test("job panel: Analyse one IP without a baseline, dark theme; Cancel", { skip,
     await page.waitForSelector('[data-testid="job-panel"][data-status="cancelled"]', { timeout: 120000 });
     assert.match(await page.textContent('[data-testid="job-summary"]'), /^Cancelled during .+ after \d+ s\./);
     assert.deepEqual(errors.filter((e) => !/cancel/i.test(e)), []);
+  } finally { await browser.close(); await srv.close(); }
+});
+
+test("job panel: a run without a baseline and 0 flagged links to Investigate in view; dismissing keeps the focus", { skip, timeout: 900000 }, async () => {
+  const srv = await serve({ extraRoots: { "/demo-data/": DEMO_DATA } });
+  const browser = await launch();
+  try {
+    const { page, errors } = await openUi(browser, srv, { width: 1024, height: 640 });
+    // a benign pattern match only (Partner scheduled job): listed, not flagged
+    await page.fill('[data-testid="target-ips"]', "198.51.100.43");
+    const cb = page.locator('[data-testid="target-baseline"]');
+    if (await cb.isChecked()) await cb.uncheck();
+    await page.click('[data-testid="target-analyse"]');
+    await page.waitForSelector('[data-testid="job-panel"][data-status="done"]', { timeout: 600000 });
+    const sum = await page.textContent('[data-testid="job-summary"]');
+    assert.match(sum, /^Done in \d+ s · \d+ sessions? · 0 flagged \(no baseline: only a strong attack match flags a session\)$/);
+    assert.ok(!/none matched a pattern/.test(sum));
+    // the summary fits its two lines, and the Investigate link is inside the panel and visible
+    const g = await page.evaluate(() => {
+      const p = document.querySelector('[data-testid="job-panel"]').getBoundingClientRect();
+      const s = document.querySelector('[data-testid="job-summary"]');
+      const a = document.querySelector('[data-testid="job-investigate"]');
+      const r = a?.getBoundingClientRect();
+      const hit = r ? document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) : null;
+      return { over: s.scrollHeight - s.clientHeight, link: !!a, inside: !!r && r.top >= p.top && r.bottom <= p.bottom && r.height > 0, hit: hit === a || a?.contains(hit) };
+    });
+    assert.ok(g.over <= 1, `the summary is not clipped (${g.over}px over)`);
+    assert.ok(g.link && g.inside && g.hit, JSON.stringify(g));
+    assert.match(await page.textContent('[data-testid="job-investigate"]'), /^All \d+ sessions? (is|are) listed in Investigate$/);
+    // the elapsed clock and the summary agree (both round down)
+    const el = await page.textContent('[data-testid="job-panel"] .hd .el');
+    const [mm, ss] = el.split(":").map(Number);
+    assert.equal(Number(sum.match(/^Done in (\d+) s/)[1]), mm * 60 + ss, `${el} vs ${sum}`);
+    // dismissing by keyboard never drops the focus to <body>
+    await page.focus('[data-testid="job-dismiss"]');
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => !document.querySelector('[data-testid="job-panel"]'));
+    await page.waitForTimeout(100);
+    const tag = await page.evaluate(() => document.activeElement?.tagName || "");
+    assert.notEqual(tag, "BODY");
+    assert.deepEqual(errors, []);
   } finally { await browser.close(); await srv.close(); }
 });

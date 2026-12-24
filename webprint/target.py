@@ -172,6 +172,19 @@ def parse_targets(items: Iterable[str], min_prefix: Mapping[int, int] = MIN_PREF
     return cidrs, query, errors
 
 
+def target_params(items) -> list[str]:
+    """The target of a job's progress params: the validated CIDRs only (a single address without
+    its /32 or /128), never the text as typed; [] when any item is invalid (the job then fails).
+    As targetParams in splunk/ui/src/engine/target.js; a string is split into items first."""
+    cidrs, _, errors = parse_targets(split_items(items) if isinstance(items, str) else list(items))
+    if errors:
+        return []
+    out = []
+    for c in cidrs:
+        host = "/128" if ":" in c else "/32"
+        out.append(c[:-len(host)] if c.endswith(host) else c)
+    return out
+
 # ------------------------------------------------------------- Splunk context (DESIGN.md 28.3)
 
 # Non-global networks for the Splunk context scope and the ip_intel feed (splunk/DESIGN.md
@@ -366,4 +379,4 @@ def target_of(p) -> Target | None:
 
 __all__ = ["TARGET_VERSION", "MAX_TARGETS", "MIN_PREFIX", "SEARCH_MIN_PREFIX", "NOT_EVALUATED",
            "PARTIAL", "WITHOUT_BASELINE", "ERROR_CODES", "MESSAGES", "TargetError", "Target", "split_items",
-           "parse_targets", "target_of"]
+           "parse_targets", "target_params", "target_of"]
