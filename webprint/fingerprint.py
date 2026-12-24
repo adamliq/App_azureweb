@@ -456,7 +456,7 @@ def _counter_signals(c: _Ctx) -> None:
             tags.append("api")
         c.add("pace", "agentic_tempo", 3,
               f"{a.routes_window} distinct paths within {cfg.agentic_window:g}s, median think "
-              f"time {a.think_p50:.2f}s, {_pct(a.static_requests, n)} static: agent tempo",
+              f"time {a.think_p50:.2f}s, {_pct(a.static_requests, n)} static: machine-speed tempo",
               tags=tags)
     # structure from counters
     if a.distinct_404_routes >= cfg.enum_404_routes or (
@@ -642,7 +642,8 @@ def _counter_signals(c: _Ctx) -> None:
               + (f"; {a.viewstate_500} ViewState posts answered 500" if a.viewstate_500 else ""),
               tags=[_tag(k) for k in kinds])
     if a.agent_ua:
-        c.add("structure", "agent_ua", 3, f"Agentic attack tool user agent: {_more(a.agent_ua)}",
+        c.add("structure", "agent_ua", 3, f"User agent claims an agent framework: {_more(a.agent_ua)} "
+              "(client-written; not attribution)",
               tags=[_tag(x) for x in a.agent_ua])
     if a.cisa:
         _cisa_signal(c, a.cisa)
@@ -663,6 +664,8 @@ def _cisa_signal(c: _Ctx, d: dict) -> None:
         text += "; " + ", ".join(roles)
     if d["authorized"]:
         text += "; authorized testing"
+    if cisa.claim_only(cats):
+        text += cisa.CLAIM_NOTE
     tags = [f"cisa:{x}" for x in cats] + [f"cisa:{st}"]
     if d["authorized"]:
         # no role tags: an authorized test never satisfies the pattern on its address alone
@@ -877,7 +880,7 @@ def _edge_signals(c: _Ctx) -> None:
             sev = min(sev, 2)
         c.add("structure", "backend_errors", sev,
               f"{backend} server errors or failed origin calls ({_pct(backend, n)})"
-              + ("; after attack requests (possible exploitation)" if a.s5xx_after_attack else ""))
+              + ("; after attack requests (possible exploitation; a 5xx is not proof)" if a.s5xx_after_attack else ""))
 
 
 def _late_signals(c: _Ctx) -> None:

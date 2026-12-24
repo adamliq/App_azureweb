@@ -29,7 +29,7 @@
 // too. Timings, targeted against full, go to RESULTS.
 //
 // CISA ARTEX indicators (design_final.md 5, 7.3, 11.7), on the first rung after Threat IPs: the
-// "CISA ARTEX IOC" tile filters Threat IPs to the report's matching addresses (203.0.113.150,
+// "CISA ARTEX indicator" tile filters Threat IPs to the report's matching addresses (203.0.113.150,
 // strong, ids c261455:315 and :320), the Anomalies "CISA IOC" filter opens the session panel with
 // the "CISA ARTEX indicators" section listing the report's ids, and Settings shows the rule card
 // (rule-file sha256, TLP, status on). Screenshots cisa-threat-ips, cisa-session, cisa-rules. With
@@ -468,8 +468,8 @@ async function cisaFlow(page, report) {
   await page.click("#tab-ips");
   await page.waitForSelector('[data-testid="ips-tiles"]', { timeout: 60000 });
   await page.fill('[data-testid="ips-filter"]', "");
-  out.tile = (await page.locator('.wp-tile:has-text("CISA ARTEX IOC") .value').first().textContent()).trim();
-  await page.click('.wp-tile[role=button]:has-text("CISA ARTEX IOC")');
+  out.tile = (await page.locator('.wp-tile:has-text("CISA ARTEX indicator") .value').first().textContent()).trim();
+  await page.click('.wp-tile[role=button]:has-text("CISA ARTEX indicator")');
   await page.waitForFunction((n) => Number(document.querySelector('.wp-vt[aria-label="Top IPs"]')?.getAttribute("aria-rowcount")) - 1 === n, out.matchIps.length, { timeout: 60000 });
   out.rows = await page.$$eval('.wp-vt[aria-label="Top IPs"] .wp-vt-row', (rs) => rs.map((r) => r.textContent.replace(/\s+/g, " ")));
   out.badge = await page.getAttribute('.wp-vt[aria-label="Top IPs"] [data-testid="cisa-badge"]', "data-strength");
@@ -549,7 +549,7 @@ async function cisaFixtureFlow(page, file) {
   out.missingInPanels = out.anomIds.filter((x) => !seen.has(x));
   await page.click("#tab-ips");
   await page.waitForSelector('[data-testid="ips-tiles"]', { timeout: 60000 });
-  out.tile = (await page.locator('.wp-tile:has-text("CISA ARTEX IOC") .value').first().textContent().catch(() => "")).trim();
+  out.tile = (await page.locator('.wp-tile:has-text("CISA ARTEX indicator") .value').first().textContent().catch(() => "")).trim();
   await page.click("#tab-settings");
   await page.waitForSelector('[data-testid="cisa-status"]', { timeout: 60000 });
   out.status = (await page.textContent('[data-testid="cisa-status"]')).replace(/\s+/g, " ");

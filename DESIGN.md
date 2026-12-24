@@ -2908,7 +2908,7 @@ N x N anywhere):
 | Layer | Question | Module | Runs over |
 |---|---|---|---|
 | Sequences and timing | In what order, at what rhythm, with what retries, through which attack stages? | `motifs.py` (in `SessionAcc`) | every request, O(1) each |
-| Known-pattern library | Which named behaviour is this session (vulnerability scanner, partner cron, ARTEX-style agent)? | `patterns.py` | **every** session |
+| Known-pattern library | Which named behaviour is this session (vulnerability scanner, partner cron, adaptive automated attack)? | `patterns.py` | **every** session |
 | Archetypes | What kinds of behaviour does the estate have, which are new today, which have gone? | `archetypes.py` | **every** session vector |
 | Motif mining | Which request sequences are shared by many unrelated clients, and which are new? | `motifs.py`, `sketch.py` | every session's top motifs |
 | Campaigns and kill chain | Which sessions, on which days, from which networks, are one operation; did it reach the cloud control plane? | `campaigns.py`, `extras.py` | attack-pattern sessions and anomalies, plus optional Defender / Key Vault / Entra / Graph records |
@@ -3025,7 +3025,8 @@ The session **timing shape** (`motifs.timing_shape(agg, cfg)`, first match wins)
 (`tempo >= 30` or `burst_routes >= 10`); `sparse` (fewer than 1 request per 5 minutes over the
 session); `interactive` (`2 s <= think_p50 <= 300 s`); else `steady`.
 
-**Adaptive retries and mutation.** ARTEX-style agents retry a route with variations after a
+**Adaptive retries and mutation.** Adaptive automation (ARTEX-like frameworks, and conventional
+scanners too) retries a route with variations after a
 failure and then move on. `MotifAcc` keeps, per non-static `(host, route)` (at most `edge_cap`
 entries): the methods used (a bit mask over a fixed method tuple), a set of **variants** (at
 most 64) where a variant is `(query-key tuple, payload bits, double_encoded, bytes_in.bit_length()
@@ -3051,7 +3052,7 @@ true when the first-seen times of the stages present are non-decreasing in that 
 `stage_slack` of 60 s is allowed, since agents run stages concurrently at the edges).
 `time_to_stage` gives seconds from the first recon (or first request) to each later stage.
 
-**Agentic tempo.** A third sliding window in `SessionAcc` (beside `burst_window` and
+**Machine-speed tempo** (`agentic_tempo`). A third sliding window in `SessionAcc` (beside `burst_window` and
 `failure_window`) counts the most distinct non-static routes within `agentic_window` (300 s):
 `routes_window`. APIM operations are routes (`api:<api>/<op>`), so hundreds of distinct API
 operations in minutes count exactly like hundreds of paths. `static_requests` counts static
@@ -3513,7 +3514,14 @@ campaign has 2 or more days or `campaign_min_keys` networks and an attack patter
 confidence high. Both join OUTLIER and CLUSTER in `types`, go through the analyst, count for the
 exit code, and respect `suppressed` (known scanners) and the good-bot cap (section 15).
 
-### 13.8 AI-agentic attacks (ARTEX-style)
+### 13.8 Adaptive automated attacks (ARTEX-like)
+
+**Principle: behaviour gives execution labels; attribution needs host telemetry.** Everything
+below is web behaviour (and client-written user agents), which fast scanners and scripts share
+with AI-driven frameworks. The pattern is therefore named "Adaptive automated attack (ARTEX-like
+behaviour; AI involvement unconfirmed)"; its id `agentic_attack`, the signal ids `agentic_tempo`
+and `agent_ua` and the campaign field `agentic` are kept for compatibility. A user agent is a
+client claim: an attack indicator, never evidence of who or what generated the traffic.
 
 The user's threat intelligence (Microsoft's reporting on ARTEX and forks such as AntiFox) describes
 agentic offensive frameworks that exploit ASP.NET and IIS vulnerabilities at machine speed: they
@@ -3527,7 +3535,7 @@ from optional extra sources (13.9).
 |---|---|
 | Hundreds of distinct paths or Graph/API calls in minutes | `agentic_tempo` (`routes_window`, APIM operations included); Graph bursts from `graph` episodes (13.9) |
 | Bursts of failed sign-ins or reconnaissance from one source | `failure_burst`, `credential_stuffing`, `path_enumeration`, `sensitive_route_probe` on the session; Entra sign-in failure bursts from `aad_signin` episodes joined by IP |
-| Agent user agents (`artex`, `norma/`, curl, wget, headless Chromium, Nmap, Python HTTP clients) | `agent_ua` for `cfg.agent_uas`; UA classes `scripted`, `headless`, `scanner` (Nmap is in `SCANNER_UA`, the others in `SCRIPTED_UA`) |
+| Agent-framework and tool user agents (`artex`, `norma/`, curl, wget, headless Chromium, Nmap, Python HTTP clients; client claims) | `agent_ua` for `cfg.agent_uas`; UA classes `scripted`, `headless`, `scanner` (Nmap is in `SCANNER_UA`, the others in `SCRIPTED_UA`) |
 | Web server processes spawning shells, downloading tools, running commands at speed | `mde_proc` episodes (Defender XDR DeviceProcessEvents) joined by device |
 | Rapid secret reads after privilege changes or app credential additions | `kv` episodes after `aad_audit` events, joined by IP and identity |
 | High client-error volume with path exploration | `r4xx >= 0.5` with `distinct_routes >= 50` (support predicates), `path_enumeration` |
@@ -4782,7 +4790,7 @@ file implements yet are listed after it, so the table never claims coverage that
 | `test_embed.py` | float32 rounding, normalisation, `.npy` I/O without numpy, `token_hash` vectors, `embed_one` equals `embed_csr` |
 | `test_enrich.py` | enrichment off by default, threat matches, ASN/country through a fake mmdb reader |
 | `test_eventhub.py` | `JsonlSink` hourly per-partition files, redaction, category filter, write-then-checkpoint in bulk, one fsync per file per checkpoint, the handle cap, replay de-duplication, housekeeping, partition assignment |
-| `test_patterns.py` | the pattern library and matcher, motifs and sketches, archetypes, campaigns, the ARTEX-style signals, extra sources and the kill chain, the engine wiring; bench: `Matcher.match` |
+| `test_patterns.py` | the pattern library and matcher, motifs and sketches, archetypes, campaigns, the adaptive-automation signals, extra sources and the kill chain, the engine wiring; bench: `Matcher.match` |
 | `test_triage.py` | `catalogue.py` (every signal kind has ids and rules), `analyst.py` (risk score equals the factors, verdict bands, the Claude path with a fake client), `graph.py` |
 | `test_perf.py` | every optimised hot path against its slower reference on randomised inputs; bounded structures; benches (`WEBPRINT_BENCH=1`) |
 | `test_progress.py` | progress lines, step timings, worker records |
@@ -4877,7 +4885,7 @@ and `test_perf.py` (tiny `spill_records` and frames give the default aggregates)
   vulnerability-specific signature is shipped (the intel names "NemesIIS"; nothing about it is
   verifiable here), and ViewState payloads in POST bodies are visible only through WAF match
   variables and the 500s they cause.
-* **Agentic campaigns link per target.** Two runs of one agentic framework link into one
+* **Adaptive-automation campaigns link per target.** Two runs of one framework link into one
   campaign only on the same site (13.7), so one operator moving to another site starts a new
   campaign (the shared TLS stack and motif are still visible in both signatures), and two
   operators on the same site at once would share one. Kill chains follow the campaign.
@@ -4885,8 +4893,9 @@ and `test_perf.py` (tiny `spill_records` and frames give the default aggregates)
   and on an `origin:app` site session are left to the clients' `ip:` sessions (10.2, 7.1). When
   the join that puts the request in the client's session is wrong (the heuristic App Service
   join picks the wrong neighbour), the evidence lands on the wrong client, never on none.
-* **Agentic tempo thresholds** (100 routes in 5 minutes, sub-second think time) separate agents
-  from people and ordinary crawlers on the synthetic estate; a slower, deliberately paced agent
+* **Machine-speed tempo thresholds** (100 routes in 5 minutes, sub-second think time) separate
+  fast automation from people and ordinary crawlers on the synthetic estate; slower, deliberately
+  paced automation
   falls back to the mutation, stage and campaign evidence, and below that to OUTLIER alone.
 * **The Claude analyst** sends fingerprints (IPs, hosts, routes, UA strings) to Anthropic when
   enabled. It is off by default.

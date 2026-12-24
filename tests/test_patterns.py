@@ -810,3 +810,35 @@ def test_bench_matcher_match(matcher):
     rate = len(views) / dt
     print(f"\nMatcher.match: {rate:,.0f} sessions/s ({dt * 1e6 / len(views):.1f} us/session)")
     assert rate > 5_000
+
+
+def test_old_state_prototypes_load_after_rename(tmp_path):
+    """Pattern names and texts changed (classification wording, stage 1); a state saved with the
+    old library (its library.json names "AI-agentic attack (ARTEX-style)") still loads, and its
+    learned agentic_attack prototype still applies: prototypes are keyed by id."""
+    from webprint.embed import HashingEmbedder
+    cfg = Config()
+    emb = HashingEmbedder()
+    defs = LIBRARY
+    decl = patterns.ProtoSet.declared(defs, emb)
+    arr = decl.to_array()
+    i = decl.ids.index("agentic_attack")
+    arr[i] = 0.0
+    arr[i, 7] = 1.0                       # a learned row unlike the declared one
+    d = tmp_path / "patterns"
+    d.mkdir()
+    old = [p.to_dict() for p in defs]
+    for p in old:
+        if p["id"] == "agentic_attack":
+            p["name"] = "AI-agentic attack (ARTEX-style)"
+    (d / "library.json").write_text(json.dumps({"version": "old", "patterns": old}), encoding="utf-8")
+    np.save(d / "prototypes.npy", arr)
+    (d / "prototypes.json").write_text(json.dumps({"ids": decl.ids, "learned": [
+        x == "agentic_attack" for x in decl.ids]}), encoding="utf-8")
+    st = PatternState.load(d, cfg)
+    assert st.library_version == "old"
+    ps = st.protoset(defs, emb)
+    j = ps.ids.index("agentic_attack")
+    assert ps.learned[j] and ps.rows[j] == {7: 1.0}
+    lib = {p.id: p for p in defs}
+    assert lib["agentic_attack"].name.startswith("Adaptive automated attack")

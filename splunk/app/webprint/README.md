@@ -14,7 +14,7 @@ a baseline of normal behaviour. It flags sessions that are unlike anything befor
 near-identical sessions from many clients (**CLUSTER**), sessions that match a known attack
 pattern (**PATTERN**) and sessions that belong to a multi-day campaign (**CAMPAIGN**). Where the
 extra sources join a campaign, it shows the kill chain from reconnaissance to cloud discovery,
-including AI-agent attacks that move at machine speed.
+including fast, adaptive automated attacks.
 
 All of this runs **in your browser**. Splunk runs only the searches that turn each Event Hub
 record into a short row; the analysis, the vector store and the charts live in the browser tab,

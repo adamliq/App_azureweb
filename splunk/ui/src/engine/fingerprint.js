@@ -302,7 +302,7 @@ function counterSignals(c) {
     if (!a.static_requests) tags.push("nostatic");
     if (a.apis.size) tags.push("api");
     c.add("pace", "agentic_tempo", 3, `${a.routes_window} distinct paths within ${fmtG(cfg.agentic_window)}s, ` +
-      `median think time ${fixed(a.think_p50, 2)}s, ${pct(a.static_requests, n)} static: agent tempo`, [], tags);
+      `median think time ${fixed(a.think_p50, 2)}s, ${pct(a.static_requests, n)} static: machine-speed tempo`, [], tags);
   }
   if (a.distinct_404_routes >= cfg.enum_404_routes ||
       (a.requests >= cfg.enum_min_requests && s404(a) / n >= cfg.enum_404_ratio)) {
@@ -484,7 +484,8 @@ function counterSignals(c) {
       (a.viewstate_500 ? `; ${a.viewstate_500} ViewState posts answered 500` : ""), [], kinds.map(tagPy));
   }
   if (a.agent_ua.length) {
-    c.add("structure", "agent_ua", 3, `Agentic attack tool user agent: ${more(a.agent_ua)}`, [], a.agent_ua.map(tagPy));
+    c.add("structure", "agent_ua", 3, `User agent claims an agent framework: ${more(a.agent_ua)} ` +
+      "(client-written; not attribution)", [], a.agent_ua.map(tagPy));
   }
   if (a.cisa) cisaSignal(c, a.cisa);
 }
@@ -500,6 +501,7 @@ function cisaSignal(c, d) {
   const roles = ["ip attributed", "ip shared egress", "ip claimed"].filter((n, i) => d.roles[i]);
   if (roles.length) text += "; " + roles.join(", ");
   if (d.authorized) text += "; authorized testing";
+  if (cisa.claimOnly(cats)) text += cisa.CLAIM_NOTE;
   const tags = cats.map((x) => `cisa:${x}`).concat([`cisa:${st}`]);
   // no role tags when authorized: an authorized test never satisfies the pattern on its address alone
   if (d.authorized) tags.push("cisa:authorized");
@@ -697,7 +699,7 @@ function edgeSignals(c) {
     let sev = a.s5xx_after_attack > 0 ? 3 : 2;
     if (kind === "origin") sev = Math.min(sev, 2);
     c.add("structure", "backend_errors", sev, `${backend} server errors or failed origin calls (${pct(backend, n)})` +
-      (a.s5xx_after_attack ? "; after attack requests (possible exploitation)" : ""));
+      (a.s5xx_after_attack ? "; after attack requests (possible exploitation; a 5xx is not proof)" : ""));
   }
 }
 

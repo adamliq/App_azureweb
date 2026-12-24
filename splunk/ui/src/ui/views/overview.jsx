@@ -30,7 +30,7 @@ export function OverviewView() {
         <Tile label="Likely malicious" value={fmtNum(run.verdicts?.likely_malicious)} note={`${fmtNum(run.verdicts?.suspicious)} suspicious`} onClick={() => filterTo({ verdict: "likely_malicious" })} />
         {tg ? <Tile label="Clusters" value={NA} note="not evaluated (targeted run)" />
           : <Tile label="Clusters" value={fmtNum(run.clusters)} note="near-identical sessions across clients" onClick={() => filterTo({ type: "CLUSTER" })} />}
-        <Tile label="Campaigns" value={fmtNum(run.campaigns?.total)} note={`${fmtNum(run.campaigns?.new)} new \u00b7 ${fmtNum(run.campaigns?.agentic)} agentic \u00b7 ${fmtNum(run.campaigns?.full_chain)} full chain`} onClick={() => setTab("campaigns")} />
+        <Tile label="Campaigns" value={fmtNum(run.campaigns?.total)} note={`${fmtNum(run.campaigns?.new)} new \u00b7 ${fmtNum(run.campaigns?.agentic)} adaptive \u00b7 ${fmtNum(run.campaigns?.full_chain)} full chain`} onClick={() => setTab("campaigns")} />
         {tg ? <Tile label="Emerging archetypes" value={NA} note="not evaluated (targeted run)" />
           : <Tile label="Emerging archetypes" value={fmtNum(run.emerging)} note={`${fmtNum(run.vanished)} vanished`} onClick={() => setTab("patterns")} />}
       </div>

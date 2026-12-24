@@ -114,9 +114,10 @@ def campaign_from_dict(d: dict) -> Campaign:
 
 BANDS = (("P", "M", "U"), ("P", "M", "J"), ("P", "M", "T"), ("P", "U", "J", "T"),
          ("P", "H", "U", "T"))
-# Agentic frameworks (ARTEX and its forks) are tools many operators run: the same framework
-# aimed at another site is not the same operation, and linking the two would hand one actor the
-# other's kill chain. Agentic signatures therefore link only on the same target as well.
+# Adaptive-automation frameworks (ARTEX and its forks) are tools many operators run: the same
+# framework aimed at another site is not the same operation, and linking the two would hand one
+# actor the other's kill chain. Adaptive-automation signatures therefore link only on the same
+# target as well.
 AGENTIC_BANDS = (("P", "H", "M", "U"), ("P", "H", "M", "J"), ("P", "H", "M", "T"),
                  ("P", "H", "U", "J", "T"))
 
@@ -262,7 +263,7 @@ def _qualifies(members: Sequence[dict], cfg: Config) -> bool:
     days = {m["day"] for m in members}
     high = any(m.get("attack") and m["attack"][2] == "high" and m["sig"]["P"] == m["attack"][0]
                for m in members)
-    # an agentic attack (13.8) is one actor's operation however few sources it used, so it is a
+    # an adaptive automated attack (13.8) is one actor's operation however few sources it used, so it is a
     # campaign of its own and a kill chain can attach to it
     agentic = any(m.get("agentic") for m in members)
     return len(keys) >= cfg.campaign_min_keys or len(days) >= 2 or high or agentic

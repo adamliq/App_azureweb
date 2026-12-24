@@ -1204,6 +1204,29 @@ def ip_row(x: dict | None) -> dict | None:
 SOURCES = ("afd", "waf", "apim", "app", "mde_proc", "kv", "aad_audit", "aad_signin", "graph")
 INDICATORS_MAX = 500
 
+# Categories the client writes into request text (DESIGN.md 13.14): a hit on them alone is
+# attack evidence, never attribution of who or what generated the traffic.
+CLAIM_CATEGORIES = frozenset({"ua", "string", "tool"})
+CLAIM_NOTE = " (client-written indicator: attack evidence, not AI attribution)"
+
+
+def claim_only(categories) -> bool:
+    """True when every category of a hit (a cisa dict's categories or cats) is client-written."""
+    return bool(categories) and all(c in CLAIM_CATEGORIES for c in categories)
+
+
+def indicator_source(category: str, by_source, host) -> str:
+    """Who controls the evidence of a report.cisa.indicators entry: host (seen by a host
+    source such as Defender), intel (a listed address), infra (a TLS fingerprint the edge
+    computed) or claim (text the client wrote)."""
+    if any(s in host for s in by_source):
+        return "host"
+    if category == "ip":
+        return "intel"
+    if category == "ja4":
+        return "infra"
+    return "claim"
+
 
 def report_base(m: "Matcher | None", stats) -> dict:
     """report.cisa (11.5) from the parse counters; the session and address fields of `hits`
@@ -1247,9 +1270,10 @@ def fill_indicators(rc: dict, m: "Matcher", ids: dict) -> None:
         if ind is None:
             continue
         v = ids.get(i)
+        bs = dict(sorted((per.get(i) or {}).items()))
         out.append({"id": i, "list": ind["list"], "category": ind["category"],
                     "confidence": dict(ind["confidence"]), "value": ind["value"],
-                    "by_source": dict(sorted((per.get(i) or {}).items())),
+                    "by_source": bs, "source": indicator_source(ind["category"], bs, m.host),
                     "sessions": v[0] if v else 0, "ips": v[1] if v else 0,
                     "first": v[2] if v else None, "last": v[3] if v else None,
                     "shared_egress": bool(ind["shared_egress"])})

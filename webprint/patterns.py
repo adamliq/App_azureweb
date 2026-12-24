@@ -2,7 +2,7 @@
 summary the engine carries, the pattern state (13.10) and the ``webprint patterns`` commands.
 
 PLoB says a session is *different*; the library says *what it is*: a vulnerability scanner, a
-partner's cron job, an ARTEX-style agent. Every pattern is **data** (``PatternDef`` of plain
+partner's cron job, an adaptive automated attack. Every pattern is **data** (``PatternDef`` of plain
 strings and numbers), so the library round-trips through JSON, an operator can add or override
 patterns with ``--patterns FILE``, and the browser app evaluates the very same definitions.
 
@@ -286,7 +286,7 @@ LIBRARY: tuple[PatternDef, ...] = (
                  _ua("scripted", text="scripted client"),
                  _sig("bot_manager", text="the WAF bot manager flagged it")),
         against=(_ua("goodbot", 2, text="a known search crawler"),
-                 _sig("agentic_tempo", 3, text="agent tempo (the agentic pattern describes it)")),
+                 _sig("agentic_tempo", 3, text="machine-speed tempo (the adaptive-automation pattern describes it)")),
         motifs=(r"N\+>S>N\+", r"S>N\+?>S", r"(^|>)M\+(>|$)"), mitre=_AA, catalogue=("WEB-018", "WEB-019", "WEB-026"),
         prototype=(("b:404:hi", 2.0), ("b:routes:hi", 2.0)),
         note="Many paths, mostly 404, including well-known sensitive files: an automated scanner."),
@@ -298,7 +298,7 @@ LIBRARY: tuple[PatternDef, ...] = (
                  _ua("scripted", text="scripted client"),
                  _f("distinct_routes", ">=", 100, text="{v:.0f} distinct paths")),
         against=(_sig("scanner_ua", text="a named scanner (the scanner pattern describes it)"),
-                 _sig("agentic_tempo", 3, text="agent tempo (the agentic pattern describes it)")),
+                 _sig("agentic_tempo", 3, text="machine-speed tempo (the adaptive-automation pattern describes it)")),
         motifs=(r"N\+>R>N\+",), timing="burst", mitre=(_AA[1],), catalogue=("WEB-018",),
         note="Guessing paths from a wordlist; most answers are 404."),
     PatternDef(
@@ -324,7 +324,7 @@ LIBRARY: tuple[PatternDef, ...] = (
                  _sig("backend_errors", text="origin errors"),
                  _ua("scripted", text="scripted client"),
                  _f("waf_blocked", ">=", 10, text="{v:.0f} requests blocked")),
-        against=(_sig("agentic_tempo", 3, text="agent tempo (the agentic pattern describes it)"),),
+        against=(_sig("agentic_tempo", 3, text="machine-speed tempo (the adaptive-automation pattern describes it)"),),
         # blocked runs, unjudged payloads then errors, or a run the WAF only matched (M+:
         # detection mode lets every payload through)
         motifs=(r"B\+>R>B\+", r"P\+>E", r"M\+"), mitre=(T1190,), catalogue=("WAF-001", "WEB-030"),
@@ -338,7 +338,7 @@ LIBRARY: tuple[PatternDef, ...] = (
                  _f("mutation_through", ">=", 1, 2, text="a mutated request got through ({v:.0f} paths)"),
                  _sig("adaptive_mutation:encoding", text="double-encoded variants"),
                  _f("waf_blocked", ">=", 10, text="{v:.0f} requests blocked")),
-        against=(_sig("agentic_tempo", 3, text="agent tempo (the agentic pattern describes it)"),),
+        against=(_sig("agentic_tempo", 3, text="machine-speed tempo (the adaptive-automation pattern describes it)"),),
         motifs=(r"B\+>M>B\+", r"B\+>M>R", r"B\+>E"), mitre=(T1190,), catalogue=("WAF-002", "WAF-003", "WEB-043"),
         note="Blocked payloads retried with encodings and methods until one passes."),
     PatternDef(
@@ -486,22 +486,22 @@ LIBRARY: tuple[PatternDef, ...] = (
                  _sig("waf_attack:rce", text="WAF command execution rules"),
                  _sig("sensitive_route_probe:success", text="an internal file was served"),
                  _mo(r"U", text="a script was uploaded")),
-        # an agent working at machine tempo uses ASP.NET exploitation as one stage of a wider
-        # run: the agentic pattern describes the session (as for vuln_scanner)
-        against=(_sig("agentic_tempo", 1, text="agent tempo (the agentic pattern describes it)"),),
+        # automation working at machine tempo uses ASP.NET exploitation as one stage of a wider
+        # run: the adaptive-automation pattern describes the session (as for vuln_scanner)
+        against=(_sig("agentic_tempo", 1, text="machine-speed tempo (the adaptive-automation pattern describes it)"),),
         motifs=(r"A\+>B\+>E", r"A>N\+>A", r"M>E>R"),
         mitre=(T1190, "T1505.003 Server Software Component: Web Shell"),
         catalogue=("WEB-046", "APP-011", "WEB-047"),
         note="Generic ASP.NET/IIS exploitation indicators: ViewState, short names, handlers."),
     PatternDef(
-        "agentic_attack", "AI-agentic attack (ARTEX-style)", "attack", ("ip", "key", "user"),
+        "agentic_attack", "Adaptive automated attack (ARTEX-like behaviour; AI involvement unconfirmed)", "attack", ("ip", "key", "user"),
         require=(_f("distinct_routes", ">=", 20, text="{v:.0f} distinct paths or operations"),),
         any_of=(_sig("agentic_tempo", text="hundreds of paths in minutes"),
                 _sig("adaptive_mutation", text="retries with variations, then moves on"),
                 _sig("stage_progression", text="recon, probe, exploit in order")),
         # the three defining behaviours count again as support: two or three of them together
         # are much stronger evidence than one
-        support=(_sig("agent_ua", 3, text="agentic framework user agent"),
+        support=(_sig("agent_ua", 3, text="agent-framework user agent (client claim)"),
                  _sig("agentic_tempo", 2, text="machine tempo"),
                  _sig("adaptive_mutation", 2, text="adaptive retries"),
                  _sig("stage_progression", 2, text="stage progression"),
@@ -527,7 +527,8 @@ LIBRARY: tuple[PatternDef, ...] = (
                      "T1059 Command and Scripting Interpreter"),
         catalogue=("WEB-042", "WEB-043", "WEB-044", "WEB-045"),
         prototype=(("timing:machine", 2.0), ("b:routes:hi", 1.0)),
-        note="Machine-speed recon, adaptive retries and fast stage progression (ARTEX, AntiFox)."),
+        note="Machine-speed recon, response-dependent retries and fast stage progression. ARTEX-like "
+             "frameworks behave like this, and so do conventional scanners; web logs do not show which."),
     PatternDef(
         "cisa_artex_ioc", "CISA ARTEX indicator match (rule 261455)", "attack",
         ("ip", "key", "user"),
@@ -538,7 +539,7 @@ LIBRARY: tuple[PatternDef, ...] = (
         any_of=(_sig("cisa_ioc", sev=2, text="CISA ARTEX indicator (medium or strong)"),
                 _sig("cisa_ioc:cisa:ip_attributed", text="client address on the CISA ARTEX list")),
         support=(_sig("cisa_ioc", 0.06, sev=3, text="strong CISA indicator"),
-                 _sig("agent_ua", 0.03, text="agentic framework user agent"),
+                 _sig("agent_ua", 0.03, text="agent-framework user agent (client claim)"),
                  _sig("agentic_tempo", 0.03, text="machine tempo"),
                  _sig("adaptive_mutation", 0.02, text="adaptive retries"),
                  _sig("stage_progression", 0.02, text="stage progression"),
@@ -1480,7 +1481,7 @@ def cli_show(args) -> int:
     for c in out.get("campaigns") or ():
         print(f"Campaign {c['id']} [{c.get('status')}] patterns={c.get('patterns')} "
               f"days={len(c.get('days') or ())} sessions={c.get('sessions')} "
-              f"networks={c.get('networks')} agentic={c.get('agentic', False)}")
+              f"networks={c.get('networks')} adaptive={c.get('agentic', False)}")
         kc = c.get("kill_chain")
         if kc:
             t0 = min(kc["stages"].values()) if kc.get("stages") else 0

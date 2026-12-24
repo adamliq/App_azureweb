@@ -90,8 +90,9 @@ HOSTILE_APIM_ERRORS = APIM_KEY_ERRORS | APIM_TOKEN_ERRORS | APIM_QUOTA_ERRORS | 
 HOSTILE_AFD_ERRORS = frozenset({"InvalidRequest", "RestrictedIP", "ClientGeoBlocked"})
 ORIGIN_AFD_ERRORS_PREFIX = "Origin"          # OriginTimeout, OriginConnectionRefused, ...
 
-# User agents. SCRIPTED_UA is entraprint's pattern verbatim (HTTP libraries, AI SDKs, attack
-# tooling, headless browsers), matched as a token anywhere in the user agent.
+# User agents. SCRIPTED_UA is entraprint's pattern verbatim (HTTP libraries and SDKs (including
+# LLM SDK user agents, which are client claims), attack tooling, headless browsers), matched
+# as a token anywhere in the user agent.
 SCRIPTED_UA = re.compile(
     r"(?:^|[\s(;,])("
     r"python-requests|python-httpx|python-urllib|httpx|aiohttp|requests|urllib3|"
@@ -383,7 +384,7 @@ def is_health_probe(ua: str) -> bool:
 @lru_cache(maxsize=UA_CACHE)
 def is_agent_ua(ua: str, agent_uas: tuple[str, ...]) -> bool:
     """True when the raw user agent contains one of `agent_uas` (case-insensitive substring):
-    the agentic-framework strings of the threat intel ('artex', 'norma/'). Cached per UA."""
+    the agent-framework UA strings of the threat intel (client claims: 'artex', 'norma/'). Cached per UA."""
     if not ua or not agent_uas:
         return False
     low = ua.lower()

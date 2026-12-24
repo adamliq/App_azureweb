@@ -753,7 +753,7 @@ def _print_kill_chain(cl: dict, kc: dict, out) -> None:
     if kc.get("machine_speed"):
         flags.append("machine speed")
     if cl.get("agentic"):
-        flags.append("agentic")
+        flags.append("adaptive automation, AI unconfirmed")
     print(f"\nCampaign {cl['id']} kill chain ({', '.join(flags)}; "
           f"{kc.get('elapsed_s', 0) / 60:.0f} min end to end; "
           f"{', '.join(cl.get('sample_entities', [])[:3])}):", file=out)

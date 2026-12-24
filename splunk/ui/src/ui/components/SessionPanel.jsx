@@ -71,7 +71,7 @@ export function SessionPanel({ detail, onOpen, env, toast, api, onCampaign, onGr
         {d.cluster && <><dt>Cluster</dt><dd>{d.cluster.id || d.cluster}{d.clusterInfo ? `: ${d.clusterInfo.size} sessions, similarity ${d.clusterInfo.min_similarity}\u2013${d.clusterInfo.max_similarity}` : ""}</dd></>}
         {d.campaign && <><dt>Campaign</dt><dd><button class="wp-link" type="button" onClick={() => onCampaign?.(d.campaign.id)}>{d.campaign.id}</button>
           {" "}{d.campaign.days ? `${plural(d.campaign.days, "day")}, ` : ""}{d.campaign.entities != null ? plural(d.campaign.entities, "entity", "entities") : "? entities"}, {d.campaign.networks != null ? plural(d.campaign.networks, "network") : "? networks"}
-          {d.campaign.agentic ? " \u00b7 agentic" : ""}{d.campaign.full_chain ? " \u00b7 FULL CHAIN" : ""}{d.campaign.new ? " \u00b7 new" : ""}</dd></>}
+          {d.campaign.agentic ? " \u00b7 adaptive automation (AI involvement unconfirmed)" : ""}{d.campaign.full_chain ? " \u00b7 FULL CHAIN" : ""}{d.campaign.new ? " \u00b7 new" : ""}</dd></>}
         {d.archetype && <><dt>Archetype</dt><dd>{d.archetype.id} (similarity {fmtScore(d.archetype.sim)}{d.archetype.status ? `, ${d.archetype.status}` : ""})</dd></>}
         {d.suppressed && <><dt>Suppressed</dt><dd>{String(d.suppressed)}</dd></>}
       </dl>

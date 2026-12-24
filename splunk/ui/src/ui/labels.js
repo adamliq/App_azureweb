@@ -22,9 +22,19 @@ export const SIGNAL_LABEL = {
   xff_mismatch: "X-Forwarded-For mismatch", sni_mismatch: "SNI / Host mismatch", origin_bypass: "Origin bypass",
   unusual_method: "Unusual method", tls_downgrade: "TLS downgrade", cache_bust: "Cache busting",
   payload_pattern: "Attack payload in URL", distributed_scan: "Distributed scan", distributed_stuffing: "Distributed stuffing",
-  waf_then_success: "WAF block then success", threat_intel_ip: "Threat-intel IP", agentic_tempo: "AI-agent tempo",
+  waf_then_success: "WAF block then success", threat_intel_ip: "Threat-intel IP", agentic_tempo: "Machine-speed tempo",
   adaptive_mutation: "Adaptive mutation", stage_progression: "Attack-stage progression", aspnet_probe: "ASP.NET / IIS probe",
-  agent_ua: "AI-agent user agent", cisa_ioc: "CISA ARTEX indicator",
+  agent_ua: "Agent-framework UA (claim)", cisa_ioc: "CISA ARTEX indicator",
+};
+
+// CISA categories the client writes into request text (engine/cisa.js CLAIM_CATEGORIES): a hit on
+// them alone is attack evidence, not attribution of who or what generated the traffic.
+export const CISA_CLAIM_CATEGORIES = ["ua", "string", "tool"];
+export const CISA_CLAIM_NOTE = "client-written; not attribution";
+/** True when every category of a cisa object is client-written. */
+export const cisaClaimOnly = (c) => {
+  const ks = Object.keys(c?.categories || {});
+  return ks.length > 0 && ks.every((k) => CISA_CLAIM_CATEGORIES.includes(k));
 };
 
 export const STAGE_LABEL = {
@@ -62,6 +72,9 @@ export const KIND_LABEL = { ip: "Client IP", net: "Network (/24 or /64)", key: "
 const LIB = new Map(T.library.map((p) => [p.id, p]));
 export const library = () => T.library;
 export const patternInfo = (id) => LIB.get(id) || { id, name: humanize(id), family: "custom", mitre: [], catalogue: [], note: "" };
+/** Short names for table cells where the library name is long (the full name stays in the
+ * pattern library and tooltips). */
+export const PATTERN_SHORT = { agentic_attack: "Adaptive automated attack" };
 
 export function humanize(s) {
   const t = String(s ?? "").replace(/_/g, " ");
@@ -70,7 +83,7 @@ export function humanize(s) {
 export const sigLabel = (k) => SIGNAL_LABEL[k] || humanize(k);
 export const stageLabel = (k) => STAGE_LABEL[k] || humanize(k);
 export const sourceLabel = (k) => SOURCE_LABEL[k] || k;
-export const patternLabel = (id) => patternInfo(id).name;
+export const patternLabel = (id) => PATTERN_SHORT[id] || patternInfo(id).name;
 
 // Targeted runs (splunk/DESIGN.md 22.6, 22.8): what report.target.not_evaluated and .partial name,
 // and the messages for the 22.2 error codes of the search box and the "Analyse one IP" field.

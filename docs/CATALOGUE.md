@@ -62,7 +62,7 @@ WEB-031 (`threat_intel_ip`) matches the run's `threat_ips` list: the configured 
 | COR-009 | Web failure burst with an Entra sign-in failure burst from the same source | afd, app, aad_signin | yes | kill-chain join; needs the aad_signin source |
 | COR-010 | Campaign returning over several days or networks | afd, waf, apim, app | yes | campaign linking (campaigns.py) |
 | COR-011 | Emerging behaviour archetype | afd, waf, apim, app | yes | archetype populations (archetypes.py) |
-| COR-012 | Full kill chain within the window (agentic speed) | afd, waf, apim, app, mde_proc, kv, aad_audit, aad_signin, graph | yes | kill chain full_chain / machine_speed (campaigns.py) |
+| COR-012 | Full kill chain within the window (machine speed) | afd, waf, apim, app, mde_proc, kv, aad_audit, aad_signin, graph | yes | kill chain full_chain / machine_speed (campaigns.py) |
 
 ## Behaviour over any web category
 
@@ -101,10 +101,10 @@ WEB-031 (`threat_intel_ip`) matches the run's `threat_ips` list: the configured 
 | WEB-031 | Client on a threat-intelligence list | afd, waf, apim, app | yes | `threat_intel_ip` |
 | WEB-040 | Slow-request attacks (Slowloris, slow POST) | afd, waf, apim, app | no | no per-connection timing in any of the four logs |
 | WEB-041 | GraphQL introspection and batching abuse | afd, waf, apim, app | no | one route; the query is in the body, which is never kept |
-| WEB-042 | Agentic tempo: hundreds of routes in minutes, sub-second think time | afd, waf, apim, app | yes | `agentic_tempo` |
+| WEB-042 | Machine-speed tempo: hundreds of routes in minutes, sub-second think time | afd, waf, apim, app | yes | `agentic_tempo` |
 | WEB-043 | Adaptive mutation: retries with variations, then moves on | afd, waf, apim, app | yes | `adaptive_mutation` |
 | WEB-044 | Fast stage progression: recon, probe, exploit in order | afd, waf, apim, app | yes | `stage_progression` |
-| WEB-045 | Agentic attack framework user agent (artex, norma/, antifox) | afd, waf, apim, app | yes | `agent_ua` |
+| WEB-045 | Agent-framework user agent claim (artex, norma/, antifox) | afd, waf, apim, app | yes | `agent_ua` |
 | WEB-046 | Generic ASP.NET / IIS exploitation indicators | afd, waf, apim, app | yes | `aspnet_probe` |
 | WEB-047 | Vulnerability-specific ASP.NET / IIS exploits (e.g. NemesIIS) | afd, waf, apim, app | no | only generic indicators and their effects are detected; no exploit signature is shipped |
 
@@ -255,7 +255,7 @@ Known patterns every session is matched against (attack, abuse and benign), with
 | `xff_spoofing` | X-Forwarded-For spoofing | attack | T1090 Proxy | FD-001 |
 | `domain_fronting` | Domain fronting | attack | T1090.004 Proxy: Domain Fronting | FD-002 |
 | `aspnet_iis_exploitation` | ASP.NET / IIS exploitation | attack | T1190 Exploit Public-Facing Application; T1505.003 Server Software Component: Web Shell | WEB-046, APP-011, WEB-047 |
-| `agentic_attack` | AI-agentic attack (ARTEX-style) | attack | T1595.002 Active Scanning: Vulnerability Scanning; T1595.003 Active Scanning: Wordlist Scanning; T1190 Exploit Public-Facing Application; T1110 Brute Force; T1505.003 Server Software Component: Web Shell; T1059 Command and Scripting Interpreter | WEB-042, WEB-043, WEB-044, WEB-045 |
+| `agentic_attack` | Adaptive automated attack (ARTEX-like behaviour; AI involvement unconfirmed) | attack | T1595.002 Active Scanning: Vulnerability Scanning; T1595.003 Active Scanning: Wordlist Scanning; T1190 Exploit Public-Facing Application; T1110 Brute Force; T1505.003 Server Software Component: Web Shell; T1059 Command and Scripting Interpreter | WEB-042, WEB-043, WEB-044, WEB-045 |
 | `cisa_artex_ioc` | CISA ARTEX indicator match (rule 261455) | attack | T1543.002 Create or Modify System Process: Systemd Service; T1053.003 Scheduled Task/Job: Cron; T1036.005 Masquerading: Match Legitimate Name or Location; T1027 Obfuscated Files or Information; T1095 Non-Application Layer Protocol | CISA-001, CISA-002, CISA-003, CISA-004, CISA-005, CISA-006, CISA-007, CISA-008, CISA-009, CISA-010, CISA-011, CISA-012 |
 | `browser_user` | Person in a browser | benign | - | - |
 | `spa_polling` | Single-page app polling | benign | - | - |

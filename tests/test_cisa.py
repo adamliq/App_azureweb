@@ -485,3 +485,17 @@ def test_engine_shared_egress_mention_is_not_an_anomaly(tmp_path):
     assert m.info("c261455:131", "afd").strength == "weak"
     assert m.info("c261455:87", "afd").strength == "medium"
     assert m.info("c261455:131;c261455:296", "afd").strength == "medium"
+
+
+def test_indicator_source_and_claim_only():
+    """report.cisa.indicators[].source says who controls the evidence; a hit on client-written
+    categories only is attack evidence, not attribution (classification design G.1)."""
+    from webprint import cisa as C
+    host = frozenset({"mde_proc"})
+    assert C.indicator_source("ua", {"afd": 3}, host) == "claim"
+    assert C.indicator_source("string", {}, host) == "claim"
+    assert C.indicator_source("hash", {"mde_proc": 1}, host) == "host"
+    assert C.indicator_source("ip", {"afd": 1}, host) == "intel"
+    assert C.indicator_source("ja4", {"afd": 1}, host) == "infra"
+    assert C.claim_only({"ua": 1, "tool": 2}) and C.claim_only(["string"])
+    assert not C.claim_only({}) and not C.claim_only({"ua": 1, "ip": 1})

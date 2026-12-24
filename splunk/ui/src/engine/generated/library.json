@@ -9,7 +9,7 @@
    },
    {
     "arg": "agentic_tempo",
-    "text": "agent tempo (the agentic pattern describes it)",
+    "text": "machine-speed tempo (the adaptive-automation pattern describes it)",
     "weight": 3,
     "what": "sig"
    }
@@ -123,7 +123,7 @@
    },
    {
     "arg": "agentic_tempo",
-    "text": "agent tempo (the agentic pattern describes it)",
+    "text": "machine-speed tempo (the adaptive-automation pattern describes it)",
     "weight": 3,
     "what": "sig"
    }
@@ -234,7 +234,7 @@
   "against": [
    {
     "arg": "agentic_tempo",
-    "text": "agent tempo (the agentic pattern describes it)",
+    "text": "machine-speed tempo (the adaptive-automation pattern describes it)",
     "weight": 3,
     "what": "sig"
    }
@@ -326,7 +326,7 @@
   "against": [
    {
     "arg": "agentic_tempo",
-    "text": "agent tempo (the agentic pattern describes it)",
+    "text": "machine-speed tempo (the adaptive-automation pattern describes it)",
     "weight": 3,
     "what": "sig"
    }
@@ -1208,7 +1208,7 @@
   "against": [
    {
     "arg": "agentic_tempo",
-    "text": "agent tempo (the agentic pattern describes it)",
+    "text": "machine-speed tempo (the adaptive-automation pattern describes it)",
     "what": "sig"
    }
   ],
@@ -1339,8 +1339,8 @@
    "[NSA]\\+?>[BMPl]\\+?>[XUEC]",
    "B\\+>M>B\\+"
   ],
-  "name": "AI-agentic attack (ARTEX-style)",
-  "note": "Machine-speed recon, adaptive retries and fast stage progression (ARTEX, AntiFox).",
+  "name": "Adaptive automated attack (ARTEX-like behaviour; AI involvement unconfirmed)",
+  "note": "Machine-speed recon, response-dependent retries and fast stage progression. ARTEX-like frameworks behave like this, and so do conventional scanners; web logs do not show which.",
   "prototype": [
    [
     "timing:machine",
@@ -1362,7 +1362,7 @@
   "support": [
    {
     "arg": "agent_ua",
-    "text": "agentic framework user agent",
+    "text": "agent-framework user agent (client claim)",
     "weight": 3,
     "what": "sig"
    },
@@ -1535,7 +1535,7 @@
    },
    {
     "arg": "agent_ua",
-    "text": "agentic framework user agent",
+    "text": "agent-framework user agent (client claim)",
     "weight": 0.03,
     "what": "sig"
    },

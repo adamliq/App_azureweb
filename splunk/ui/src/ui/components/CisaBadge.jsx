@@ -5,7 +5,7 @@
 // shown). Indicator values are public IOCs from the rule table; they are rendered as text nodes
 // (Preact escapes them), capped, never as markup.
 import { fmtNum, fmtTime, plural, DASH } from "../format.js";
-import { CISA_STRENGTH_LABEL, CISA_STRENGTH_NOTE, CISA_ROLE_LABEL, CISA_ROLE_NOTE, cisaCategory, sourceLabel } from "../labels.js";
+import { CISA_STRENGTH_LABEL, CISA_STRENGTH_NOTE, CISA_ROLE_LABEL, CISA_ROLE_NOTE, CISA_CLAIM_NOTE, cisaCategory, cisaClaimOnly, sourceLabel } from "../labels.js";
 import { cisaRole } from "../model/cisa.js";
 
 const STRENGTHS = ["strong", "medium", "weak"];
@@ -62,7 +62,7 @@ export function cisaTitle(c) {
   if (!c) return "";
   const s = STRENGTHS.includes(c.strength) ? c.strength : "weak";
   const role = cisaRole(c);
-  const parts = [`CISA ARTEX indicator match, ${s}: ${CISA_STRENGTH_NOTE[s]}.`];
+  const parts = [`CISA ARTEX indicator match, ${s}: ${CISA_STRENGTH_NOTE[s]}${cisaClaimOnly(c) ? ` (${CISA_CLAIM_NOTE})` : ""}.`];
   if (role) parts.push(`Address ${CISA_ROLE_LABEL[role]}: ${CISA_ROLE_NOTE[role]}.`);
   if (c.shared_egress && role !== "shared") parts.push(`Also a shared egress: ${CISA_ROLE_NOTE.shared}.`);
   if (c.authorized) parts.push("Authorized by the configuration (cisa_authorized): kept visible, scored as context only.");
@@ -186,6 +186,7 @@ export function CisaSection({ info, title = "CISA ARTEX indicators" }) {
         {t && <span class="wp-small"><RuleLink t={t}>{`CISA ${t.incident || t.prefix}${t.tlp ? ` (TLP:${t.tlp})` : ""}`}</RuleLink></span>}
       </div>
       <p class="wp-small wp-muted" style={{ margin: "0 0 6px" }}>{CISA_STRENGTH_NOTE[info.strength] ? `${CISA_STRENGTH_LABEL[info.strength]}: ${CISA_STRENGTH_NOTE[info.strength]}.` : ""}
+        {cisaClaimOnly(info) ? ` Client-written indicators only (${CISA_CLAIM_NOTE}): attack evidence, not AI attribution.` : ""}
         {" "}Requests per category: {cisaCatsText(info) || DASH}. Values are the rule's public indicators; the matched log text itself is not stored.</p>
       <IndicatorTable rows={info.indicators} tables={info.tables} authorized={info.authorized} />
       {info.more > 0 && <div class="wp-small wp-muted">{fmtNum(info.more)} more indicators are not listed.</div>}

@@ -24,8 +24,8 @@ legacy App Service that also answers directly), an ASP.NET Web Forms portal on a
 (``portal.``), API partners calling the gateway directly, a mobile app, Googlebot, an uptime
 monitor, health probes and Internet background noise. ``baseline_extras.jsonl`` and
 ``live_extras.jsonl`` hold the optional extra sources (Defender process events, Key Vault audit,
-Entra audit and sign-ins, Graph activity) that let the kill chain of an ARTEX-style agentic
-attack be followed past the web tier.
+Entra audit and sign-ins, Graph activity) that let the kill chain of a simulated ARTEX-like
+adaptive intrusion be followed past the web tier.
 
 Baseline: 10 days of ordinary traffic plus two recurring actors (a slow daily scanner, a
 credential-stuffing kit seen once). Live day: ordinary traffic plus sixteen planted attacks and
@@ -1163,7 +1163,7 @@ def artex_probe(es: Estate, rng: random.Random, start: float, ip: str, host: str
 
 
 def s_artex_full(es: Estate, rng: random.Random, day: float) -> None:
-    """Scenario 15: every stage of an ARTEX-style agentic intrusion on the portal, from first
+    """Scenario 15: every stage of a simulated ARTEX-like adaptive intrusion on the portal, from first
     request to Graph recon in under three hours, seen through every source."""
     w, ip = es.w, "203.0.113.150"
     t0 = day + 9 * 3600

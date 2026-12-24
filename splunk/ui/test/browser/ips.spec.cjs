@@ -182,8 +182,8 @@ test("Threat IPs: keyboard, tiles, table sort and filters, a row opens Investiga
     // CISA (design 11.7): the tile filters to the matching addresses, the Seg narrows by strength / role
     const man = JSON.parse(require("node:zlib").gunzipSync(fs.readFileSync(path.join(DEMO_DATA, "report.py.json.gz"))).toString("utf8"));
     const cisaRows = man.ips.rows.filter((r) => r.cisa);
-    assert.match(await page.textContent('[data-testid="ips-tiles"]'), new RegExp(`CISA ARTEX IOC.*${man.ips.totals.cisa.ips_matching}`));
-    await page.click('.wp-tile[role=button]:has-text("CISA ARTEX IOC")');
+    assert.match(await page.textContent('[data-testid="ips-tiles"]'), new RegExp(`CISA ARTEX indicator.*${man.ips.totals.cisa.ips_matching}`));
+    await page.click('.wp-tile[role=button]:has-text("CISA ARTEX indicator")');
     await expectCount(page, cisaRows.length);
     await settle(page);
     assert.deepEqual((await firstIps(page, cisaRows.length)).sort(), cisaRows.map((r) => r.ip).sort());

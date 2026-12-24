@@ -219,7 +219,7 @@ function Tiles({ s, setFilter, pickEs, esPending }) {
       <Tile label="Median time to block" value={ttb} note={ttbNote(t)} />
       <Tile label="Median time to detect" value={t.median_time_to_detect_s === null || t.median_time_to_detect_s === undefined ? DASH : fmtDur(t.median_time_to_detect_s)} note="first seen to first malicious request" />
       <Tile label="Success after block" value={fmtNum(t.success_after_block)} onClick={() => setFilter("sab")} note={`requests from ${fmtNum(t.ips_success_after_block)} IPs answered 2xx/3xx after a block`} />
-      {s.cisa && <Tile label="CISA ARTEX IOC" value={fmtNum(s.cisa.ips_matching)} onClick={() => setFilter("cisa")} note={cisaTileNote(s.cisa)} />}
+      {s.cisa && <Tile label="CISA ARTEX indicator" value={fmtNum(s.cisa.ips_matching)} onClick={() => setFilter("cisa")} note={cisaTileNote(s.cisa)} />}
       {s.context?.tile && <CtxTile tile={s.context.tile} pick={pickEs} disabled={esPending} />}
     </div>
   );
@@ -531,9 +531,9 @@ export function IpsView() {
             <ChartTable label="Attack types" head={["Attack type", "IPs", "Likely malicious", "Requests", "MITRE"]} rows={att.map((a) => [label(a), fmtNum(a.ips), fmtNum(a.likely_malicious), fmtNum(a.requests), (a.mitre || []).join(", ")])} /></>
             : <div class="wp-muted">No listed IP matched a pattern.</div>}
         </Card>
-        <Card title="Outcome by attack type" sub={s.data?.waf === false ? "Share of each attack type's requests that failed or succeeded (no WAF logs: nothing counts as blocked)." : "Share of each attack type's requests the WAF blocked, that failed (4xx/5xx) or that succeeded (2xx/3xx)."}>
-          {opts.outcome ? <><Chart option={opts.outcome} height={Math.max(140, 24 * att.length + 50)} label={`Outcome per attack type: ${att.map((a) => `${label(a)} blocked ${a.blocked}, failed ${a.failed}, succeeded ${a.succeeded}`).join("; ")}`} onClick={(p) => p.data?.id && pickAttack(p.data.id)} />
-            <ChartTable label="Outcome by attack type" head={["Attack type", "Blocked", "Failed", "Succeeded"]} rows={att.map((a) => [label(a), fmtNum(a.blocked), fmtNum(a.failed), fmtNum(a.succeeded)])} /></>
+        <Card title="Outcome by attack type" sub={s.data?.waf === false ? "Share of each attack type's requests that failed or were answered 2xx/3xx (status-inferred; no WAF logs: nothing counts as blocked)." : "Share of each attack type's requests the WAF blocked, that failed (4xx/5xx) or that were answered 2xx/3xx (status-inferred, not proof of success)."}>
+          {opts.outcome ? <><Chart option={opts.outcome} height={Math.max(140, 24 * att.length + 50)} label={`Outcome per attack type: ${att.map((a) => `${label(a)} blocked ${a.blocked}, failed ${a.failed}, answered 2xx ${a.succeeded}`).join("; ")}`} onClick={(p) => p.data?.id && pickAttack(p.data.id)} />
+            <ChartTable label="Outcome by attack type" head={["Attack type", "Blocked", "Failed", "Answered 2xx (status-inferred)"]} rows={att.map((a) => [label(a), fmtNum(a.blocked), fmtNum(a.failed), fmtNum(a.succeeded)])} /></>
             : <div class="wp-muted">No attack types.</div>}
         </Card>
       </div>

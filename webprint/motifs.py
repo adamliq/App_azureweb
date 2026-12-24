@@ -3,9 +3,9 @@
 A ``MotifAcc`` rides in every ``SessionAcc`` and sees each request once, in the same O(1)
 step: it maps the request to a **step symbol** (one letter of ``config.STEP_SYMBOLS``),
 collapses runs, counts n-gram **motifs** in a bounded Space-Saving summary, keeps a gap
-histogram, follows **adaptive retries** per route (variations after failures, then moving on,
-the ARTEX-style signature), the first time of each attack **stage**, uploads, and the generic
-ASP.NET / IIS indicators. ``finish`` writes the bounded summaries into the ``SessionAgg``.
+histogram, follows **adaptive retries** per route (variations after failures, then moving on:
+a response-dependent retry signature, also produced by conventional tools), the first time of
+each attack **stage**, uploads, and the generic ASP.NET / IIS indicators. ``finish`` writes the bounded summaries into the ``SessionAgg``.
 
 Hot-path rules (section 2.4): during ``add`` everything is small integers (a symbol is an
 index, a route step is the edge's insertion index, an n-gram is one packed ``int``); strings

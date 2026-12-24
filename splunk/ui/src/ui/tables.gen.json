@@ -292,8 +292,8 @@
     "T1505.003 Server Software Component: Web Shell",
     "T1059 Command and Scripting Interpreter"
    ],
-   "name": "AI-agentic attack (ARTEX-style)",
-   "note": "Machine-speed recon, adaptive retries and fast stage progression (ARTEX, AntiFox)."
+   "name": "Adaptive automated attack (ARTEX-like behaviour; AI involvement unconfirmed)",
+   "note": "Machine-speed recon, response-dependent retries and fast stage progression. ARTEX-like frameworks behave like this, and so do conventional scanners; web logs do not show which."
   },
   {
    "catalogue": [
@@ -379,7 +379,7 @@
    "note": "A load balancer or platform health check."
   }
  ],
- "library_version": "94c06aa41367",
+ "library_version": "4387f6c7278f",
  "signal_catalogue": {
   "adaptive_mutation": [
    "WEB-043"

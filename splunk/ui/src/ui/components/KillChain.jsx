@@ -10,7 +10,7 @@ export function KillChain({ campaign }) {
   const kc = campaign?.kill_chain;
   if (!kc) {
     return <div class="wp-muted wp-small">No kill chain: none of the extra sources (Defender, Key Vault, Entra, Graph) joined this campaign
-      {campaign?.agentic ? ", although its web sessions look agentic" : ""}.</div>;
+      {campaign?.agentic ? ", although its web sessions show adaptive automation" : ""}.</div>;
   }
   const stages = kc.stages || {};
   const tts = kc.time_to_stage || {};

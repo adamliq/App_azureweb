@@ -3,7 +3,7 @@
 As in PLoB, the instructions depend on *why* a session was flagged: an OUTLIER asks "what makes
 this client unique?", a CLUSTER asks "is this a coordinated campaign?", a PATTERN asks "does the
 evidence really show the known pattern it matched?", and a CAMPAIGN asks for a judgement on a
-whole operation across days, networks and log sources (including agentic, machine-speed ones).
+whole operation across days, networks and log sources (including fast, adaptive automated ones).
 
 Backends:
 * ``heuristic`` - offline, deterministic scoring from the key signals, patterns and campaigns.
@@ -28,6 +28,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 from .catalogue import STAGE_IDS, signal_ids
+from .cisa import CLAIM_NOTE, claim_only
 
 DEFAULT_MODEL = "claude-opus-5-5"
 DEFAULT_EFFORT = "medium"
@@ -57,13 +58,18 @@ object-level authorization (id enumeration), leaked or guessed API subscription 
 replayed tokens, scraping, layer-7 floods and cache busting, web shells polled periodically, \
 origin bypass around Front Door, X-Forwarded-For spoofing and domain fronting, ASP.NET / IIS \
 exploitation (ViewState deserialization, tilde short-name enumeration, handler probing, ASPX \
-uploads). Also consider autonomous AI attack agents (ARTEX and forks such as AntiFox): they \
-work at machine speed, request hundreds of distinct paths or API operations in minutes, retry \
-refused requests with variations (other methods, encodings), move to the next stage quickly, \
-use agent or default tool user agents (artex, norma/, curl, wget, python clients, headless \
-Chromium, Nmap), and can go from the first request to privileged cloud access (web-server \
-process spawning shells, managed-identity token theft, app credentials added, Key Vault \
-secrets read, Graph reconnaissance) in under three hours. Map findings to MITRE ATT&CK \
+uploads). Keep two assessments apart. Attack confidence: is the activity malicious? Execution: \
+interactive, scripted automation, adaptive automation, suspected AI-assisted, or confirmed AI \
+tooling. The evidence includes the engine's classification. Fast or adaptive automation, \
+including frameworks such as ARTEX, is consistent with conventional tools as well as AI agents. \
+User agents (artex, norma/, curl, python clients, headless Chromium), AI-like wording and \
+prompt-injection text are written by the client: use them as attack indicators only, never as \
+evidence of who or what generated the traffic. Write "AI involvement unconfirmed" unless the \
+classification records AI tooling from host telemetry. Never state an execution assessment \
+stronger than the classification. A WAF match, 403, 500 or 2xx is an indication, not proof of \
+exploitation. Fast operations can still reach privileged cloud access (web-server process \
+spawning shells, managed-identity token theft, app credentials added, Key Vault secrets read, \
+Graph reconnaissance) within hours. Map findings to MITRE ATT&CK \
 techniques by id and name. Recommend concrete Azure actions (Front Door WAF custom and \
 rate-limit rules, WAF policy mode, API Management policies and keys, App Service access \
 restrictions, credential rotation) naming the entity, hosts and routes from the evidence. Score \
@@ -87,7 +93,7 @@ CONTEXT = {
         "browsing, sensitive paths that answered 2xx, injection that got past the WAF or reached "
         "the origin, backend errors after attacks (possible exploitation), web shells (periodic "
         "requests to a rare script route), leaked or guessed API keys, object-id enumeration "
-        "(BOLA), origin bypass around Front Door, and machine-speed agentic behaviour."
+        "(BOLA), origin bypass around Front Door, and machine-speed, adaptive automated behaviour."
     ),
     "CLUSTER": (
         "CONTEXT FOR THIS ANALYSIS: You are analysing a session from a CLUSTER of near-identical "
@@ -110,9 +116,10 @@ CONTEXT = {
         "many sessions across days, networks, keys and log sources. Judge the whole campaign, "
         "not only this session: its patterns, how long it has run, how many networks it rotated "
         "through, what succeeded, and its kill chain (stages from recon to cloud reconnaissance, "
-        "with events joined from Defender, Key Vault, Entra ID and Graph). Agentic operations "
-        "reach privileged cloud access within hours: weigh the speed (machine_speed, "
-        "time_to_stage) and say which missing sources would confirm or refute the later stages."
+        "with events joined from Defender, Key Vault, Entra ID and Graph). Fast automated "
+        "operations can reach privileged cloud access within hours: weigh the speed "
+        "(machine_speed, time_to_stage) and say which missing sources would confirm or refute "
+        "the later stages."
     ),
 }
 
@@ -419,12 +426,14 @@ def _cisa_factors(a: dict, cx: dict, f: list, text: bool) -> bool:
     st = cx.get("strength") or ""
     cats = ", ".join(sorted(cx.get("categories") or {}))
     corr = cisa_corroborated(a)
+    note = CLAIM_NOTE if claim_only(cx.get("categories") or {}) else ""
     if st == "strong":
-        f.append([4, f"CISA ARTEX indicator: {cats} (rule 261455, level high)" if text else ""])
+        f.append([4, f"CISA ARTEX indicator: {cats} (rule 261455, level high){note}" if text
+                  else ""])
         return False
     if st == "medium":
         f.append([2 if corr else 1, f"CISA ARTEX indicator: {cats} (rule 261455, medium "
-                  "confidence)" if text else ""])
+                  f"confidence){note}" if text else ""])
         return not corr
     if cx.get("ip") == "attributed":
         f.append([2, "Client address on the CISA ARTEX list" if text else ""])
@@ -678,12 +687,14 @@ def _actions(kinds: set[str], a: dict) -> list[str]:
             acts.append("The address is shared egress (e.g. Cloudflare WARP); blocking it blocks "
                         "unrelated users")
     camp = a.get("campaign") if isinstance(a.get("campaign"), dict) else {}
-    agentic = (kinds & {"agentic_tempo", "adaptive_mutation", "stage_progression", "agent_ua"}
+    # a user agent alone (agent_ua) is a client claim and does not trigger this (DESIGN.md 13.14)
+    agentic = (kinds & {"agentic_tempo", "adaptive_mutation", "stage_progression"}
                or camp.get("agentic")
                or any(m.get("id") == "agentic_attack" for m in a.get("matched_patterns") or ()))
     if agentic:
-        acts.append("Agentic (machine-speed) attack: such operations go from first request to cloud "
-                    "control in under three hours, so act on the whole campaign at once: block its "
+        acts.append("Adaptive automated attack (AI involvement unconfirmed): fast operations can go "
+                    "from first request to cloud control in under three hours, so act on the whole "
+                    "campaign at once: block its "
                     f"IPs and networks ({tgt}) with a WAF custom rule and rate limit, and isolate the "
                     f"origin host ({_join(hosts)})")
         chain = camp.get("kill_chain") or {}

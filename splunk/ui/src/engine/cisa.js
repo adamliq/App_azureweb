@@ -1125,6 +1125,27 @@ export function reportBase(m, stats) {
   return rc;
 }
 
+// Categories the client writes into request text (DESIGN.md 13.14): a hit on them alone is
+// attack evidence, never attribution of who or what generated the traffic.
+export const CLAIM_CATEGORIES = new Set(["ua", "string", "tool"]);
+export const CLAIM_NOTE = " (client-written indicator: attack evidence, not AI attribution)";
+
+/** True when every category of a hit (a cisa dict's categories or cats) is client-written. */
+export function claimOnly(categories) {
+  const ks = Array.isArray(categories) ? categories : Object.keys(categories || {});
+  return ks.length > 0 && ks.every((c) => CLAIM_CATEGORIES.has(c));
+}
+
+/** Who controls the evidence of a report.cisa.indicators entry: host (seen by a host source
+ * such as Defender), intel (a listed address), infra (a TLS fingerprint the edge computed) or
+ * claim (text the client wrote). */
+export function indicatorSource(category, sources, host) {
+  if (sources.some((s) => host.has(s))) return "host";
+  if (category === "ip") return "intel";
+  if (category === "ja4") return "infra";
+  return "claim";
+}
+
 /** report.cisa.indicators: every hit id (parse counters by source, session ids with
  * [sessions, ips, first, last], the table's shared_egress flag) in id-number order, <= INDICATORS_MAX */
 export function fillIndicators(rc, m, ids) {
@@ -1139,6 +1160,7 @@ export function fillIndicators(rc, m, ids) {
     const bs = per.get(i) || {};
     out.push({ id: i, list: ind.list, category: ind.category, confidence: { ...ind.confidence }, value: ind.value,
                by_source: Object.fromEntries(Object.keys(bs).sort(cmpCp).map((k) => [k, bs[k]])),
+               source: indicatorSource(ind.category, Object.keys(bs), m.host),
                sessions: v ? v[0] : 0, ips: v ? v[1] : 0, first: v ? v[2] : null, last: v ? v[3] : null,
                shared_egress: !!ind.shared_egress });
   }

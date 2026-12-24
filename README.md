@@ -1,9 +1,11 @@
 # App_azureweb: webprint
 
-**[Live demo](https://adamliq.github.io/App_azureweb/)**: the full app running in your browser on a synthetic Azure estate (16 planted attacks, including an ARTEX-style AI agent). Nothing to install and no server: the engine runs in the page and shows it matches the Python engine.
+**[Live demo](https://adamliq.github.io/App_azureweb/)**: the full app running in your browser on a synthetic Azure estate (16 planted attacks, including a simulated ARTEX-like adaptive attack). Nothing to install and no server: the engine runs in the page and shows it matches the Python engine.
 
 Webprint flags web sessions that may come from attackers: scanners, credential stuffing, leaked
-API keys, web shells, floods and autonomous AI attack agents (ARTEX-style). It works from the
+API keys, web shells, floods and fast, adaptive automated attacks (ARTEX-like). It reports AI
+involvement only when host telemetry records an AI tool, and says "AI involvement unconfirmed"
+otherwise. It works from the
 **Azure web logs** that diagnostic settings stream to **Azure Event Hubs**: Front Door access
 logs, Front Door WAF logs, API Management gateway logs and App Service HTTP logs. It can also
 read five optional cloud sources (Defender process events, Key Vault, Entra audit and sign-in
@@ -33,16 +35,17 @@ On top of that, it does **pattern identification**:
 * it finds new kinds of behaviour (*emerging* archetypes) and behaviour that stopped
   (*vanished* archetypes);
 * it links sessions into **campaigns** across days and networks;
-* for agentic attacks, it builds a **kill chain**: the web stages are joined to the shell the
+* for fast automated attacks, it builds a **kill chain**: the web stages are joined to the shell the
   web server spawned, the Key Vault reads, the privilege change and the Graph reconnaissance
   that followed.
 
-The signals follow the behaviour of an AI attack agent:
+The signals follow the behaviour of adaptive automation:
 
 * rapid, varied requests (hundreds of routes in minutes, sub-second think time);
 * retries mutated after each WAF block;
 * bursts of failed sign-ins;
-* agent and tool user agents (`ARTEX`, `python-httpx`, `curl`, headless Chromium, Nmap);
+* tool and agent-framework user agents (`ARTEX`, `python-httpx`, `curl`, headless Chromium, Nmap):
+  client claims, used as attack indicators only;
 * a web server process spawning shells;
 * fast Key Vault reads after a privilege change;
 * high client error rates combined with path exploration.
@@ -79,9 +82,9 @@ engine's byte for byte. Click an image for full size. To try it yourself, open t
 
 | | |
 |---|---|
-| **Overview**: sessions, anomalies, likely malicious, clusters, campaigns, emerging behaviour; similarity to the baseline with the OUTLIER and CLUSTER thresholds; sessions over time by verdict; top entities by risk | **Anomalies**: every flagged session, sorted by risk, and the session panel with its verdict, the reasons, ATT&CK techniques, catalogue ids and recommended actions (here the ARTEX-style agent `198.51.100.160`) |
+| **Overview**: sessions, anomalies, likely malicious, clusters, campaigns, emerging behaviour; similarity to the baseline with the OUTLIER and CLUSTER thresholds; sessions over time by verdict; top entities by risk | **Anomalies**: every flagged session, sorted by risk, and the session panel with its verdict, the reasons, ATT&CK techniques, catalogue ids and recommended actions (here the simulated ARTEX-like adaptive attack from `198.51.100.160`) |
 | [![Overview](screenshots/01-overview.png)](screenshots/01-overview.png) | [![Anomalies](screenshots/02-anomalies.png)](screenshots/02-anomalies.png) |
-| **Campaign kill chain**: the AI-agent attack from `203.0.113.150`, all 8 stages in 75 minutes: failed Entra sign-ins, `w3wp.exe → cmd.exe`, Key Vault reads, a new service-principal credential, Graph reconnaissance | **Pattern library**: the 29 known patterns with how many sessions, entities and anomalies each matched, with ATT&CK and catalogue ids |
+| **Campaign kill chain**: the adaptive automated attack from `203.0.113.150` (AI involvement unconfirmed), all 8 stages in 75 minutes: failed Entra sign-ins, `w3wp.exe → cmd.exe`, Key Vault reads, a new service-principal credential, Graph reconnaissance | **Pattern library**: the 29 known patterns with how many sessions, entities and anomalies each matched, with ATT&CK and catalogue ids |
 | [![Kill chain](screenshots/07-campaigns-kill-chain.png)](screenshots/07-campaigns-kill-chain.png) | [![Patterns](screenshots/03-patterns.png)](screenshots/03-patterns.png) |
 | **Archetype map**: every session vector projected to 2-D (WebGL2 in a worker), coloured by archetype; anomalies outlined, emerging groups haloed | **Emerging, vanished, drift**: behaviour that is new today, behaviour that stopped, and how the mix shifted |
 | [![Archetype map](screenshots/04-patterns-archetype-map.png)](screenshots/04-patterns-archetype-map.png) | [![Emerging](screenshots/05-patterns-emerging.png)](screenshots/05-patterns-emerging.png) |
@@ -123,9 +126,9 @@ engine's byte for byte. Click an image for full size. To try it yourself, open t
 | **Parse and redact** | Each record is read in any of the shapes Event Hub delivers (message bodies, split records, Log Analytics exports). Cookies, bodies, subscription keys, query values and secret-like WAF match values are removed at once. |
 | **Correlate** | Front Door access and WAF records are joined on `trackingReference`; APIM calls on `X-Azure-Ref`; App Service requests by timing; a direct hit on the origin is *origin bypass*. Spoofed `X-Forwarded-For` hops are not trusted. |
 | **Sessionise** | Requests are cut into activity sessions per client IP, API key, user, /24 network and origin site. |
-| **Fingerprint** | Each session gets a fingerprint of novelty, pace and structure signals (new routes, machine-speed crawling, forced browsing, failed logins, WAF matches that still reached the origin, beacons, agent user agents...). |
+| **Fingerprint** | Each session gets a fingerprint of novelty, pace and structure signals (new routes, machine-speed crawling, forced browsing, failed logins, WAF matches that still reached the origin, beacons, agent-framework user agents as client claims...). |
 | **Detect** | Fingerprints are embedded and compared with the baseline: **OUTLIER** = unlike anything seen before; **CLUSTER** = near-identical sessions from many networks. |
-| **Identify patterns** | A library of 29 known patterns, archetypes (emerging, vanished, drift), request motifs, **campaigns** across days and networks, and **kill chains** that follow an agentic attack from the web tier to the shell, Key Vault, Entra and Graph. |
+| **Identify patterns** | A library of 29 known patterns, archetypes (emerging, vanished, drift), request motifs, **campaigns** across days and networks, and **kill chains** that follow a fast automated attack from the web tier to the shell, Key Vault, Entra and Graph. |
 | **Triage** | A heuristic analyst scores risk 0–10 and gives a verdict (*likely malicious*, *suspicious*, *benign*) with reasons, ATT&CK techniques and recommended actions. Optionally Claude does the triage. |
 | **CISA indicators** | Every record is also matched, before redaction, against CISA's Sigma rule 261455 for the ARTEX framework (TLP:CLEAR; 454 indicators: addresses, domains, hashes, tool names, user agents, banners, command lines, accounts). Only the indicator ids travel with the request. A hit adds the signal `cisa_ioc`, the pattern `cisa_artex_ioc` and a CISA block to the anomaly, campaign and Threat IPs row; weak hits never make an anomaly on their own. |
 | **Asset engagement** | Each Azure resource on the request path (Front Door, its WAF, APIM, App Service) against the riskiest addresses and campaigns of the window: whether each one was only *seen*, *denied* (WAF block, 401/403, failed attack) or *got through* (a blocked route then a 2xx, an attack session answered 2xx/3xx, or a CISA indicator on that resource), with a per-resource strip, per-hour series and an exact *other* column. |
@@ -581,7 +584,7 @@ Suppressed:
 
 [OUTLIER+CLUSTER+PATTERN] 192.0.2.10 [ip:192.0.2.10] @2026-12-14T23:00:00Z nn=0.687618 cluster=C1(4 networks) pattern=vuln_scanner (0.849, high) campaign=K0038(1d/1 nets) risk=2/10 BENIGN
 
-Campaign K0028 kill chain (FULL CHAIN, machine speed, agentic; 75 min end to end; ip:203.0.113.150):
+Campaign K0028 kill chain (FULL CHAIN, machine speed, adaptive automation, AI unconfirmed; 75 min end to end; ip:203.0.113.150):
   +  0m00s  credential_attack  40 failed Entra sign-ins from 203.0.113.150 in 2 min [aad_signin, joined by ip]
   +  0m00s  probe              web logs
   +  0m00s  recon              web logs
@@ -592,7 +595,7 @@ Campaign K0028 kill chain (FULL CHAIN, machine speed, agentic; 75 min end to end
   +  1h05m  privilege          Add service principal credentials by sp:1111... on sp:7777... [aad_audit, joined by ip]
   +  1h15m  cloud_recon        300 Graph resources read in 5 min by app:6666...,sp:7777... (10 operations) [graph, joined by ip]
 
-Campaign K0037 kill chain (partial chain, machine speed, agentic; 0 min end to end; ip:198.51.100.160):
+Campaign K0037 kill chain (partial chain, machine speed, adaptive automation, AI unconfirmed; 0 min end to end; ip:198.51.100.160):
   +  0m00s  credential_attack  web logs
   +  0m00s  probe              web logs
   +  0m01s  recon              web logs
@@ -630,7 +633,7 @@ The planted attacks are (DESIGN.md, section 18.4):
 | 12 | `slow_scanner_campaign` | the baseline's daily slow scanner returns | CAMPAIGN over 11 days and 11 networks |
 | 13 | `stuffing_kit_return` | scenario 3 is the kit seen on baseline day 8 | campaign first seen 2026-12-11 |
 | 14 | `emerging_shop_agent` | 30 IPs of a new shopping agent on a new API route | an *emerging* archetype, not judged malicious |
-| 15 | `artex_full_chain` | an AI agent: recon, probing mutated after WAF blocks, failed sign-ins, ViewState exploit, a web shell, then `w3wp.exe → cmd.exe`, 140 Key Vault reads, a new service principal credential and Graph reconnaissance | OUTLIER, `agentic_attack` (high), full kill chain joined by device, IP and identity, 75 min end to end |
+| 15 | `artex_full_chain` | simulated ARTEX-like adaptive automation: recon, probing mutated after WAF blocks, failed sign-ins, ViewState exploit, a web shell, then `w3wp.exe → cmd.exe`, 140 Key Vault reads, a new service principal credential and Graph reconnaissance | OUTLIER, `agentic_attack` (high), full kill chain joined by device, IP and identity, 75 min end to end |
 | 16 | `artex_web_only` | the recon and probe phases of 15, with no cloud events | OUTLIER, `agentic_attack`, partial kill chain naming the stages not seen |
 
 The benign look-alikes are a marketing spike (400 new clients on a new page), a mobile app
@@ -850,7 +853,7 @@ The main gaps are below; DESIGN.md, section 21, has the full list.
 * **Kill chain stage times on the web side** are the time of the first request of each kind.
   A stray request during recon can put `exploit` or `credential_attack` at the start of the
   chain (seconds after recon) rather than where the exploitation really happened.
-* **Agentic campaigns link per target site.** One operator moving to another site starts a new
+* **Adaptive-automation campaigns link per target site.** One operator moving to another site starts a new
   campaign.
 * **Shared API keys and App Service site sessions** leave per-client signals to the client's
   `ip:` session. A wrong heuristic App Service join puts the evidence on the wrong client.

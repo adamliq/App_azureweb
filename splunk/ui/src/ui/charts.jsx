@@ -155,13 +155,13 @@ export const STAGE_COLORS = { recon: "#84b9f3", probe: "#257de0", credential_att
 /**
  * Campaign timeline (13.4): time on x, one lane per campaign, session dots sized by requests and
  * coloured by network, baseline days as ticks, extra-source events as stage-coloured diamonds,
- * stage bands for agentic campaigns.
+ * stage bands for adaptive-automation campaigns.
  */
 export const SESSIONS = "Sessions (colour = network)";
 export function campaignTimelineOption({ timeline, campaigns, selected = null }) {
   const t = themeVars();
   const lanes = timeline.lanes;
-  const laneLabel = lanes.map((id, i) => { const c = campaigns[i]; return `${id}${c?.agentic ? " \u2022 agentic" : ""}${c?.new ? " \u2022 new" : ""}`; });
+  const laneLabel = lanes.map((id, i) => { const c = campaigns[i]; return `${id}${c?.agentic ? " \u2022 adaptive" : ""}${c?.new ? " \u2022 new" : ""}`; });
   const maxReq = Math.max(1, ...timeline.dots.requests);
   const dots = timeline.dots.ts.map((ts, i) => ({
     value: [ts * 1000, timeline.dots.lane[i], timeline.dots.requests[i], i],
@@ -309,8 +309,8 @@ export function stackedBarsOption({ items, names, colors, valueName = "IPs" }) {
   };
 }
 
-/** 100% stacked bars of blocked, failed and succeeded requests per attack type; counts in the tooltip. */
-export const OUTCOME_NAMES = ["Blocked by the WAF", "Failed (4xx/5xx)", "Succeeded (2xx/3xx)"];
+/** 100% stacked bars of blocked, failed and answered (2xx/3xx) requests per attack type; counts in the tooltip. */
+export const OUTCOME_NAMES = ["Blocked by the WAF", "Failed (4xx/5xx)", "Answered 2xx/3xx (status-inferred)"];
 export function outcomeBarsOption({ items }) {
   const t = themeVars();
   const rows = [...items].reverse();

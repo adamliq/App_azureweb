@@ -574,7 +574,7 @@ test("Threat IPs helpers: notes, cells, reasons, bucket labels, portal links", a
   assert.ok(ipsNotes(det).some((n) => /^WAF in detection mode: nothing was blocked \(7 requests/.test(n)));
   assert.deepEqual(ipsNotes({ available: false }), []);
   const r150 = M().ipRow({ ip: "203.0.113.150" }).row;
-  assert.equal(typesText(r150), "AI-agentic attack (ARTEX-style) \u00b7 T1059");
+  assert.equal(typesText(r150), "Adaptive automated attack \u00b7 T1059");
   assert.equal(ttbText(r150, s.data), "6m");
   assert.equal(ttbText({ ...r150, time_to_block_s: null }, s.data), "never");
   assert.equal(ttbText({ ...r150, time_to_block_s: null }, { waf: false }), DASH);
@@ -1141,4 +1141,23 @@ test("Notable links: Copy id's accessible name contains its label; a disabled Re
   assert.match(text(span), /^Review \(Incident Review: unavailable here, .+\)$/);
   const none = NotableLinks({ q: { eventId: null }, allowed: true, env: {}, toast: () => {} });
   assert.match(text(flat(none).find((x) => x.props?.["data-testid"] === "ctx-ir-off")), /Incident Review: unavailable, this notable has no usable event id/);
+});
+
+test("classification wording: labels name behaviour, CISA claim categories match the engine", async () => {
+  const L = await import("../src/ui/labels.js");
+  const E = await import("../src/engine/cisa.js");
+  assert.deepEqual([...L.CISA_CLAIM_CATEGORIES].sort(), [...E.CLAIM_CATEGORIES].sort());
+  assert.equal(L.SIGNAL_LABEL.agentic_tempo, "Machine-speed tempo");
+  assert.equal(L.SIGNAL_LABEL.agent_ua, "Agent-framework UA (claim)");
+  assert.equal(L.patternLabel("agentic_attack"), "Adaptive automated attack");
+  assert.match(L.patternInfo("agentic_attack").name, /AI involvement unconfirmed/);
+  assert.equal(L.cisaClaimOnly({ categories: { ua: 3, string: 1 } }), true);
+  assert.equal(L.cisaClaimOnly({ categories: { ua: 3, hash: 1 } }), false);
+  assert.equal(L.cisaClaimOnly({ categories: {} }), false);
+  assert.equal(E.claimOnly(["ua", "tool"]), true);
+  assert.equal(E.claimOnly({ ip: 1 }), false);
+  assert.equal(E.indicatorSource("ua", ["afd"], new Set(["mde_proc"])), "claim");
+  assert.equal(E.indicatorSource("hash", ["mde_proc"], new Set(["mde_proc"])), "host");
+  assert.equal(E.indicatorSource("ip", ["afd"], new Set(["mde_proc"])), "intel");
+  assert.equal(E.indicatorSource("ja4", ["afd"], new Set(["mde_proc"])), "infra");
 });

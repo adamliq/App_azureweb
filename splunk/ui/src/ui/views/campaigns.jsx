@@ -16,7 +16,7 @@ const COLUMNS = [
   { key: "id", label: "Campaign", width: 82, render: (r) => <span class="wp-mono">{r.id}</span> },
   { key: "status", label: "Status", width: 70 },
   { key: "new", label: "New", width: 46, render: (r) => yes(r.new) },
-  { key: "agentic", label: "Agentic", width: 64, render: (r) => yes(r.agentic) },
+  { key: "agentic", label: "Adaptive", width: 64, render: (r) => yes(r.agentic), title: (r) => (r.agentic ? "Adaptive automation; AI involvement unconfirmed" : "") },
   { key: "cisa", label: "CISA", width: 104, render: (r) => (r.cisa ? <CisaBadge c={r.cisa} compact /> : ""), title: (r) => (r.cisa ? cisaTitle(r.cisa) : "no CISA rule indicator") },
   { key: "chain", label: "Chain", width: 84, render: (r) => (r.kill_chain ? (r.kill_chain.full_chain ? "FULL" : "partial") : "") },
   { key: "patterns", label: "Patterns", width: 190, grow: true, title: (r) => Object.keys(r.patterns || {}).map(patternLabel).join(", "), render: (r) => Object.keys(r.patterns || {}).map((p, i) => <span key={p}>{i ? ", " : ""}<PatternName id={p} /></span>) },
@@ -49,7 +49,7 @@ export function CampaignsView() {
   return (
     <div class="wp-grid">
       <Card title={`Campaign timeline (${fmtNum(d.campaigns.length)} campaigns)`}
-        sub="One lane per campaign, highest risk first. Dots are sessions of this run (sized by requests, coloured by network); grey ticks are days the campaign was active in the baseline; diamonds are kill-chain events from Defender, Key Vault, Entra and Graph; shaded bands are the stages of agentic campaigns. Click a dot to open the session, a lane to select the campaign.">
+        sub="One lane per campaign, highest risk first. Dots are sessions of this run (sized by requests, coloured by network); grey ticks are days the campaign was active in the baseline; diamonds are kill-chain events from Defender, Key Vault, Entra and Graph; shaded bands are the stages of adaptive-automation campaigns. Click a dot to open the session, a lane to select the campaign.">
         {option ? <Chart option={option} height={Math.max(220, 26 * d.campaigns.length + 100)} label="Campaign timeline" onClick={onChart} />
           : <div class="wp-muted">No campaigns in this run.</div>}
       </Card>
@@ -57,7 +57,7 @@ export function CampaignsView() {
           <button class="wp-btn sm" type="button" onClick={() => { setFocus((f) => ({ ...f, filter: { campaign: c.id } })); setTab("anomalies"); }}>Open its anomalies</button>
           <button class="wp-btn sm" type="button" onClick={() => showGraph({ scope: "campaign", campaign: c.id })}>Show in graph</button>
           <button class="wp-btn sm" type="button" onClick={() => setSel(null)}>Close</button></>}
-        sub={`${c.new ? "New" : "Seen before"}${c.agentic ? ", agentic" : ""}${c.machine_speed ? ", machine speed" : ""}. ${plural(c.sessions, "session")} from ${plural(c.entities, "entity", "entities")} in ${plural(c.networks, "network")} over ${plural((c.days || []).length, "day")} (${fmtTime(c.first_seen)} \u2192 ${fmtTime(c.last_seen)}).`}>
+        sub={`${c.new ? "New" : "Seen before"}${c.agentic ? ", adaptive automation (AI involvement unconfirmed)" : ""}${c.machine_speed ? ", machine speed" : ""}. ${plural(c.sessions, "session")} from ${plural(c.entities, "entity", "entities")} in ${plural(c.networks, "network")} over ${plural((c.days || []).length, "day")} (${fmtTime(c.first_seen)} \u2192 ${fmtTime(c.last_seen)}).`}>
         <h3>Kill chain</h3>
         <KillChain campaign={c} />
         {c.cisaInfo && <CisaSection info={c.cisaInfo} title="CISA ARTEX indicators of the campaign" />}

@@ -1181,7 +1181,7 @@ the compute rung (`WebGPU`, `WASM ×7`, `JS ×7`, `single`, `page`), storage (`O
 ### 13.1 Overview
 
 Tiles: sessions, requests, anomalies by type (OUTLIER / CLUSTER / PATTERN / CAMPAIGN), likely
-malicious, clusters, campaigns (new, agentic, full chain), emerging archetypes. Charts: nn_score
+malicious, clusters, campaigns (new, adaptive, full chain), emerging archetypes. Charts: nn_score
 histogram (log count) with the outlier threshold line; timeline scatter (session start × nn_score,
 coloured by verdict); top entities by risk; entity × signal heatmap; source coverage badges
 (`sources` from the report: the four web categories and the five extra sources, "not connected"
@@ -1223,13 +1223,13 @@ Four panels:
 * **Timeline**: days on the x axis (time across the baseline and the live window), one lane per
   campaign (sorted by max risk), a dot per session sized by requests and coloured by network
   (/24 hashed into the palette), extra-source kill-chain events (process, Key Vault, audit,
-  sign-in, Graph) as stage-coloured markers on the same axis, and stage bands for agentic
+  sign-in, Graph) as stage-coloured markers on the same axis, and stage bands for adaptive-automation
   campaigns.
 * **Kill chain** for the selected campaign: the eight stages (`recon` → `cloud_recon`) as a
   stepper with time offsets, each event's evidence text and join kind (`ip`, `device`,
   `identity`, `/24`), FULL CHAIN / partial, the stages not seen, and the sources that would show
   them.
-* **Table** of campaigns (status, new, agentic, patterns, days, sessions, entities, networks,
+* **Table** of campaigns (status, new, adaptive, patterns, days, sessions, entities, networks,
   success, max risk).
 
 **Threat IPs** (between Campaigns and Graph) has per-IP metrics from `report.ips`: headline
@@ -1316,7 +1316,7 @@ show_in_nav = 1
 
 [launcher]
 author = webprint contributors
-description = Fingerprints web sessions from Azure Front Door, WAF, API Management and App Service logs (Event Hub) in your browser, finds outliers, clusters, known attack patterns, campaigns and AI-agent kill chains. Splunk Cloud / Splunk Enterprise 10.4+ over HTTPS.
+description = Fingerprints web sessions from Azure Front Door, WAF, API Management and App Service logs (Event Hub) in your browser, finds outliers, clusters, known attack patterns, campaigns and kill chains, with separate attack-confidence and execution (scripted / adaptive automation) assessments. Splunk Cloud / Splunk Enterprise 10.4+ over HTTPS.
 version = 0.1.0
 
 [package]
@@ -2556,7 +2556,7 @@ These terms are used below:
 | `devices`, `campaigns`, `full_chain` | `campaigns` = sorted `prun.member_of[j]` over *S*. `devices` = union of `prun.devices_of[cid]`. `full_chain` = any campaign's `kill_chain.full_chain`. `[]`/`false` with the campaigns layer off. |
 | `paths` | Σ `distinct_routes` over *S* (per-session distinct non-static route templates; a route repeated across sessions counts again) |
 | `paths_per_min` | `round(paths / max(active_s/60, 1), 2)`, with `active_s` unrounded |
-| `aggressiveness` | `"spray"` when `paths >= 50` and (`paths_per_min >= 10` or `n_hosts >= 3`); else `"focused"`. Many distinct paths fast, or many paths across several hosts, is a scanner or agentic sweep. A few routes hammered (BOLA, stuffing, an origin pull) is focused. |
+| `aggressiveness` | `"spray"` when `paths >= 50` and (`paths_per_min >= 10` or `n_hosts >= 3`); else `"focused"`. Many distinct paths fast, or many paths across several hosts, is a scanner or adaptive automated sweep. A few routes hammered (BOLA, stuffing, an origin pull) is focused. |
 | `first_malicious` | Only when `anomalies > 0`, else `null`. It is the min of: the first timestamps of the `probe`, `exploit` and `post` motif stages (`a.stages[s][0]`) over *S*; and the IP's first block (`min a.first_block > 0`). A block is itself a probe-stage request (`B`), so with the motifs layer on the first block is never earlier than the first probe. When both are empty (motifs off and no block, or only `recon`-stage evidence such as BOLA or an origin pull), it is the `start` of the earliest session in *F*. |
 | `time_to_detect_s` | `round(first_malicious - first_seen, 3)`: how long the IP looked normal |
 | `time_to_block_s` | `round(fb_ip - first_malicious, 3)`, with `fb_ip` = min `first_block > 0` over *S*. It is ≥ 0 by construction. `null` when the IP was never blocked, when `first_malicious` is null, or when the IP has blocked requests but every `first_block` is 0.0 (aggregate files from before this change). |

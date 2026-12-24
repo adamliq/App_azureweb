@@ -6,6 +6,7 @@ import { finish as finishIps } from "./ipstats.js";
 import { STAGE_IDS, signalIds } from "./catalogue.js";
 import { pyre } from "./pyre.js";
 import { cmpStr, pyStrip } from "./pystr.js";
+import { CLAIM_NOTE, claimOnly } from "./cisa.js";
 import { reprFloat } from "./pyfmt.js";
 
 export const DEFAULT_CAMPAIGN_MIN_KEYS = 2;
@@ -236,12 +237,13 @@ function cisaFactors(a, cx, f, text) {
   const st = get(cx, "strength") || "";
   const cats = keys(get(cx, "categories") || {}).sort(cmpStr).join(", ");
   const corr = cisaCorroborated(a);
+  const note = claimOnly(get(cx, "categories") || {}) ? CLAIM_NOTE : "";
   if (st === "strong") {
-    f.push([4, text ? `CISA ARTEX indicator: ${cats} (rule 261455, level high)` : ""]);
+    f.push([4, text ? `CISA ARTEX indicator: ${cats} (rule 261455, level high)${note}` : ""]);
     return false;
   }
   if (st === "medium") {
-    f.push([corr ? 2 : 1, text ? `CISA ARTEX indicator: ${cats} (rule 261455, medium confidence)` : ""]);
+    f.push([corr ? 2 : 1, text ? `CISA ARTEX indicator: ${cats} (rule 261455, medium confidence)${note}` : ""]);
     return !corr;
   }
   if (get(cx, "ip") === "attributed") {
@@ -486,11 +488,13 @@ function actions(kinds, a) {
     }
   }
   const camp = isDict(a.campaign) ? a.campaign : {};
-  const agentic = any("agentic_tempo", "adaptive_mutation", "stage_progression", "agent_ua") ||
+  // a user agent alone (agent_ua) is a client claim and does not trigger this (DESIGN.md 13.14)
+  const agentic = any("agentic_tempo", "adaptive_mutation", "stage_progression") ||
     truthy(get(camp, "agentic")) || (a.matched_patterns || []).some((m) => get(m, "id") === "agentic_attack");
   if (agentic) {
-    acts.push("Agentic (machine-speed) attack: such operations go from first request to cloud " +
-      "control in under three hours, so act on the whole campaign at once: block its " +
+    acts.push("Adaptive automated attack (AI involvement unconfirmed): fast operations can go " +
+      "from first request to cloud control in under three hours, so act on the whole " +
+      "campaign at once: block its " +
       `IPs and networks (${tgt}) with a WAF custom rule and rate limit, and isolate the ` +
       `origin host (${join(hs)})`);
     const chain = get(camp, "kill_chain") || {};

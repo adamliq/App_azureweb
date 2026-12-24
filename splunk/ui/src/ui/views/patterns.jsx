@@ -108,6 +108,7 @@ function LibraryPanel({ p }) {
     <div>
       <VirtualTable columns={LIB_COLUMNS(openPattern)} rows={p.library} rowKey={(r) => r.id} height={Math.min(560, 30 * (p.library.length + 1) + 2)}
         selectedKey={sel} onRowClick={(r) => { setSel(r.id); setSid(null); }} label="Pattern library" />
+      <p class="wp-small wp-muted">Pattern names describe behaviour; they do not attribute AI involvement.</p>
       <p class="wp-small wp-muted">{fmtNum(p.unmatched)} anomalies matched no pattern. Library {p.library_version || "\u2013"}; layers: {(p.layers || []).join(", ") || "\u2013"}.</p>
       {sel && <div>
         <h3>{patternLabel(sel)}: matching sessions</h3>
