@@ -6,6 +6,9 @@
 export const HOUR = 3600;
 export const DEFAULTS = Object.freeze({
   sliceRows: 1_000_000, minSlice: 300, maxSlice: 86_400,
+  // live slices are smaller (O4, PERFORMANCE.md "Memory guard"): a slice's chunks are held as
+  // bytes until it is done, so its size bounds the fetch buffer; rows after k, as sliceRows
+  liveSliceRows: 100_000,
   // what one analyst browser holds (splunk/PERFORMANCE.md "Sizing"): the engine keeps a window
   // in memory and every worker of the tab shares one ~4 GB JavaScript heap; 20M rows crashed it
   budgetBaseline: 1_000_000, blockHours: 12, idleGap: 1800, seed: 0, rowsPerEvent: 1,
@@ -161,11 +164,13 @@ export function planBlocks(census, earliest, latest, opts = {}) {
  *   req: {purpose, earliest, latest, budgetRows?, extras, target?: string[] (normalised CIDRs)}
  *   A target (splunk/DESIGN.md 22.7) is copied to the plan and to every web slice; extras
  *   slices are never targeted.
- *   ctx: {census, pad, sliceRows?, blockHours?, idleGap?, seed?, rowsPerEvent?, source?}
+ *   ctx: {census, pad, sliceRows?, liveSliceRows?, blockHours?, idleGap?, seed?, rowsPerEvent?, source?}
  */
 export function makePlan(req, ctx) {
-  const o = { ...DEFAULTS, ...ctx };
   const purpose = req.purpose || "baseline";
+  // sliceRows: the caller's, else liveSliceRows for a live window and sliceRows for a baseline
+  const sliceRows = ctx?.sliceRows ?? (purpose === "live" ? (ctx?.liveSliceRows ?? DEFAULTS.liveSliceRows) : DEFAULTS.sliceRows);
+  const o = { ...DEFAULTS, ...ctx, sliceRows };
   const budgetRows = req.budgetRows ?? (purpose === "baseline" ? o.budgetBaseline : Infinity);
   const earliest = Number(req.earliest), latest = Number(req.latest);
   if (!(latest > earliest)) throw new Error("plan: latest must be after earliest");

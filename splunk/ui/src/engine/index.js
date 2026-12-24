@@ -325,19 +325,20 @@ export class EngineSession {
       watchdog?.records(pb.records, "ingest", { final: true });
     } else if (plan) {
       if (!source) throw new Error(`${what}: Splunk windows need the app running inside Splunk Web; elsewhere pass IR files`);
-      const got = await collect(source, plan, { purpose: what === "buildBaseline" ? "baseline" : "live", signal, progress: step, preflight, watchdog });
+      // O4: each chunk is parsed as soon as its slice and the slices before it are done (in plan
+      // order, as before), so the window is never held as text; the parse stage then closes
+      let nText = 0;
+      const onText = async (text) => {
+        const rr = new RecordReader(onRecord, { onRow, interner });
+        rr.push(text);
+        rr.end();
+        if (watchdog && (++nText & 15) === 0) watchdog.records(pb.records, "parse");
+        await tk.maybe();
+      };
+      const got = await collect(source, plan, { purpose: what === "buildBaseline" ? "baseline" : "live", signal, progress: step, preflight, watchdog, onText });
       this.lastFetch = { what, plan: got.plan, slices: got.slices, rows: got.rows, bytes: got.bytes,
         target: got.plan?.target || null };
-      step({ stage: "parse", total: got.rows, totalKind: "estimate", unit: "records", done: 0 });
-      for (let i = 0; i < got.texts.length; i++) {
-        const rr = new RecordReader(onRecord, { onRow, interner });
-        rr.push(got.texts[i]);
-        rr.end();
-        got.texts[i] = null;                 // let the chunk go
-        if (watchdog && (i & 15) === 15) watchdog.records(pb.records, "parse");
-        step({ stage: "parse", done: pb.records });
-        await tk.maybe();
-      }
+      step({ stage: "parse", total: pb.records, totalKind: "exact", unit: "records", done: pb.records, detail: "parsed while fetching" });
       // ir.read_ir(slices=True): one record per complete slice with its ~end f29 (the chunks
       // carry no sentinel; the splitter kept the tag), from which report.cisa.status is derived
       for (const s of got.slices) if (s.complete) onRecord({ category: SLICE_CATEGORY, [CISA_KEY]: s.endTag || "" });

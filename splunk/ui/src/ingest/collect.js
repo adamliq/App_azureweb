@@ -30,11 +30,6 @@ const fmtN = (n) => (Number.isFinite(Number(n)) ? Math.round(Number(n)).toLocale
 /** Is `plan` a complete SlicePlan (planned before) rather than a bare request? */
 export const isPlanned = (plan) => !!plan && Array.isArray(plan.slices);
 
-/**
- * Run a plan (planning it first when it is a bare request) and collect its chunks as text. A
- * slice that is retried drops what it delivered before (onDiscard), so a chunk is never counted
- * twice. → {plan, texts (in plan order), slices: [{id, rows, bytes, complete}], rows, bytes}
- */
 /** The searches source.plan(req) runs (the plan stage's total) */
 export function planSearches(source, req) {
   const f = source?.constructor?.planSearches;
@@ -42,14 +37,29 @@ export function planSearches(source, req) {
   return Array.isArray(req?.target) && req.target.length && req.extras !== false ? 3 : 2;
 }
 
+/** Bytes of fetched chunks held while they wait for an earlier slice (O4): above it, a worker
+ * whose slice is done waits before it fetches the next one. */
+export const HOLD_BYTES = 256 * 2 ** 20;
+
 /**
+ * Run a plan (planning it first when it is a bare request) and collect its chunks. A slice that
+ * is retried drops what it delivered before (onDiscard), so a chunk is never counted twice.
+ * → {plan, texts (in plan order; null with onText), slices: [{id, rows, bytes, complete}], rows, bytes}
+ *
+ * onText(text, slice) (O4, streaming): each chunk is kept as bytes (outside the JS heap) until
+ * its slice and every slice before it are done, then decoded and handed on, in plan order: the
+ * same texts in the same order as `texts`, but the window is never held as text at once.
+ * Finished slices waiting for an earlier one hold at most about `holdBytes`.
+ *
  * The memory guard of collect (splunk/PERFORMANCE.md "Memory guard"):
  *   preflight(plan): after planning and before any fetch; throws to refuse (MemoryGuardError)
  *   watchdog: an engine/watchdog.js Watchdog, told the fetched rows and bytes at every chunk;
  *     when it trips, the fetch is aborted through an AbortController chained to `signal` (so the
  *     other slice's fetch stops and its search job is cancelled) and its error is thrown
  */
-export async function collect(source, plan, { purpose, signal, progress = () => {}, concurrency = 2, preflight = null, watchdog = null, ...opts } = {}) {
+export async function collect(source, plan, { purpose, signal, progress = () => {}, concurrency = 2, preflight = null, watchdog = null,
+  onText = null, holdBytes = HOLD_BYTES, ...opts } = {}) {
+  const streaming = typeof onText === "function";
   // progress v2 (DESIGN.md 8.4): every call names its stage ("plan" or "fetch"); totals are
   // exact (searches, slices) or the plan's estimate (rows), never invented
   if (!isPlanned(plan)) {
@@ -80,7 +90,8 @@ export async function collect(source, plan, { purpose, signal, progress = () => 
   // the k re-check: measured rows of the web slices done against their padded estimate
   let measRows = 0, measEst = 0, revised = false;
   const dec = new TextDecoder("utf-8");
-  const bySlice = new Map();
+  const bySlice = new Map();           // slice id → its chunks (bytes when streaming, else text)
+  let held = 0;                         // streaming: bytes fetched and not yet handed on
   let done = 0, rows = 0, bytes = 0, pages = 0;
   let total = plan.slices.length;
   const est = Number(plan.estRows);
@@ -102,7 +113,8 @@ export async function collect(source, plan, { purpose, signal, progress = () => 
       onChunk: (c, slice) => {
         if (guardErr) throw guardErr;
         if (!bySlice.has(slice.id)) bySlice.set(slice.id, []);
-        bySlice.get(slice.id).push(dec.decode(c.bytes));
+        bySlice.get(slice.id).push(streaming ? c.bytes : dec.decode(c.bytes));
+        if (streaming) held += c.bytes.length;
         const l = live.get(slice.id) || [0, 0];
         l[0] += c.rows || 0; l[1] += c.bytes.length;
         live.set(slice.id, l);
@@ -111,6 +123,7 @@ export async function collect(source, plan, { purpose, signal, progress = () => 
         progress({ stage: "fetch", done: liveRows, sub: sub(), count: null });
       },
       onDiscard: (slice) => {
+        if (streaming) for (const b of bySlice.get(slice.id) || []) held -= b.length;
         bySlice.delete(slice.id);
         const l = live.get(slice.id);
         if (l) { liveRows -= l[0]; liveBytes -= l[1]; live.delete(slice.id); }
@@ -139,7 +152,25 @@ export async function collect(source, plan, { purpose, signal, progress = () => 
           guard(() => watchdog.rows(liveRows, liveBytes, "fetch"));
         }
         progress({ stage: "fetch", done: liveRows, sub: sub(), detail: `${r.slice.id}: ${r.rows} rows` });
-      } });
+      },
+      ...(streaming ? {
+        // in plan order, once the slice and all before it are done: decode and hand on each chunk
+        onOrdered: async (r) => {
+          const parts = bySlice.get(r.slice.id) || [];
+          bySlice.delete(r.slice.id);
+          for (let i = 0; i < parts.length; i++) {
+            const b = parts[i];
+            parts[i] = null;
+            held -= b.length;
+            try { await onText(dec.decode(b), r.slice); } catch (e) {
+              // a watchdog stop while parsing aborts the other slice's fetch too
+              if (e?.name === "MemoryGuardError" && !guardErr) { guardErr = e; ctl.abort(); }
+              throw e;
+            }
+          }
+        },
+        wait: () => held > holdBytes,
+      } : {}) });
   } catch (e) {
     throw guardErr || e;
   } finally {
@@ -148,8 +179,11 @@ export async function collect(source, plan, { purpose, signal, progress = () => 
   }
   if (guardErr) throw guardErr;
   progress({ stage: "fetch", done: rows, count: { rowsFetched: rows, bytesFetched: bytes } });
-  const texts = [];
-  for (const r of res) texts.push(...(bySlice.get(r.slice.id) || []));
+  let texts = null;
+  if (!streaming) {
+    texts = [];
+    for (const r of res) texts.push(...(bySlice.get(r.slice.id) || []));
+  }
   return { plan, texts, slices: res.map((r) => ({ id: r.slice.id, rows: r.rows, bytes: r.bytes, complete: r.complete !== false,
     endTag: r.endTag || "" })), rows, bytes };
 }

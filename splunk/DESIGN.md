@@ -652,8 +652,16 @@ Target: >= 150 MB/s per worker on ASCII-heavy rows (section 18).
 
 ### 7.4 Slice and sample planning (`plan.js`)
 
-* **Slice size**: from the census, slices hold about `slice_rows` rows (default 1 000 000;
-  never less than 5 minutes or more than 24 h), aligned to the hour.
+* **Slice size**: from the census, slices hold about `slice_rows` rows (default 1 000 000 for a
+  baseline, 100 000 for a live window: `liveSliceRows`; never less than 5 minutes or more than
+  24 h), aligned to the hour. Rows are counted after k. A slice's rows are filtered to its own
+  window when parsed, so the slice size never changes a report (the end-tag counter
+  `cisa_slices_on` leaves parse_stats); smaller slices fetch more pad rows.
+* **Streaming collect** (PERFORMANCE.md "Memory guard", O4): each fetched chunk is kept as bytes
+  until its slice and every slice before it are complete, then decoded and parsed, in plan order
+  (the order of the buffered path). A retried slice drops its chunks before any is parsed. A
+  worker whose finished slice waits for an earlier one stops fetching while more than 256 MB is
+  held.
 * **Budget**: `budgetRows` (default 1 000 000 for a baseline, unlimited for live; lowered from
   20 000 000 after the measurements in PERFORMANCE.md "Sizing"). When the
   window holds more, the planner chooses **blocks**: whole periods of `block_hours` (default 12),

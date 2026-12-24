@@ -100,32 +100,81 @@ export async function runSlice(source, slice, { onChunk, onDiscard, onRetry, sig
  * Run every slice of a plan; slices that Splunk finalized are split and queued again. Results
  * come back in plan order (a split slice's halves in its place). `skip(slice)` → true leaves a
  * slice out (already cached or complete in a resumed job).
+ *
+ * Streaming (O4, splunk/PERFORMANCE.md "Memory guard"): `onOrdered(r)` is called, awaited and
+ * one at a time, with each finished slice's result in plan order, as soon as every slice before
+ * it has finished (a slice whose chunks were discarded for a retry is never handed on half
+ * done). `wait()` → true holds a worker whose finished slice is still waiting for an earlier
+ * one (the reorder buffer is full), until that earlier slice is handed on.
  */
-export async function runPlan(source, plan, { concurrency = 2, onSlice, onSplit, skip, semaphore = null, ...opts } = {}) {
+export async function runPlan(source, plan, { concurrency = 2, onSlice, onSplit, skip, semaphore = null, onOrdered = null, wait = null, ...opts } = {}) {
   const queue = plan.slices.map((s, i) => ({ s, key: [i] }));
   const done = [];
   let failed = null;
-  async function worker() {
-    while (queue.length && !failed) {
-      const { s, key } = queue.shift();
-      if (skip?.(s)) { done.push({ key, r: { slice: s, skipped: true } }); continue; }
-      try {
-        // the page's shared search-job slots (design ctx 2, UX23): context jobs take them too
-        const rel = semaphore ? await semaphore.acquire(opts.signal) : null;
-        let r;
-        try { r = await runSlice(source, s, opts); } finally { rel?.(); }
-        if (r.split) { onSplit?.(s, r.split); r.split.forEach((p, k) => queue.unshift({ s: p, key: key.concat(k) })); continue; }
-        done.push({ key, r });
-        await onSlice?.(r);
-      } catch (e) { failed = e; }
-    }
-  }
-  await Promise.all(Array.from({ length: Math.max(1, concurrency) }, worker));
-  if (failed) throw failed;
   const cmp = (x, y) => {
     for (let i = 0; i < Math.min(x.length, y.length); i++) if (x[i] !== y[i]) return x[i] - y[i];
     return x.length - y.length;
   };
+  const active = [];                    // keys of the slices being fetched
+  const ready = [];                     // finished, not yet handed to onOrdered
+  let chain = Promise.resolve();
+  let wakers = [];
+  const wake = () => { const w = wakers; wakers = []; for (const f of w) f(); };
+  // the smallest key still to finish: the queue is in key order (split halves go in front)
+  const firstOpen = () => {
+    let m = queue.length ? queue[0].key : null;
+    for (const k of active) if (m === null || cmp(k, m) < 0) m = k;
+    return m;
+  };
+  const release = async () => {
+    ready.sort((x, y) => cmp(x.key, y.key));
+    while (ready.length && !failed) {
+      const m = firstOpen();
+      if (m !== null && cmp(m, ready[0].key) < 0) break;
+      const d = ready.shift();
+      d.out = true;
+      await onOrdered(d.r);
+      wake();
+    }
+  };
+  const hand = async (entry) => {
+    ready.push(entry);
+    await (chain = chain.then(release));
+    while (!failed && !entry.out && wait?.()) await new Promise((res) => wakers.push(res));
+  };
+  async function worker() {
+    while (queue.length && !failed) {
+      const { s, key } = queue.shift();
+      if (skip?.(s)) {
+        done.push({ key, r: { slice: s, skipped: true } });
+        if (onOrdered) await hand({ key, r: { slice: s, skipped: true } }).catch((e) => { failed ??= e; wake(); });
+        continue;
+      }
+      try {
+        active.push(key);
+        // the page's shared search-job slots (design ctx 2, UX23): context jobs take them too
+        const rel = semaphore ? await semaphore.acquire(opts.signal) : null;
+        let r;
+        try { r = await runSlice(source, s, opts); } finally { rel?.(); }
+        if (r.split) {
+          onSplit?.(s, r.split);
+          r.split.forEach((p, k) => queue.unshift({ s: p, key: key.concat(k) }));
+          active.splice(active.indexOf(key), 1);
+          continue;
+        }
+        active.splice(active.indexOf(key), 1);
+        done.push({ key, r });
+        await onSlice?.(r);
+        if (onOrdered) await hand({ key, r });
+      } catch (e) { failed ??= e; wake(); }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.max(1, concurrency) }, worker));
+  if (failed) throw failed;
+  if (onOrdered) {
+    await (chain = chain.then(release));
+    if (failed) throw failed;
+  }
   return done.sort((x, y) => cmp(x.key, y.key)).map((d) => d.r);
 }
 

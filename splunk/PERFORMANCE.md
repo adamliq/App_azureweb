@@ -347,6 +347,34 @@ Node T-MEM: the smallest old space falls from 254 to **170 MB** (ceiling now 224
 retained after baseline+tune and three Analyses falls from 53, 200, 287, 288 MB to 27, 126,
 213, 214 MB.
 
+### Streaming collect and smaller live slices (O4)
+
+On the Splunk path `collect()` used to hold every fetched chunk of the window as text, and
+parsing started after the last slice. Now each chunk is kept as a `Uint8Array` (outside the JS
+heap) until its slice and every earlier slice are done, then decoded and parsed (`collect({onText})`;
+`runPlan({onOrdered, wait})` hands finished slices on in plan order). Records, their order and
+the report are those of the buffered path (tested with slices finishing out of order, a retried
+slice and a slice split after Splunk finalized it). Live slices are now about 100 000 rows
+(`liveSliceRows`, after k), so the bytes held are a few slices, not the window; a worker whose
+finished slice is waiting stops fetching above 256 MB held. The price is more pad rows fetched
+(the pad stays 1 h on each side of a slice).
+
+The Chromium bench reads files, so it does not take this path. Node, the 1M bench IR served
+by a fake Splunk source (one slice before, six after; js engine, heap sampled at every
+progress event of detect, after baseline and tune):
+
+| Stage of detect | Heap before (01db58d + O-EXP + O2) | after |
+|---|---|---|
+| fetch (all text held) | 623 MB | 975 MB (records parsed as slices arrive) |
+| parse (text and records) | **1 219 MB** | 975 MB |
+| whole detect | 1 396 MB (JOIN) | 1 239 MB (REDUCE) |
+
+The fetch-and-parse peak falls by the window's text (244 MB here, more with wider rows or
+k > 1). The smallest old space that fits the whole run is unchanged within the 32 MB steps
+(1 143 MB before, 1 125-1 143 MB after): at 1M, after O2, the peak is in JOIN and REDUCE, not
+in the fetch. The memory model still charges the whole fetched text (`MEM.textByte`), which is
+now conservative; it is recalibrated with the other Tier 2 fixes.
+
 Findings not acted on yet: splitting a window into partitions that spill to OPFS; opt-in
 sampling (`allow: "sample"` is rejected for now).
 
