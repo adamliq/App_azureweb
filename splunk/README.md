@@ -547,6 +547,7 @@ npm ci                      # exact versions from package-lock.json
 npm run build               # bundles into app/webprint/appserver/static/pages/
 npm run package             # build + dist/webprint-<version>.spl
 npm run check               # heuristic package checks
+npm run avscan              # antivirus-trigger gate on app/webprint (or: npm run avscan -- file.spl)
 npm run gate                # build, package, check, then AppInspect (cloud and private_victoria)
 npm run demo                # docs/demo/ for GitHub Pages
 npm run release             # raise the app version (patch), then gate
@@ -568,6 +569,19 @@ npm run release             # raise the app version (patch), then gate
   imports, absolute-URL fetches, workers other than the app's own `engine.worker.mjs`) or any
   non-ASCII byte. The WASM kernels are embedded as base64 in `engine.host.mjs` and compiled at
   run time. There are no CDN loads; every dependency is bundled.
+* **Antivirus hygiene.** The bundles carry the CISA indicator table only wp-r18-v1 encoded
+  (decoded in the browser). `tools/av_scan.mjs` runs inside the build and the package check and
+  fails on CISA plaintext outside the `webprint_cisa_*` stanzas of `macros.conf`, on common
+  antivirus triggers and on base64 binaries other than the pinned WASM kernel; with `clamscan`
+  on PATH, `npm run avscan` also runs ClamAV (`--heuristic-alerts --detect-pua`). See
+  APPINSPECT.md "AV / Defender hygiene".
+* **Windows Defender check (release checklist).** On a Windows machine, extract the .spl
+  (`tar -xzf webprint-<version>.spl -C <dir>`), then run
+  `"%ProgramFiles%\Windows Defender\MpCmdRun.exe" -Scan -ScanType 3 -File <dir> -DisableRemediation`
+  and `Get-MpThreatDetection` in PowerShell; expect no detection. On a false positive, submit
+  the flagged file as a software developer through Microsoft's WDSI file submission (Microsoft
+  Security Intelligence), with the app version and the .spl sha256, and record it in the release
+  notes. A `windows-latest` CI runner (Defender is on) can run the same scan in a read-only job.
 * **Notices.** `THIRD-PARTY-NOTICES.txt` is generated from the packages esbuild actually bundled;
   `ui/licenses/` holds licence texts for packages that ship none.
 * **Reproducible packages.** Sorted entries, owner 0:0, files 644 and directories 755, mtimes from
@@ -591,7 +605,8 @@ Latest result (splunk-appinspect 4.4.1, `webprint-0.1.1.spl`):
 | cloud | 0 | 0 | 0 | 1 | 96 | 150 | 1 |
 | private_victoria | 0 | 0 | 0 | 1 | 94 | 148 | 1 |
 
-The warning is `check_hostnames_and_ips` on `169.254.169.254`, the SSRF detection signature;
+The warning is `check_hostnames_and_ips` on `169.254.169.254` (the SSRF detection signature)
+and on the CISA indicator addresses in `default/macros.conf`;
 see APPINSPECT.md.
 
 ## 12. Tests

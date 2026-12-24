@@ -11,9 +11,10 @@ sha256:    96969c4fa87c60628847d2c47c1352b588de9ca61674187b0eff39a9bf7a0767 (the
 Retrieved: 2026-12-18
 
 This app carries data derived from the rule: the compiled indicator table inside
-appserver/static/pages/engine.host.mjs (table c261455; its digest is shown in the app's
-Settings > Detection rules card) and the generated search macros webprint_cisa_* in
-default/macros.conf. The indicator values (addresses, domains, hashes, tool names, user
+appserver/static/pages/engine.host.mjs and webprint.js (table c261455; its digest is shown in
+the app's Settings > Detection rules card), stored in a reversible text encoding (wp-r18-v1)
+whose decoded content is the CISA-derived table, and the generated search macros
+webprint_cisa_* in default/macros.conf. The indicator values (addresses, domains, hashes, tool names, user
 agents) are detection data: they are matched against log fields in the browser and in the
 search, and never contacted. The rule itself is not shipped and not executed.
 

@@ -5565,7 +5565,13 @@ NOTICE          CISA attribution (US Government work, TLP:CLEAR)
 ```
 
 `webprint rules compile` writes `compiled/c261455.py`, the browser copy
-`splunk/ui/src/engine/generated/cisa_c261455.json` and `macros.conf`; `check` verifies the
+`splunk/ui/src/engine/generated/cisa_c261455.json` and `macros.conf`. The browser copy is the
+wp-r18-v1 wrapper `{encoding, prefix, digest, table}` (`compile.encode_table`): every string
+value ROT13/ROT5 with `.` and `~` swapped, reversed by code point; self-inverse, so the engine
+decodes it at its first matcher (`splunk/ui/src/engine/r18.js`). It keeps the indicator values
+out of the packaged files in plaintext for antivirus heuristics (splunk/APPINSPECT.md "AV /
+Defender hygiene") and is not a security control. `digest` stays the sha256 of the plaintext
+canonical table, so the tag does not change. `check` verifies the
 sha256, a byte-identical recompile, the overrides and the egress agreement; `list [--json]`,
 `show ID`, `vectors [--write]` (the frozen vectors, copied to
 `splunk/ui/test/fixtures/cisa_vectors.json`) and `test FILE...` (ids per raw record). The table

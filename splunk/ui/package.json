@@ -13,6 +13,7 @@
     "build": "node build.mjs",
     "package": "node build.mjs && node package.mjs",
     "check": "node tools/check_package.mjs",
+    "avscan": "node tools/av_scan.mjs",
     "gate": "node build.mjs && node package.mjs && node tools/check_package.mjs && sh tools/appinspect.sh",
     "parity": "cd ../.. && python -m pytest -q tests/test_js_parity.py",
     "browser": "node --test test/browser/*.spec.cjs",

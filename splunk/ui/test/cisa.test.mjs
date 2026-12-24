@@ -282,3 +282,49 @@ test("F2: a shared-egress address mentioned in text is weak; a listed one medium
   assert.equal(m.info("c261455:87", "afd").strength, "medium");
   assert.equal(m.info("c261455:131;c261455:296", "afd").strength, "medium");
 });
+
+// ---- wp-r18-v1: the packaged table is encoded (src/engine/r18.js, webprint/rules/compile.py)
+import { r18, decodeTable, encodeTable, R18_ENCODING } from "../src/engine/r18.js";
+import { dumps } from "../src/engine/pyjson.js";
+import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
+
+const REPO = join(here, "..", "..", "..");
+const RAW = JSON.parse(readFileSync(join(here, "..", "src", "engine", "generated", "cisa_c261455.json"), "utf8"));
+const R18_FIXTURES = ["", "a", "Zz", "0123456789", "1.2.3.4", "a~b.c", "x\ny\t", "\u00e9t\u00e9 \u4e2d\u6587", "\u{1f600}ab", "\u212a\u017f", "${jndi:", "ARTEX/UNTRUSTED_OUTPUT"];
+const py = (code) => execFileSync("python3", ["-c", code], { cwd: REPO, encoding: "utf8", maxBuffer: 1 << 26 });
+
+test("r18: self-inverse, length-preserving, wrapper shape", () => {
+  for (const s of R18_FIXTURES) { assert.equal(r18(r18(s)), s); assert.equal([...r18(s)].length, [...s].length); }
+  assert.equal(r18("Ab9.~"), ".~4oN");
+  assert.deepEqual(Object.keys(RAW).sort(), ["digest", "encoding", "prefix", "table"]);
+  assert.equal(RAW.encoding, R18_ENCODING);
+  assert.throws(() => decodeTable({ ...RAW, encoding: "rot13" }), /unknown CISA table encoding/);
+  assert.deepEqual(decodeTable(encodeTable(TABLES.c261455)), TABLES.c261455);
+});
+
+test("r18: JS equals Python on the fixtures", () => {
+  const got = JSON.parse(py(`import json,sys; from webprint.rules.compile import r18; print(json.dumps([r18(s) for s in json.loads(sys.argv[1])]))`.replace("sys.argv[1]", JSON.stringify(JSON.stringify(R18_FIXTURES)))));
+  assert.deepEqual(got, R18_FIXTURES.map(r18));
+});
+
+test("decoded table: digest is the sha256 of the plaintext, TABLES is decoded once", () => {
+  const t = TABLES.c261455;
+  assert.equal(TABLES.c261455, t, "cached");
+  const { digest, ...rest } = t;
+  assert.equal(createHash("sha256").update(dumps(rest, { item: ",", key: ":" }), "utf8").digest("hex"), digest);
+  assert.equal(digest, RAW.digest);
+  assert.equal(t.prefix, "c261455");
+});
+
+test("decoded table deep-equals Python's compiled TABLE, key order included", () => {
+  const text = py("import json; from webprint.rules.compiled.c261455 import TABLE; print(json.dumps(TABLE, ensure_ascii=False, sort_keys=True))");
+  assert.equal(JSON.stringify(TABLES.c261455), JSON.stringify(JSON.parse(text)));
+});
+
+test("encoded file: no indicator value of 6+ characters in plaintext", () => {
+  const text = readFileSync(join(here, "..", "src", "engine", "generated", "cisa_c261455.json"), "utf8");
+  const leaks = TABLES.c261455.indicators.map((i) => i.value).filter((v) => [...v].length >= 6 && text.includes(v));
+  // the clause_strength key UNTRUSTED_OUTPUT is a table key (keys are not encoded)
+  assert.deepEqual(leaks, ["UNTRUSTED_OUTPUT"]);
+});

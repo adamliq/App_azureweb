@@ -16,6 +16,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bundledPackages, buildNotices } from "./tools/notices.mjs";
 import { forbiddenIn, badWorkers } from "./tools/rules.mjs";
+import { avScan } from "./tools/av_scan.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const splunkDir = join(here, "..");
@@ -63,14 +64,19 @@ const common = {
   loader: { ".css": "text", ".json": "json" },
   jsx: "automatic", jsxImportSource: "preact",
 };
+// the first line of both bundles: what the file is, for anyone (or any scanner) reading it. No URL.
+const BANNER = {
+  "webprint.js": `/* webprint ${version}: Splunk app UI bundle (webprint.js), built by splunk/ui/build.mjs. Detection data and UI code only; network calls only to relative same-origin paths (Splunk REST). */`,
+  "engine.host.mjs": `/* webprint ${version}: Splunk app engine worker bundle (engine.host.mjs), built by splunk/ui/build.mjs. Detection data and engine code only; network calls only to relative same-origin paths (Splunk REST). */`,
+};
 
 export const WORKER_SHELL = '// webprint worker shell: one module for the engine, pool and render workers (role by name).\nimport { start } from "./engine.host.mjs";\nstart(self);\n';
 
 async function bundleTo(dir) {
   mkdirSync(dir, { recursive: true });
   const builds = await Promise.all([
-    esbuild.build({ ...common, entryPoints: [join(here, "src/ui/main.jsx")], outfile: join(dir, "webprint.js"), format: "iife" }),
-    esbuild.build({ ...common, entryPoints: [join(here, "src/render/entry.js")], outfile: join(dir, "engine.host.mjs"), format: "esm" }),
+    esbuild.build({ ...common, entryPoints: [join(here, "src/ui/main.jsx")], outfile: join(dir, "webprint.js"), format: "iife", banner: { js: BANNER["webprint.js"] } }),
+    esbuild.build({ ...common, entryPoints: [join(here, "src/render/entry.js")], outfile: join(dir, "engine.host.mjs"), format: "esm", banner: { js: BANNER["engine.host.mjs"] } }),
   ]);
   writeFileSync(join(dir, "engine.worker.mjs"), WORKER_SHELL);
   return builds;
@@ -97,6 +103,9 @@ for (const f of ["webprint.js", "engine.host.mjs", "engine.worker.mjs"]) {
   for (const w of badWorkers(text)) { console.error(`  worker not from engine.worker.mjs in ${f}: ${w}`); bad++; }
   if (/[^\x09\x0a\x0d\x20-\x7e]/.test(text)) { console.error(`  ${f} is not ASCII`); bad++; }
 }
+// the antivirus-trigger gate (tools/av_scan.mjs): no CISA plaintext, no curated trigger, after the minifier
+const av = avScan(["webprint.js", "engine.host.mjs", "engine.worker.mjs"].map((f) => ({ path: `appserver/static/pages/${f}`, text: readFileSync(join(outDir, f), "latin1") })));
+for (const f of av.findings) { console.error(`  AV TRIGGER in ${f.path}: ${f.check}: ${f.detail}`); bad++; }
 if (bad && !dev) { console.error("build: forbidden patterns in the bundles"); process.exit(1); }
 console.log(`bundled packages: ${[...used.keys()].join(", ")}`);
 // the package list check_package compares with THIRD-PARTY-NOTICES.txt

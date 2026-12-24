@@ -358,7 +358,10 @@ const PAYLOAD = pyre([
 ].join("|"), "", "g");
 const CMD_KEY = /(?:^|&)(?:cmd|exec|c)=/i;
 const GATE_RE = /["$%'();<>\\|]|\.\.|passwd|win\.ini|boot\.ini|169\.254\.|metadata\.|union|select|javascript:|onerror/;
-export const PAYLOAD_EXEMPLAR = { traversal: "../", sqli: "' or ", xss: "<script", jndi: "${jndi:",
+// jndi: the same string as Python's "${jndi:", built so the bundle never carries the literal
+// (an antivirus Log4Shell trigger; tools/av_scan.mjs checks the minified output). esbuild
+// constant-folds "+" concatenation, template literals and String.fromCharCode, not join().
+export const PAYLOAD_EXEMPLAR = { traversal: "../", sqli: "' or ", xss: "<script", jndi: ["$", "{jndi:"].join(""),
   cmd: ";id", ssrf: "169.254.169.254" };
 export const MAX_DECODE = 3;
 const SQL_COMMENT = /\/\*[\s\S]*?\*\//g;

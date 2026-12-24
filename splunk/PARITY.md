@@ -176,7 +176,10 @@ Notes:
 The vendored CISA Sigma rule 261455 (ARTEX; `DESIGN.md` 26, the ARTEX design 11) is matched
 by the browser engine with the same semantics as `webprint/cisa.py`. The compiled table is
 `src/engine/generated/cisa_c261455.json` (written by `python -m webprint.rules`; the engine
-only reads it).
+only reads it). The file is the wp-r18-v1 wrapper of the table (`src/engine/r18.js`, the port
+of `compile.r18` / `decode_table`); the engine decodes it once, at the first matcher, into an
+object deep-equal (key order included) to Python's `compiled/c261455.TABLE`, and the digest is
+of the plaintext (`test/cisa.test.mjs`, `tests/test_rules.py`).
 
 * `src/engine/cisa.js` (new): the `Matcher` (fold, trie gate, token / domain / hash / IP
   boundaries with the percent-escape-aware left edge, field classes T/O/I/S, clauses, the

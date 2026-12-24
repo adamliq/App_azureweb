@@ -14,7 +14,9 @@ CISA Sigma rule 261455 r1v1 "Detects ARTEX Framework IOCs and TTPs" (TLP:CLEAR)
              US Government (17 U.S.C. 105); TLP:CLEAR permits unrestricted disclosure.
              Vendored unmodified with CISA attribution; the compiled indicator tables
              (webprint/rules/compiled/c261455.py, splunk/ui/src/engine/generated/cisa_c261455.json)
-             and the generated Splunk macros are derived data.
+             and the generated Splunk macros are derived data. The browser copy
+             (cisa_c261455.json, and the app bundles built from it) is stored in a reversible
+             text encoding (wp-r18-v1); its decoded content is the CISA-derived table.
 
   The Splunk app package (splunk/dist/webprint-<version>.spl) carries the same attribution in
   its THIRD-PARTY-NOTICES.txt ("Third-party data: cisa-261455", from

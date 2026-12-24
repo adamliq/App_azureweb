@@ -51,7 +51,7 @@ Contents:
 | D8 | Large windows are pulled in **time slices** (default one hour, sized from a census). Each slice is a checkpoint. A baseline larger than the row budget is built from a **sampled window plan** (whole time blocks, never sampled events) and grown with `learn`. | Bounded memory and transfer; sessions stay whole inside a block, so parity is unaffected. |
 | D9 | One page bundle serves Splunk, the GitHub Pages demo and the local test harness; only the **source** differs (Splunk REST, static IR files, uploaded files). | The demo then runs the real engine, and the tests drive the same code. |
 | D10 | AppInspect `cloud` and `private_victoria` tags are a **hard release gate**: 0 error, 0 failure, 0 future_failure; every warning fixed or justified in `splunk/APPINSPECT.md`. | Orchestrator decision 7. |
-| D11 | Never ship `eval`, `new Function`, string timers, `blob:`/`data:` scripts, remote `import()`, or external URLs. Workers start only from the app's own `engine.worker.mjs`. The WASM module is embedded as base64 inside `engine.host.mjs` and compiled at run time. | Splunk Cloud vetting, fortiprint's `check_package` rules, and strict-CSP proxies. |
+| D11 | Never ship `eval`, `new Function`, string timers, `blob:`/`data:` scripts, remote `import()`, or external URLs. Workers start only from the app's own `engine.worker.mjs`. The WASM module is embedded as base64 inside `engine.host.mjs` and compiled at run time (the AV gate pins it by sha256, 15.3). | Splunk Cloud vetting, fortiprint's `check_package` rules, and strict-CSP proxies. |
 | D12 | The LLM analyst does not run in the browser (it would be an external call). The heuristic analyst runs in the browser, with parity. The page offers "Copy LLM prompt". | No external network calls from the app. |
 
 ---
@@ -1535,7 +1535,13 @@ enabled, no KV store collections, no Python, no binaries.
   esbuild's legal comments, and `licenses/` fallbacks (fortiprint's generator).
 * The build fails on `eval(`, `new Function`, `Function(`, string timers, `document.write`,
   `blob:`, `data:text/javascript`, `importScripts`, `instantiateStreaming`, `compileStreaming`
-  and absolute URLs other than documentation and XML namespace URIs.
+  and absolute URLs other than documentation and XML namespace URIs, and on any finding of the
+  antivirus-trigger gate (`tools/av_scan.mjs`, 15.3) in the minified bundles.
+* Both bundles open with a banner comment (app, version, the file's role, the build script; no
+  URL).
+* The CISA tables (`src/engine/generated/cisa_<prefix>.json`) are imported in the wp-r18-v1
+  encoding (24.1) and decoded at run time by `engine/r18.js`, so no indicator value is in a
+  bundle in plaintext.
 
 ### 15.2 Packaging (`package.mjs`, D; fortiprint's, extended)
 
@@ -1558,6 +1564,7 @@ Two runs give identical bytes (tested).
 | Data | IP literals only in 192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24, 127.0.0.0/8 and CIDR examples in the config defaults reviewed in `APPINSPECT.md`; no demo or synthetic data in the package |
 | Size | bundles ASCII-only, lines ≤ 500 characters, total package < 25 MB (WARN above 10 MB) |
 | Notices | every package in the metafile has an entry in `THIRD-PARTY-NOTICES.txt` |
+| Antivirus | `tools/av_scan.mjs` (also `npm run avscan [-- file.spl]`): no CISA plaintext (indicator values and needles of 6+ characters, rule title and description, ipset and egress entries) outside the `webprint_cisa_core/web/extras` stanzas of `macros.conf` (the rule title is allowed in `THIRD-PARTY-NOTICES.txt`); no curated trigger (EICAR, AMSI/ETW bypass names, the mimikatz family, PowerShell cradles and encoded command lines, certutil downloads, `${jndi:`, webshell bodies, reverse shells, miner markers, base64 PE/ELF/gzip/zip headers); no base64 run of 1000+ characters or base64 WebAssembly other than the inline kernel, pinned by sha256 (APPINSPECT.md "AV / Defender hygiene") |
 
 ### 15.4 The AppInspect gate (`tools/appinspect.sh`, D)
 
@@ -3248,7 +3255,11 @@ matching rules, engine effects); this section is the shared contract.
 
 1. Compiled table, format 1: `webprint/rules/compiled/c261455.py` and its browser copy
    `src/engine/generated/cisa_c261455.json` (both from `webprint rules compile`); tag
-   `c261455@<digest12>`.
+   `c261455@<digest12>`. The browser copy is the wp-r18-v1 wrapper `{encoding: "wp-r18-v1",
+   prefix, digest, table}`: every string value of `table` ROT13 on letters, ROT5 on digits,
+   `.` and `~` swapped, then reversed by code point (self-inverse; keys unchanged).
+   `engine/cisa.js` `TABLES.<prefix>` decodes it lazily, once per realm, into the plaintext
+   table; `digest` is the sha256 of the plaintext canonical table, as in Python.
 2. IR v3: `NSLOTS = 30`, `IOC_SLOT = 29` (`ir_schema.json` `ioc_slot`, `ioc_key`,
    `slice_category`, type `ioc`). f29 = `""` or `c261455@<digest12>|<id>[@a](;<id>[@a])*`,
    <= 64 ids by priority tier then id number, emitted in id-number order. `~drop` rows: f29

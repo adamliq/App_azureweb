@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { decodeTable } from "../src/engine/r18.js";
 
 // Script rules shared by build.mjs (fails the build) and tools/check_package.mjs (fails the
 // package): DESIGN.md 15.1 and 15.3.
@@ -93,8 +94,8 @@ export function strayIps(text, ranges = ALLOWED_IP_RANGES) {
 
 /**
  * CISA detection data (APPINSPECT.md, design 7.4): the compiled rule tables the engine bundles
- * (src/engine/generated/cisa_<prefix>.json) list public indicator addresses and the rule's
- * reference URLs. They are matched against log fields and shown as text; nothing connects to
+ * (src/engine/generated/cisa_<prefix>.json, wp-r18-v1 encoded, decoded here) list public
+ * indicator addresses and the rule's reference URLs. They are matched against log fields and shown as text; nothing connects to
  * them (every fetch is relative, checked separately). They are allowed in a file only when the
  * file carries that table's digest, so a stray copy of an address elsewhere is still caught.
  *   -> [{prefix, digest, ips: Set, hosts: Set}]
@@ -104,7 +105,9 @@ export function cisaTables(dir) {
   let names = [];
   try { names = readdirSync(dir).filter((n) => /^cisa_c\d+\.json$/.test(n)).sort(); } catch { return out; }
   for (const n of names) {
-    const t = JSON.parse(readFileSync(join(dir, n), "utf8"));
+    const w = JSON.parse(readFileSync(join(dir, n), "utf8"));
+    // the file is the wp-r18-v1 wrapper (src/engine/r18.js); the sets are of the decoded table
+    const t = w && typeof w.encoding === "string" ? decodeTable(w) : w;
     if (typeof t.digest !== "string" || !/^[0-9a-f]{64}$/.test(t.digest)) continue;
     // every IPv4 literal of the table text: the listed addresses, the shared-egress ranges and
     // addresses inside other indicator values (URLs, command lines)

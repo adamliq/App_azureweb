@@ -532,7 +532,7 @@ matching off.
 2. `python -m webprint.rules check` lists every free-form value that has no reviewed entry in
    `overrides.yaml`; add each with its category, mode (`token` for tool names) and confidence.
 3. `python -m webprint.rules compile --keep-ids <the previous table JSON>` writes the table
-   (`webprint/rules/compiled/`), the browser copy and `macros.conf`, keeping the ids of values
+   (`webprint/rules/compiled/`), the browser copy (wp-r18-v1 encoded) and `macros.conf`, keeping the ids of values
    that did not change; `python -m webprint.rules vectors` re-runs the frozen vectors
    (`--accept --write` once a changed expectation is reviewed).
 4. Rebuild and redeploy the app (`cd splunk/ui && npm run package`). Reports name the table by
@@ -812,6 +812,13 @@ this on every path against `python -m webprint.ir run` on the same Splunk output
   `webprint-<version>-<commit>.spl` per release with its sha256 (newest version is the latest).
 * Design: [splunk/DESIGN.md](splunk/DESIGN.md); parity: [splunk/PARITY.md](splunk/PARITY.md);
   vetting: [splunk/APPINSPECT.md](splunk/APPINSPECT.md).
+* **Antivirus hygiene.** The package carries the CISA indicator table only in a reversible text
+  encoding (wp-r18-v1; decoded in the browser, the digest and every report unchanged), and
+  `npm run avscan` (also inside the build and `npm run gate`) fails on CISA plaintext outside
+  the `webprint_cisa_*` macros, on common antivirus triggers (download cradles, webshell bodies,
+  EICAR, credential-dumping names) and on embedded base64 binaries other than the pinned WASM
+  kernel. Before a release, scan the unpacked .spl with Microsoft Defender on Windows
+  (splunk/README.md "Build and package"; APPINSPECT.md "AV / Defender hygiene").
 * `python -m webprint.ir` projects raw logs to the app's rows, fetches them from Splunk
   (`ir fetch`), and runs the browser's flow in Python (`ir run`), so a result seen in the
   browser can be reproduced here.

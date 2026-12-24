@@ -113,3 +113,39 @@ def test_cli_list_show_and_vectors(capsys):
     assert main(["show", "320"]) == 0
     assert "artex-agent" in capsys.readouterr().out
     assert main(["vectors"]) == 0
+
+
+# ---- wp-r18-v1: the browser copy is encoded (splunk/APPINSPECT.md "AV / Defender hygiene")
+
+JS_TABLE = ROOT / "splunk" / "ui" / "src" / "engine" / "generated" / "cisa_c261455.json"
+
+
+def test_r18_is_self_inverse_and_one_to_one():
+    for s in ["", "Ab9.~", "1.2.3.4", "a~b", "x\ny", "\u00e9t\u00e9 \u4e2d", "\U0001f600ab", "${jndi:"]:
+        assert C.r18(C.r18(s)) == s
+        assert len(C.r18(s)) == len(s)
+    assert C.r18("Ab9.~") == ".~4oN"
+
+
+def test_encoded_table_round_trip_and_digest():
+    t = rules.table("c261455")
+    w = C.encode_table(t)
+    assert set(w) == {"encoding", "prefix", "digest", "table"}
+    assert w["encoding"] == C.R18_ENCODING and w["digest"] == t["digest"]
+    d = C.decode_table(w)
+    assert d == t and list(d) == sorted(t)
+    body = {k: v for k, v in d.items() if k != "digest"}
+    assert hashlib.sha256(C.canon(body).encode("utf-8")).hexdigest() == t["digest"]
+    assert C.decode_table(json.loads(JS_TABLE.read_text(encoding="utf-8"))) == t
+    with pytest.raises(ValueError, match="encoding"):
+        C.decode_table({**w, "encoding": "rot13"})
+
+
+def test_table_json_is_ascii_and_carries_no_indicator_plaintext():
+    t = rules.table("c261455")
+    text = C.table_json(t)
+    assert text.isascii()
+    assert text == JS_TABLE.read_text(encoding="utf-8")
+    leaks = sorted({i["value"] for i in t["indicators"] if len(i["value"]) >= 6 and i["value"] in text})
+    assert leaks == ["UNTRUSTED_OUTPUT"]   # a clause_strength key: keys are not encoded
+    assert t["rule"]["title"] not in text and t["rule"]["description"] not in text

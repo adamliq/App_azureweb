@@ -3,7 +3,8 @@
 // generated SPL block (`webprint_cisa_web` / `webprint_cisa_extras`) on the same record.
 //
 // A compiled table (engine/generated/cisa_<prefix>.json, written by `python -m webprint.rules
-// compile`; data, nothing in it is executed) is matched against the *raw* record, before any
+// compile`; data, nothing in it is executed; stored wp-r18-v1 encoded and decoded once per realm,
+// the first time a matcher or TABLES.<prefix> reads it: engine/r18.js) is matched against the *raw* record, before any
 // projection, and only indicator ids leave this module:
 //
 // * Matcher.slot(rec, src): the ids of the record's text (T / O) and slot-only IP fields
@@ -18,6 +19,7 @@
 // Values are matched whole (no truncation); Python's str lengths (code points) only decide the
 // per-value cache here, never a result.
 import C261455 from "./generated/cisa_c261455.json" with { type: "json" };
+import { decodeTable } from "./r18.js";
 import { dumps, pyStr, pyLoads, PyFloat } from "./pyjson.js";
 import { pyStrip, lower } from "./pystr.js";
 import { parseIp, parseNet } from "./net.js";
@@ -25,7 +27,17 @@ import CAT from "./generated/catalogue.json" with { type: "json" };
 const CISA_CATEGORY_IDS = CAT.CISA_CATEGORY_IDS || {};
 import { levelMap } from "./parser.js";
 
-export const TABLES = Object.freeze({ c261455: C261455 });
+// the bundled tables by prefix: lazy getters that decode the wrapper once and cache the table
+// (deep-equal, key order included, to the plaintext JSON the compiler hashes)
+function lazyTables(wrapped) {
+  const o = {};
+  for (const [p, w] of Object.entries(wrapped)) {
+    let t = null;
+    Object.defineProperty(o, p, { enumerable: true, get: () => t || (t = decodeTable(w)) });
+  }
+  return Object.freeze(o);
+}
+export const TABLES = lazyTables({ c261455: C261455 });
 export const DEFAULT_RULES = Object.freeze(["c261455"]);
 
 export const CELL_RE = /^(c\d+)@([0-9a-f]{12})\|(c\d+:\d+(?:@a)?(?:;c\d+:\d+(?:@a)?)*)$/;

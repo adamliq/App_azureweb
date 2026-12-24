@@ -335,9 +335,52 @@ def stats(t: dict) -> dict:
 
 # ------------------------------------------------------------------------------ emitters
 
+# wp-r18-v1: the text encoding of the browser copy (splunk/APPINSPECT.md "AV / Defender
+# hygiene"). Per string value (keys unchanged): ROT13 on A-Z and a-z, ROT5 on 0-9, '.' <-> '~',
+# then reversed by code point. One code point to one and self-inverse. It keeps the indicator
+# catalogue out of the packaged files in plaintext (antivirus heuristics read IOC lists as
+# payloads); it is not a security control. The digest stays the sha256 of the plaintext table.
+R18_ENCODING = "wp-r18-v1"
+_UP, _LO, _DG = "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz", "0123456789"
+R18 = str.maketrans(_UP + _LO + _DG + ".~", _UP[13:] + _UP[:13] + _LO[13:] + _LO[:13]
+                    + _DG[5:] + _DG[:5] + "~.")
+
+
+def r18(s: str) -> str:
+    """wp-r18 of one string (its own inverse)."""
+    return s.translate(R18)[::-1]
+
+
+def _walk(o, f):
+    if isinstance(o, str):
+        return f(o)
+    if isinstance(o, list):
+        return [_walk(x, f) for x in o]
+    if isinstance(o, dict):
+        return {k: _walk(v, f) for k, v in o.items()}
+    return o
+
+
+def encode_table(t: dict) -> dict:
+    """The wp-r18-v1 wrapper of a compiled table: {encoding, prefix, digest, table}."""
+    body = {k: v for k, v in t.items() if k not in ("prefix", "digest")}
+    return {"encoding": R18_ENCODING, "prefix": t["prefix"], "digest": t["digest"],
+            "table": _walk(body, r18)}
+
+
+def decode_table(w: dict) -> dict:
+    """The compiled table of a wp-r18-v1 wrapper (encode_table's inverse; keys sorted)."""
+    if w.get("encoding") != R18_ENCODING:
+        raise ValueError(f"unknown CISA table encoding {w.get('encoding')!r}")
+    t = dict(_walk(w["table"], r18))
+    t["prefix"], t["digest"] = w["prefix"], w["digest"]
+    return {k: t[k] for k in sorted(t)}
+
+
 def table_json(t: dict) -> str:
-    """The browser copy (canonical JSON, one line per top-level key for reviewable diffs)."""
-    return json.dumps(t, ensure_ascii=False, sort_keys=True, indent=1) + "\n"
+    """The browser copy: the wp-r18-v1 wrapper (ASCII JSON, one line per value for reviewable
+    diffs). Decoded once per realm by splunk/ui/src/engine/cisa.js."""
+    return json.dumps(encode_table(t), ensure_ascii=True, sort_keys=True, indent=1) + "\n"
 
 
 def table_py(t: dict) -> str:

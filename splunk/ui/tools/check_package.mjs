@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { readSpl, parseConf, checkVersions, APP } from "../package.mjs";
 import { forbiddenIn, badWorkers, HARMLESS_HOSTS, joinContinuations, cisaTables, strayIpsCisa, urlHostsCisa } from "./rules.mjs";
+import { avScan } from "./av_scan.mjs";
 
 const here = dirname(dirname(fileURLToPath(import.meta.url)));
 const distDir = join(here, "..", "dist");
@@ -200,6 +201,9 @@ export function checkPackage(file, { bundlePackages = null } = {}) {
 
   // ---- size
   const total = files.reduce((a, e) => a + e.size, 0);
+  // the antivirus-trigger gate (tools/av_scan.mjs; APPINSPECT.md "AV / Defender hygiene")
+  const av = avScan(files.map((e) => ({ path: rel(e), text: e.data.toString("latin1") }))).findings;
+  ok(!av.length, "no antivirus triggers (CISA plaintext outside the macros.conf CISA stanzas, cradles, webshell bodies, EICAR, base64 binaries except the pinned kernel)", av.slice(0, 4).map((f) => `${f.path}: ${f.check}`).join(" | "));
   ok(total < 25 * 2 ** 20, "unpacked size under 25 MB", `${(total / 2 ** 20).toFixed(2)} MB`);
   ok(total < 10 * 2 ** 20, "unpacked size under 10 MB", `${(total / 2 ** 20).toFixed(2)} MB`, warn);
   return results;
