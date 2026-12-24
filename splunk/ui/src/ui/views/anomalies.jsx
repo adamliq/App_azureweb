@@ -17,6 +17,8 @@ export const anomalyTable = (onInvestigate, withCisa = true) => [
   { key: "risk", label: "Risk", width: 80, num: true, render: (r) => <Risk score={r.risk} /> },
   { key: "entity", label: "Entity", width: 200, render: (r) => <EntityCell entity={r.entity} onInvestigate={onInvestigate} /> },
   { key: "verdict", label: "Verdict", width: 132, render: (r) => <Verdict verdict={r.verdict} />, title: (r) => VERDICT_LABEL[r.verdict] || r.verdict },
+  { key: "exec", label: "Execution", width: 132, render: (r) => (r.exec ? <span>{r.exec}</span> : <span class="wp-muted">{"\u2013"}</span>),
+    title: () => "How the session was run (per session). Descriptive only: never changes the risk or the verdict." },
   { key: "cisa", label: "CISA", width: 104, render: (r) => (r.cisa ? <CisaBadge c={r.cisa} compact /> : ""), title: (r) => (r.cisa ? cisaTitle(r.cisa) : "no CISA rule indicator") },
   { key: "display", label: "What", width: 220, grow: true, sortable: false, render: (r) => <span>{r.display}</span> },
   { key: "types", label: "Types", width: 96, render: (r) => <TypeChips types={r.types} />, title: (r) => (r.types || []).join(", ") || "normal" },

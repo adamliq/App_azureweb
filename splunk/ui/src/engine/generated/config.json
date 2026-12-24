@@ -849,6 +849,42 @@
    "type": "int"
   },
   {
+   "default": 10,
+   "exec": false,
+   "name": "exec_min_req",
+   "type": "int"
+  },
+  {
+   "default": 0.3,
+   "exec": false,
+   "name": "cv_machine",
+   "type": "float"
+  },
+  {
+   "default": 1.0,
+   "exec": false,
+   "name": "cv_human",
+   "type": "float"
+  },
+  {
+   "default": 120,
+   "exec": false,
+   "name": "thr_r60",
+   "type": "int"
+  },
+  {
+   "default": 4,
+   "exec": false,
+   "name": "thr_conc",
+   "type": "int"
+  },
+  {
+   "default": 20,
+   "exec": false,
+   "name": "thr_disc",
+   "type": "int"
+  },
+  {
    "default": 48,
    "exec": false,
    "name": "archetype_k",

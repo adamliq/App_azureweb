@@ -6,7 +6,7 @@
 // the demo. Everything here is deterministic: sorts end with the session id, never with input
 // order or timing.
 
-import { TABLES, patternInfo } from "../labels.js";
+import { TABLES, patternInfo, execCell } from "../labels.js";
 import { buildPrompt, primaryType, SYSTEM_PROMPT } from "../../engine/prompt.js";
 import { lookupReport, lookupRows } from "../../engine/lookup.js";
 import { ipsPage, ipsSummary, ipRow, ipRows } from "./ips.js";
@@ -88,6 +88,7 @@ export class ReportModel {
         campaign: x.campaign?.id ?? (typeof x.campaign === "string" ? x.campaign : null),
         pattern: mp[0]?.id || null, patterns: mp.map((m) => m.id),
         archetype: x.archetype?.id || null, signals: sig, cisa: cisaRow(an?.cisa ?? res?.cisa),
+        ...execOf(an?.classification?.execution, res?.cls),
       });
     }
     rows.sort((a, b) => cmpStr(a.sid, b.sid));
@@ -121,6 +122,7 @@ export class ReportModel {
       hasResults: Array.isArray(r.results) && r.results.length > 0,
       target: r.target && typeof r.target === "object" ? r.target : null,
       cisa: cisaSummary(r),
+      classify: classifySummary(r),
       hasContext: !!ctxOf(r),
     };
   }
@@ -189,6 +191,7 @@ export class ReportModel {
       && (!f.archetype || x.archetype === f.archetype)
       && (!f.signal || x.signals.includes(f.signal))
       && (!f.cisa || cisaWant(x.cisa, f.cisa))
+      && (!f.exec || x.exec === f.exec)
       && (!f.sessions || f.sessions.includes(x.sid))
       && (f.minRisk === undefined || f.minRisk === null || (x.risk ?? 0) >= f.minRisk)
       && (!text || x.entity.toLowerCase().includes(text) || x.sid.toLowerCase().includes(text) || x.display.toLowerCase().includes(text)
@@ -201,6 +204,7 @@ export class ReportModel {
       risk: (x) => x.risk ?? -1, start: (x) => x.start, nn_score: (x) => (x.nn === null ? 2 : x.nn), requests: (x) => x.requests,
       entity: (x) => x.entity, types: (x) => x.types.join(","), verdict: (x) => VERDICT_RANK[x.verdict] || 0,
       campaign: (x) => x.campaign || "", pattern: (x) => x.pattern || "", cisa: (x) => cisaRank(x.cisa),
+      exec: (x) => x.execCell || "",
     }[key];
     if (!val) throw new Error(`unknown sort key ${key}`);
     return (a, b) => {
@@ -224,7 +228,7 @@ export class ReportModel {
       types: page.map((x) => x.types), cluster: page.map((x) => x.cluster), pattern: page.map((x) => x.pattern),
       campaign: page.map((x) => x.campaign), archetype: page.map((x) => x.archetype),
       anomaly: Uint8Array.from(page, (x) => (x.anomaly ? 1 : 0)), signals: page.map((x) => x.signals),
-      cisa: page.map((x) => x.cisa),
+      cisa: page.map((x) => x.cisa), exec: page.map((x) => x.execCell),
     };
     return { total: all.length, offset, columns: cols };
   }
@@ -463,4 +467,19 @@ export function parseReportText(text) {
   const results = t.split(/\r?\n/).filter((l) => l.trim()).map((l) => JSON.parse(l));
   if (!results.length || typeof results[0].session_id !== "string") throw new Error("not a webprint report or results JSONL");
   return { anomalies: results.filter((x) => x.types?.length), results, sessions: results.length };
+}
+
+/** The execution cell of a row: from the anomaly's classification, else the results row's cls */
+function execOf(ex, cls) {
+  if (ex && ex.primary) return { exec: ex.primary, execCell: execCell(ex) };
+  if (cls && cls.p) return { exec: cls.p, execCell: execCell(cls) };
+  return { exec: null, execCell: "" };
+}
+
+/** report.classify for the Overview: counts, unknown shares and caveats (null for older reports) */
+function classifySummary(r) {
+  const c = r.classify;
+  if (!c || typeof c !== "object" || !c.counts) return null;
+  return { counts: c.counts, unknown: c.unknown || null, caveats: c.caveats || [],
+    tc_bands: c.telemetry?.tc_bands || null, not_measurable: c.telemetry?.not_measurable || [] };
 }

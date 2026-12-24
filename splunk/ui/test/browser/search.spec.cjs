@@ -261,6 +261,10 @@ test("targeted run: Analyse one IP in Data, the banner on every tab, parity with
     }
     await page.click("#tab-overview");
     assert.match(await page.textContent('[data-testid="tiles"]'), /Clustersn\/anot evaluated \(targeted run\)/);
+    // the classification card (DESIGN.md 13.14 I): attack tier by execution, unknown shares, caveats
+    await page.waitForSelector('[data-testid="cls-matrix"]');
+    assert.match(await page.textContent('[data-testid="cls-unknown"]'), /Unknown execution: \d+ of \d+ sessions/);
+    assert.match(await page.textContent('[data-testid="cls-ai"]'), /AI tooling recorded \(host telemetry\): 0/);
     await page.click("#tab-patterns");
     await page.click('.wp-seg button:has-text("Emerging, vanished, drift")');
     assert.equal(await page.locator('[data-testid="not-evaluated"]').count(), 3);
@@ -283,6 +287,9 @@ test("search and targeting views have no overflow or overlap at 1280-1920 and 12
         await page.waitForSelector('[data-testid="inv-full-chain"]', { timeout: 60000 });
         await page.locator('.wp-vt[aria-label="Sessions of the search"] .wp-vt-row').first().click();
         await page.waitForTimeout(600);
+        // the session's two-axis classification: the statement never attributes AI from web logs
+        assert.match(await page.textContent('[data-testid="session-statement"]'), /AI involvement unconfirmed\.$/);
+        assert.match(await page.textContent('[data-testid="session-execution"]'), /Adaptive automation/);
         assertClean(await page.evaluate(measure), `investigate ${theme} ${key}`);
         await page.screenshot({ path: path.join(OUT, `search-investigate-${theme}-${key}.png`) });
         await search(page, "999.1.1.1");

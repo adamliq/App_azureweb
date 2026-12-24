@@ -305,6 +305,28 @@ No score, verdict, ranking or campaign changes (only additive keys on the demo).
 | Property loops (500 cases each) against list references, bounded state, schema 1 | `tests/test_xmetrics.py` | pass |
 | Demo report byte-identical with the new keys | `test_demo_report_identical`, `test_demo_stage[...]` | pass |
 
+## Execution classifier: `classification.attack/execution/statement`, `results[].cls`, `report.classify.counts` (2026-12-24)
+
+Classification stage 4 (`webprint/classify.py`, twin `src/engine/classify.js`). The rule table
+is data: `webprint/classify_rules.py` is exported by jsexport to
+`generated/classify_rules.json`, which the JS twin imports, so both engines read the same items,
+weights, thresholds and templates. The classifier uses comparisons and integer sums only (no
+float arithmetic beyond the `tc` percentage, rounded with `round` / `pyRound`). Every session
+gets a packed 32-bit classification in the detect part (`_Live.cls`; attack basis `signals`);
+the reported anomalies replace theirs with the analyst-basis classification, and
+`report.classify.counts` / `.unknown` / `.telemetry.tc_bands` are tallied over all sessions.
+`analyse_all` / `analyseAll` set the final attack tier from the verdict and adjust the counts and
+`results[].cls`. In JS the classification blocks are plain objects (not Maps), so the views read
+an in-browser run and an imported Python report the same way. No score, verdict, ranking or
+campaign changes; the only changed existing field on the demo is `recommended_actions` of the
+two vulnerability-scanner sessions (the adaptive-attack action now follows the classification).
+
+| Check | Where | Result |
+|---|---|---|
+| 111 rule cases (71 hand-built: every label at every confidence, every unknown reason, tc and 1 s caps, claims alone, each AI corroborator, statements; 40 seeded random): classification, packed value, compact cell, counts, attack tiers, LLM clamp | `classify.test.mjs` against `generated/classify_vectors.json` (`rules`) | pass |
+| Demo report and targeted report byte-identical with the classification | `test_demo_report_identical`, `test_targeted_identical` | pass |
+| Behaviour on demo and stream scenarios, property loops (500 cases each) | `tests/test_classify.py` | pass |
+
 ## Tolerances
 
 None in use. `splunk/ui/test/parity_tolerances.json` keeps one reviewed, inactive T1 entry for

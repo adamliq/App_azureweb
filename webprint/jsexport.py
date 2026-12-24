@@ -20,7 +20,7 @@ from pathlib import Path
 from .config import Config, EXEC_FIELDS
 
 FILES = ("config.json", "tables.json", "library.json", "catalogue.json", "vectors.json",
-         "classify_vectors.json", "xmetric_vectors.json")
+         "classify_vectors.json", "xmetric_vectors.json", "classify_rules.json")
 
 
 def _ftype(t) -> str:
@@ -285,7 +285,8 @@ def classify_vectors(seed: int = 23) -> dict:
         h = heuristic_analysis(a, "PATTERN")
         anoms.append({"anomaly": a, "outcome": attack_outcome(a),
                       "risk_factors": h["risk_factors"], "risk_score": h["risk_score"]})
-    return {"kill_chain": kcs, "anomalies": anoms}
+    from .cvectors import rule_vectors
+    return {"kill_chain": kcs, "anomalies": anoms, "rules": rule_vectors()}
 
 
 def xmetric_vectors() -> dict:
@@ -322,6 +323,8 @@ def write(out: Path) -> list[Path]:
     docs["catalogue.json"] = catalogue()
     docs["classify_vectors.json"] = classify_vectors()
     docs["xmetric_vectors.json"] = xmetric_vectors()
+    from .classify_rules import table as classify_table
+    docs["classify_rules.json"] = classify_table()
     paths = []
     for name in FILES:
         p = out / name

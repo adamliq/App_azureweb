@@ -1,0 +1,980 @@
+{
+ "adaptive_groups": [
+  "recovery",
+  "progression",
+  "challenge"
+ ],
+ "adaptive_high": {
+  "active_requests": 50,
+  "rca_classes": 2,
+  "recover_classes": 2
+ },
+ "ai_states": [
+  "unconfirmed",
+  "suspected",
+  "confirmed"
+ ],
+ "attack_families": [
+  "attack",
+  "abuse"
+ ],
+ "attack_signals": [
+  "adaptive_mutation",
+  "agent_ua",
+  "api_key_guessing",
+  "aspnet_probe",
+  "backend_errors",
+  "cache_bust",
+  "cisa_ioc",
+  "credential_stuffing",
+  "distributed_scan",
+  "distributed_stuffing",
+  "failure_burst",
+  "host_sweep",
+  "id_enumeration",
+  "ip_churn_key",
+  "large_upload",
+  "origin_bypass",
+  "path_enumeration",
+  "payload_pattern",
+  "quota_exhaustion",
+  "request_flood",
+  "scanner_ua",
+  "sensitive_route_probe",
+  "sni_mismatch",
+  "stage_progression",
+  "threat_intel_ip",
+  "tls_downgrade",
+  "token_abuse",
+  "unusual_method",
+  "waf_attack",
+  "waf_bypass_success",
+  "waf_rule_family_spread",
+  "waf_then_success",
+  "xff_mismatch"
+ ],
+ "because_max": 12,
+ "behaviour": [
+  "adaptive",
+  "scripted",
+  "interactive"
+ ],
+ "caveat": {
+  "adaptive": "conventional scanners can also adapt; not evidence of AI",
+  "ai_confirmed": "shows the tool was present; does not prove the whole activity was autonomous",
+  "ai_suspected": "behaviour alone supports only low confidence; corroboration is indirect",
+  "interactive": "automation can imitate human pacing; no browser telemetry",
+  "scripted": "may have been written or run with AI help; web logs cannot tell"
+ },
+ "cisa_claim_categories": [
+  "string",
+  "tool",
+  "ua"
+ ],
+ "claim_groups": [
+  "client",
+  "navigation"
+ ],
+ "claim_note": "client-written; not attribution evidence",
+ "claims_max": 8,
+ "coarse_groups": [
+  "timing",
+  "concurrency"
+ ],
+ "coarse_max_w": 2,
+ "confidence": [
+  "low",
+  "medium",
+  "high"
+ ],
+ "corroborator": {
+  "analyst": "analyst label",
+  "campaign": "AI tooling recorded on the campaign by host telemetry",
+  "intel": "CISA-listed address on the direct peer",
+  "ja4": "CISA-listed TLS fingerprint (JA4), not common in the run"
+ },
+ "evidence_max": 12,
+ "groups": [
+  "timing",
+  "volume",
+  "discovery",
+  "concurrency",
+  "sequence",
+  "schedule",
+  "navigation",
+  "client",
+  "adaptation",
+  "recovery",
+  "progression",
+  "challenge"
+ ],
+ "items": [
+  {
+   "contra": false,
+   "group": "timing",
+   "id": "i_cv_high",
+   "label": "interactive",
+   "null": "missing",
+   "src": "observed",
+   "test": {
+    "cfg": "cv_human",
+    "f": "gap_cv",
+    "op": ">="
+   },
+   "text": "irregular timing: gap CV {gap_cv} (at least {=cv_human})",
+   "w": 3
+  },
+  {
+   "contra": false,
+   "group": "timing",
+   "id": "i_shape",
+   "label": "interactive",
+   "null": "missing",
+   "src": "observed",
+   "test": {
+    "all": [
+     {
+      "f": "timing",
+      "op": "==",
+      "v": "interactive"
+     },
+     {
+      "f": "idle_n",
+      "op": ">=",
+      "v": 1
+     }
+    ]
+   },
+   "text": "interactive timing shape with {idle_n} idle period(s)",
+   "w": 2
+  },
+  {
+   "contra": false,
+   "group": "timing",
+   "id": "s_cv_low",
+   "label": "scripted",
+   "null": "missing",
+   "src": "observed",
+   "test": {
+    "all": [
+     {
+      "cfg": "cv_machine",
+      "f": "gap_cv",
+      "op": "<="
+     },
+     {
+      "f": "gap_n",
+      "op": ">=",
+      "v": 20
+     },
+     {
+      "any": [
+       {
+        "f": "res",
+        "op": "==",
+        "v": "ms"
+       },
+       {
+        "f": "zero_gap_share",
+        "op": "<=",
+        "v": 0.5
+       }
+      ]
+     }
+    ]
+   },
+   "text": "machine-regular timing: gap CV {gap_cv} (at most {=cv_machine}) over {gap_n} gaps",
+   "w": 3
+  },
+  {
+   "contra": false,
+   "group": "timing",
+   "id": "s_shape",
+   "label": "scripted",
+   "null": "missing",
+   "src": "observed",
+   "test": {
+    "any": [
+     {
+      "f": "timing",
+      "op": "in",
+      "v": [
+       "periodic",
+       "machine"
+      ]
+     },
+     {
+      "sig": "periodic_beacon"
+     }
+    ]
+   },
+   "text": "periodic or machine timing shape ({timing})",
+   "w": 3
+  },
+  {
+   "contra": true,
+   "group": "timing",
+   "id": "i_x_timing",
+   "label": "interactive",
+   "null": "false",
+   "src": "observed",
+   "test": {
+    "any": [
+     {
+      "all": [
+       {
+        "cfg": "cv_machine",
+        "f": "gap_cv",
+        "op": "<="
+       },
+       {
+        "f": "gap_n",
+        "op": ">=",
+        "v": 20
+       },
+       {
+        "any": [
+         {
+          "f": "res",
+          "op": "==",
+          "v": "ms"
+         },
+         {
+          "f": "zero_gap_share",
+          "op": "<=",
+          "v": 0.5
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "any": [
+       {
+        "f": "timing",
+        "op": "in",
+        "v": [
+         "periodic",
+         "machine"
+        ]
+       },
+       {
+        "sig": "periodic_beacon"
+       }
+      ]
+     }
+    ]
+   },
+   "text": "scripted timing also seen ({timing}, gap CV {gap_cv})",
+   "w": 2
+  },
+  {
+   "contra": true,
+   "group": "timing",
+   "id": "s_x_timing",
+   "label": "scripted",
+   "null": "false",
+   "src": "observed",
+   "test": {
+    "any": [
+     {
+      "cfg": "cv_human",
+      "f": "gap_cv",
+      "op": ">="
+     },
+     {
+      "all": [
+       {
+        "f": "timing",
+        "op": "==",
+        "v": "interactive"
+       },
+       {
+        "f": "idle_n",
+        "op": ">=",
+        "v": 1
+       }
+      ]
+     }
+    ]
+   },
+   "text": "human-like timing also seen ({timing}, gap CV {gap_cv})",
+   "w": 2
+  },
+  {
+   "contra": false,
+   "group": "volume",
+   "id": "i_low_rate",
+   "label": "interactive",
+   "null": "missing",
+   "src": "observed",
+   "test": {
+    "f": "r60_max",
+    "op": "<=",
+    "v": 30
+   },
+   "text": "low request rate: at most {r60_max} requests in any minute",
+   "w": 1
+  },
+  {
+   "contra": false,
+   "group": "volume",
+   "id": "s_rate",
+   "label": "scripted",
+   "null": "missing",
+   "src": "observed",
+   "test": {
+    "cfg": "thr_r60",
+    "f": "r60_max",
+    "op": ">="
+   },
+   "text": "high request rate: {r60_max} requests in one minute (at least {=thr_r60})",
+   "w": 2
+  },
+  {
+   "contra": false,
+   "group": "volume",
+   "id": "s_bursts",
+   "label": "scripted",
+   "null": "missing",
+   "src": "observed",
+   "test": {
+    "f": "burst_share",
+    "op": ">=",
+    "v": 0.5
+   },
+   "text": "share of requests in sub-second bursts: {burst_share}",
+   "w": 2
+  },
+  {
+   "contra": false,
+   "group": "discovery",
+   "id": "i_slow_disc",
+   "label": "interactive",
+   "null": "missing",
+   "src": "observed",
+   "test": {
+    "all": [
+     {
+      "f": "disc_rate",
+      "op": "<=",
+      "v": 6
+     },
+     {
+      "f": "routes_window",
+      "op": "<",
+      "v": 30
+     }
+    ]
+   },
+   "text": "slow route discovery: {disc_rate} new routes per active minute",
+   "w": 2
+  },
+  {
+   "contra": false,
+   "group": "discovery",
+   "id": "s_new_routes",
+   "label": "scripted",
+   "null": "missing",
+   "src": "observed",
+   "test": {
+    "cfg": "thr_disc",
+    "f": "new_routes_60_max",
+    "op": ">="
+   },
+   "text": "{new_routes_60_max} new routes in one minute (at least {=thr_disc})",
+   "w": 3
+  },
+  {
+   "contra": false,
+   "group": "discovery",
+   "id": "s_ids",
+   "label": "scripted",
+   "null": "missing",
+   "src": "observed",
+   "test": {
+    "sig": "id_enumeration",
+    "tag": "monotonic"
+   },
+   "text": "object ids enumerated in increasing order",
+   "w": 3
+  },
+  {
+   "contra": false,
+   "group": "discovery",
+   "id": "s_enum",
+   "label": "scripted",
+   "null": "missing",
+   "src": "observed",
+   "test": {
+    "sigs": [
+     "path_enumeration",
+     "host_sweep",
+     "machine_speed_crawl",
+     "distributed_scan"
+    ]
+   },
+   "text": "path or host enumeration at machine speed",
+   "w": 2
+  },
+  {
+   "contra": false,
+   "group": "concurrency",
+   "id": "i_serial",
+   "label": "interactive",
+   "null": "missing",
+   "src": "observed",
+   "test": {
+    "f": "conc_max",
+    "op": "<=",
+    "v": 2
+   },
+   "text": "at most {conc_max} requests in flight at once",
+   "w": 1
+  },
+  {
+   "contra": false,
+   "group": "concurrency",
+   "id": "s_parallel",
+   "label": "scripted",
+   "null": "missing",
+   "src": "observed",
+   "test": {
+    "all": [
+     {
+      "cfg": "thr_conc",
+      "f": "conc_max",
+      "op": ">="
+     },
+     {
+      "f": "conc_share",
+      "op": ">=",
+      "v": 0.3
+     }
+    ]
+   },
+   "text": "{conc_max} requests in flight at once; share overlapping another: {conc_share}",
+   "w": 3
+  },
+  {
+   "contra": false,
+   "group": "sequence",
+   "id": "s_cluster",
+   "label": "scripted",
+   "null": "false",
+   "src": "observed",
+   "test": {
+    "f": "cluster_nets",
+    "op": ">=",
+    "v": 2
+   },
+   "text": "near-identical sessions from {cluster_nets} networks",
+   "w": 2
+  },
+  {
+   "contra": false,
+   "group": "navigation",
+   "id": "i_ref_self",
+   "label": "interactive",
+   "null": "missing",
+   "src": "claim",
+   "test": {
+    "f": "ref_self_share",
+    "op": ">=",
+    "v": 0.5
+   },
+   "text": "share of requests with a same-site referer: {ref_self_share} (client claim)",
+   "w": 1
+  },
+  {
+   "contra": false,
+   "group": "navigation",
+   "id": "i_static",
+   "label": "interactive",
+   "null": "missing",
+   "src": "observed",
+   "test": {
+    "f": "static_share",
+    "op": ">=",
+    "v": 0.05
+   },
+   "text": "share of static-asset requests: {static_share}",
+   "w": 1
+  },
+  {
+   "contra": false,
+   "group": "navigation",
+   "id": "s_no_ref",
+   "label": "scripted",
+   "null": "missing",
+   "src": "claim",
+   "test": {
+    "f": "ref_none_share",
+    "op": ">=",
+    "v": 0.9
+   },
+   "text": "share of requests with no referer: {ref_none_share} (client claim)",
+   "w": 1
+  },
+  {
+   "contra": false,
+   "group": "navigation",
+   "id": "s_no_static",
+   "label": "scripted",
+   "null": "missing",
+   "src": "observed",
+   "test": {
+    "f": "static_share",
+    "op": "==",
+    "v": 0
+   },
+   "text": "no static assets loaded",
+   "w": 1
+  },
+  {
+   "contra": false,
+   "group": "client",
+   "id": "i_browser",
+   "label": "interactive",
+   "null": "missing",
+   "src": "claim",
+   "test": {
+    "all": [
+     {
+      "f": "ua_browser",
+      "op": "==",
+      "v": true
+     },
+     {
+      "f": "browser_inconsistent",
+      "op": "==",
+      "v": false
+     }
+    ]
+   },
+   "text": "browser user agent, consistent with browser behaviour (client claim)",
+   "w": 1
+  },
+  {
+   "contra": false,
+   "group": "client",
+   "id": "s_ua",
+   "label": "scripted",
+   "null": "missing",
+   "src": "claim",
+   "test": {
+    "sigs": [
+     "scripted_client",
+     "scanner_ua",
+     "agent_ua"
+    ]
+   },
+   "text": "scripted, scanner or agent-framework user agent (client claim)",
+   "w": 1
+  },
+  {
+   "contra": false,
+   "group": "client",
+   "id": "s_fake_browser",
+   "label": "scripted",
+   "null": "missing",
+   "src": "observed",
+   "test": {
+    "f": "browser_inconsistent",
+    "op": "==",
+    "v": true
+   },
+   "text": "browser user agent without browser behaviour (no assets, no referer, HTTP/1.0 or old TLS)",
+   "w": 2
+  },
+  {
+   "contra": false,
+   "group": "adaptation",
+   "id": "a_rca1",
+   "label": "adaptive",
+   "null": "false",
+   "src": "observed",
+   "test": {
+    "f": "rca_classes",
+    "op": ">=",
+    "v": 1
+   },
+   "text": "the next request depends on the response class ({rca_classes} class(es), dependence {rca_dep_max})",
+   "w": 2
+  },
+  {
+   "contra": false,
+   "group": "adaptation",
+   "id": "a_rca2",
+   "label": "adaptive",
+   "null": "false",
+   "src": "observed",
+   "test": {
+    "f": "rca_classes",
+    "op": ">=",
+    "v": 2
+   },
+   "text": "different reactions to {rca_classes} response classes",
+   "w": 3
+  },
+  {
+   "contra": false,
+   "group": "adaptation",
+   "id": "a_branch",
+   "label": "adaptive",
+   "null": "false",
+   "src": "observed",
+   "test": {
+    "f": "rca_branching",
+    "op": ">=",
+    "v": 2
+   },
+   "text": "{rca_branching} distinct dominant reactions (response-specific branching)",
+   "w": 2
+  },
+  {
+   "contra": false,
+   "group": "adaptation",
+   "id": "a_mutation",
+   "label": "adaptive",
+   "null": "missing",
+   "src": "observed",
+   "test": {
+    "sig": "adaptive_mutation"
+   },
+   "text": "blocked requests retried with mutations",
+   "w": 2
+  },
+  {
+   "contra": true,
+   "group": "adaptation",
+   "id": "a_x_fixed",
+   "label": "adaptive",
+   "null": "false",
+   "src": "observed",
+   "test": {
+    "f": "rca_fixed_all",
+    "op": "==",
+    "v": true
+   },
+   "text": "every failure class gets one fixed reaction (a fixed retry rule)",
+   "w": 1
+  },
+  {
+   "contra": false,
+   "group": "recovery",
+   "id": "a_rec1",
+   "label": "adaptive",
+   "null": "false",
+   "src": "observed",
+   "test": {
+    "f": "recover_classes",
+    "op": ">=",
+    "v": 1
+   },
+   "text": "recovered from {recover_classes} failure class(es) on the same route family",
+   "w": 2
+  },
+  {
+   "contra": false,
+   "group": "recovery",
+   "id": "a_rec2",
+   "label": "adaptive",
+   "null": "false",
+   "src": "observed",
+   "test": {
+    "f": "recover_classes",
+    "op": ">=",
+    "v": 2
+   },
+   "text": "recovered from {recover_classes} different failure classes",
+   "w": 3
+  },
+  {
+   "contra": false,
+   "group": "recovery",
+   "id": "a_through",
+   "label": "adaptive",
+   "null": "missing",
+   "src": "observed",
+   "test": {
+    "all": [
+     {
+      "sig": "waf_then_success"
+     },
+     {
+      "sig": "adaptive_mutation",
+      "tag": "through"
+     }
+    ]
+   },
+   "text": "blocked, then a mutated request got through (status-inferred)",
+   "w": 2
+  },
+  {
+   "contra": false,
+   "group": "progression",
+   "id": "s_fast",
+   "label": "scripted",
+   "null": "missing",
+   "src": "observed",
+   "test": {
+    "sig": "stage_progression",
+    "tag": "fast"
+   },
+   "text": "attack stages progressed at machine speed",
+   "w": 2
+  },
+  {
+   "contra": false,
+   "group": "progression",
+   "id": "a_stages",
+   "label": "adaptive",
+   "null": "missing",
+   "src": "observed",
+   "test": {
+    "sig": "stage_progression"
+   },
+   "text": "recon, probe and exploit stages in order",
+   "w": 2
+  },
+  {
+   "contra": false,
+   "group": "challenge",
+   "id": "i_backoff",
+   "label": "interactive",
+   "null": "false",
+   "src": "observed",
+   "test": {
+    "f": "post_limit",
+    "op": "in",
+    "v": [
+     "pause",
+     "abandon"
+    ]
+   },
+   "text": "paused or stopped after a {limit_kind} ({post_limit})",
+   "w": 1
+  },
+  {
+   "contra": false,
+   "group": "challenge",
+   "id": "s_persist",
+   "label": "scripted",
+   "null": "false",
+   "src": "observed",
+   "test": {
+    "f": "post_limit",
+    "op": "==",
+    "v": "persist"
+   },
+   "text": "kept retrying after a {limit_kind}",
+   "w": 2
+  },
+  {
+   "contra": false,
+   "group": "challenge",
+   "id": "a_slow",
+   "label": "adaptive",
+   "null": "false",
+   "src": "observed",
+   "test": {
+    "f": "post_limit",
+    "op": "==",
+    "v": "slow"
+   },
+   "text": "slowed down after a {limit_kind}",
+   "w": 2
+  }
+ ],
+ "labels": [
+  "interactive",
+  "scripted",
+  "adaptive",
+  "ai_suspected",
+  "ai_confirmed"
+ ],
+ "levels": {
+  "adaptive": [
+   [
+    "low",
+    0,
+    0
+   ],
+   [
+    "medium",
+    5,
+    0
+   ],
+   [
+    "high",
+    7,
+    0
+   ]
+  ],
+  "interactive": [
+   [
+    "low",
+    3,
+    2
+   ],
+   [
+    "medium",
+    5,
+    3
+   ]
+  ],
+  "scripted": [
+   [
+    "low",
+    3,
+    1
+   ],
+   [
+    "medium",
+    4,
+    2
+   ],
+   [
+    "high",
+    6,
+    3
+   ]
+  ]
+ },
+ "llm_attribution": "\\b(?:AI|LLM)[- ](?:agent|agents|agentic|driven|powered|generated|operated|orchestrated|assisted|controlled)\\b|\\bautonomous (?:AI|agent|agents)\\b|\\bagentic\\b",
+ "llm_note": "model summary attributes AI; not supported by evidence",
+ "matrix_cols": [
+  "adaptive",
+  "scripted",
+  "interactive",
+  "mixed",
+  "unknown",
+  "ai_suspected",
+  "ai_confirmed"
+ ],
+ "max_confidence": {
+  "ai_suspected": "medium",
+  "interactive": "medium"
+ },
+ "missing_default": "not_measured",
+ "missing_reason": {
+  "browser_inconsistent": "older_aggregate",
+  "burst_share": "older_aggregate",
+  "conc_max": "no_latency",
+  "conc_share": "no_latency",
+  "disc_rate": "older_aggregate",
+  "gap_cv": "few_gaps",
+  "gap_n": "few_gaps",
+  "idle_n": "not_measured",
+  "new_routes_60_max": "older_aggregate",
+  "r60_max": "older_aggregate",
+  "ref_none_share": "no_referer",
+  "ref_self_share": "no_referer",
+  "routes_window": "not_measured",
+  "static_share": "not_measured",
+  "timing": "not_measured",
+  "ua_browser": "older_aggregate",
+  "zero_gap_share": "few_gaps"
+ },
+ "name": {
+  "adaptive": "Adaptive automation",
+  "ai_confirmed": "Confirmed AI tooling involvement",
+  "ai_suspected": "Suspected AI-assisted activity",
+  "interactive": "Likely interactive human activity",
+  "mixed": "Mixed execution indicators",
+  "scripted": "Likely scripted automation",
+  "unknown": "Undetermined execution"
+ },
+ "outcomes": [
+  "attempted",
+  "indicated",
+  "confirmed"
+ ],
+ "pack": {
+  "ai": 18,
+  "basis": 15,
+  "conf": 0,
+  "outcome": 16,
+  "primary": 10,
+  "reason": 20,
+  "tc": 23,
+  "tier": 13
+ },
+ "primaries": [
+  "interactive",
+  "scripted",
+  "adaptive",
+  "ai_suspected",
+  "ai_confirmed",
+  "mixed",
+  "unknown"
+ ],
+ "primary_order": [
+  "ai_confirmed",
+  "ai_suspected",
+  "adaptive",
+  "scripted",
+  "interactive"
+ ],
+ "tc_null": 127,
+ "templates": {
+  "ai": {
+   "ai_confirmed": "AI tooling recorded by {source} ({ids}); autonomy of the whole activity unconfirmed",
+   "ai_suspected": "AI assistance suspected ({confidence}: {corroborators})",
+   "none": "AI involvement unconfirmed"
+  },
+  "attack": {
+   "high": "High-confidence attack",
+   "low": "Low-confidence attack indicators",
+   "medium": "Possible attack",
+   "none": "No attack indicators"
+  },
+  "exec": {
+   "adaptive": "by automation with adaptive behaviour",
+   "interactive": "with human-like (interactive) pacing",
+   "mixed": "with mixed execution indicators",
+   "scripted": "by scripted automation",
+   "unknown": "with undetermined execution ({reason})"
+  },
+  "sentence": "{attack} {exec}; {ai}.",
+  "special": {
+   "high|adaptive": "High-confidence automated attack with adaptive behaviour"
+  }
+ },
+ "tiers": [
+  "high",
+  "medium",
+  "low",
+  "none"
+ ],
+ "tooling_high": [
+  "hash",
+  "cmdline"
+ ],
+ "tooling_medium": [
+  "file"
+ ],
+ "unknown_reasons": [
+  "insufficient_requests",
+  "status_unknown",
+  "insufficient_telemetry",
+  "conflicting",
+  "older_aggregate",
+  "no_label"
+ ],
+ "unknown_text": {
+  "conflicting": "conflicting indicators",
+  "insufficient_requests": "too few requests",
+  "insufficient_telemetry": "telemetry too incomplete",
+  "no_label": "no label reached low confidence",
+  "older_aggregate": "aggregate from an older engine",
+  "status_unknown": "most responses have no status"
+ },
+ "verdict_tier": {
+  "benign": "low",
+  "likely_malicious": "high",
+  "suspicious": "medium"
+ },
+ "version": 1
+}

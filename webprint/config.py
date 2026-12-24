@@ -632,6 +632,13 @@ class Config:
     rca_dep_min: float = 0.3          # reaction dependence counted as response-conditioned
     recover_k: int = 5                # a 2xx/3xx on the family within this many requests
     pop_min_entities: int = 3         # baseline entities that make a route "known"
+    # execution labels (DESIGN.md 13.14 D; floors until baselines tune them)
+    exec_min_req: int = 10            # active requests needed to assess execution
+    cv_machine: float = 0.3           # gap CV at most this (>= 20 gaps): machine-regular timing
+    cv_human: float = 1.0             # gap CV at least this: irregular, human-like timing
+    thr_r60: int = 120                # requests in one minute: a scripted rate
+    thr_conc: int = 4                 # requests in flight at once: scripted concurrency
+    thr_disc: int = 20                # new routes in one minute: scripted discovery
     archetype_k: int = 48
     archetype_sample: int = 200_000
     archetype_init: int = 20_000

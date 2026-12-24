@@ -2,6 +2,7 @@
 // signals, patterns and campaign (risk factors that add up to the score, verdict, MITRE ATT&CK
 // techniques, catalogue ids and concrete Azure actions). The Claude backend is Python-only.
 
+import { finishClassification } from "./classify.js";
 import { finish as finishIps } from "./ipstats.js";
 import { STAGE_IDS, signalIds } from "./catalogue.js";
 import { pyre } from "./pyre.js";
@@ -331,6 +332,7 @@ function cisaFactors(a, cx, f, text) {
 }
 
 const clamp = (n) => Math.max(0, Math.min(10, n));
+export const verdictOf = (score) => (score >= 7 ? "likely_malicious" : score >= 3 ? "suspicious" : "benign");
 const verdict = (score) => (score >= 7 ? "likely_malicious" : score >= 3 ? "suspicious" : "benign");
 
 /** The heuristic risk score only (no text) */
@@ -565,11 +567,22 @@ function actions(kinds, a) {
     }
   }
   const camp = isDict(a.campaign) ? a.campaign : {};
-  // a user agent alone (agent_ua) is a client claim and does not trigger this (DESIGN.md 13.14)
-  const agentic = any("agentic_tempo", "adaptive_mutation", "stage_progression") ||
-    truthy(get(camp, "agentic")) || (a.matched_patterns || []).some((m) => get(m, "id") === "agentic_attack");
+  // From the execution classification (DESIGN.md 13.14 G.1): adaptive automation or an AI tier,
+  // the campaign's machine-speed chain, or (reports without a classification) the deprecated
+  // campaign flag; a user agent alone (agent_ua) is a client claim and never does.
+  const cls = isDict(a.classification) ? a.classification : null;
+  const ex = cls && isDict(get(cls, "execution")) ? get(cls, "execution") : null;
+  const chain0 = isDict(get(camp, "kill_chain")) ? get(camp, "kill_chain") : {};
+  let agentic, aiState = "unconfirmed";
+  if (ex !== null) {
+    agentic = ["adaptive", "ai_suspected", "ai_confirmed"].includes(get(ex, "primary")) || truthy(get(chain0, "machine_speed"));
+    aiState = get(ex, "ai") || "unconfirmed";
+  } else {
+    agentic = any("agentic_tempo", "adaptive_mutation", "stage_progression") ||
+      truthy(get(camp, "agentic")) || (a.matched_patterns || []).some((m) => get(m, "id") === "agentic_attack");
+  }
   if (agentic) {
-    acts.push("Adaptive automated attack (AI involvement unconfirmed): fast operations can go " +
+    acts.push(`Adaptive automated attack (AI involvement ${aiState}): fast operations can go ` +
       "from first request to cloud control in under three hours, so act on the whole " +
       "campaign at once: block its " +
       `IPs and networks (${tgt}) with a WAF custom rule and rate limit, and isolate the ` +
@@ -648,6 +661,7 @@ export function analyseAll(report, { campaignMinKeys = DEFAULT_CAMPAIGN_MIN_KEYS
     const ctx = campaignContext(a, campaigns);
     a.analysis = { backend: "heuristic", ...heuristicAnalysis(ctx, primaryType(a), campaignMinKeys) };
   }
+  finishClassification(report, anomalies);
   anomalies.sort((x, y) => (y.analysis.risk_score - x.analysis.risk_score) ||
     ((x.start ?? 0) - (y.start ?? 0)) || cmpStr(x.entity ?? "", y.entity ?? ""));
   if (report.ips) finishIps(report);     // the verdict fields of report.ips (splunk/DESIGN.md 23.2)

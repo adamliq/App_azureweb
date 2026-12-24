@@ -89,6 +89,26 @@ function cisaEvidence(cx) {
            corroborated: !!cx.corroborated, authorized: !!cx.authorized };
 }
 
+/** analyst._classification_evidence: the engine's assessment, without metrics or evidence lists */
+function classificationEvidence(c) {
+  const pick = (o, keys) => {
+    const m = o instanceof Map ? Object.fromEntries(o) : o;
+    const out = {};
+    for (const k of keys) if (Object.hasOwn(m, k)) out[k] = m[k];
+    return out;
+  };
+  const out = pick(c, T.class_keys);
+  const ex = out.execution instanceof Map ? Object.fromEntries(out.execution) : out.execution;
+  if (isObj(ex)) {
+    const e = pick(ex, T.class_exec_keys);
+    e.labels = (ex.labels || []).filter((x) => isObj(x) || x instanceof Map).map((x) => pick(x, T.class_label_keys));
+    out.execution = e;
+  }
+  const comp = out.completeness instanceof Map ? Object.fromEntries(out.completeness) : out.completeness;
+  if (isObj(comp)) out.completeness = pick(comp, ["tc", "missing"]);
+  return out;
+}
+
 /** analyst.build_prompt(anomaly, anomaly_type) */
 export function buildPrompt(anomaly, type = primaryType(anomaly)) {
   const ev = {};
@@ -96,6 +116,8 @@ export function buildPrompt(anomaly, type = primaryType(anomaly)) {
   const camp = anomaly.campaign;
   if (isObj(camp) && Object.keys(camp).length) ev.campaign = campaignEvidence(camp);
   if (isObj(ev.cisa)) ev.cisa = cisaEvidence(ev.cisa);
+  if (ev.classification instanceof Map) ev.classification = Object.fromEntries(ev.classification);
+  if (isObj(ev.classification)) ev.classification = classificationEvidence(ev.classification);
   const others = T.type_order.filter((t) => (anomaly.types || []).includes(t) && t !== type);
   let head = T.context[type];
   if (others.length) head += `\nThe session was also flagged as: ${others.join(", ")}.`;

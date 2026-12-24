@@ -545,6 +545,9 @@ def _verdict(score: int) -> str:
     return "likely_malicious" if score >= 7 else "suspicious" if score >= 3 else "benign"
 
 
+verdict_of = _verdict
+
+
 def heuristic_risk(anomaly: dict, anomaly_type: str | None = None,
                    campaign_min_keys: int = DEFAULT_CAMPAIGN_MIN_KEYS) -> int:
     """The heuristic risk score only (no text): what the engine uses to rank and cap anomalies."""
@@ -782,12 +785,24 @@ def _actions(kinds: set[str], a: dict) -> list[str]:
             acts.append("The address is shared egress (e.g. Cloudflare WARP); blocking it blocks "
                         "unrelated users")
     camp = a.get("campaign") if isinstance(a.get("campaign"), dict) else {}
-    # a user agent alone (agent_ua) is a client claim and does not trigger this (DESIGN.md 13.14)
-    agentic = (kinds & {"agentic_tempo", "adaptive_mutation", "stage_progression"}
-               or camp.get("agentic")
-               or any(m.get("id") == "agentic_attack" for m in a.get("matched_patterns") or ()))
+    # From the execution classification (DESIGN.md 13.14 G.1): adaptive automation or an AI
+    # tier, the campaign's machine-speed chain, or (reports without a classification) the
+    # deprecated campaign flag; a user agent alone (agent_ua) is a client claim and never does.
+    cls = a.get("classification") if isinstance(a.get("classification"), dict) else {}
+    ex = cls.get("execution") if isinstance(cls.get("execution"), dict) else None
+    chain0 = camp.get("kill_chain") if isinstance(camp.get("kill_chain"), dict) else {}
+    if ex is not None:
+        agentic = (ex.get("primary") in ("adaptive", "ai_suspected", "ai_confirmed")
+                   or bool(chain0.get("machine_speed")))
+        ai_state = ex.get("ai") or "unconfirmed"
+    else:
+        agentic = bool(kinds & {"agentic_tempo", "adaptive_mutation", "stage_progression"}
+                       or camp.get("agentic")
+                       or any(m.get("id") == "agentic_attack"
+                              for m in a.get("matched_patterns") or ()))
+        ai_state = "unconfirmed"
     if agentic:
-        acts.append("Adaptive automated attack (AI involvement unconfirmed): fast operations can go "
+        acts.append(f"Adaptive automated attack (AI involvement {ai_state}): fast operations can go "
                     "from first request to cloud control in under three hours, so act on the whole "
                     "campaign at once: block its "
                     f"IPs and networks ({tgt}) with a WAF custom rule and rate limit, and isolate the "
@@ -845,7 +860,13 @@ _SOURCE_NAMES = {"mde_proc": "Defender process tree on the web host (w3wp.exe, n
 
 EVIDENCE_KEYS = ("session_id", "entity", "display", "kind", "types", "nn_score", "own_history_score",
                  "cluster", "related", "suppressed", "signals", "fingerprint", "features", "edges",
-                 "matched_patterns", "archetype", "motifs", "timing", "stages", "cisa", "outcome")
+                 "matched_patterns", "archetype", "motifs", "timing", "stages", "cisa", "outcome",
+                 "classification")
+# What the model sees of anomaly.classification (DESIGN.md 13.14 D.5): the engine's assessment,
+# which it must not exceed; no metric matrix, no evidence lists.
+_CLASS_KEYS = ("statement", "attack", "execution", "completeness")
+_CLASS_EXEC_KEYS = ("primary", "ai", "unknown_reason", "claims")
+_CLASS_LABEL_KEYS = ("label", "confidence", "because", "against", "caveat")
 # Added to the context of an anomaly with CISA indicator evidence. A hand-written constant: no
 # rule text (description, falsepositives) and no indicator value ever enters a prompt.
 CISA_CONTEXT = (
@@ -902,6 +923,20 @@ def _campaign_evidence(c: dict) -> dict:
     return out
 
 
+def _classification_evidence(c: dict) -> dict:
+    out = {k: c[k] for k in _CLASS_KEYS if k in c}
+    ex = out.get("execution")
+    if isinstance(ex, dict):
+        e = {k: ex[k] for k in _CLASS_EXEC_KEYS if k in ex}
+        e["labels"] = [{k: x[k] for k in _CLASS_LABEL_KEYS if k in x}
+                       for x in ex.get("labels") or () if isinstance(x, dict)]
+        out["execution"] = e
+    comp = out.get("completeness")
+    if isinstance(comp, dict):
+        out["completeness"] = {k: comp[k] for k in ("tc", "missing") if k in comp}
+    return out
+
+
 def _cisa_evidence(cx: dict) -> dict:
     """anomaly.cisa for the model: ids as {id, category, confidence} (web confidence; the
     value is never sent), categories as [category, requests] pairs (no field-name keys)."""
@@ -929,6 +964,8 @@ def build_prompt(anomaly: dict, anomaly_type: str) -> str:
         evidence["campaign"] = _campaign_evidence(camp)
     if isinstance(evidence.get("cisa"), dict):
         evidence["cisa"] = _cisa_evidence(evidence["cisa"])
+    if isinstance(evidence.get("classification"), dict):
+        evidence["classification"] = _classification_evidence(evidence["classification"])
     others = [t for t in TYPE_ORDER if t in (anomaly.get("types") or ()) and t != anomaly_type]
     head = CONTEXT[anomaly_type]
     if others:
@@ -1057,6 +1094,42 @@ def _campaign_context(a: dict, campaigns: dict[str, dict]) -> dict:
     return {**a, "campaign": ctx}
 
 
+def _finish_classification(report: dict, anomalies: list) -> None:
+    """The attack tier of each anomaly's classification from its final verdict, the LLM clamp
+    (DESIGN.md 13.14 D.5), and report.classify / results[].cls adjusted to match."""
+    from . import classify as C
+    block = report.get("classify")
+    tally = C.tally_of(block) if isinstance(block, dict) and "counts" in block else None
+    changed = {}
+    for a in anomalies:
+        c = a.get("classification")
+        an = a.get("analysis") or {}
+        if not isinstance(c, dict) or "execution" not in c:
+            continue
+        tc = (c.get("completeness") or {}).get("tc")
+        old = C.pack(c, tc)
+        C.set_attack(c, an.get("verdict"), a.get("signals"))
+        if an.get("backend") == "claude":
+            C.llm_clamp(c, an.get("summary"))
+        new = C.pack(c, tc)
+        if new != old:
+            changed[a.get("session_id")] = new
+            if tally is not None:
+                C.tally_add(tally, old, -1)
+                C.tally_add(tally, new, 1)
+    if not changed:
+        return
+    if tally is not None:
+        cu = C.counts(tally)
+        block["counts"] = cu["counts"]
+        block["unknown"] = cu["unknown"]
+        block["telemetry"]["tc_bands"] = cu["tc_bands"]
+    for r in report.get("results") or ():
+        v = changed.get(r.get("session_id"))
+        if v is not None and "cls" in r:
+            r["cls"] = C.unpack(v)
+
+
 def analyse_all(report: dict, backend: str = "heuristic", model: str | None = None, *,
                 effort: str | None = None, concurrency: int = 4,
                 campaign_min_keys: int = DEFAULT_CAMPAIGN_MIN_KEYS, analyst=None) -> dict:
@@ -1115,6 +1188,7 @@ def analyse_all(report: dict, backend: str = "heuristic", model: str | None = No
         if r is not None and r[1] is not None and llm is not None:
             a["analysis_error"] = repr(r[1])
         a["analysis"] = heuristic(a)
+    _finish_classification(report, anomalies)
     anomalies.sort(key=lambda a: (-a["analysis"]["risk_score"], a.get("start", 0.0), a.get("entity", "")))
     if "ips" in report:
         from .ipstats import finish as ips_finish

@@ -21,7 +21,8 @@ import { BatchStats, Fingerprint, fingerprintAgg, docFreq, learnStopTokens, sign
 import { HashingEmbedder, dot, percentile } from "./embed.js";
 import { EDGE_FIELDS } from "./aggregate.js";
 import { signalIds } from "./catalogue.js";
-import { heuristicRisk, cisaCorroborated, attackOutcome } from "./analyst.js";
+import { heuristicRisk, cisaCorroborated, attackOutcome, verdictOf } from "./analyst.js";
+import * as classify from "./classify.js";
 import * as IPS from "./ipstats.js";
 import * as cisa from "./cisa.js";
 import * as xmetrics from "./xmetrics.js";
@@ -327,6 +328,7 @@ export async function detect(run, state, { learn = false, detail = false, patter
   const emb = state.embedder;
   const items = [];
   // the per-IP partials of report.ips (splunk/DESIGN.md 23.6), folded in the part loop
+  const tctx = xmetrics.runContext(stats, sources);
   const ipFold = new IPS.IpFold(IPS.windowUnit(window), { cells: cfg.assets_enabled !== false });
   run.parts.forEach((part, pno) => {
     const blk = [];
@@ -344,13 +346,14 @@ export async function detect(run, state, { learn = false, detail = false, patter
   const lives = [];
   const fps = new Map();
   for (const { a, fp, part, pat, extra } of items) {
-    lives.push({ sid: a.session_id, entity: a.entity, kind: a.kind, display: a.display, start: a.start,
+    const sigd = fp.signals.map(signalToDict);
+    lives.push({ cls: sessionCls(fp.features, sigd, a.cisa, pat, cfg, tctx), sid: a.session_id, entity: a.entity, kind: a.kind, display: a.display, start: a.start,
       end: a.end, requests: a.requests, maxsev: fp.max_severity,
       eligible: fp.signals.some((s) => s.severity >= 2 && s.kind !== "new_client"),
       scanner: a.known_scanner, peers: [...a.peers.keys()].sort(cmpStr), signals: fp.signals.map((s) => s.kind),
       part, pat });
     const d = { session_id: fp.session_id, entity: fp.entity, display: fp.display, kind: fp.kind, start: fp.start,
-      end: fp.end, features: fp.features, signals: fp.signals.map(signalToDict), tokens: fp.tokens,
+      end: fp.end, features: fp.features, signals: sigd, tokens: fp.tokens,
       edges: a.edges.slice(0, EDGES_REPORTED).map(edgeDict), peers: new Map(a.peers) };
     if (a.cisa) d.cisa = a.cisa;
     if (extra) Object.assign(d, extra);
@@ -399,7 +402,6 @@ export async function detect(run, state, { learn = false, detail = false, patter
       byPeer.get(p).push(j);
     }
   }
-  const tctx = xmetrics.runContext(stats, sources);
   const build = (j) => {
     const x = lives[j];
     const fpd = fps.get(x.sid) || null;
@@ -425,7 +427,7 @@ export async function detect(run, state, { learn = false, detail = false, patter
       a.cisa.corroborated = cisaCorroborated(a);
     }
     a.outcome = attackOutcome(a);
-    a.classification = xmetrics.classificationBlock(a.features, tctx);
+    a.classification = classify.classifyAnomaly(a, cfg, tctx, verdictOf(heuristicRisk(a)));
     return a;
   };
   let trunc = 0;
@@ -437,6 +439,15 @@ export async function detect(run, state, { learn = false, detail = false, patter
     anomalies = keyed.slice(0, cfg.report_max_anomalies).map((x) => x[4]);
   }
   anomalies.sort((x, y) => byStartEntity(x, y));
+  // the reported anomalies carry the analyst-basis classification; every other session keeps its
+  // signals-basis one (report.classify counts all sessions)
+  const jOf = new Map(flagged.map((j) => [lives[j].sid, j]));
+  for (const a of anomalies) {
+    const c = a.classification;
+    lives[jOf.get(a.session_id)].cls = classify.pack(c, c.completeness.tc);
+  }
+  const tally = classify.tallyNew();
+  for (const x of lives) classify.tallyAdd(tally, x.cls);
   const scores = empty ? [] : nn.filter((s) => s > -1.0);
   const enr = new Enricher(cfg);
   const srcKeys = ["afd", "waf", "apim", "app", "mde_proc", "kv", "aad_audit", "aad_signin", "graph"];
@@ -454,7 +465,8 @@ export async function detect(run, state, { learn = false, detail = false, patter
   };
   // report.cisa (DESIGN.md 26.6): the parse counters now, the sessions with ipstats.build
   report.cisa = cisa.reportBase(cisa.forCfg(cfg), report.parse_stats);
-  report.classify = xmetrics.reportBlock(report.parse_stats);
+  report.classify = classify.deepPlain(xmetrics.reportBlock(report.parse_stats));
+  classify.finishReport(report.classify, tally, cfg);
   if (target !== null) report.target = target.report(stats, lives);
   if (prun) prun.finish(report, anomalies);
   if (trunc) report.anomalies_truncated = trunc;
@@ -479,7 +491,7 @@ export async function detect(run, state, { learn = false, detail = false, patter
         edges: fpd ? fpd.edges : [],
         neighbours: { any: ns, same_entity: ns.filter((n) => n.entity === x.entity),
           other_entities: ns.filter((n) => n.entity !== x.entity) },
-        vector: Array.from(row.cols, (c, i) => [c, row.vals[i]]) };
+        vector: Array.from(row.cols, (c, i) => [c, row.vals[i]]), cls: classify.unpack(x.cls) };
       if (prun) prun.resultFields(r, j, fpd || {});
       return r;
     });
@@ -492,6 +504,16 @@ export async function detect(run, state, { learn = false, detail = false, patter
     report.learned = extendBaseline(state, [...run].filter((a) => keep.has(a.session_id)));
   }
   return report;
+}
+
+/** engine._session_cls: the packed classification of a session, attack tier on basis "signals" */
+function sessionCls(feats, sigs, cx, pat, cfg, tctx) {
+  const has = (k) => (feats instanceof Map ? feats.has(k) : Object.hasOwn(feats, k));
+  const comp = xmetrics.completeness(has("res") ? feats : null, xmetrics.isFront(feats), tctx);
+  const c = classify.classify(feats, sigs, cfg, { tier: classify.tierSignals(sigs, pat ? pat[1] : null), basis: "signals",
+    outcome: attackOutcome({ signals: sigs, features: feats }), completeness: comp,
+    cx: cx ? cisa.anomalyCisa(cx) : null, refererLogged: !!tctx.referer });
+  return classify.pack(c, comp.get("tc"));
 }
 
 /** extend_baseline: sessions the store already holds are skipped; in order against the

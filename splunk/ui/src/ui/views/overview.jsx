@@ -5,7 +5,27 @@ import { Ctx, NoRun } from "../app.jsx";
 import { Card, Tile, useAsync, ErrorNote } from "../components/basic.jsx";
 import { Chart, histogramOption, timelineOption, rankedBarsOption, heatmapOption } from "../charts.jsx";
 import { fmtNum } from "../format.js";
-import { TABLES, sourceLabel, SOURCE_NOTE } from "../labels.js";
+import { TABLES, sourceLabel, SOURCE_NOTE, EXEC_LABEL, TIER_LABEL, UNKNOWN_REASON_LABEL, CLASSIFY_NOTE } from "../labels.js";
+
+/** report.classify (DESIGN.md 13.14 I): attack tier by execution primary, unknown shares, caveats */
+function ClassificationCard({ cl }) {
+  const m = cl.counts.matrix;
+  const u = cl.unknown || {};
+  return (
+    <Card title="Classification" sub={CLASSIFY_NOTE} style={{ marginTop: "14px" }}>
+      <div class="wp-table-wrap"><table class="wp-table wp-cls-matrix" data-testid="cls-matrix">
+        <thead><tr><th>Attack by execution</th>{m.cols.map((c) => <th key={c}>{EXEC_LABEL[c] || c}</th>)}</tr></thead>
+        <tbody>{m.rows.map((r, i) => <tr key={r}><th>{TIER_LABEL[r] || r}</th>{m.cells[i].map((n, j) => <td key={j} class={`num${n ? "" : " zero"}`}>{fmtNum(n)}</td>)}</tr>)}</tbody>
+      </table></div>
+      <div class="wp-small" data-testid="cls-unknown">
+        Unknown execution: {fmtNum(u.all?.n)} of {fmtNum(cl.counts.sessions)} sessions ({fmtNum(u.all?.pct, 1)}%); among attack medium or high: {fmtNum(u.attack_ge_medium?.n)} ({fmtNum(u.attack_ge_medium?.pct, 1)}%)
+        {u.by_reason && Object.keys(u.by_reason).length > 0 && <> {"\u00b7"} {Object.entries(u.by_reason).map(([k, n]) => `${UNKNOWN_REASON_LABEL[k] || k} ${fmtNum(n)}`).join(", ")}</>}
+      </div>
+      <div class="wp-small" data-testid="cls-ai">AI tooling recorded (host telemetry): {fmtNum(cl.counts.ai?.confirmed ?? 0)} {"\u00b7"} AI assistance suspected: {fmtNum(cl.counts.ai?.suspected ?? 0)}</div>
+      {cl.caveats?.length > 0 && <ul class="wp-small wp-muted" style={{ margin: "4px 0 0 18px", padding: 0 }}>{cl.caveats.map((x, i) => <li key={i}>{x}</li>)}</ul>}
+    </Card>
+  );
+}
 
 export function OverviewView() {
   const { api, run, setTab, openSession, theme, setFocus } = useContext(Ctx);
@@ -50,6 +70,8 @@ export function OverviewView() {
           {opts.heat ? <Chart option={opts.heat} height={360} label="Entity by signal heatmap" /> : <div class="wp-muted">No anomalies.</div>}
         </Card>
       </div>}
+      {run.classify ? <ClassificationCard cl={run.classify} />
+        : <div class="wp-small wp-muted" style={{ marginTop: "14px" }} data-testid="cls-none">Classification not in this report (engine &lt; 0.2).</div>}
       {o && <Card title="Source coverage" sub="Records the run parsed per source. A source with none is not connected; the README says what each adds." style={{ marginTop: "14px" }}>
         <div class="wp-row" data-testid="coverage">
           {[...TABLES.web_sources, ...TABLES.extra_sources].map((s) => (

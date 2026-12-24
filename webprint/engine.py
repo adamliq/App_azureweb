@@ -35,7 +35,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable, Iterator, Sequence
 
-from . import __version__, cisa, ipstats, jsonio, parallel, xmetrics
+from . import __version__, cisa, classify, ipstats, jsonio, parallel, xmetrics
 from .aggregate import (BlockIndex, SessionAgg, acc_factory, drop_benign_nets, iter_aggs,
                         mark_distributed, mark_waf_then_success, projections)
 from .baseline import FirstUse, ProfileStore
@@ -740,7 +740,7 @@ def cluster_key(entity: str, cfg: Config) -> str:
 class _Live:
     """Compact per-session columns of a detect run (about 64 bytes a session plus its row)."""
     __slots__ = ("sid", "entity", "kind", "display", "start", "end", "requests", "maxsev",
-                 "eligible", "scanner", "peers", "signals", "part", "pat")
+                 "eligible", "scanner", "peers", "signals", "part", "pat", "cls")
 
     def __init__(self, t: tuple) -> None:
         (self.sid, self.entity, self.kind, self.display, self.start, self.end, self.requests,
@@ -749,6 +749,8 @@ class _Live:
         # archetype index (-1 unassigned, -2 no archetypes), similarity, campaign summary |
         # None, label tokens of unassigned rows)
         self.pat = t[13] if len(t) > 13 else None
+        # the packed two-axis classification (classify.pack; DESIGN.md 13.14 F.3)
+        self.cls = t[14] if len(t) > 14 else 0
 
 
 def _detect_part(args) -> list:
@@ -775,15 +777,16 @@ def _detect_part(args) -> list:
                 att = pat[1] if pat else None
                 ipp.add(a, att[0] if att else None, profiles.get(a.entity) is not None,
                         fp.max_severity)
+            d = fp.to_dict()
+            d.pop("text", None)
+            cls = _session_cls(d, a.cisa, pat, cfg, c["tctx"])
             live = (a.session_id, a.entity, a.kind, a.display, a.start, a.end, a.requests,
                     fp.max_severity, elig, a.known_scanner, tuple(sorted(a.peers)),
-                    tuple(s.kind for s in fp.signals), part, pat)
+                    tuple(s.kind for s in fp.signals), part, pat, cls)
             # the row as packed int32/float32 bytes: what the parent's arrays hold anyway, and
             # about a tenth of the pickled tuples of Python ints and floats sent back
             out.append(((a.start, a.entity), live, array("i", row.keys()).tobytes(),
                         array("f", row.values()).tobytes()))
-            d = fp.to_dict()
-            d.pop("text", None)
             d["edges"] = [_edge_dict(e) for e in a.edges[:EDGES_REPORTED]]
             d["peers"] = dict(a.peers)
             if a.cisa:
@@ -810,6 +813,20 @@ def _detect_part(args) -> list:
                 parallel.write_run(Path(fp_out).parent / "motifs" / f"s{sh:02d}" /
                                    f"p{part:05d}.run", recs, cfg.spill_compress)
     return out
+
+
+def _session_cls(d: dict, cx, pat, cfg, tctx: dict) -> int:
+    """The packed classification of a session from its fingerprint dict (features, signals),
+    CISA summary and pattern columns: attack tier on basis "signals" (DESIGN.md 13.14 E.1)."""
+    from .analyst import attack_outcome
+    feats = d.get("features") or {}
+    sigs = d.get("signals") or ()
+    comp = xmetrics.completeness(feats if "res" in feats else None, xmetrics.is_front(feats), tctx)
+    c = classify.classify(feats, sigs, cfg, tier=classify.tier_signals(sigs, pat[1] if pat else None),
+                          basis="signals", outcome=attack_outcome({"signals": sigs, "features": feats}),
+                          completeness=comp, cx=cisa.anomaly_cisa(cx) if cx else None,
+                          referer_logged=bool(tctx.get("referer")))
+    return classify.pack(c, comp["tc"])
 
 
 def _edge_dict(e) -> dict:
@@ -886,8 +903,9 @@ def _detect(run, aggs_by_part, parts, work, state, batch, stats, window, n_reque
     pctx = (_PatternCtx.for_detect(state, detail, pattern_readonly) if cfg.patterns
             else None)
     enr = Enricher(cfg)
+    tctx = xmetrics.run_context(stats, sources)
     _CTX.update(run=run, aggs=aggs_by_part, profiles=state.profiles, cfg=cfg, batch=batch,
-                emb=state.embedder, pat=pctx,
+                emb=state.embedder, pat=pctx, tctx=tctx,
                 ips=(window, enr.status in ("asn", "geo", "asn+geo"), cfg.assets_enabled))
     prog.step("fingerprint", "fingerprinting live sessions", n_sessions)
     args = [(str(p) if p is not None else "", str(work / f"fp{i:05d}.run"), i)
@@ -973,8 +991,6 @@ def _detect(run, aggs_by_part, parts, work, state, batch, stats, window, n_reque
     fps = _read_fps(work, len(parts), wanted if not detail else None)
     fp_of = fps.get
 
-    tctx = xmetrics.run_context(stats, sources)
-
     def build(j: int) -> dict:
         x = lives[j]
         fpd = fp_of(x.sid, {})
@@ -1008,7 +1024,9 @@ def _detect(run, aggs_by_part, parts, work, state, batch, stats, window, n_reque
             a["cisa"]["corroborated"] = cisa_corroborated(a)
         from .analyst import attack_outcome
         a["outcome"] = attack_outcome(a)
-        a["classification"] = xmetrics.classification_block(a["features"], tctx)
+        from .analyst import heuristic_risk, verdict_of
+        a["classification"] = classify.classify_anomaly(a, cfg, tctx,
+                                                        verdict_of(heuristic_risk(a)))
         return a
 
     trunc = 0
@@ -1025,6 +1043,15 @@ def _detect(run, aggs_by_part, parts, work, state, batch, stats, window, n_reque
     else:
         anomalies = [build(j) for j in flagged]
     anomalies.sort(key=lambda a: (a["start"], a["entity"]))
+    # the reported anomalies carry the analyst-basis classification; every other session keeps
+    # its signals-basis one (report.classify counts all sessions)
+    j_of = {lives[j].sid: j for j in flagged}
+    for a in anomalies:
+        c = a["classification"]
+        lives[j_of[a["session_id"]]].cls = classify.pack(c, c["completeness"]["tc"])
+    tally = classify.tally_new()
+    for x in lives:
+        classify.tally_add(tally, x.cls)
     scores = [s for s in nn if s > -1.0] if not empty else []
     report = {
         "webprint": __version__,
@@ -1045,6 +1072,7 @@ def _detect(run, aggs_by_part, parts, work, state, batch, stats, window, n_reque
     # report.cisa (DESIGN.md 26.6): the parse counters now, the sessions with ipstats.build
     report["cisa"] = cisa.report_base(cisa.for_cfg(cfg), report["parse_stats"])
     report["classify"] = xmetrics.report_block(report["parse_stats"])
+    classify.finish_report(report["classify"], tally, cfg)
     if target is not None:
         report["target"] = target.report(stats, lives)
     if prun is not None:
@@ -1066,6 +1094,8 @@ def _detect(run, aggs_by_part, parts, work, state, batch, stats, window, n_reque
     cisa.report_final(report["cisa"])
     if detail:
         results = _results(lives, types, nn, nn_row, own, tops, member, clusters, Q, fps, store)
+        for x, r in zip(lives, results):
+            r["cls"] = classify.unpack(x.cls)
         if prun is not None:
             for j, r in enumerate(results):
                 prun.result_fields(r, j, fps.get(lives[j].sid, {}))

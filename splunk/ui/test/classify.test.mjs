@@ -161,3 +161,67 @@ test("completeness and telemetry: tc weights, Front Door inputs, caps; field sha
   assert.ok(t.not_measurable.some((x) => x.id === "payload_contents"));
   assert.ok(t.recommend.includes("enable JA4 logging on Front Door Premium"));
 });
+
+// ------------------------------------------------------------- stage 4: the execution classifier
+
+import * as CL from "../src/engine/classify.js";
+
+const jsKw = (kw) => ({ tier: kw.tier, basis: kw.basis, outcome: kw.outcome, completeness: kw.completeness, cx: kw.cx,
+  refererLogged: kw.referer_logged, clusterNets: kw.cluster_nets, tooling: kw.tooling, campaignAi: kw.campaign_ai,
+  analyst: kw.analyst, ja4Common: kw.ja4_common });
+
+test("classify rule vectors: labels, confidence, evidence, claims, statement and packed cell equal Python's", () => {
+  const R = V.rules;
+  assert.ok(R.cases.length >= 80, `${R.cases.length} rule cases`);
+  const t = CL.tallyNew();
+  for (const c of R.cases) {
+    const cfg = new Config();
+    Object.assign(cfg, c.cfg);
+    const out = plain(CL.classify(c.features, c.signals, cfg, jsKw(c.kw)));
+    assert.deepEqual(out, c.out, c.name);
+    const tc = c.kw.completeness ? c.kw.completeness.tc : null;
+    const v = CL.pack(out, tc);
+    assert.equal(v, c.packed, `packed ${c.name}`);
+    assert.deepEqual(CL.unpack(v), c.cell, `cell ${c.name}`);
+    CL.tallyAdd(t, v);
+  }
+  assert.deepEqual(plain(CL.counts(t)), R.counts);
+  for (const x of R.tiers) {
+    assert.equal(CL.tierSignals(x.signals, x.att), x.tier_signals);
+    assert.equal(CL.tierVerdict(x.verdict, x.signals), x.tier_verdict);
+  }
+  for (const x of R.llm) {
+    const c = { execution: { ai: x.ai } };
+    CL.llmClamp(c, x.summary);
+    assert.equal(c.llm_note ?? null, x.note, x.summary);
+  }
+});
+
+test("classify rule vectors: every primary, reason and confidence is covered; the hard rules hold", () => {
+  const prim = new Set(), reasons = new Set(), conf = new Set();
+  for (const c of V.rules.cases) {
+    const ex = c.out.execution;
+    prim.add(ex.primary);
+    if (ex.unknown_reason) reasons.add(ex.unknown_reason);
+    const labs = new Map(ex.labels.map((l) => [l.label, l.confidence]));
+    for (const [l, cf] of labs) conf.add(`${l}:${cf}`);
+    assert.notEqual(labs.get("interactive"), "high", c.name);
+    assert.notEqual(labs.get("ai_suspected"), "high", c.name);
+    if (labs.has("adaptive")) assert.ok(["medium", "high"].includes(labs.get("scripted")), c.name);
+    if (ex.ai === "unconfirmed") assert.ok(c.out.statement.endsWith("AI involvement unconfirmed."), c.name);
+    for (const cl of ex.claims) assert.equal(cl.note, "client-written; not attribution evidence");
+  }
+  for (const p of CL.RULES.primaries) assert.ok(prim.has(p), `primary ${p}`);
+  for (const r of CL.RULES.unknown_reasons) assert.ok(reasons.has(r), `reason ${r}`);
+  for (const x of ["interactive:low", "interactive:medium", "scripted:low", "scripted:medium", "scripted:high",
+    "adaptive:low", "adaptive:medium", "adaptive:high", "ai_suspected:low", "ai_suspected:medium",
+    "ai_confirmed:medium", "ai_confirmed:high"]) assert.ok(conf.has(x), x);
+  const hi = V.rules.cases.find((c) => c.name === "statement adaptive high");
+  assert.equal(hi.out.statement, "High-confidence automated attack with adaptive behaviour; AI involvement unconfirmed.");
+});
+
+test("UI labels: every execution primary, label and unknown reason has a label", async () => {
+  const L = await import("../src/ui/labels.js");
+  for (const p of CL.RULES.primaries) assert.ok(L.EXEC_LABEL[p], p);
+  for (const r of CL.RULES.unknown_reasons) assert.ok(L.UNKNOWN_REASON_LABEL[r], r);
+});

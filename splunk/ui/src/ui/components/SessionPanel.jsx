@@ -4,7 +4,8 @@ import { Card, Empty, Verdict, Risk, TypeBadges, CopyButton, FamilyTag, Investig
 import { VirtualTable } from "./VirtualTable.jsx";
 import { PatternEvidence } from "./Explain.jsx";
 import { fmtNum, fmtScore, fmtTime, fmtBytes, fmtDur, plural } from "../format.js";
-import { sigLabel, stageLabel, fullChainLabel, OUTCOME_LABEL, AXIS_NOTE, EXEC_NOTE, EXEC_METRICS, TC_CAP_NOTE } from "../labels.js";
+import { sigLabel, stageLabel, fullChainLabel, OUTCOME_LABEL, AXIS_NOTE, EXEC_NOTE, EXEC_METRICS, TC_CAP_NOTE,
+  EXEC_LABEL, AI_LABEL, UNKNOWN_REASON_LABEL, TIER_LABEL, CLAIMS_NOTE, CLASSIFY_NOTE } from "../labels.js";
 import { rawEventsSpl } from "../env.js";
 import { CisaBadge, CisaSection } from "./CisaBadge.jsx";
 
@@ -55,6 +56,42 @@ function Execution({ c }) {
         Telemetry completeness {fmtNum(comp.tc, 2)} ({comp.res === "ms" ? "millisecond" : "1-second"} timestamps)
         {comp.cap ? ` \u00b7 ${TC_CAP_NOTE[comp.cap] || comp.cap}` : ""}
         {comp.missing?.length ? ` \u00b7 missing: ${comp.missing.join(", ")}` : ""}</div>}
+    </>
+  );
+}
+
+/** The two-axis classification of an anomaly (DESIGN.md 13.14 I): the statement, attack and
+ * execution boxes, and the client claims. Reports from before the classifier have no statement. */
+function Classification({ c }) {
+  if (!c?.execution) return null;
+  const at = c.attack || {}, ex = c.execution;
+  return (
+    <>
+      <h3 title={CLASSIFY_NOTE}>Classification</h3>
+      <p style={{ margin: "4px 0 6px" }} data-testid="session-statement"><b>{c.statement}</b></p>
+      {c.llm_note && <div class="wp-small wp-warntext" data-testid="session-llm-note">{c.llm_note}</div>}
+      <div class="wp-cls-boxes">
+        <div class="wp-cls-box" data-testid="session-attack">
+          <div class="wp-small wp-muted">Attack confidence</div>
+          <div><b>{TIER_LABEL[at.tier] || at.tier}</b> <span class="wp-small wp-muted">({at.basis === "analyst" ? "analyst verdict" : "signals"})</span></div>
+          {at.outcome && <div class="wp-small">Outcome: {OUTCOME_LABEL[at.outcome] || at.outcome}</div>}
+        </div>
+        <div class="wp-cls-box" data-testid="session-execution">
+          <div class="wp-small wp-muted">Execution</div>
+          <div><b>{EXEC_LABEL[ex.primary] || ex.primary}</b>{ex.unknown_reason ? <span class="wp-small wp-muted"> ({UNKNOWN_REASON_LABEL[ex.unknown_reason] || ex.unknown_reason})</span> : ""}</div>
+          <div class="wp-small">{AI_LABEL[ex.ai] || ex.ai}</div>
+        </div>
+      </div>
+      {ex.labels?.map((l) => (
+        <details class="wp-details" key={l.label} data-testid="session-label">
+          <summary>{EXEC_LABEL[l.label] || l.label} {"\u00b7"} {l.confidence}{l.groups?.length ? ` (${l.groups.join(", ")})` : ""}</summary>
+          {l.because?.length > 0 && <ul style={{ margin: "0 0 0 18px", padding: 0 }}>{l.because.map((x, i) => <li key={i}>{x}</li>)}</ul>}
+          {l.against?.length > 0 && <div class="wp-small"><span class="wp-muted">Against:</span> {l.against.join("; ")}</div>}
+          {l.missing?.length > 0 && <div class="wp-small wp-muted">Not measured: {l.missing.map((m) => `${m.field} (${m.reason})`).join(", ")}</div>}
+          <div class="wp-small wp-muted">{l.caveat}</div>
+        </details>))}
+      {ex.claims?.length > 0 && <div class="wp-claims wp-small" data-testid="session-claims" title={CLAIMS_NOTE}>
+        <span class="wp-muted">Client claims (not attribution evidence):</span> {ex.claims.map((x) => `${x.kind} ${x.value}`).join(", ")}</div>}
     </>
   );
 }
@@ -112,6 +149,7 @@ export function SessionPanel({ detail, onOpen, env, toast, api, onCampaign, onGr
         </>
       )}
       {d.cisaInfo && <CisaSection info={d.cisaInfo} />}
+      {d.classification && <Classification c={d.classification} />}
       {d.classification && <Execution c={d.classification} />}
       <h3>Key signals</h3>
       {d.signals?.length ? d.signals.map((s, i) => (

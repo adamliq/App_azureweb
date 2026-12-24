@@ -62,6 +62,31 @@ export const EXEC_METRICS = [
   ["recover_classes", "Failure kinds recovered"], ["post_limit", "After first limit"],
   ["known_route_share", "Known routes"], ["targeting", "Targeting"],
 ];
+// Execution labels and unknown reasons (DESIGN.md 13.14 D); labels are per session
+export const EXEC_LABEL = {
+  interactive: "Interactive (human-like)", scripted: "Scripted automation", adaptive: "Adaptive automation",
+  ai_suspected: "AI assistance suspected", ai_confirmed: "AI tooling recorded", mixed: "Mixed", unknown: "Unknown",
+};
+export const EXEC_SHORT = { interactive: "interactive", scripted: "scripted", adaptive: "adaptive", ai_suspected: "AI suspected",
+  ai_confirmed: "AI tooling", mixed: "mixed", unknown: "unknown" };
+export const AI_LABEL = { unconfirmed: "AI involvement unconfirmed", suspected: "AI assistance suspected", confirmed: "AI tooling recorded (host telemetry)" };
+export const UNKNOWN_REASON_LABEL = {
+  insufficient_requests: "too few requests", status_unknown: "most responses have no status",
+  insufficient_telemetry: "telemetry too incomplete", conflicting: "conflicting indicators",
+  older_aggregate: "aggregate from an older engine", no_label: "no label reached low confidence",
+};
+export const TIER_LABEL = { high: "High", medium: "Medium", low: "Low", none: "None" };
+export const CLAIMS_NOTE = "Client claims (not attribution evidence): user agents, referers and payload text are written by the client.";
+export const CLASSIFY_NOTE = "Two separate assessments: attack confidence (is it malicious?) and execution (how was it run?). Neither changes the other, the score or the verdict. Labels are per session.";
+/** "scripted · high" from a label list and primary */
+export function execCell(ex) {
+  if (!ex) return "";
+  const p = ex.primary || ex.p;
+  const lab = (ex.labels || []).find((l) => l.label === p);
+  const conf = lab ? lab.confidence : (ex.l || []).find((x) => x.startsWith(`${p}:`))?.split(":")[1];
+  const c = conf ? ({ l: "low", m: "medium", h: "high" }[conf] || conf) : "";
+  return `${EXEC_SHORT[p] || p}${c ? ` · ${c}` : ""}`;
+}
 export const TC_CAP_NOTE = { low: "telemetry too sparse: execution findings capped at low", medium: "partial telemetry: execution findings capped at medium" };
 /** "FULL CHAIN (observed)", "FULL CHAIN (web-inferred)", or "FULL CHAIN" for a report without the basis */
 export function fullChainLabel(kc, short = false) {

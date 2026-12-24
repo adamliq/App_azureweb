@@ -502,3 +502,9 @@ ul.wp-cisa-ind .wp-cisa-val { display: block; margin: 2px 0; }
   .wp-ctx-glyph, .wp-amark { forced-color-adjust: none; color: CanvasText; }
   .wp-ctx-chip { border-left-color: CanvasText; }
 }
+/* two-axis classification (DESIGN.md 13.14 I) */
+.wp-cls-boxes { display: flex; gap: 8px; flex-wrap: wrap; margin: 4px 0 6px; }
+.wp-cls-box { flex: 1 1 160px; border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; }
+.wp-claims { background: var(--bg-subtle, rgba(127,127,127,0.08)); border-radius: 6px; padding: 4px 8px; margin: 6px 0; }
+.wp-cls-matrix td.num, .wp-cls-matrix th { text-align: right; }
+.wp-cls-matrix td.zero { color: var(--text-secondary); }

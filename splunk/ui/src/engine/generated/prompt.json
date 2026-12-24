@@ -35,6 +35,25 @@
   "mitre"
  ],
  "cisa_context": "CISA INDICATORS: evidence.cisa lists ids of indicators from CISA Sigma rule 261455 (ARTEX, TLP:CLEAR, level high) that matched this session's raw logs, with their category and confidence; the indicator values are deliberately withheld. ip 'attributed' means the address the service observed (socket or caller IP) is on the list; 'shared' means a listed shared-egress address (e.g. Cloudflare WARP) used by many unrelated people; 'claimed' means the address only appeared in a spoofable field such as X-Forwarded-For. CISA's false-positive guidance: authorized penetration tests and research use the same tools, and historical VPS and Bitrise correlation addresses need behavioural corroboration before any block; a single IP-only or low-confidence match is not proof of compromise.",
+ "class_exec_keys": [
+  "primary",
+  "ai",
+  "unknown_reason",
+  "claims"
+ ],
+ "class_keys": [
+  "statement",
+  "attack",
+  "execution",
+  "completeness"
+ ],
+ "class_label_keys": [
+  "label",
+  "confidence",
+  "because",
+  "against",
+  "caveat"
+ ],
  "context": {
   "CAMPAIGN": "CONTEXT FOR THIS ANALYSIS: This session is part of a CAMPAIGN: one operation seen as many sessions across days, networks, keys and log sources. Judge the whole campaign, not only this session: its patterns, how long it has run, how many networks it rotated through, what succeeded, and its kill chain (stages from recon to cloud reconnaissance, with events joined from Defender, Key Vault, Entra ID and Graph). Fast automated operations can reach privileged cloud access within hours: weigh the speed (machine_speed, time_to_stage) and say which missing sources would confirm or refute the later stages.",
   "CLUSTER": "CONTEXT FOR THIS ANALYSIS: You are analysing a session from a CLUSTER of near-identical sessions from DIFFERENT networks or keys. Your primary goal is to determine whether this is a coordinated campaign (credential stuffing, a botnet flood, a distributed scan, a scraping farm) versus sanctioned activity (a marketing campaign, an app release, a load test, CDN prefetching). Focus on the shared routes, user agents and TLS fingerprints, the lack of variation, the timing, and what the responses were.",
@@ -62,7 +81,8 @@
   "timing",
   "stages",
   "cisa",
-  "outcome"
+  "outcome",
+  "classification"
  ],
  "max_list": 50,
  "query_value": "([?&][^=&#\\s\\\"]+)=[^&#\\s\\\"]*",
