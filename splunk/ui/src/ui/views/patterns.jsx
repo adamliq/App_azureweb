@@ -9,6 +9,7 @@ import { ExplainList } from "../components/Explain.jsx";
 import { PALETTE } from "../charts.jsx";
 import { fmtNum, fmtScore, fmtTime } from "../format.js";
 import { patternLabel } from "../labels.js";
+import { VIEW_CAPS } from "../model/report.js";
 
 const LIB_COLUMNS = (open) => [
   { key: "name", label: "Pattern", width: 250, title: (r) => r.name, render: (r) => <button class="wp-link" type="button" onClick={(e) => { e.stopPropagation(); open(r.id); }}>{r.name}</button> },
@@ -56,13 +57,15 @@ function ArchetypeMap() {
     try {
       const d = await runOp("embeddingMap", async () => {
         if (canEngine) {
-          const r = await api.q("embeddingMap", { method: m, maxPoints: 1000000 });
-          return { x: r.x, y: r.y, sid: r.ids || r.sid, archetype: r.archetype || r.archetypes, anomaly: r.anomaly || new Uint8Array(r.x.length), emerging: new Set(r.emerging || []) };
+          // at most VIEW_CAPS.mapPoints points (S6): every anomaly, then a stable sample
+          const r = await api.q("embeddingMap", { method: m, maxPoints: VIEW_CAPS.mapPoints });
+          return { x: r.x, y: r.y, sid: r.ids || r.sid, archetype: r.archetype || r.archetypes, anomaly: r.anomaly || new Uint8Array(r.x.length), emerging: new Set(r.emerging || []),
+            total: Number(r.total) || r.x.length };
         }
-        const v = await api.q("vectors", {});
+        const v = await api.q("vectors", { maxPoints: VIEW_CAPS.mapPoints });
         if (!v.n) return null;
         const p = await render.op("pca", { rowptr: v.rowptr, cols: v.cols, vals: v.vals, dim: v.dim });
-        return { x: p.x, y: p.y, sid: v.sid, archetype: v.archetype, anomaly: v.anomaly, emerging: v.emerging };
+        return { x: p.x, y: p.y, sid: v.sid, archetype: v.archetype, anomaly: v.anomaly, emerging: v.emerging, total: Number(v.total) || v.n };
       });
       setData(d);
     } catch { /* toast shown */ }
@@ -76,6 +79,7 @@ function ArchetypeMap() {
         <Seg value={method} label="Projection" options={canEngine ? [["pca", "PCA"], ["umap", "UMAP"]] : [["pca", "PCA"]]} onChange={(m) => { setMethod(m); compute(m); }} />
         {!canEngine && <span class="wp-small wp-muted">PCA of the report's session vectors, computed in the render worker. UMAP needs the browser engine.</span>}
       </div>
+      {data && data.total > data.x.length && <p class="wp-small" data-testid="map-capped">{fmtNum(data.x.length)} of {fmtNum(data.total)} sessions shown: every anomaly, and a stable sample of the others (the map draws at most {fmtNum(VIEW_CAPS.mapPoints)} points in this tab).</p>}
       {data === null ? <div class="wp-empty">Projecting{"\u2026"}</div> : (
         <ScatterMap base={env.staticBase} points={pts} centres={pts.centres} theme={theme}
           onPick={(i) => setPicked([i])} onLasso={(idx) => { setPicked(Array.from(idx)); if (!idx.length) toast("No sessions inside the lasso", "info"); }} />)}

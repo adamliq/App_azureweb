@@ -31,3 +31,35 @@ export async function readMaybeGzip(file) {
   }
   return new TextDecoder().decode(buf);
 }
+
+/**
+ * The report import size check (S6, splunk/PERFORMANCE.md "Memory guard"): an imported report is
+ * parsed on the page thread, in the tab's shared heap, at about IMPORT_FACTOR times its text.
+ * The text size of a gzip file is its ISIZE trailer (the size mod 2^32: a trailer smaller than
+ * the file itself has wrapped, so the text is taken as 4 GB or more).
+ */
+export const IMPORT_MAX_TEXT = 400 * 2 ** 20;
+export const IMPORT_FACTOR = 5;
+
+/** {gz, textBytes} of a File or Blob, from its first two and last four bytes */
+export async function importTextSize(file) {
+  const size = Number(file.size) || 0;
+  const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
+  const gz = head[0] === 0x1f && head[1] === 0x8b;
+  if (!gz || size < 18) return { gz, textBytes: size };
+  const t = new DataView(await file.slice(size - 4, size).arrayBuffer());
+  const isize = t.getUint32(0, true);
+  return { gz, textBytes: isize < size ? 2 ** 32 : isize };
+}
+
+/** null when the report may be imported, else the reason (budgetBytes: what one tab may use) */
+export function importRefusal(textBytes, budgetBytes, name = "the report") {
+  const mb = (b) => `${Math.round(b / 2 ** 20).toLocaleString("en-US")} MB`;
+  if (textBytes > IMPORT_MAX_TEXT) {
+    return `${name} holds ${textBytes >= 2 ** 32 ? "4 GB or more" : mb(textBytes)} of JSON, more than the ${mb(IMPORT_MAX_TEXT)} a browser tab can open: open it with the CLI (python -m webprint.ir) or export a smaller window`;
+  }
+  if (Number(budgetBytes) > 0 && textBytes * IMPORT_FACTOR > budgetBytes) {
+    return `${name} (${mb(textBytes)} of JSON) needs about ${mb(textBytes * IMPORT_FACTOR)} of memory to open, more than the ${mb(budgetBytes)} this tab can use (Settings > Memory budget)`;
+  }
+  return null;
+}

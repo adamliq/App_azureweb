@@ -6,6 +6,9 @@ import { irSearch, censusSearch, extrasCensusSearch, skewSearch, parseCensus, pa
 import { makePlan, applyLimit, DEFAULTS } from "./plan.js";
 import { readAll } from "./gunzip.js";
 
+/** The most a small search (census, skew, k probe) may return (O13): a census is a few KB a day */
+export const SMALL_MAX = 16 * 2 ** 20;
+
 const dec = new TextDecoder();
 
 export class SplunkSource {
@@ -40,12 +43,12 @@ export class SplunkSource {
   async _small(search, { earliest, latest, signal } = {}) {
     if (this.mode === "export") {
       try {
-        return dec.decode(await readAll(await this.client.exportCsv(search, { earliest, latest, signal })));
+        return dec.decode(await readAll(await this.client.exportCsv(search, { earliest, latest, signal }), { max: SMALL_MAX }));
       } catch (e) {
         if (!this._fallback(e)) throw e;
       }
     }
-    return dec.decode(await readAll(this.client.jobCsv(search, { earliest, latest, signal })));
+    return dec.decode(await readAll(this.client.jobCsv(search, { earliest, latest, signal }), { max: SMALL_MAX }));
   }
 
   // export failed in a way jobs may not: switch for the rest of the session

@@ -5,7 +5,7 @@
 //
 //   * exportCsv: POST search/v2/jobs/export (output_mode=csv), the response body streamed;
 //   * jobCsv: the fallback when export is blocked: a job, polled until done (failed and
-//     finalized jobs reported), its results paged as CSV with up to three requests in flight
+//     finalized jobs reported), its results paged as CSV with up to two requests in flight
 //     and stitched into one CSV stream (one header), the job deleted at the end;
 //   * retries with back-off for transient failures (network errors, 5xx) on every request
 //     that has not started to deliver a body.
@@ -57,7 +57,7 @@ export function searchText(s) {
 export class SplunkClient {
   constructor({ splunkdPath = "/en-US/splunkd/__raw", csrf = null, app = "webprint", user = "-",
                 fetchImpl = (...a) => fetch(...a), pageSize = 50000, retries = 3, backoffMs = 1000,
-                pollMs = 750, pagesInFlight = 3 } = {}) {
+                pollMs = 750, pagesInFlight = 2, irPageSize = null } = {}) {
     this.base = splunkdPath.replace(/\/$/, "");
     if (/^[a-z][a-z0-9+.-]*:/i.test(this.base) || this.base.startsWith("//")) {
       throw new Error("splunkdPath must be a same-origin path");
@@ -71,6 +71,9 @@ export class SplunkClient {
     this.backoffMs = backoffMs;
     this.pollMs = pollMs;
     this.pagesInFlight = pagesInFlight;
+    // O10 (splunk/PERFORMANCE.md "Memory guard"): the IR job fallback holds pagesInFlight pages of
+    // text at once; 2 x 20 000 rows (about 20 MB) instead of 3 x 50 000 (about 80 MB)
+    this.irPageSize = irPageSize ?? Math.min(pageSize, 20000);
   }
 
   ns(path) {
@@ -218,8 +221,8 @@ export class SplunkClient {
     function next() {
       if (offset >= total) return;
       const o = offset;
-      offset += self.pageSize;
-      inflight.push(self.resultPage(sid, o, self.pageSize, { signal }).then((t) => ({ o, t })));
+      offset += self.irPageSize;
+      inflight.push(self.resultPage(sid, o, self.irPageSize, { signal }).then((t) => ({ o, t })));
     }
 
     return new ReadableStream({

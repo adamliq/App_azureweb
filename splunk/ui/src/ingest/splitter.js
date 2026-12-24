@@ -16,6 +16,20 @@ const enc = new TextEncoder();
 const dec = new TextDecoder("utf-8", { fatal: false });
 const SENT = enc.encode(SENTINEL);
 export const CHUNK_BYTES = 4 << 20;
+/**
+ * The longest row (O12, splunk/PERFORMANCE.md "Memory guard"): IR rows are a few KB; a longer one
+ * is malformed input (an unterminated quote makes the rest of the stream one row), which would
+ * otherwise be held whole in memory. The slice fails with RowTooLong, which is not retried.
+ */
+export const MAX_ROW_BYTES = 16 << 20;
+
+export class RowTooLong extends Error {
+  constructor(tag, offset, max = MAX_ROW_BYTES) {
+    super(`${tag ? `slice ${tag}: ` : ""}a row longer than ${max >> 20} MiB starts at byte ${offset} (malformed IR: an unterminated quote?)`);
+    this.name = "RowTooLong";
+    this.offset = offset;
+  }
+}
 
 function concat(parts, n) {
   if (parts.length === 1 && parts[0].length === n) return parts[0];
@@ -50,8 +64,9 @@ export class RowSplitter {
    * @param {{chunkBytes?: number, meta?: object|null, tag?: any}} opts  meta: written as the
    *   `#wp` line of every chunk (replacing the stream's own); otherwise the stream's is carried.
    */
-  constructor({ chunkBytes = CHUNK_BYTES, meta = null, tag = null } = {}) {
+  constructor({ chunkBytes = CHUNK_BYTES, meta = null, tag = null, maxRowBytes = MAX_ROW_BYTES } = {}) {
     this.chunkBytes = Math.max(1024, chunkBytes | 0);
+    this.maxRowBytes = maxRowBytes;
     this.metaLine = meta ? enc.encode("#wp " + JSON.stringify(meta) + "\n") : null;
     this.ownMeta = !!meta;
     this.tag = tag;
@@ -182,6 +197,7 @@ export class RowSplitter {
     }
     this.inQuote = q;
     if (start < n) {
+      if (this.carryBytes + (n - start) > this.maxRowBytes) throw new RowTooLong(this.tag, this.bytes - n + start - this.carryBytes, this.maxRowBytes);
       this.carry.push(u8.slice(start));   // copy: the caller may reuse its buffer
       this.carryBytes += n - start;
     }

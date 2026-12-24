@@ -43,6 +43,30 @@ export function fnv32(s) {
   return h >>> 0;
 }
 
+/**
+ * View caps (S6, splunk/PERFORMANCE.md "Memory guard"): what one chart draws. They change only
+ * what is drawn, never a report, an export or a count; the views say "n of N shown".
+ */
+export const VIEW_CAPS = Object.freeze({ mapPoints: 50_000, graphNodes: 20_000, timelinePoints: 50_000, tablePages: 64 });
+
+/**
+ * Indices of `items` to draw within `cap`: every one `keep(item)` holds, then the others with
+ * the smallest fnv-1a of their session id (a stable sample, the same each time), in their order.
+ */
+export function capIndices(items, cap, keep, sidOf) {
+  const n = items.length;
+  if (n <= cap) return null;
+  const must = [], rest = [];
+  for (let i = 0; i < n; i++) (keep(items[i], i) ? must : rest).push(i);
+  let take = new Set(must.slice(0, cap));
+  const room = cap - take.size;
+  if (room > 0) {
+    const h = rest.map((i) => [fnv32(String(sidOf(items[i], i))), i]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    for (let j = 0; j < room && j < h.length; j++) take.add(h[j][1]);
+  }
+  return [...take].sort((a, b) => a - b);
+}
+
 export const SORT_KEYS = ["risk", "start", "nn_score", "requests", "entity", "types", "verdict", "campaign", "pattern", "cisa", "exec", "attack", "ai"];
 export const ANOMALY_COLUMNS = ["session_id", "entity", "display", "kind", "start", "end", "requests", "nn_score", "risk",
   "verdict", "types", "cluster", "pattern", "campaign", "archetype", "anomaly", "signals", "cisa"];
@@ -144,7 +168,7 @@ export class ReportModel {
     return lookupReport(this.r, { query, offset, limit, sort, hosts }, { raw: !!raw, rows: this._lookupRows });
   }
 
-  overview({ bins = 40, topN = 15, heatKinds = 10 } = {}) {
+  overview({ bins = 40, topN = 15, heatKinds = 10, timelinePoints = VIEW_CAPS.timelinePoints } = {}) {
     const rows = this.rows;
     const hist = { lo: 0, hi: 1, counts: new Array(bins).fill(0) };
     const n = rows.length;
@@ -157,7 +181,13 @@ export class ReportModel {
       tl.start[k] = x.start; tl.nn[k] = x.nn; tl.cls[k] = x.anomaly ? (x.verdict || "suspicious") : "normal"; tl.sid[k] = x.sid;
       k++;
     }
-    const timeline = { start: tl.start.slice(0, k), nn: tl.nn.slice(0, k), cls: tl.cls.slice(0, k), sid: tl.sid.slice(0, k) };
+    let timeline = { start: tl.start.slice(0, k), nn: tl.nn.slice(0, k), cls: tl.cls.slice(0, k), sid: tl.sid.slice(0, k), total: k, shown: k };
+    // above the cap: every anomaly, then a stable sample of the others (view only)
+    const pick = capIndices(timeline.sid, timelinePoints, (_, i) => timeline.cls[i] !== "normal", (sid) => sid);
+    if (pick) {
+      timeline = { start: Float64Array.from(pick, (i) => timeline.start[i]), nn: Float64Array.from(pick, (i) => timeline.nn[i]),
+        cls: pick.map((i) => timeline.cls[i]), sid: pick.map((i) => timeline.sid[i]), total: k, shown: pick.length };
+    }
     // top entities by risk among anomalies
     const ent = new Map();
     for (const x of rows) {
@@ -360,6 +390,7 @@ export class ReportModel {
   // ---------------------------------------------------------------- graph model (13.5)
   /** scope: "anomalies" | "entity" | "campaign" | "cluster"; nodes and edges as columns. */
   graph({ scope = "anomalies", entity = null, campaign = null, cluster = null, maxNodes = 5000, routesPerSession = 6 } = {}) {
+    maxNodes = Math.max(1, Math.min(VIEW_CAPS.graphNodes, Math.floor(Number(maxNodes)) || 5000));
     let sel;
     if (scope === "entity") sel = this.rows.filter((x) => x.entity === entity);
     else if (scope === "campaign") sel = this.rows.filter((x) => x.campaign === campaign);
@@ -407,20 +438,23 @@ export class ReportModel {
 
   // ---------------------------------------------------------------- vectors for the archetype map
   /** Session vectors as CSR (the report's detail results carry them), plus colouring columns. */
-  vectors({ maxPoints = 200000 } = {}) {
-    const rows = [];
+  vectors({ maxPoints = VIEW_CAPS.mapPoints } = {}) {
+    let rows = [];
     for (const x of this.rows) {
       const res = this.bySid.get(x.sid).res;
       if (res && Array.isArray(res.vector) && res.vector.length) rows.push([x, res.vector]);
-      if (rows.length >= maxPoints) break;
     }
+    // above the cap: every anomaly, then a stable sample of the others (view only)
+    const total = rows.length;
+    const pick = capIndices(rows, Math.max(1, Math.floor(Number(maxPoints)) || VIEW_CAPS.mapPoints), ([x]) => !!x.anomaly, ([x]) => x.sid);
+    if (pick) rows = pick.map((i) => rows[i]);
     let nnz = 0;
     for (const [, v] of rows) nnz += v.length;
     const rowptr = new Int32Array(rows.length + 1), cols = new Int32Array(nnz), vals = new Float32Array(nnz);
     let k = 0;
     rows.forEach(([, v], i) => { for (const [c, w] of v) { cols[k] = c; vals[k] = w; k++; } rowptr[i + 1] = k; });
     return {
-      n: rows.length, dim: 2048, rowptr, cols, vals,
+      n: rows.length, total, dim: 2048, rowptr, cols, vals,
       sid: rows.map(([x]) => x.sid), archetype: rows.map(([x]) => x.archetype), anomaly: Uint8Array.from(rows, ([x]) => (x.anomaly ? 1 : 0)),
       emerging: new Set((this.r.emerging || []).map((e) => e.id)),
     };

@@ -821,6 +821,24 @@ def test_cisa_fixture_report_identical(tmp_path):
     assert sum(1 for a in rep["anomalies"] if a.get("cisa")) >= 5
 
 
+@needs_node
+def test_demo_no_detail_identical(tmp_path):
+    """"Analyse without detail" (the memory guard's detail-off option): `ir run --no-detail`
+    (detail=False: no results, 3 neighbours per session) against the JS engine's detail=false."""
+    from webprint import ir
+    cfg = json.loads((DEMO / "config.json").read_text(encoding="utf-8"))
+    p = run_node(DEMO, tmp_path / "js", "--no-detail", cfg=DEMO / "config.json")
+    try:
+        res = ir.run(cfg=cfg, baseline=[DEMO / f for f in FILES[:2]], live=[DEMO / f for f in FILES[2:]],
+                     detail=False)
+    finally:
+        wait_node(p)
+    py = ir.canonical(res["report"])
+    assert_same(py, (tmp_path / "js" / "report.json").read_text(encoding="utf-8"), "no-detail report")
+    rep = json.loads(py)
+    assert not rep.get("results")
+
+
 # ------------------------------------------------------------------- sampled live (allow "sample")
 
 SAMPLED = UI / "tools" / "sampled_dump.mjs"

@@ -130,8 +130,8 @@ export async function maybeGunzip(open, opts = {}) {
   return gunzipStream(reopen, opts);
 }
 
-/** Collect a stream (small inputs and tests). */
-export async function readAll(stream) {
+/** Collect a stream (small inputs and tests); more than `max` bytes fail (O13: the census). */
+export async function readAll(stream, { max = Infinity } = {}) {
   const r = stream.getReader();
   const parts = [];
   let n = 0;
@@ -139,6 +139,10 @@ export async function readAll(stream) {
     const { value, done } = await r.read();
     if (done) break;
     parts.push(value); n += value.length;
+    if (n > max) {
+      try { await r.cancel(); } catch { /* already closed */ }
+      throw new Error(`a small search returned more than ${Math.round(max / 2 ** 20)} MB (expected a census or a probe): check the search macros`);
+    }
   }
   const out = new Uint8Array(n);
   let o = 0;

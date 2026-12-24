@@ -11,6 +11,7 @@ import { VirtualTable } from "../components/VirtualTable.jsx";
 import { themeVars } from "../charts.jsx";
 import { fmtNum } from "../format.js";
 import { investigateQuery } from "../model/lookup.js";
+import { VIEW_CAPS } from "../model/report.js";
 
 // Squares are the non-session nodes (clients, hosts, campaigns, clusters; colour tells them apart),
 // small grey circles are routes, and a session's shape is its type: OUTLIER diamond, CLUSTER
@@ -235,7 +236,7 @@ export function GraphView() {
         {scope !== "anomalies" && <form class="wp-row" onSubmit={(e) => { e.preventDefault(); draw(scope, arg.trim()); }}>
           <input class="wp-input" value={arg} onInput={(e) => setArg(e.target.value)} placeholder={scope === "entity" ? "ip:<address> or user:<name>" : scope === "campaign" ? "K0001" : "C1"} aria-label="Scope id" />
           <button class="wp-btn sm" type="submit">Draw</button></form>}
-        <label class="wp-check">max nodes <input class="wp-input" type="number" min="100" max="50000" step="100" value={maxNodes} style={{ width: "86px" }} onChange={(e) => setMaxNodes(Number(e.target.value) || 5000)} /></label>
+        <label class="wp-check">max nodes <input class="wp-input" type="number" min="100" max={VIEW_CAPS.graphNodes} step="100" value={maxNodes} style={{ width: "86px" }} onChange={(e) => setMaxNodes(Math.min(VIEW_CAPS.graphNodes, Number(e.target.value) || 5000))} /></label>
         <button class="wp-btn sm" type="button" onClick={() => draw()}>Redraw</button>
         <button class="wp-btn sm" type="button" disabled={!sigma.current} onClick={() => sigma.current?.getCamera().animatedReset()}>Fit</button>
       </div>
@@ -264,6 +265,7 @@ export function GraphView() {
         </div>}
       </div>}
       {!glError && data && <GraphLegend />}
+      {data && data.dropped > 0 && <div class="wp-small" data-testid="graph-capped" style={{ marginTop: "8px" }}>{fmtNum(data.sessions)} of {fmtNum(data.sessions + data.dropped)} sessions shown (at most {fmtNum(maxNodes)} nodes{maxNodes >= VIEW_CAPS.graphNodes ? ", the most one graph draws in this tab" : ""}); narrow the scope to an entity, a campaign or a cluster to see the rest.</div>}
       {data && <div class="wp-small wp-muted" style={{ marginTop: "8px" }}>{Object.entries(counts).map(([k, n]) => `${fmtNum(n)} ${k}${n === 1 ? "" : "s"}`).join(" \u00b7 ")} {"\u00b7"} {fmtNum(data.edges.src.length)} links {"\u00b7"} layout: ForceAtlas2 + noverlap in the render worker</div>}
     </Card>
   );

@@ -99,7 +99,7 @@ export function samplingText(sm) {
  * the error's detail: est/estBytes, budget, verdict, overLimit, limitRows, liveRows/rows, fits),
  * plan, window, target (CIDRs, only for the CLI text)}
  */
-export function MemoryGuard({ g, onShorten, onTarget, onOverride, onClose, onSplit = null, onSample = null }) {
+export function MemoryGuard({ g, onShorten, onTarget, onOverride, onClose, onSplit = null, onSample = null, onDetailOff = null }) {
   const [typed, setTyped] = useState("");
   const [copied, setCopied] = useState(false);
   const [dl, setDl] = useState(false);
@@ -134,6 +134,9 @@ export function MemoryGuard({ g, onShorten, onTarget, onOverride, onClose, onSpl
           </> : <span class="wp-muted">Not even one hour of this window fits: use one of the options below.</span>}</li>
         {g.kind === "full" && <li data-testid="mem-opt-target"><b>Analyse one IP</b> over this window: only its web rows are fetched.{" "}
           <button class="wp-btn sm" type="button" data-testid="mem-target" onClick={() => onTarget(g.window)}>Analyse one IP</button></li>}
+        {onDetailOff && !g.stopped && !over && g.kind === "full" && m.verdict === "block" && m.detailOff && m.detailOff.verdict !== "block" && <li data-testid="mem-opt-detail">
+          <b>Analyse without per-session detail</b> (about {gb(m.detailOff.est)}): the report keeps every anomaly, campaign and pattern, but no per-session results, and each session gets 3 neighbours instead of 5, so the scores differ slightly from a run with detail. The CLI gives the same report with <span class="wp-mono">--no-detail</span>.{" "}
+          <button class="wp-btn sm" type="button" data-testid="mem-detail-off" onClick={onDetailOff}>Analyse without detail</button></li>}
         {parts && <li data-testid="mem-opt-split"><b>Split into {parts.length} consecutive runs</b> ({parts.map((x) => `${iso(x[0]).slice(5)}–${iso(x[1]).slice(11)}`).join(", ")}),
           one after another with learn off, so the baseline is the same for every run. {mustDl ? "This browser cannot keep earlier runs in its storage, so each report is downloaded as it finishes." : "Earlier runs are kept in this browser's storage and open from the Runs list."}{" "}
           Sessions that cross a boundary are cut in two. Each run is the CLI's <span class="wp-mono">--live-window a,b</span> run of its part.{" "}

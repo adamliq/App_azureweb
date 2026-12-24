@@ -119,7 +119,7 @@ export function OverviewView() {
           {cold ? <div class="wp-muted" data-testid="hist-no-baseline">n/a: no baseline, so no outlier score and no similarity histogram.</div>
             : <Chart option={opts.hist} label="Histogram of nearest-neighbour similarity" />}
         </Card>
-        <Card title="Sessions over time" sub="Session start against similarity, coloured by the triage verdict. Click a point to open it.">
+        <Card title="Sessions over time" sub={`Session start against similarity, coloured by the triage verdict. Click a point to open it.${o.timeline.total > o.timeline.shown ? ` ${fmtNum(o.timeline.shown)} of ${fmtNum(o.timeline.total)} sessions shown: every anomaly, and a stable sample of the others.` : ""}`}>
           <Chart option={opts.timeline} label="Sessions over time" onClick={(p) => { const i = p.value?.[2]; if (i !== undefined) openSession(o.timeline.sid[i]); }} />
         </Card>
         <Card title="Top entities by risk" sub="The highest heuristic risk among each entity's anomalies.">

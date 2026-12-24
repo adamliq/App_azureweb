@@ -63,8 +63,21 @@ export class RunReleased extends Error {
 
 const isGzip = (b) => b.length > 2 && b[0] === 0x1f && b[1] === 0x8b;
 
+const isBlob = (d) => typeof Blob !== "undefined" && d instanceof Blob;
+
+/** {gz, size} of an IR file's data (bytes, or a File/Blob read for its first two bytes only: O9) */
+export async function fileInfo(data) {
+  if (isBlob(data)) {
+    const h = new Uint8Array(await data.slice(0, 2).arrayBuffer());
+    return { gz: h[0] === 0x1f && h[1] === 0x8b, size: data.size };
+  }
+  const u = data instanceof Uint8Array ? data : new Uint8Array(data);
+  return { gz: u[0] === 0x1f && u[1] === 0x8b, size: u.byteLength };
+}
+
 /** The text of an IR file (gzip is decompressed with the platform's DecompressionStream) */
 export async function fileText(data) {
+  if (isBlob(data)) data = new Uint8Array(await data.arrayBuffer());
   let b = data instanceof Uint8Array ? data : new Uint8Array(data);
   if (isGzip(b)) {
     const ds = new Blob([b]).stream().pipeThrough(new DecompressionStream("gzip"));
@@ -80,13 +93,16 @@ export async function fileText(data) {
  * limit). Falls back to fileText where the streams are missing.
  */
 export async function* fileTextPieces(data) {
-  const b = data instanceof Uint8Array ? data : new Uint8Array(data);
-  if (typeof TextDecoderStream === "undefined" || (isGzip(b) && typeof DecompressionStream === "undefined")) {
-    yield await fileText(b);
+  // a File or Blob (O9) is streamed from its own storage: its bytes never enter the JS heap whole
+  const blob = isBlob(data);
+  const b = blob ? null : data instanceof Uint8Array ? data : new Uint8Array(data);
+  const gz = blob ? (await fileInfo(data)).gz : isGzip(b);
+  if (typeof TextDecoderStream === "undefined" || (gz && typeof DecompressionStream === "undefined")) {
+    yield await fileText(blob ? data : b);
     return;
   }
-  let st = new Blob([b]).stream();
-  if (isGzip(b)) st = st.pipeThrough(new DecompressionStream("gzip"));
+  let st = blob ? data.stream() : new Blob([b]).stream();
+  if (gz) st = st.pipeThrough(new DecompressionStream("gzip"));
   const rd = st.pipeThrough(new TextDecoderStream("utf-8")).getReader();
   try {
     for (;;) {
@@ -315,10 +331,14 @@ export class EngineSession {
     else if (files) live = fetch = Math.round((Number(files.bytes) || 0) / MEM.refRowBytes);
     const est = estimate({ ...base, liveRows: live, fetchRows: fetch });
     const fits = rowsThatFit(budget, { ...base, fetchRatio: live > 0 ? fetch / live : 1 }, { frac: 1 });
+    // S6 "Analyse without detail": the same window with detail off (never for a cold run, whose
+    // detail is forced on): offered by the dialog when only it fits
+    const off = cold || !detail ? null : estimate({ ...base, detail: false, liveRows: live, fetchRows: fetch });
     return { est: est.peak, retained: est.retained, parts: est.parts, budget: budget.bytes, budgetSource: budget.source, deviceGB: budget.deviceGB,
       verdict: verdict(est.peak, budget), fits: plan && plan.limitRows ? Math.min(fits, plan.limitRows) : fits, limitRows: plan?.limitRows ?? null,
       overLimit: !!plan?.overLimit, liveRows: live, fetchRows: fetch, rowsPerEvent: plan?.rowsPerEvent ?? null, runs: this.runs.size,
-      keepRuns: this.keepRuns, spill: !!this.spillFs, model: MEM.version };
+      keepRuns: this.keepRuns, spill: !!this.spillFs, model: MEM.version,
+      detailOff: off ? { est: off.peak, retained: off.retained, verdict: verdict(off.peak, budget) } : null };
   }
 
   getConfig() { return { config: this.cfg.toDict(), state: this.state ? this.state.cfg.toDict() : null }; }
@@ -370,8 +390,9 @@ export class EngineSession {
     const tk = new Ticker(16);               // freeze gate (sleeping tabs) and page-thread yields
     if (files) {
       // progress v2: bytes read; a total only when no file is compressed (pieces count characters)
-      const gz = files.some((f) => { const u = f.data instanceof Uint8Array ? f.data : new Uint8Array(f.data); return u[0] === 0x1f && u[1] === 0x8b; });
-      const size = files.reduce((n, f) => n + (f.data?.byteLength || 0), 0);
+      const infos = await Promise.all(files.map((f) => fileInfo(f.data)));
+      const gz = infos.some((x) => x.gz);
+      const size = infos.reduce((n, x) => n + (x.size || 0), 0);
       step({ stage: "ingest", unit: "bytes", ...(gz ? {} : { total: size, totalKind: "exact" }), done: 0, detail: `${files.length} file${files.length === 1 ? "" : "s"}` });
       for (const f of files) {
         const rr = new RecordReader(onRecord, { onRow, slices: true, interner });   // + its ~end tag record

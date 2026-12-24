@@ -50,9 +50,14 @@ const COMMA = 44, QUOTE = 34, LF = 10, CR = 13;
  *   const r = new IrReader((row) => ...);  r.push(text); ...; r.end();
  *   r.meta, r.rows, r.complete
  */
+/** The longest unfinished record IrReader holds (O12: characters; see splitter MAX_ROW_BYTES) */
+export const MAX_ROW_CHARS = 16 << 20;
+
 export class IrReader {
-  constructor(onRow) {
+  constructor(onRow, { maxRowChars = MAX_ROW_CHARS } = {}) {
     this.onRow = onRow;
+    this.maxRowChars = maxRowChars;
+    this.read = 0;             // characters consumed (the error's offset)
     this.meta = null;
     this.rows = 0;
     this.complete = false;
@@ -67,6 +72,13 @@ export class IrReader {
     const s = this.buf ? this.buf + text : text;
     const consumed = this._scan(s, false);
     this.buf = consumed < s.length ? s.slice(consumed) : "";
+    this.read += consumed;
+    if (this.buf.length > this.maxRowChars) {
+      const e = new Error(`an IR record longer than ${this.maxRowChars >> 20} M characters starts at character ${this.read} (malformed IR: an unterminated quote?)`);
+      e.name = "RowTooLong";
+      e.offset = this.read;
+      throw e;
+    }
   }
 
   end() {

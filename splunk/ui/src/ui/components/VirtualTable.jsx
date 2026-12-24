@@ -12,6 +12,23 @@ export function rowsFromColumns(columns, n = null) {
   return rows;
 }
 
+/** Pages kept in a paged table's cache (S6): a long scroll keeps only the most recent ones. */
+export const MAX_PAGES = 64;
+
+/**
+ * Drop the least recently used pages of `cache` (a Map in use order: a page used again is moved
+ * to the end) beyond `max`, never one of `keep` nor one still loading. → pages dropped.
+ */
+export function trimPages(cache, keep, max = MAX_PAGES) {
+  let n = 0;
+  for (const p of [...cache.keys()]) {
+    if (cache.size <= max) break;
+    if (keep.has(p) || cache.get(p) === "loading") continue;
+    cache.delete(p); n++;
+  }
+  return n;
+}
+
 /** The pages a scroll window needs: [first, last] page indices for rows [top, bottom). */
 export function pagesFor(top, bottom, pageSize) {
   const first = Math.floor(Math.max(0, top) / pageSize);
@@ -120,7 +137,15 @@ export function VirtualTable({ columns, fetchPage = null, rows: localRows = null
   useEffect(() => {
     if (localRows) return;
     const [a, b] = pagesFor(first, Math.max(first + 1, last), pageSize);
-    for (let p = a; p <= b; p++) load(p);
+    const keep = new Set();
+    for (let p = a; p <= b; p++) {
+      keep.add(p);
+      // in use: to the end of the cache's order (least recently used first)
+      const c = cache.current;
+      if (c.has(p)) { const v = c.get(p); c.delete(p); c.set(p, v); }
+      load(p);
+    }
+    trimPages(cache.current, keep);
   }, [first, last, queryKey, load]);
 
   const rowAt = (i) => {

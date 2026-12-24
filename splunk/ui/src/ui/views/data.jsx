@@ -7,7 +7,7 @@ import { Card, useAsync, ErrorNote } from "../components/basic.jsx";
 import { VirtualTable } from "../components/VirtualTable.jsx";
 import { Chart, binsOption } from "../charts.jsx";
 import { fmtNum, fmtBytes, fmtTime, fmtPct, fmtScore } from "../format.js";
-import { download, readMaybeGzip } from "../download.js";
+import { download, readMaybeGzip, importTextSize, importRefusal } from "../download.js";
 import { runDemo, runDemoTarget, demoLiveWindow } from "../demo.js";
 import { checkTarget, targetEstimateText } from "../model/lookup.js";
 import { targetParams } from "../../engine/target.js";
@@ -149,8 +149,9 @@ function TargetCard({ loaded, saved, NO_BASELINE, refresh, openSummary }) {
             throw e;
           }
         } else {
-          const data = await Promise.all(files.map(async (f) => ({ name: f.name, data: await f.arrayBuffer() })));
-          runId = (await api.call("detect", { files: data, learn: false, detail: true, target: { ips: chk.query }, baseline: useBaseline }, { transfer: data.map((f) => f.data), signal })).runId;
+          // the File handles themselves (O9): the engine streams them, the page never reads them
+          const data = files.map((f) => ({ name: f.name, data: f }));
+          runId = (await api.call("detect", { files: data, learn: false, detail: true, target: { ips: chk.query }, baseline: useBaseline }, { signal })).runId;
         }
         const sum = await api.openRun(runId);
         if (badge) setBadge(badge);
@@ -253,6 +254,12 @@ export function DataView() {
           bumpCtx?.();
           toast(`Splunk context from ${f.name} applied to ${run.label || run.runId}`);
         } else if (kind === "report") {
+          // the size check first (S6): the text is parsed here, in the tab's shared heap
+          const { textBytes } = await importTextSize(f);
+          let budget = 2 * 2 ** 30;
+          if (api.has("memEstimate")) { try { budget = (await api.call("memEstimate", {})).budget || budget; } catch { /* the default */ } }
+          const no = importRefusal(textBytes, budget, f.name);
+          if (no) throw new Error(no);
           await runOp("importReport", async () => openSummary(api.openReportText(await readMaybeGzip(f), { label: f.name })));
           toast(`Opened ${f.name} (read-only)`);
         } else if (kind === "state") {
@@ -286,11 +293,11 @@ export function DataView() {
   const build = (mode) => job("buildBaseline", (signal) => api.call("buildBaseline", { plan: plan && plan.window?.[0] === toEpoch(bwin.earliest) && plan.window?.[1] === toEpoch(bwin.latest) ? plan : { earliest: toEpoch(bwin.earliest), latest: toEpoch(bwin.latest), budgetRows: budget }, name, mode }, { signal }),
     { params: { source: "splunk", mode, baselineName: name, window: bw(), budgetRows: budget } });
   const lw = () => [toEpoch(lwin.earliest), toEpoch(lwin.latest)];
-  const runDetect = (plan, { allow = null, keepRuns = null } = {}) => job("detect", async (signal) => {
+  const runDetect = (plan, { allow = null, keepRuns = null, detail = true } = {}) => job("detect", async (signal) => {
     // inside Splunk the engine adds the Splunk context when Settings turned it on (a learning run never does)
     const context = env.inSplunk && !learn ? { live: true, skipTi } : null;
     try {
-      const r = await api.call("detect", { plan: plan || { earliest: lw()[0], latest: lw()[1] }, learn, detail: true, baseline: name, ...(context ? { context } : {}),
+      const r = await api.call("detect", { plan: plan || { earliest: lw()[0], latest: lw()[1] }, learn, detail, baseline: name, ...(context ? { context } : {}),
         ...(allow ? { allow } : {}), ...(keepRuns ? { keepRuns } : {}) }, { signal });
       openSummary(await api.openRun(r.runId));
     } catch (e) {
@@ -298,7 +305,7 @@ export function DataView() {
       if (e?.name === "MemoryGuardError") setGuard({ kind: "full", stopped: e.detail?.code === "mem_watchdog", mem: e.detail || {}, plan: plan?.slices ? plan : null, window: lw() });
       throw e;
     }
-  }, { params: { source: "splunk", window: lw(), target: null, baseline: null, learn, detail: true, context: !!(env.inSplunk && !learn), ...(allow ? { allow } : {}) } });
+  }, { params: { source: "splunk", window: lw(), target: null, baseline: null, learn, detail, context: !!(env.inSplunk && !learn), ...(allow ? { allow } : {}) } });
   // the memory guard's Split option: consecutive runs, learn off (the baseline is the same for
   // each), each planned and analysed in turn; earlier parts go to browser storage (O8) or, without
   // it, each report is downloaded as it finishes. One job, one phase per part.
@@ -416,7 +423,8 @@ export function DataView() {
           onTarget={(w) => { setGuard(null); analyseTarget?.("", { earliest: w[0], latest: w[1] }); }}
           onOverride={() => { const p = guard.plan; setGuard(null); runDetect(p, { allow: "override", keepRuns: 1 }); }}
           onSplit={(parts, o) => { setGuard(null); runSplit(parts, o); }}
-          onSample={(smp) => { setGuard(null); runSample(smp); }} />}
+          onSample={(smp) => { setGuard(null); runSample(smp); }}
+          onDetailOff={() => { const p = guard.plan; setGuard(null); runDetect(p, { detail: false }); }} />}
         {tune && <div style={{ marginTop: "8px" }}>
           <p class="wp-small">Leave-one-out similarity of {fmtNum(tune.sessions)} baseline sessions: p0.5 {fmtScore(tune.loo_p0_5)}, p1 {fmtScore(tune.loo_p1)}, p5 {fmtScore(tune.loo_p5)}, p50 {fmtScore(tune.loo_p50)}.
             Suggested OUTLIER threshold <b>{fmtScore(tune.suggested_outlier_threshold)}</b>.{tune.note ? ` ${tune.note}` : ""}</p>

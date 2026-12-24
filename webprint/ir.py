@@ -2324,6 +2324,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                    help="the live window was sampled within N rows (the blocks of "
                         "--live-window are the browser plan's): report.sampling records it")
     p.add_argument("--no-tune", action="store_true", help="tune, but do not apply")
+    p.add_argument("--no-detail", action="store_true",
+                   help="detect without per-session detail (no results, 3 neighbours per "
+                        "session): the browser's \"Analyse without detail\"")
     p.add_argument("--learn", action="store_true")
     p.add_argument("--report", required=True)
     p.add_argument("--results")
@@ -2431,6 +2434,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                       baseline_window=_windows_arg(a.baseline_window),
                       live_window=lw, live_budget_rows=a.live_budget_rows,
                       tune_apply=not a.no_tune, learn=a.learn, state_dir=a.state,
+                      detail=not a.no_detail,
                       workers=a.workers, results_out=a.results, target=tgt,
                       use_baseline=not a.no_baseline)
         except ValueError as e:

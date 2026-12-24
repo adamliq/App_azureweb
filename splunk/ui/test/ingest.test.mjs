@@ -430,8 +430,11 @@ test("rest: CSRF and same-origin, retries on 5xx only, export form, csrf cookie"
 test("rest: job fallback pages CSV in order with one header and deletes the job", async () => {
   const fake = new FakeSplunk({ results: 120_005 });
   const pages = [];
-  const c = client(fake, { pageSize: 50_000 });
+  const c = client(fake, { irPageSize: 50_000 });
   const text = dec.decode(await readAll(c.jobCsv(irSearch("web"), { earliest: 1, latest: 2, onPage: (p) => pages.push(p) })));
+  // O10: by default the IR job fallback pages 20 000 rows, two pages in flight
+  const d = client(new FakeSplunk({ results: 10 }));
+  assert.deepEqual([d.irPageSize, d.pagesInFlight, d.pageSize], [20_000, 2, 50_000]);
   const got = rowsOf(text);
   assert.equal(got.rows.length, 120_005);
   assert.equal(got.complete, true);
