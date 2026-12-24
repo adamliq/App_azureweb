@@ -682,6 +682,27 @@ Target: >= 150 MB/s per worker on ASCII-heavy rows (section 18).
   `MemoryGuardError` (`detail.code` "over_limit" or "over_budget") unless the job carries
   `allow: "override"`. The watchdog stops a run that outgrows its estimate (PERFORMANCE.md
   "Memory guard"). Neither changes a report that completes.
+* **Opt-in sampled live** (`allow: "sample"`, never by default): a live window over the limit
+  can be analysed as whole time blocks within `budgetRows` (the Data view's "Analyse a sample";
+  `makePlan` then records `budgetRows` in the plan, additively; a sampled live plan without
+  `allow: "sample"` is refused, and a targeted run is never sampled). Rows are still kept by
+  their slice's own window, so the run is the Python CLI's
+  `ir run --live-window "a1,b1;a2,b2" --live-budget-rows N` over the same slice files, byte for
+  byte (`tests/test_js_parity.py::test_sampled_live_identical`). The report then carries
+  `sampling: {live: {blocks: [[start, end], ...], budget_rows}}` (an additive key; never
+  present otherwise) and every view shows the "Sampled" banner.
+* **Split** (`splitWindows`, the Data view's "Run in N parts"): consecutive whole-hour windows
+  of at most 90% of what fits, each its own Analyse with `learn: false`; earlier parts are moved
+  to the run store below, or each report is downloaded when this browser has no storage.
+* **Run store** (`engine/runspill.js`): a run released before an Analyse (keep one, or two after
+  it) is written, gzip-compressed, to the origin-private file system
+  (`runs/t<time>-<rand>/run-N.wprun.gz`, one folder per tab, folders older than 24 h removed at
+  boot) when at least 256 MB is free, and read back when it is opened. The encoding is a
+  line-framed JSON with tags for what JSON loses (Maps, Sets, typed arrays, NaN and -0,
+  undefined, BigInt, Python floats, shared references), so a reloaded run's exports are the
+  same bytes. A run that cannot be written is released as before (`RunReleased`).
+* **Without detail**: the Data view offers "Analyse without per-session detail" (`detail:
+  false`, the CLI's `ir run --no-detail`) when only the kept results do not fit.
 
 ---
 
@@ -805,7 +826,9 @@ cur, counts, compute, warn, summary}`, posted on the existing event path:
 * `compute`: `{rung, kernel, P, fellBack}`; a lost GPU during a job adds `gpu_lost`.
 * `warn`: deduplicated by code and key, a repeat counts `n` (≤ 20): `sampled`, `over_budget`,
   `retry`, `split`, `fallback` (export → search jobs), `truncated` (report_max_anomalies),
-  `gpu_lost`.
+  `gpu_lost`, `k_probe`, `estimate_revised`, `runs_released` (earlier runs moved to this
+  browser's storage, or released). A split Analyse is one job with a phase per part
+  ("Part i of n"). Warn texts hold no addresses.
 * `summary` (terminal): `{status, secs, failedStage, error: {name, message, stage, items},
   stages: [[id, secs, n, unit]], counts, warn, outcome}`; the outcome holds counts read from the
   finished result (sessions, anomalies, flagged, runId, `baseline`; version for a baseline).
@@ -1251,6 +1274,14 @@ query blocks, GPU buffers mirrored). The Settings view shows it; the executor lo
 run sizes when the total passes `memory_budget` (default 50% of `deviceMemory`, capped at 6 GB).
 `performance.measureUserAgentSpecificMemory` is unavailable without cross-origin isolation and
 is not used.
+
+The JS heap is estimated separately (`engine/memmodel.js`, `memEstimate`: `{est, budget,
+verdict, spill, detailOff}`), from the plan's rows and the expected sessions; PERFORMANCE.md
+"Memory guard" has the constants and their calibration. The views draw at most
+`VIEW_CAPS` (`ui/model/report.js`: 50 000 map points, 50 000 timeline points, 20 000 graph
+nodes; every anomaly first, then the smallest FNV-1a of the session id) and say "n of N shown";
+a paged table keeps at most 64 pages. A report import is refused above 400 MB of JSON text or
+above a fifth of the budget (the gzip trailer gives the size before anything is read).
 
 ---
 

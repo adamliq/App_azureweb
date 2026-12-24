@@ -47,9 +47,14 @@ test("memmodel: estimate is monotone in rows, bytes, sessions, detail, learn, po
   const wide = estimate({ ...base, fetchRows: 3_000_000 });
   assert.ok(wide.peak > e0);
   assert.equal(wide.peak, Math.round(MEM.fixed + wide.parts.baseline + wide.parts.pool + wide.parts.fetch + wide.parts.map));
-  // calibration (bench/pipeline_bench.cjs, Chromium): 1M records → 545k live rows peaked at 1.31 GB
-  const m1 = estimate({ liveRows: 545_000, sessions: 16_801, baseSessions: 16_153, poolWorkers: 3 }).peak;
-  assert.ok(m1 > 1.25 * GiB && m1 < 1.6 * GiB, `1M estimate ${m1}`);
+  // calibration (MEM version 2, bench/pipeline_bench.cjs, Chromium): 1M records → 548k live rows
+  // peaked at 964 MB; the model stays a little above every measured peak (PERFORMANCE.md)
+  const cal = [[196_253, 6005, 5163, 430], [547_980, 16_801, 16_153, 964], [799_237, 24_654, 23_593, 1275], [1_050_487, 31_798, 31_040, 1683]];
+  for (const [liveRows, sessions, baseSessions, mb] of cal) {
+    const r = estimate({ liveRows, sessions, baseSessions, poolWorkers: 3 }).peak / 2 ** 20 / mb;
+    assert.ok(r >= 1 && r < 1.2, `${liveRows} rows: model / measured ${r.toFixed(2)}`);
+  }
+  assert.equal(MEM.version, 2);
   assert.ok(estimate({ liveRows: 0 }).peak >= MEM.fixed);
 });
 

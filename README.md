@@ -815,6 +815,13 @@ this on every path against `python -m webprint.ir run` on the same Splunk output
 * `python -m webprint.ir` projects raw logs to the app's rows, fetches them from Splunk
   (`ir fetch`), and runs the browser's flow in Python (`ir run`), so a result seen in the
   browser can be reproduced here.
+* **Large windows.** One browser tab holds about 750 000 live rows per Analyse (see
+  [splunk/README.md](splunk/README.md) "Large windows" and
+  [splunk/PERFORMANCE.md](splunk/PERFORMANCE.md) "Sizing guidance"). Above that the app offers a
+  shorter window, one IP, consecutive parts, a sampled run or the CLI command for the whole
+  window. The CLI gives the same report for each: `ir run --live-window a,b` (one part),
+  `--live-window "a1,b1;a2,b2" --live-budget-rows N` (a sampled run, recorded in
+  `report.sampling`) and `--no-detail` (the app's "Analyse without per-session detail").
 
 ## Command line
 

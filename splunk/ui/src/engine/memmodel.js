@@ -13,13 +13,13 @@
 const MiB = 2 ** 20, GiB = 2 ** 30;
 
 export const MEM = Object.freeze({
-  version: 1,
-  fixed: 32 * MiB,          // the engine worker after boot (modules, tables, the store's empty arenas)
-  liveRow: 1900,            // one live IR row at the detect peak (MAP output, JOIN, fingerprint), 525 B rows
+  version: 2,               // recalibrated after the Tier 2 fixes (O-EXP, O1, O2, O4, O5, O6'); version 1: 32 MiB, 1 900, 900
+  fixed: 96 * MiB,          // the engine worker after boot and baseline+tune (modules, tables, the store's arenas, garbage)
+  liveRow: 1200,            // one live IR row at the detect peak (MAP output, JOIN, fingerprint), 525 B rows
   refRowBytes: 525,         // the IR text width the constants were measured at (bench/gen_ir.sh rows)
   liveByte: 2,              // per IR text byte beyond refRowBytes (parsed values grow with the text)
   textByte: 1.15,           // fetched text held before parse (one-byte strings, chunk arrays)
-  mapRow: 900,              // a parsed row while the fetched text is still held (MAP output so far)
+  mapRow: 600,              // a parsed row while the fetched text is still held (MAP output so far)
   session: 15_000,          // one live session in the kept report (detail: results, vectors, neighbours)
   sessionNoDetail: 8_000,   // the same without results
   baseSession: 2_500,       // one baseline session held in the state (store row, profile share)

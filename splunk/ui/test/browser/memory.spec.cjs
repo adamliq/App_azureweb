@@ -160,8 +160,8 @@ test("memory guard: refusal before the fetch with k > 1, the choices, Shorten, A
     await page.waitForFunction((v) => document.querySelectorAll('[data-testid="target-card"] input[type="datetime-local"]')[0]?.value === v, iso(t0), { timeout: 30000 });
     assert.equal(mock.fetched.length, 0);
 
-    // 3. the watchdog: a 1 h window whose census says 10 events (k = 1) but whose slices hold 150 000 rows
-    Object.assign(mock, { events: 10, k: 1, rows: 150_000 });
+    // 3. the watchdog: a 1 h window whose census says 10 events (k = 1) but whose slices hold 400 000 rows (MEM version 2 charges a row less than version 1 did)
+    Object.assign(mock, { events: 10, k: 1, rows: 400_000 });
     const est = await page.evaluate(() => window.__webprint.client.call("memEstimate", { plan: { purpose: "live", estRows: 30, fetchEstRows: 90, limitRows: 750000 } }));
     await page.evaluate((gb) => window.__webprint.client.call("setMemBudget", { budgetGB: gb }), est.est / 0.6 / 2 ** 30);
     await page.fill('[data-testid="live-earliest"]', iso(t1 - H));

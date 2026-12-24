@@ -4083,6 +4083,10 @@ percentage".
   Anomaly `types` may hold `PATTERN` and `CAMPAIGN` beside `OUTLIER` and `CLUSTER`.
 * The report holds no timing, worker count, host name or spill path, so it is byte-identical for
   any `--workers` (section 2.3.7). Throughput is printed by `--progress` and `bench`.
+* `sampling` only for an opt-in sampled live run (`ir run --live-window "a1,b1;a2,b2"
+  --live-budget-rows N`, or the Splunk app's "Analyse a sample"): `{"live": {"blocks":
+  [[start, end], ...], "budget_rows": N}}`, the blocks the live window was read from. A run
+  over the whole window never has it.
 * `learned` only with `learn=True`. `analyst_error` at top level and `analysis_error` per anomaly
   appear only when the Claude analyst failed and the heuristic was used.
 * Anomalies are sorted by `(-risk_score, start, entity)` after analysis.

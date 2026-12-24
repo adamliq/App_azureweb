@@ -189,7 +189,8 @@ So the engine worker, the pool workers, the render worker and the page share abo
 heap. Typed arrays and WASM memory are outside that limit, but the JS objects of the
 aggregates are inside it.
 
-Measured peaks (after):
+Measured peaks after the hot-path round (2026-12-17; the memory guard's figures below replace
+them):
 
 | Records (requests per window) | Peak worker heap | Peak renderer RSS | Outcome |
 |---|---|---|---|
@@ -198,10 +199,20 @@ Measured peaks (after):
 | 1 500 000 (~750 000) | 2.5 GB | 3.8 GB | completes (crashed before this round) |
 | 2 000 000 (~1 000 000) | | | renderer crashes late in detect (last stage "patterns"), before and after |
 
-The heap peaks during detect. At that point the baseline (store, fingerprints, patterns) and
-the live window's sessions, aggregates and report are all held at once. The analyst's own
-machine also needs memory for the OS, the other tabs and Splunk Web. A 16 GB laptop works at
-1M records. An 8 GB laptop should stay at half that.
+After the memory work (Chromium, `pipeline_bench.cjs --rung js --no-export`, one Analyse after
+baseline and tune; live rows are web plus extras):
+
+| Records | Live rows | Sessions | Peak worker heap | Peak renderer RSS | Total time | Outcome |
+|---|---|---|---|---|---|---|
+| 300 000 | 196 253 | 6 005 | 430 MB | 856 MB | 16.0 s | completes |
+| 1 000 000 | 547 980 | 16 801 | 964 MB | 1 619 MB | 44.7 s | completes |
+| 1 500 000 | 799 237 | 24 654 | 1 275 MB | 2 335 MB | 61.0 s | completes |
+| 2 000 000 | 1 050 487 | 31 798 | 1 683 MB | 3 133 MB | 79.3 s | completes (crashed before); over the live limit, so only after "run anyway" |
+
+The heap peaks during detect (the ingest, fingerprinting or the results). At that point the
+baseline (store, fingerprints, patterns) and the live window's sessions, aggregates and report
+are all held at once. The analyst's own machine also needs memory for the OS, the other tabs and
+Splunk Web; see "Sizing guidance".
 
 ## Memory guard
 
@@ -237,26 +248,36 @@ the guard works from estimates **before** the memory is used. It has three parts
 
 The budget is `min(cage 3.2 GiB, deviceMemory x 0.35 GiB, jsHeapSizeLimit x 0.8)`, or 2 GiB
 when the browser reports neither. Settings can override it. Above 70% of it the Data view
-warns and offers "Analyse, keep one run". The model is `MEM` in `src/engine/memmodel.js`
-(version 1, calibrated with `bench/pipeline_bench.cjs` in Chromium, js rung P=3, no export):
+warns and offers "Analyse, keep one run". The model is `MEM` in `src/engine/memmodel.js`,
+calibrated with `bench/pipeline_bench.cjs` in Chromium (js rung, P=3, no export). Version 2
+(this table) was fitted after the Tier 2 fixes below, which left version 1 up to 1.5x too high:
 
-| Constant | Value | What it is |
-|---|---|---|
-| fixed | 32 MiB | the engine worker after boot |
-| liveRow | 1 900 B | one live IR row at the detect peak (MAP, JOIN, fingerprint), at 525 B/row |
-| liveByte / textByte | 2 / 1.15 | scaling for wider rows; the fetched text while it is held |
-| mapRow | 900 B | MAP output per row while the text is still held |
-| session / sessionNoDetail | 15 000 / 8 000 B | one live session in a kept report |
-| baseSession / learnSession | 2 500 B | one baseline session held; the growth per learned one |
-| poolWorker | 8 MiB | one pool worker's own heap |
+| Constant | Version 2 | Version 1 | What it is |
+|---|---|---|---|
+| fixed | 96 MiB | 32 MiB | the engine worker after boot and baseline+tune (garbage not yet collected included) |
+| liveRow | 1 200 B | 1 900 B | one live IR row at the detect peak (MAP, JOIN, fingerprint), at 525 B/row |
+| liveByte / textByte | 2 / 1.15 | 2 / 1.15 | scaling for wider rows; the fetched text while it is held |
+| mapRow | 600 B | 900 B | MAP output per row while the text is still held |
+| session / sessionNoDetail | 15 000 / 8 000 B | the same | one live session in a kept report |
+| baseSession / learnSession | 2 500 B | the same | one baseline session held; the growth per learned one |
+| poolWorker | 8 MiB | the same | one pool worker's own heap |
 
-Model against measurement (peak worker heap, after):
+Model against measurement (peak worker heap, the bench IR, 525 B/row):
 
-| Records | Live rows | Sessions | Model | Measured |
-|---|---|---|---|---|
-| 300 000 | ~150 000 | 6 005 | 426 MiB | 395 MB |
-| 1 000 000 | ~545 000 | 16 801 | 1 322 MiB | 1 227 MB |
-| 1 500 000 | ~800 000 | 24 654 | 1 915 MiB | 1 901 MB |
+| Records | Live rows | Sessions | Version 1 | Version 2 | Measured |
+|---|---|---|---|---|---|
+| 300 000 | 196 253 | 6 005 | 510 MiB | 443 MiB (x1.03) | 430 MB |
+| 1 000 000 | 547 980 | 16 801 | 1 328 MiB | 1 026 MiB (x1.06) | 964 MB |
+| 1 500 000 | 799 237 | 24 654 | 1 913 MiB | 1 444 MiB (x1.13) | 1 275 MB |
+| 2 000 000 | 1 050 487 | 31 798 | 2 488 MiB | 1 851 MiB (x1.10) | 1 683 MB |
+
+The model covers Analyse, not an export after it: Export JSON at 1M peaked at 1 070, 1 077 and
+1 143 MB in three runs (at the end of detect, the results stage, or in the export: where the
+garbage collector runs decides it), about the model's figure. `test/memmodel.test.mjs` checks
+that version 2 stays between 1.0x and 1.2x of these four measurements. What fits in one Analyse
+(`rowsThatFit`, the 1M bench's sessions per row and baseline): 805 000 live rows at a 4 GB
+device's budget (1.4 GiB), 1.19M at the default 2 GiB, 1.71M at an 8 GB device's 2.8 GiB. The
+750 000-row live limit is now the bound on most machines.
 
 Before and after (Chromium, `pipeline_bench.cjs --rung js --no-export`, one Analyse after
 baseline and tune; base = 7342317):
@@ -414,23 +435,109 @@ run.
 | 1 500 000 | 2 653 MB | 1 357 MB | 3 833 MB | 2 766 MB |
 | 1 500 000, canonical export | renderer crashed | 1 898 MB (after O-EXP alone) | crashed | 2 693 MB |
 
-The memory model (`MEM`, version 1) predates these fixes and now over-estimates; it is
-recalibrated, with the Sizing table, in the plan's step 13.
+The memory model was recalibrated after these fixes (`MEM` version 2, above).
 
-Findings not acted on yet: splitting a window into partitions that spill to OPFS; opt-in
-sampling (`allow: "sample"` is rejected for now).
+### When a window does not fit: the run store, split, sample and without detail (O8, S6)
+
+The memory dialog (Data view) offers more than shortening the window:
+
+* **Run store (O8).** Before an Analyse, the runs released to keep one (two after it) are no
+  longer dropped: each is written, gzip-compressed, to the origin-private file system
+  (`src/engine/runspill.js`, one folder per tab, folders older than 24 h removed at boot) when
+  at least 256 MB is free, and read back when it is opened, its exports unchanged (a tagged
+  line encoding keeps the Maps, typed arrays, NaN and shared references a JSON round trip would
+  lose; tested on the demo: views and the canonical, JSON and JSONL exports of a reloaded run
+  are the same). This keeps runs openable; it does not lower the peak or the retained heap
+  (1M, three Analyses, `--gc`: retained 42, 318, 570, 571 MB, as before). Reading a run back
+  releases another first, so the runs in memory stay at the same number. The Runs table marks
+  them "stored" (or "released" when nothing could be written).
+* **Split.** "Split into N consecutive runs" (`splitWindows`): consecutive whole-hour windows of
+  at most 90% of what fits, run one after another with learn off (so every part sees the same
+  baseline), each kept in the run store, or downloaded when this browser has no storage. Sessions
+  that cross a boundary are cut in two; each part is the CLI's `--live-window a,b` run.
+* **Sample (opt-in).** "Sample whole time blocks" (`allow: "sample"`; never chosen for the user):
+  whole blocks of the window within 90% of what fits, chosen as a baseline's blocks are. The
+  report carries `sampling: {live: {blocks, budget_rows}}` and every view shows a "Sampled"
+  banner. The Python CLI gives the same report byte for byte with
+  `ir run --live-window "a1,b1;a2,b2" --live-budget-rows N` over the same slices
+  (`tests/test_js_parity.py::test_sampled_live_identical`, two block layouts). Without
+  `allow: "sample"` a sampled live plan is refused, so default reports never change.
+* **Without detail (S6).** "Analyse without per-session detail" (`detail: false`; the CLI's new
+  `ir run --no-detail`, parity-tested) is offered when the window fits without the kept results
+  but not with them (`memEstimate().detailOff`).
+
+### View caps and the import check (S6)
+
+The views no longer draw everything. The archetype map and the session timeline draw at most
+50 000 points and the graph at most 20 000 nodes (`VIEW_CAPS` in `src/ui/model/report.js`):
+every anomaly first, then the sessions with the smallest FNV-1a of their id, so the sample is
+the same each time. Each view says "n of N shown". A paged table keeps its 64 most recently
+used pages. Exports, counts and the report are unchanged (the demo's 1 266 sessions are under
+every cap). A report file dropped on the Data view is checked before it is read: the gzip
+trailer gives the text size, and above 400 MB of JSON, or above a fifth of the budget (the parse
+takes about 5x the text), it is refused with the CLI as the way to open it.
+
+### Bounded inputs (O9, O10, O12, O13)
+
+* **O9.** A targeted run on dropped files passes the File handles to the engine, which streams
+  them (`Blob.stream()`) instead of copying their bytes through the page first. The baseline
+  and live file paths already streamed. PCA for the archetype map stays in the render worker;
+  with the 50 000-point cap its input is small.
+* **O10.** The search-job fallback pages 20 000 rows with two pages in flight (was 50 000 with
+  three): about 20 MB of page text held instead of about 80 MB.
+* **O12.** A row longer than 16 MiB (an unterminated quote makes the rest of a stream one row)
+  fails the slice with `RowTooLong` and its byte offset, in the splitter and in `IrReader`,
+  instead of growing until the tab dies.
+* **O13.** The census, skew and k-probe searches read at most 16 MB.
+
+Not done, and why:
+
+* **O7 (compact per-session detail).** Packing `results` into typed arrays would lower the
+  `session` constant, but every view, export and the Python-parity digest read those objects;
+  with the run store and "without detail" the gain does not justify the risk now.
+* **O11 (a columnar ReportModel index with a cached sort).** The views are within their time
+  targets at 1M; the caps above bound what they draw.
+* **Partitioned spill (Tier 3).** Splitting one Analyse into partitions that spill their
+  aggregates to OPFS mid-run would lift the live limit itself. It is deferred to 0.1.3; split
+  and the CLI cover larger windows until then.
+
+### The memory work, before and after (Chromium, js rung, one Analyse after baseline and tune)
+
+Base 7342317 (before any of it) against this round:
+
+| Case | Worker heap before | after | Renderer RSS before | after |
+|---|---|---|---|---|
+| 300 000, no export | 450 MB | 430 MB | 868 MB | 856 MB |
+| 1 000 000, no export | 1 309 MB | 964 MB | 1 943 MB | 1 619 MB |
+| 1 500 000, no export | 2 018 MB | 1 275 MB | 2 784 MB | 2 335 MB |
+| 2 000 000, no export | renderer crashed | 1 683 MB | crashed | 3 133 MB |
+| 1 000 000, Export JSON | 1 934 MB | 1 070-1 143 MB | 2 922 MB | 2 119-2 192 MB |
+| 1 500 000, Export JSON | 2 653 MB | 1 420 MB | 3 833 MB | 2 657 MB |
+| 1 000 000, three Analyses, `--gc` | 1 716 MB | 1 707 MB | 2 772 MB | 2 954 MB |
+
+The three-Analyse peak is the third Analyse with two runs held (by design: keep one, two after
+it); after S5 and O3 alone it measured 1 625 MB, so the run-to-run spread of this case is about
+100 MB. The retained heap after it fell from 822 to 571 MB (S5, O3). Reports and digests are the
+same throughout (1M JSON `a927bddd`, 1.5M JSON `3dfa7a73`).
 
 ## Sizing guidance
 
 These are for one browser tab, at about 30 requests per session. Scale the session figures by
 your estate's own ratio.
 
-| Live window | Sessions (at ~30 req/session) | Analyst machine | Expect |
+Measured after the memory work (Chromium, js rung; the whole run is baseline, tune and one
+Analyse of about the same size; `MEM` version 2). Rows are live IR rows (web plus extras, after
+k), which is what the Data view's estimate counts:
+
+| Live window | Sessions (at ~30 rows/session) | Analyst machine | Expect |
 |---|---|---|---|
-| up to 150 000 requests | ~6 000 | any, 8 GB | ~17 s for the whole run, ~1.5 GB renderer |
-| up to 500 000 requests | ~17 000 | 16 GB recommended | ~40-55 s, ~3 GB renderer |
-| up to 750 000 requests | ~25 000 | 16 GB, few other tabs | ~65 s, ~3.8 GB renderer, close to the limit |
-| over 750 000 requests | | | not supported in one tab, and refused before the fetch (see "Memory guard"): shorten the window, analyse one IP, or use the Python CLI |
+| up to 200 000 rows | ~6 000 | any, 4 GB and up | ~16 s for the whole run, ~430 MB worker heap, ~0.9 GB renderer |
+| up to 550 000 rows | ~17 000 | 8 GB | ~45 s, ~1 GB worker heap, ~1.6 GB renderer (~2.2 GB with an export) |
+| up to 750 000 rows | ~25 000 | 8 GB, few other tabs; 16 GB comfortable | ~61 s, ~1.3 GB worker heap, ~2.3 GB renderer (~2.7 GB with an export) |
+| over 750 000 rows | | | refused before the fetch (see "Memory guard"): shorten the window, analyse one IP, split it into consecutive runs, sample whole blocks, or use the Python CLI. 1.05M rows complete after "run anyway" (79 s, 1.7 GB worker heap, 3.1 GB renderer: 16 GB and nothing else open) |
+
+A 4 GB machine's budget (1.4 GiB) fits about 800 000 rows by the model; it warns above about
+560 000. The budget, not the machine, is what the guard checks; Settings can raise it.
 
 Each figure assumes a baseline of about the same size is loaded. A larger baseline costs
 little in detect, because its store is typed arrays. It does cost time in buildBaseline, and
@@ -598,14 +705,15 @@ The start-up benchmark decides per machine, and the decision is cached.
 * **MAP is single-threaded.** It runs in the engine worker and is not spread over the pool.
   Read+MAP is now the largest stage (7.6-8.3 s at 1M). Spreading it would need the MAP output
   sharded per worker and merged.
-* **Nothing spills to disk.** The aggregates of a window stay in the JS heap. This is what sets
-  the ceiling of about 750 000 requests per window. Spilling them to OPFS would raise the
-  ceiling but make the run slower.
+* **Partitioned spill (Tier 3), deferred to 0.1.3.** The aggregates of one Analyse stay in the
+  JS heap, which is what sets the live limit (750 000 rows). Finished runs are spilled to OPFS
+  (the run store, "Memory guard"), and a large window can be split into consecutive runs, but
+  one Analyse does not spill its partitions mid-run.
 * **`main` rung:** the page still stalls for seconds.
 * **Graph:** the first draw has a 270 ms frame.
 * **UMAP:** not shipped; PCA is used instead.
-* **Not measured:** WebGPU on real hardware; Firefox and Safari; the 8 GB laptop figure, which
-  is extrapolated.
+* **Not measured:** WebGPU on real hardware; Firefox and Safari; the 4 and 8 GB machine figures
+  in "Sizing", which are the model's, from the budget rule.
 
 ## Kernels (Node, `bench/kernel_bench.mjs`, 100 000 rows, 200 queries, ms per query)
 

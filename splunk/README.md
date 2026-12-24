@@ -139,10 +139,36 @@ and chooses a compute path (section 6). Then, in **Data**:
    threshold; **Apply suggested threshold** uses it.
 3. **Analyse** a live window (default: the last whole hour). Tick **learn** to add the window to
    the baseline afterwards. Keep one live window under about 750 000 requests (PERFORMANCE.md
-   "Sizing"); analyse a busy day hour by hour or in a few slices.
+   "Sizing"); a larger one opens the dialog below ("Large windows").
 4. Optional: drop the engine config JSON (the file `webprint --config` reads) on the Data view,
    or edit it in **Settings**, to set your allow-lists (Front Door backends, APIM VIPs, known
    scanners, trusted proxies), sensitive routes, threat-intel CIDRs and extra-source mappings.
+
+### Large windows
+
+A browser tab has about 4 GB of memory for the page and all its workers, and a tab that runs out
+dies with everything in it. So before it fetches anything, **Analyse** estimates the memory the
+window needs (it counts the rows first) and, when the window is over 750 000 live rows or over
+what this machine can give the tab, it stops and shows a dialog instead:
+
+| Choice | What it does | When to use it |
+|---|---|---|
+| **Shorten the window** | the newest hours, or the first hours, that fit | you only need part of the window |
+| **Analyse one IP** | a targeted run: one address or range against the whole window | you are following one client |
+| **Split into N consecutive runs** | consecutive windows that each fit, one after the other; learning is off; sessions that cross a boundary are cut in two; earlier parts are kept in this browser's storage (or each report is downloaded, which is forced when there is no storage) | you need every session, and can read the parts one by one |
+| **Sample whole time blocks** | whole time blocks of the window within the row budget; the report says it is sampled (a banner on every view) and the Python command for the same blocks is shown | a quick look at a window too large for one tab; never chosen for you |
+| **Analyse without per-session detail** | no `results` in the report and three neighbours per session | only the kept detail does not fit |
+| **Run it in the CLI** | the command for the same window (`python -m webprint.ir run ...`), to run on a machine with more memory | you need the whole window as one report |
+| **Run anyway** | after typing "run anyway" | you know the estimate is too high for your data |
+
+While a run goes on, a watchdog stops it ("Stopped before running out of memory during ...")
+when it grows past the estimate, and the job panel says so; nothing is lost but that run. Before
+each Analyse the earlier runs are moved to this browser's storage (listed as "stored", read back
+when opened) or, without storage, released ("released"; export the runs you want to keep). The
+large views draw at most 50 000 points or 20 000 graph nodes and say "n of N shown" (every
+anomaly is always drawn); exports and counts always hold everything. A report file over 400 MB of
+JSON is too large to open in a tab: open it with the CLI. PERFORMANCE.md "Sizing guidance" has
+the window sizes each machine handles.
 
 Then read the results:
 
