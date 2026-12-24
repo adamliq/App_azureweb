@@ -148,13 +148,87 @@ function goodBotOnly(a) {
   return false;
 }
 
+// --- axes and outcome (analyst.py; DESIGN.md 13.14) -------------------------------------------
+
+export const EXECUTION_SIGNALS = new Set(["agentic_tempo", "adaptive_mutation"]);
+const HOSTILE = new Set([...GOOD_BOT_BLOCKERS, "waf_bypass_success", "waf_then_success",
+  "aspnet_probe", "stage_progression", "backend_errors", "cisa_ioc", "threat_intel_ip"]);
+
+/** "execution" or "attack" for a signal's risk factor; `kinds` are the session's signals */
+export function signalAxis(kind, kinds) {
+  if (EXECUTION_SIGNALS.has(kind)) return "execution";
+  if (kind === "machine_speed_crawl" && ![...kinds].some((k) => HOSTILE.has(k))) return "execution";
+  return "attack";
+}
+
+export const OUTCOME_LEVELS = ["attempted", "indicated", "confirmed"];
+export const OUTCOME_NOTE = "inferred from status codes; a 2xx, 5xx or WAF-through response is not proof of " +
+  "exploitation";
+const ATTEMPT_SIGNALS = [["payload_pattern", "injection markers in requests"],
+  ["sensitive_route_probe", "sensitive paths probed"],
+  ["unusual_method", "unusual HTTP methods"],
+  ["id_enumeration", "object ids enumerated"],
+  ["waf_attack", "WAF attack-rule matches"]];
+const OUTCOME_SOURCE = { mde_proc: "Defender process", kv: "Key Vault", aad_audit: "Entra audit",
+  graph: "Graph", aad_signin: "Entra sign-in" };
+
+function sigTags(a, kind) {
+  const out = [];
+  for (const s of a.signals || []) if (get(s, "kind") === kind) out.push(...(get(s, "tags") || []));
+  return out;
+}
+
+/** The outcome of an anomaly's attack (analyst.py attack_outcome) */
+export function attackOutcome(a) {
+  const kinds = new Set((a.signals || []).map((s) => get(s, "kind")));
+  const feats = a.features || {};
+  const stages = truthy(a.stages) ? a.stages : (get(feats, "stages") || {});
+  const has = (k) => keys(stages).includes(k);
+  const attempted = [];
+  const wm = Math.trunc(Number(get(feats, "waf_matched") || 0));
+  if (wm > 0) attempted.push(`${wm} requests matched a WAF rule`);
+  for (const [k, txt] of ATTEMPT_SIGNALS) if (kinds.has(k) && !(k === "waf_attack" && wm > 0)) attempted.push(txt);
+  if (has("probe")) attempted.push("probe requests (blocked, matched or probing paths)");
+  const indicated = [];
+  if (sigTags(a, "sensitive_route_probe").includes("success")) indicated.push("a sensitive path answered 2xx (status-inferred)");
+  if (sigTags(a, "waf_bypass_success").includes("ok")) {
+    indicated.push("an attack-rule match reached the origin and answered 2xx (status-inferred)");
+  }
+  if (kinds.has("waf_then_success")) indicated.push("blocked by the WAF, then the route answered elsewhere (status-inferred)");
+  if (sigTags(a, "adaptive_mutation").includes("through")) indicated.push("a mutated retry got through (status-inferred)");
+  if (has("exploit") || has("post")) {
+    indicated.push("exploit-stage responses: 2xx on a secret or upload route, 5xx after a " +
+      "probe, or a matched request answered (status-inferred)");
+  }
+  const camp = a.campaign;
+  const chain = isDict(camp) ? (get(camp, "kill_chain") || {}) : {};
+  const conf = isDict(chain) ? get(chain, "confirmed_by") : null;
+  if (isDict(conf) && truthy(conf)) {
+    const src = get(conf, "source") || "";
+    return { level: "confirmed",
+      because: [`${OUTCOME_SOURCE[src] || src} ${str(get(conf, "stage"))} joined to campaign ` +
+        `${str(get(camp, "id"))} by ${str(get(conf, "join"))}: ${str(get(conf, "what"))}`, ...indicated, ...attempted],
+      missing: [] };
+  }
+  if (indicated.length) {
+    return { level: "indicated", because: [...indicated, ...attempted],
+      missing: [OUTCOME_NOTE, "host telemetry (Defender, Key Vault, Entra, Graph) joined to the " +
+        "campaign would confirm it"] };
+  }
+  if (attempted.length) return { level: "attempted", because: attempted, missing: ["no response suggests the attack succeeded"] };
+  return { level: null, because: [], missing: [] };
+}
+
 function factors(a, atype, campaignMinKeys, text) {
   const signals = a.signals || [];
   const types = a.types || [];
   const f = [];
   const cx = isDict(a.cisa) ? a.cisa : null;
   const auth = !!(cx && truthy(get(cx, "authorized")));
-  for (const s of signals) if (s.kind !== "new_client" && !(auth && s.kind === "cisa_ioc")) f.push([s.severity, text ? s.text : ""]);
+  const skinds = signals.map((s) => s.kind);
+  for (const s of signals) {
+    if (s.kind !== "new_client" && !(auth && s.kind === "cisa_ioc")) f.push([s.severity, text ? s.text : "", signalAxis(s.kind, skinds)]);
+  }
   const c = a.cluster;
   if (truthy(c)) {
     const n = get(c, "cluster_keys") || (get(c, "entities") || []).length;
@@ -179,7 +253,9 @@ function factors(a, atype, campaignMinKeys, text) {
     if (hit.length) f.push([1, text ? `The campaign succeeded somewhere: ${hit.join(", ")}` : ""]);
     const chain = get(camp, "kill_chain") || {};
     if (truthy(get(chain, "full_chain")) || truthy(get(camp, "full_chain"))) {
-      f.push([3, text ? "Full kill chain from web exploitation to cloud access within the window" : ""]);
+      const inferred = truthy(get(chain, "full_chain_inferred")) || truthy(get(camp, "full_chain_inferred"));
+      f.push([3, text ? "Full kill chain from web exploitation to cloud access within the window" +
+        (inferred ? " (web stages status-inferred)" : "") : ""]);
     } else if (truthy(chain) && nonWebStage(chain)) {
       const stages = keys(get(chain, "stages") || {}).filter((s) => !WEB_STAGES.has(s));
       f.push([2, text ? `Post-exploitation stages joined from other sources: ${stages.join(", ")}` : ""]);
@@ -265,7 +341,8 @@ export function heuristicRisk(a, atype = null, campaignMinKeys = DEFAULT_CAMPAIG
 }
 
 export function heuristicAnalysis(a, atype, campaignMinKeys = DEFAULT_CAMPAIGN_MIN_KEYS) {
-  const fs = factors(a, atype, campaignMinKeys, true).map(([m, e]) => ({ score_modifier: m, explanation: e }));
+  const fs = factors(a, atype, campaignMinKeys, true).map((x) => ({ score_modifier: x[0], explanation: x[1],
+    axis: x.length > 2 ? x[2] : "attack" }));
   let s = 0;
   for (const x of fs) s += x.score_modifier;
   const score = clamp(s);

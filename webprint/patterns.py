@@ -1487,7 +1487,8 @@ def cli_show(args) -> int:
             t0 = min(kc["stages"].values()) if kc.get("stages") else 0
             for s, t in sorted(kc.get("stages", {}).items(), key=lambda kv: kv[1]):
                 print(f"    {s:<18} +{t - t0:>7.0f}s")
-            print(f"    full_chain={kc.get('full_chain')} machine_speed={kc.get('machine_speed')} "
+            print(f"    full_chain={kc.get('full_chain')} observed={kc.get('full_chain_observed')} "
+                  f"inferred={kc.get('full_chain_inferred')} machine_speed={kc.get('machine_speed')} "
                   f"missing_sources={kc.get('missing_sources')}")
     for a in out.get("archetypes") or ():
         print(f"Archetype {a['id']} size={a.get('size')} pattern={a.get('pattern')} "

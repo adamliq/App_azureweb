@@ -8,7 +8,7 @@ import { VirtualTable } from "../components/VirtualTable.jsx";
 import { KillChain } from "../components/KillChain.jsx";
 import { Chart, campaignTimelineOption, SESSIONS } from "../charts.jsx";
 import { fmtNum, fmtTime, plural } from "../format.js";
-import { SIG_KEY, patternLabel } from "../labels.js";
+import { SIG_KEY, patternLabel, fullChainLabel, FULL_CHAIN_NOTE } from "../labels.js";
 import { CisaBadge, CisaSection, cisaTitle } from "../components/CisaBadge.jsx";
 
 const yes = (b) => (b ? "yes" : "");
@@ -18,7 +18,8 @@ const COLUMNS = [
   { key: "new", label: "New", width: 46, render: (r) => yes(r.new) },
   { key: "agentic", label: "Adaptive", width: 64, render: (r) => yes(r.agentic), title: (r) => (r.agentic ? "Adaptive automation; AI involvement unconfirmed" : "") },
   { key: "cisa", label: "CISA", width: 104, render: (r) => (r.cisa ? <CisaBadge c={r.cisa} compact /> : ""), title: (r) => (r.cisa ? cisaTitle(r.cisa) : "no CISA rule indicator") },
-  { key: "chain", label: "Chain", width: 84, render: (r) => (r.kill_chain ? (r.kill_chain.full_chain ? "FULL" : "partial") : "") },
+  { key: "chain", label: "Chain", width: 120, render: (r) => (r.kill_chain ? (r.kill_chain.full_chain ? fullChainLabel(r.kill_chain, true) : "partial") : ""),
+    title: (r) => (r.kill_chain?.full_chain_observed ? FULL_CHAIN_NOTE.observed : r.kill_chain?.full_chain_inferred ? FULL_CHAIN_NOTE.inferred : "") },
   { key: "patterns", label: "Patterns", width: 190, grow: true, title: (r) => Object.keys(r.patterns || {}).map(patternLabel).join(", "), render: (r) => Object.keys(r.patterns || {}).map((p, i) => <span key={p}>{i ? ", " : ""}<PatternName id={p} /></span>) },
   { key: "days", label: "Days", width: 50, num: true, render: (r) => fmtNum((r.days || []).length) },
   { key: "sessions", label: "Sessions", width: 80, num: true, render: (r) => fmtNum(r.sessions) },

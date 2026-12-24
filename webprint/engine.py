@@ -1004,6 +1004,8 @@ def _detect(run, aggs_by_part, parts, work, state, batch, stats, window, n_reque
             a["cisa"] = cisa.anomaly_cisa(fpd["cisa"])
             from .analyst import cisa_corroborated
             a["cisa"]["corroborated"] = cisa_corroborated(a)
+        from .analyst import attack_outcome
+        a["outcome"] = attack_outcome(a)
         return a
 
     trunc = 0

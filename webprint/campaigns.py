@@ -44,6 +44,16 @@ SUCCESS_KINDS = ("sensitive_ok", "waf_through_ok", "login_ok", "s5xx_after_attac
                  "large_response", "upload_ok", "shell_calls", "id_enum_ok", "mutation_through")
 WEB_SUCCESS = frozenset({"sensitive_ok", "waf_through_ok", "upload_ok", "shell_calls",
                          "mutation_through"})
+# Basis of a kill-chain stage seen only in the web sessions: reconnaissance, probing and
+# credential attacks are attempts; the exploit stage is inferred from status codes (a 2xx, 5xx
+# or WAF-through response is not proof of exploitation). Any stage seen in a joined backend
+# episode is "corroborated".
+WEB_BASIS = {"recon": "attempt", "probe": "attempt", "credential_attack": "attempt",
+             "exploit": "inferred"}
+# post-exploitation stages whose backend episode, joined at strong confidence, confirms an
+# outcome (an mde_proc foothold, Key Vault credential access, an aad_audit privilege change,
+# Graph reconnaissance)
+POST_STAGES = ("foothold", "credential_access", "privilege", "cloud_recon")
 STAGE_MITRE = {
     "recon": ("T1595.003 Active Scanning: Wordlist Scanning",),
     "probe": ("T1595.002 Active Scanning: Vulnerability Scanning",),
@@ -562,7 +572,15 @@ def kill_chain(web: dict[str, float], events: Sequence[dict], success: dict, cfg
             and ("probe" in stages or "exploit" in stages)
             and ("foothold" in stages or ("exploit" in stages and web_success))
             and ("privilege" in stages or "credential_access" in stages))
+    # stage basis (DESIGN.md 13.9): a stage seen in a joined backend episode is corroborated;
+    # a web exploit stage is inferred from status codes; other web stages are attempts
+    ev_stages = {e["stage"] for e in events}
+    basis = {s: ("corroborated" if s in ev_stages else WEB_BASIS.get(s, "corroborated"))
+             for s in stages}
+    observed = bool(full) and basis.get("foothold") == "corroborated"
     evs = sorted(events, key=lambda e: (e["ts"], e["source"]))
+    conf = next((e for e in evs if e["stage"] in POST_STAGES and e.get("confidence") == "strong"),
+                None)
     firsts, seen = [], set()
     for e in evs:
         if e["stage"] not in seen:
@@ -581,6 +599,10 @@ def kill_chain(web: dict[str, float], events: Sequence[dict], success: dict, cfg
             "time_to_stage": {s: round(t - t0) for s, t in stages.items()},
             "elapsed_s": round(elapsed), "within_window": elapsed <= cfg.killchain_window,
             "full_chain": bool(full), "machine_speed": bool(elapsed < cfg.killchain_window),
+            "full_chain_observed": observed, "full_chain_inferred": bool(full) and not observed,
+            "stage_basis": basis,
+            "confirmed_by": ({k: conf[k] for k in ("ts", "stage", "source", "join", "what") if k in conf}
+                             if conf is not None else None),
             "order_ok": bool(order_ok),
             "events": [{k: e[k] for k in ("ts", "stage", "source", "join", "joins", "confidence",
                                           "what") if k in e}
@@ -609,7 +631,9 @@ def report_dict(ps, c: Campaign, new: set, anomalies: dict[str, list[str]],
 def summary_for_anomaly(c: Campaign, new: set) -> dict:
     return {"id": c.id, "days": len(c.days), "entities": c.entities, "networks": c.networks,
             "new": c.id in new, "agentic": c.agentic,
-            "full_chain": bool(c.kill_chain and c.kill_chain.get("full_chain"))}
+            "full_chain": bool(c.kill_chain and c.kill_chain.get("full_chain")),
+            "full_chain_observed": bool(c.kill_chain and c.kill_chain.get("full_chain_observed")),
+            "full_chain_inferred": bool(c.kill_chain and c.kill_chain.get("full_chain_inferred"))}
 
 
 def day_count(c: Campaign) -> int:

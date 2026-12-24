@@ -4,7 +4,7 @@ import { Card, Empty, Verdict, Risk, TypeBadges, CopyButton, FamilyTag, Investig
 import { VirtualTable } from "./VirtualTable.jsx";
 import { PatternEvidence } from "./Explain.jsx";
 import { fmtNum, fmtScore, fmtTime, fmtBytes, fmtDur, plural } from "../format.js";
-import { sigLabel, stageLabel } from "../labels.js";
+import { sigLabel, stageLabel, fullChainLabel, OUTCOME_LABEL, AXIS_NOTE } from "../labels.js";
 import { rawEventsSpl } from "../env.js";
 import { CisaBadge, CisaSection } from "./CisaBadge.jsx";
 
@@ -71,7 +71,11 @@ export function SessionPanel({ detail, onOpen, env, toast, api, onCampaign, onGr
         {d.cluster && <><dt>Cluster</dt><dd>{d.cluster.id || d.cluster}{d.clusterInfo ? `: ${d.clusterInfo.size} sessions, similarity ${d.clusterInfo.min_similarity}\u2013${d.clusterInfo.max_similarity}` : ""}</dd></>}
         {d.campaign && <><dt>Campaign</dt><dd><button class="wp-link" type="button" onClick={() => onCampaign?.(d.campaign.id)}>{d.campaign.id}</button>
           {" "}{d.campaign.days ? `${plural(d.campaign.days, "day")}, ` : ""}{d.campaign.entities != null ? plural(d.campaign.entities, "entity", "entities") : "? entities"}, {d.campaign.networks != null ? plural(d.campaign.networks, "network") : "? networks"}
-          {d.campaign.agentic ? " \u00b7 adaptive automation (AI involvement unconfirmed)" : ""}{d.campaign.full_chain ? " \u00b7 FULL CHAIN" : ""}{d.campaign.new ? " \u00b7 new" : ""}</dd></>}
+          {d.campaign.agentic ? " \u00b7 adaptive automation (AI involvement unconfirmed)" : ""}{d.campaign.full_chain ? ` \u00b7 ${fullChainLabel(d.campaign.kill_chain?.full_chain ? d.campaign.kill_chain : d.campaign)}` : ""}{d.campaign.new ? " \u00b7 new" : ""}</dd></>}
+        {d.outcome && <><dt>Outcome</dt><dd data-testid="session-outcome">{d.outcome.level
+          ? <><b>{OUTCOME_LABEL[d.outcome.level] || d.outcome.level}</b>{d.outcome.because?.length ? `: ${d.outcome.because.slice(0, 3).join("; ")}` : ""}
+            {d.outcome.missing?.length > 0 && <div class="wp-small wp-muted">{d.outcome.missing.join("; ")}</div>}</>
+          : <span class="wp-muted">no attack request seen</span>}</dd></>}
         {d.archetype && <><dt>Archetype</dt><dd>{d.archetype.id} (similarity {fmtScore(d.archetype.sim)}{d.archetype.status ? `, ${d.archetype.status}` : ""})</dd></>}
         {d.suppressed && <><dt>Suppressed</dt><dd>{String(d.suppressed)}</dd></>}
       </dl>
@@ -80,7 +84,7 @@ export function SessionPanel({ detail, onOpen, env, toast, api, onCampaign, onGr
           <h3>Triage ({a.backend || "heuristic"})</h3>
           <div class="wp-row"><Verdict verdict={a.verdict} /><Risk score={a.risk_score} /></div>
           <p style={{ margin: "6px 0" }}>{a.summary}</p>
-          {a.risk_factors?.length > 0 && <ul style={{ margin: "4px 0 6px 18px", padding: 0 }}>{a.risk_factors.map((f, i) => <li key={i}><b>{f.score_modifier >= 0 ? "+" : ""}{f.score_modifier}</b> {f.explanation}</li>)}</ul>}
+          {a.risk_factors?.length > 0 && <ul style={{ margin: "4px 0 6px 18px", padding: 0 }}>{a.risk_factors.map((f, i) => <li key={i}><b>{f.score_modifier >= 0 ? "+" : ""}{f.score_modifier}</b> {f.explanation}{f.axis === "execution" && <span class="wp-tag axis-execution" data-testid="factor-axis" title={AXIS_NOTE}>execution</span>}</li>)}</ul>}
           {a.attack_techniques?.length > 0 && <div class="wp-small"><span class="wp-muted">ATT&CK:</span> {a.attack_techniques.join("; ")}</div>}
           {a.catalogue?.length > 0 && <div class="wp-small"><span class="wp-muted">Catalogue:</span> {a.catalogue.join(", ")}</div>}
           {a.recommended_actions?.length > 0 && <details class="wp-details" open><summary>Recommended actions</summary><ul style={{ margin: "0 0 0 18px", padding: 0 }}>{a.recommended_actions.map((x, i) => <li key={i}>{x}</li>)}</ul></details>}

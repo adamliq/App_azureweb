@@ -13,7 +13,7 @@ import { SearchBox } from "../components/SearchBox.jsx";
 import { IpMetrics, addressOf } from "../components/IpMetrics.jsx";
 import { ContextPanel } from "../components/ContextPanel.jsx";
 import { fmtNum, fmtScore, fmtTime, plural } from "../format.js";
-import { VERDICT_LABEL, VERDICTS, KIND_LABEL, sigLabel, patternLabel, targetError } from "../labels.js";
+import { VERDICT_LABEL, VERDICTS, KIND_LABEL, sigLabel, patternLabel, targetError, fullChainLabel } from "../labels.js";
 import { rawEventsSpl } from "../env.js";
 import { summarise, investigateQuery, targetOfQuery, checkTarget, whyNoTarget, analyseLabel } from "../model/lookup.js";
 import { SEARCH_MIN_PREFIX } from "../../engine/target.js";
@@ -230,7 +230,7 @@ export function InvestigateView() {
             <dt>Campaigns</dt><dd data-testid="inv-campaigns">{sum.campaigns.length ? <span class="wp-ev">{sum.campaigns.map(([id]) => {
               const c = r.campaigns.find((x) => x.id === id);
               return <span key={id} class="wp-inv-camp"><button class="wp-link wp-mono" type="button" onClick={() => openCampaign(id)} title="Open the campaign">{id}</button>
-                {c?.full_chain && <span class="wp-tag full" title={`Campaign ${id} covers the full kill chain`}>FULL CHAIN</span>}</span>;
+                {c?.full_chain && <span class="wp-tag full" title={`Campaign ${id} covers the full kill chain`}>{fullChainLabel(c.kill_chain)}</span>}</span>;
             })}</span> : <span class="wp-muted">none</span>}</dd>
             {r.signals.length > 0 && <><dt>Signals</dt><dd><span class="wp-ev">{r.signals.slice(0, 10).map((s) => <span class="wp-tag" key={s.kind} title={s.kind}>{sigLabel(s.kind)} ({fmtNum(s.sessions)})</span>)}</span></dd></>}
           </dl>
@@ -260,7 +260,7 @@ export function InvestigateView() {
         </Card>}
 
         {chains.map((c) => (
-          <Card key={c.id} title={<>Kill chain of campaign <span class="wp-mono">{c.id}</span>{c.full_chain ? <span class="wp-tag full" data-testid="inv-full-chain">FULL CHAIN</span> : null}</>}
+          <Card key={c.id} title={<>Kill chain of campaign <span class="wp-mono">{c.id}</span>{c.full_chain ? <span class="wp-tag full" data-testid="inv-full-chain">{fullChainLabel(c.kill_chain)}</span> : null}</>}
             actions={<button class="wp-btn sm" type="button" onClick={() => openCampaign(c.id)}>Open campaign</button>}
             sub={`${plural(c.sessions, "session")} of this search belong to it${c.status ? ` (${c.status})` : ""}.`}>
             <KillChain campaign={c} />

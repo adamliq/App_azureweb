@@ -187,6 +187,7 @@ def test_day_case_row_formulas():
     assert r["types"] == ["OUTLIER", "PATTERN"]                       # canonical order
     assert r["attacks"] == [{"id": "agentic_attack", "sessions": 1, "requests": 100,
                              "blocked": 10, "failed": 40, "succeeded": 50,
+                             "succeeded_basis": "status_2xx", "corroborated": 0,
                              "mitre": ["T1059", "T1110", "T1190", "T1505.003", "T1595.002",
                                        "T1595.003"]}]
     assert r["stages"] == ["recon", "probe"]

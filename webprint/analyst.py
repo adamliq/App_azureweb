@@ -326,6 +326,98 @@ _GOOD_BOT_BLOCKERS = frozenset({"waf_attack", "sensitive_route_probe", "path_enu
                                 "payload_pattern", "failure_burst"})
 
 
+# --- axes and outcome (DESIGN.md 13.14; two separate assessments) -----------------------------
+
+# Risk factors carry the axis they describe (`risk_factors[].axis`). Execution factors describe
+# how the traffic was run (machine-speed tempo, retry-and-mutate adaptation, a crawl with no
+# hostile content), not whether it is malicious. In this release they still count towards the
+# score: the tag changes no score, verdict or ranking.
+EXECUTION_SIGNALS = frozenset({"agentic_tempo", "adaptive_mutation"})
+_HOSTILE = _GOOD_BOT_BLOCKERS | frozenset({"waf_bypass_success", "waf_then_success",
+                                           "aspnet_probe", "stage_progression", "backend_errors",
+                                           "cisa_ioc", "threat_intel_ip"})
+
+
+def signal_axis(kind: str, kinds) -> str:
+    """'execution' or 'attack' for a signal's risk factor; `kinds` are the session's signals."""
+    if kind in EXECUTION_SIGNALS:
+        return "execution"
+    if kind == "machine_speed_crawl" and not (set(kinds) & _HOSTILE):
+        return "execution"
+    return "attack"
+
+
+OUTCOME_LEVELS = ("attempted", "indicated", "confirmed")
+OUTCOME_NOTE = ("inferred from status codes; a 2xx, 5xx or WAF-through response is not proof of "
+                "exploitation")
+_ATTEMPT_SIGNALS = (("payload_pattern", "injection markers in requests"),
+                    ("sensitive_route_probe", "sensitive paths probed"),
+                    ("unusual_method", "unusual HTTP methods"),
+                    ("id_enumeration", "object ids enumerated"),
+                    ("waf_attack", "WAF attack-rule matches"))
+_SOURCE_NAME = {"mde_proc": "Defender process", "kv": "Key Vault", "aad_audit": "Entra audit",
+                "graph": "Graph", "aad_signin": "Entra sign-in"}
+
+
+def _sig_tags(a: dict, kind: str) -> list:
+    out: list = []
+    for s in a.get("signals") or ():
+        if s.get("kind") == kind:
+            out.extend(s.get("tags") or ())
+    return out
+
+
+def attack_outcome(a: dict) -> dict:
+    """The outcome of an anomaly's attack (DESIGN.md 13.14): `attempted` (attack requests seen),
+    `indicated` (a response suggests success: status-inferred, never proof) or `confirmed`
+    (a post-exploitation backend episode joined to its campaign at strong confidence); `level`
+    is None when no attack request was seen. `because` lists the evidence, `missing` what would
+    be needed for the next level."""
+    kinds = {s.get("kind") for s in a.get("signals") or ()}
+    feats = a.get("features") or {}
+    stages = a.get("stages") or feats.get("stages") or {}
+    attempted: list = []
+    wm = int(feats.get("waf_matched") or 0)
+    if wm > 0:
+        attempted.append(f"{wm} requests matched a WAF rule")
+    for k, txt in _ATTEMPT_SIGNALS:
+        if k in kinds and not (k == "waf_attack" and wm > 0):
+            attempted.append(txt)
+    if "probe" in stages:
+        attempted.append("probe requests (blocked, matched or probing paths)")
+    indicated: list = []
+    if "success" in _sig_tags(a, "sensitive_route_probe"):
+        indicated.append("a sensitive path answered 2xx (status-inferred)")
+    if "ok" in _sig_tags(a, "waf_bypass_success"):
+        indicated.append("an attack-rule match reached the origin and answered 2xx (status-inferred)")
+    if "waf_then_success" in kinds:
+        indicated.append("blocked by the WAF, then the route answered elsewhere (status-inferred)")
+    if "through" in _sig_tags(a, "adaptive_mutation"):
+        indicated.append("a mutated retry got through (status-inferred)")
+    if "exploit" in stages or "post" in stages:
+        indicated.append("exploit-stage responses: 2xx on a secret or upload route, 5xx after a "
+                         "probe, or a matched request answered (status-inferred)")
+    camp = a.get("campaign")
+    chain = (camp.get("kill_chain") or {}) if isinstance(camp, dict) else {}
+    conf = chain.get("confirmed_by") if isinstance(chain, dict) else None
+    if isinstance(conf, dict) and conf:
+        src = conf.get("source") or ""
+        return {"level": "confirmed",
+                "because": [f"{_SOURCE_NAME.get(src, src)} {conf.get('stage')} joined to campaign "
+                            f"{camp.get('id')} by {conf.get('join')}: {conf.get('what')}"]
+                + indicated + attempted,
+                "missing": []}
+    if indicated:
+        return {"level": "indicated", "because": indicated + attempted,
+                "missing": [OUTCOME_NOTE,
+                            "host telemetry (Defender, Key Vault, Entra, Graph) joined to the "
+                            "campaign would confirm it"]}
+    if attempted:
+        return {"level": "attempted", "because": attempted,
+                "missing": ["no response suggests the attack succeeded"]}
+    return {"level": None, "because": [], "missing": []}
+
+
 # --- heuristic -------------------------------------------------------------------------------
 
 def _factors(a: dict, atype: str, campaign_min_keys: int, text: bool) -> list[list]:
@@ -336,9 +428,10 @@ def _factors(a: dict, atype: str, campaign_min_keys: int, text: bool) -> list[li
     f: list[list] = []
     cx = a.get("cisa") if isinstance(a.get("cisa"), dict) else None
     auth = bool(cx and cx.get("authorized"))
+    skinds = [s["kind"] for s in signals]
     for s in signals:
         if s["kind"] != "new_client" and not (auth and s["kind"] == "cisa_ioc"):
-            f.append([s["severity"], s["text"] if text else ""])
+            f.append([s["severity"], s["text"] if text else "", signal_axis(s["kind"], skinds)])
     c = a.get("cluster")
     if c:
         n = c.get("cluster_keys") or len(c.get("entities") or ())
@@ -363,8 +456,9 @@ def _factors(a: dict, atype: str, campaign_min_keys: int, text: bool) -> list[li
             f.append([1, f"The campaign succeeded somewhere: {', '.join(hit)}" if text else ""])
         chain = camp.get("kill_chain") or {}
         if chain.get("full_chain") or camp.get("full_chain"):
+            inferred = chain.get("full_chain_inferred") or camp.get("full_chain_inferred")
             f.append([3, "Full kill chain from web exploitation to cloud access within the window"
-                      if text else ""])
+                      + (" (web stages status-inferred)" if inferred else "") if text else ""])
         elif chain and _non_web_stage(chain):
             stages = [s for s in (chain.get("stages") or {}) if s not in _WEB_STAGES]
             f.append([2, f"Post-exploitation stages joined from other sources: {', '.join(stages)}"
@@ -461,8 +555,9 @@ def heuristic_risk(anomaly: dict, anomaly_type: str | None = None,
 def heuristic_analysis(anomaly: dict, anomaly_type: str,
                        campaign_min_keys: int = DEFAULT_CAMPAIGN_MIN_KEYS) -> dict:
     a = anomaly
-    factors = [{"score_modifier": m, "explanation": e}
-               for m, e in _factors(a, anomaly_type, campaign_min_keys, True)]
+    factors = [{"score_modifier": x[0], "explanation": x[1],
+                "axis": x[2] if len(x) > 2 else "attack"}
+               for x in _factors(a, anomaly_type, campaign_min_keys, True)]
     score = _clamp(sum(x["score_modifier"] for x in factors))
     kinds = _kinds(a)
     who = a.get("display") or a.get("entity", "")
@@ -750,7 +845,7 @@ _SOURCE_NAMES = {"mde_proc": "Defender process tree on the web host (w3wp.exe, n
 
 EVIDENCE_KEYS = ("session_id", "entity", "display", "kind", "types", "nn_score", "own_history_score",
                  "cluster", "related", "suppressed", "signals", "fingerprint", "features", "edges",
-                 "matched_patterns", "archetype", "motifs", "timing", "stages", "cisa")
+                 "matched_patterns", "archetype", "motifs", "timing", "stages", "cisa", "outcome")
 # Added to the context of an anomaly with CISA indicator evidence. A hand-written constant: no
 # rule text (description, falsepositives) and no indicator value ever enters a prompt.
 CISA_CONTEXT = (
@@ -764,9 +859,11 @@ CISA_CONTEXT = (
     "historical VPS and Bitrise correlation addresses need behavioural corroboration before any "
     "block; a single IP-only or low-confidence match is not proof of compromise.")
 _CAMPAIGN_KEYS = ("id", "days", "days_seen", "first_day", "entities", "networks", "new", "full_chain",
-                  "agentic", "patterns", "success", "signature", "hosts", "sample_networks", "kill_chain")
+                  "full_chain_observed", "full_chain_inferred", "agentic", "patterns", "success",
+                  "signature", "hosts", "sample_networks", "kill_chain")
 _CHAIN_KEYS = ("stages", "time_to_stage", "elapsed_s", "within_window", "full_chain", "machine_speed",
-               "order_ok", "events", "missing_stages", "missing_sources", "mitre")
+               "full_chain_observed", "full_chain_inferred", "stage_basis", "order_ok", "events",
+               "missing_stages", "missing_sources", "mitre")
 # Field names that must never reach the model, whatever produced the dict (defence in depth:
 # the parser already dropped them). Compared after lower-casing and removing - and _.
 _REDACTED = frozenset({"cookie", "cookies", "setcookie", "authorization", "body", "requestbody",

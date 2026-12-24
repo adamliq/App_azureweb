@@ -8,6 +8,8 @@
   "networks",
   "new",
   "full_chain",
+  "full_chain_observed",
+  "full_chain_inferred",
   "agentic",
   "patterns",
   "success",
@@ -23,6 +25,9 @@
   "within_window",
   "full_chain",
   "machine_speed",
+  "full_chain_observed",
+  "full_chain_inferred",
+  "stage_basis",
   "order_ok",
   "events",
   "missing_stages",
@@ -56,7 +61,8 @@
   "motifs",
   "timing",
   "stages",
-  "cisa"
+  "cisa",
+  "outcome"
  ],
  "max_list": 50,
  "query_value": "([?&][^=&#\\s\\\"]+)=[^&#\\s\\\"]*",

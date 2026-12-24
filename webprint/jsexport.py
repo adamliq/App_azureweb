@@ -19,7 +19,8 @@ from pathlib import Path
 
 from .config import Config, EXEC_FIELDS
 
-FILES = ("config.json", "tables.json", "library.json", "catalogue.json", "vectors.json")
+FILES = ("config.json", "tables.json", "library.json", "catalogue.json", "vectors.json",
+         "classify_vectors.json")
 
 
 def _ftype(t) -> str:
@@ -165,6 +166,128 @@ def _sum_vectors(rnd: random.Random) -> list:
     return out
 
 
+# ------------------------------------------------------------------ classification vectors
+
+_EV_SOURCE = {"credential_attack": "aad_signin", "foothold": "mde_proc",
+              "credential_access": "kv", "privilege": "aad_audit", "cloud_recon": "graph"}
+
+
+def _event(stage: str, ts: float, conf: str = "strong", join: str = "ip") -> dict:
+    return {"ts": ts, "stage": stage, "source": _EV_SOURCE[stage], "join": join, "joins": [join],
+            "confidence": conf, "what": f"{stage} episode at {ts:.0f}", "n": 3, "verbs": [],
+            "last": ts + 60.0, "device": "web01" if stage == "foothold" else ""}
+
+
+def _kill_chain_cases(rnd: random.Random) -> list:
+    """(web stages, events, success, missing sources) cases for campaigns.kill_chain: stage
+    basis, full_chain_observed / full_chain_inferred and confirmed_by (DESIGN.md 13.14)."""
+    cases = [
+        ({"recon": 1000.0, "probe": 1100.0, "exploit": 1300.0}, [], {}, []),
+        ({"probe": 1000.0, "exploit": 1300.0}, [_event("credential_access", 2000.0),
+                                                _event("privilege", 2600.0)],
+         {"sensitive_ok": 1}, ["mde_proc"]),
+        ({"probe": 1000.0, "exploit": 1300.0}, [_event("foothold", 1500.0, join="device"),
+                                                _event("privilege", 2000.0, "strong", "identity")],
+         {}, ["kv"]),
+        ({"probe": 1000.0, "exploit": 1300.0}, [_event("foothold", 1500.0, "weak", "device"),
+                                                _event("privilege", 2000.0, "weak", "/24")],
+         {}, []),
+        ({"probe": 1000.0}, [_event("credential_attack", 900.0)], {}, []),
+        ({"probe": 1000.0, "exploit": 1300.0}, [_event("foothold", 1500.0),
+                                                _event("privilege", 30000.0)], {}, []),
+        ({"recon": 1000.0, "probe": 1000.5, "credential_attack": 1001.0, "exploit": 1200.0},
+         [_event("credential_attack", 1100.0), _event("cloud_recon", 1900.0, "weak", "/24"),
+          _event("credential_access", 1800.0)], {"upload_ok": 2}, []),
+        ({}, [], {}, []),
+    ]
+    stages_web = ("recon", "probe", "credential_attack", "exploit")
+    for _ in range(60):
+        web = {s: float(1000 + rnd.randint(0, 3600)) for s in stages_web if rnd.random() < 0.6}
+        evs = []
+        for st in _EV_SOURCE:
+            if rnd.random() < 0.45:
+                evs.append(_event(st, float(1000 + rnd.randint(0, 14000)),
+                                  rnd.choice(("strong", "strong", "weak")),
+                                  rnd.choice(("ip", "device", "identity", "/24"))))
+        succ = {k: 1 for k in ("sensitive_ok", "waf_through_ok", "login_ok") if rnd.random() < 0.3}
+        cases.append((web, evs, succ, []))
+    return cases
+
+
+def _sig(kind: str, sev: int, tags=()) -> dict:
+    return {"pillar": "structure", "kind": kind, "severity": sev, "text": f"{kind} text",
+            "details": [], "tags": list(tags), "refs": []}
+
+
+_OUTCOME_SIGS = (("payload_pattern", 2, ()), ("sensitive_route_probe", 3, ()),
+                 ("sensitive_route_probe", 3, ("env", "success")), ("unusual_method", 2, ()),
+                 ("id_enumeration", 2, ()), ("waf_attack", 3, ("sqli",)),
+                 ("waf_bypass_success", 3, ("ok",)), ("waf_bypass_success", 3, ()),
+                 ("waf_then_success", 3, ()), ("adaptive_mutation", 3, ("through",)),
+                 ("adaptive_mutation", 2, ()), ("agentic_tempo", 2, ()),
+                 ("machine_speed_crawl", 3, ()), ("machine_speed_crawl", 1, ()),
+                 ("stage_progression", 3, ("recon", "exploit", "fast")), ("agent_ua", 3, ()),
+                 ("path_enumeration", 3, ()), ("novel_route", 1, ()))
+
+
+def _anomaly_cases(rnd: random.Random) -> list:
+    """Anomaly dicts for analyst.attack_outcome and the axis of heuristic risk factors."""
+    out = [{"session_id": "s-none", "entity": "ip:198.51.100.250", "display": "198.51.100.250",
+            "kind": "ip", "types": ["OUTLIER"], "signals": [_sig("novel_route", 1)],
+            "features": {"waf_matched": 0, "stages": {}}, "nn_score": 0.4, "matched_patterns": []}]
+    for i in range(80):
+        sigs = []
+        seen = set()
+        for k, sev, tags in _OUTCOME_SIGS:
+            if rnd.random() < 0.18 and k not in seen:
+                seen.add(k)
+                sigs.append(_sig(k, sev, tags))
+        stages = {s: float(rnd.randint(0, 600)) for s in ("recon", "probe", "exploit", "post")
+                  if rnd.random() < 0.3}
+        feats = {"waf_matched": rnd.choice((0, 0, 3, 40)), "stages": stages}
+        a = {"session_id": f"s{i}", "entity": f"ip:198.51.100.{i}", "display": f"198.51.100.{i}",
+             "kind": "ip", "types": ["PATTERN"], "signals": sigs, "features": feats,
+             "nn_score": 0.9, "matched_patterns": []}
+        if i % 3 == 0:
+            a["stages"] = stages
+        if rnd.random() < 0.4:
+            web = {s: float(1000 + rnd.randint(0, 600)) for s in ("probe", "exploit")}
+            evs = [_event(st, float(1500 + rnd.randint(0, 3000)), rnd.choice(("strong", "weak")))
+                   for st in ("foothold", "credential_access", "privilege")
+                   if rnd.random() < 0.5]
+            from .campaigns import kill_chain
+            from .config import Config
+            kc = kill_chain(web, evs, {"sensitive_ok": 1} if rnd.random() < 0.5 else {},
+                            Config(), [])
+            a["campaign"] = {"id": f"K{i:04d}", "days": 1, "networks": 1, "entities": 1,
+                             "full_chain": kc.get("full_chain", False),
+                             "full_chain_observed": kc.get("full_chain_observed", False),
+                             "full_chain_inferred": kc.get("full_chain_inferred", False),
+                             "kill_chain": kc, "success": {}}
+        out.append(a)
+    return out
+
+
+def classify_vectors(seed: int = 23) -> dict:
+    """Vectors for the classification twins (generated/classify_vectors.json, checked by
+    splunk/ui/test/classify.test.mjs): stage 2, the outcome basis."""
+    from .analyst import attack_outcome, heuristic_analysis
+    from .campaigns import kill_chain
+    from .config import Config
+    rnd = random.Random(seed)
+    cfg = Config()
+    kcs = [{"web": w, "events": e, "success": s, "missing": m,
+            "out": kill_chain(w, e, s, cfg, m)} for w, e, s, m in _kill_chain_cases(rnd)]
+    anoms = []
+    for a in _anomaly_cases(rnd):
+        # as a report gives it (keys sorted), so both twins read the same dict order
+        a = json.loads(json.dumps(a, sort_keys=True))
+        h = heuristic_analysis(a, "PATTERN")
+        anoms.append({"anomaly": a, "outcome": attack_outcome(a),
+                      "risk_factors": h["risk_factors"], "risk_score": h["risk_score"]})
+    return {"kill_chain": kcs, "anomalies": anoms}
+
+
 def write(out: Path) -> list[Path]:
     out.mkdir(parents=True, exist_ok=True)
     docs = {"config.json": config_table(), "tables.json": tables(), "vectors.json": vectors()}
@@ -173,6 +296,7 @@ def write(out: Path) -> list[Path]:
     except Exception:        # pragma: no cover - the library always loads
         docs["library.json"] = []
     docs["catalogue.json"] = catalogue()
+    docs["classify_vectors.json"] = classify_vectors()
     paths = []
     for name in FILES:
         p = out / name

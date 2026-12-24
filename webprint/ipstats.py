@@ -845,12 +845,14 @@ def build(*, lives, types, prun, spills: Sequence[Path], thins: Sequence[Path] =
                 if addr in kept:
                     camps.setdefault(addr, set()).add(cid)
     kcs = {}
+    pats_of: dict[str, set] = {}
     devices_of = getattr(prun, "devices_of", {}) if prun is not None else {}
     if prun is not None:
         for cs in camps.values():
             for cid in cs:
                 c = prun.ps.campaigns.get(cid)
                 kcs[cid] = (c.kill_chain or {}) if c is not None else {}
+                pats_of[cid] = set(c.patterns) if c is not None else set()
     if defs is None:
         defs = prun.ctx.defs if prun is not None and prun.ctx.lib else ()
     defs = {d.id: d for d in defs}
@@ -872,7 +874,7 @@ def build(*, lives, types, prun, spills: Sequence[Path], thins: Sequence[Path] =
                    defs, names)
         cids = sorted(camps.get(addr, ()))
         devs: set = set()
-        full = False
+        full = full_obs = full_inf = False
         stg = set(an_stages.get(addr, ()))
         mit = set(row["mitre"])
         for cid in cids:
@@ -880,6 +882,14 @@ def build(*, lives, types, prun, spills: Sequence[Path], thins: Sequence[Path] =
                 _add_small(devs, dv)
             kc = kcs.get(cid) or {}
             full = full or bool(kc.get("full_chain"))
+            full_obs = full_obs or bool(kc.get("full_chain_observed"))
+            full_inf = full_inf or bool(kc.get("full_chain_inferred"))
+            if kc.get("confirmed_by"):
+                # an attack of this address is corroborated by each of its campaigns that holds
+                # that pattern and a post-exploitation backend episode joined at strong confidence
+                for at in row["attacks"]:
+                    if at["id"] in pats_of.get(cid, ()):
+                        at["corroborated"] += 1
             stg.update(s for s in (kc.get("stages") or {}) if s in KILL_CHAIN)
             for m in kc.get("mitre") or ():
                 tid, nm = mitre_split(m)
@@ -891,6 +901,9 @@ def build(*, lives, types, prun, spills: Sequence[Path], thins: Sequence[Path] =
         row["devices"] = sorted(devs)
         row["campaigns"] = cids[:LIST_CAP]
         row["full_chain"] = full
+        # an address with both kinds of campaign reports observed only
+        row["full_chain_observed"] = full_obs
+        row["full_chain_inferred"] = full_inf and not full_obs
         row["cisa"] = cisa.ip_row(ip_cisa(acc)) if ct is not None else None
         rows.append(row)
     rows.sort(key=lambda r: (-r["anomalies"], -r["requests"], r["ip"]))
@@ -1230,6 +1243,7 @@ def _row(addr: str, acc: IpAcc, info, cfg, nets, v4, v6, u, b0, nb, sig_on: bool
         mit |= ids
         attacks.append({"id": aid, "sessions": c[0], "requests": c[1], "blocked": c[2],
                         "failed": max(0, c[1] - c[2] - c[3]), "succeeded": c[3],
+                        "succeeded_basis": "status_2xx", "corroborated": 0,
                         "mitre": sorted(ids)})
     attacks.sort(key=lambda a: (-a["requests"], a["id"]))
     sg = None
@@ -1259,6 +1273,7 @@ def _row(addr: str, acc: IpAcc, info, cfg, nets, v4, v6, u, b0, nb, sig_on: bool
                    "origins": sorted(acc.origins)},
         "direct_to_origin": acc.direct,
         "devices": [], "campaigns": [], "full_chain": False,
+        "full_chain_observed": False, "full_chain_inferred": False,
         "paths": paths, "paths_per_min": ppm, "aggressiveness": aggr,
         "first_malicious": fm, "time_to_detect_s": ttd, "time_to_block_s": ttb,
         "attribution": {"direct": req - fwd, "forwarded": fwd, "spoofed_claims": acc.spoof,
@@ -1333,11 +1348,13 @@ def finish(report: dict) -> None:
             if d is None:
                 d = at[a["id"]] = {"id": a["id"], "ips": 0, "likely_malicious": 0, "sessions": 0,
                                    "requests": 0, "blocked": 0, "failed": 0, "succeeded": 0,
+                                   "succeeded_basis": "status_2xx", "corroborated": 0,
                                    "mitre": set()}
             d["ips"] += 1
             d["likely_malicious"] += mal_r
             for k in ("sessions", "requests", "blocked", "failed", "succeeded"):
                 d[k] += a[k]
+            d["corroborated"] += a.get("corroborated", 0)
             d["mitre"].update(a["mitre"])
     ats = sorted(at.values(), key=lambda d: (-d["ips"], -d["requests"], d["id"]))
     for d in ats:

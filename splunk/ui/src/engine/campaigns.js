@@ -24,6 +24,11 @@ export const LIVE_SAMPLE = 50;
 export const EVENTS_MAX = 50;
 export const UNLINKED_MAX = 20;
 export const WEB_SUCCESS = new Set(["sensitive_ok", "waf_through_ok", "upload_ok", "shell_calls", "mutation_through"]);
+// Basis of a kill-chain stage seen only in the web sessions (campaigns.py WEB_BASIS); any stage
+// seen in a joined backend episode is "corroborated".
+export const WEB_BASIS = { recon: "attempt", probe: "attempt", credential_attack: "attempt", exploit: "inferred" };
+// post-exploitation stages whose strong-join backend episode confirms an outcome (POST_STAGES)
+export const POST_STAGES = ["foothold", "credential_access", "privilege", "cloud_recon"];
 export const STAGE_MITRE = {
   recon: ["T1595.003 Active Scanning: Wordlist Scanning"],
   probe: ["T1595.002 Active Scanning: Vulnerability Scanning"],
@@ -481,8 +486,18 @@ export function killChain(web, events, success, cfg, missingSources) {
     ("probe" in stages || "exploit" in stages) &&
     ("foothold" in stages || ("exploit" in stages && webSuccess)) &&
     ("privilege" in stages || "credential_access" in stages);
+  const evStages = new Set(events.map((e) => e.stage));
+  const basis = {};
+  for (const s of names) basis[s] = evStages.has(s) ? "corroborated" : (WEB_BASIS[s] || "corroborated");
+  const observed = !!full && basis.foothold === "corroborated";
   const byTs = (x, y) => (x.ts - y.ts) || cmpStr(x.source, y.source);
   const evs = [...events].sort(byTs);
+  const conf = evs.find((e) => POST_STAGES.includes(e.stage) && e.confidence === "strong");
+  let confirmedBy = null;
+  if (conf) {
+    confirmedBy = {};
+    for (const k of ["ts", "stage", "source", "join", "what"]) if (k in conf) confirmedBy[k] = conf[k];
+  }
   const firsts = [], seen = new Set();
   for (const e of evs) if (!seen.has(e.stage)) { seen.add(e.stage); firsts.push(e); }
   const fk = new Set(firsts.map(evKey));
@@ -495,6 +510,8 @@ export function killChain(web, events, success, cfg, missingSources) {
   for (const s of names) tts[s] = pyRoundInt(stages[s] - t0);
   return { stages, time_to_stage: tts, elapsed_s: pyRoundInt(elapsed), within_window: elapsed <= cfg.killchain_window,
     full_chain: !!full, machine_speed: elapsed < cfg.killchain_window, order_ok: !!orderOk,
+    full_chain_observed: observed, full_chain_inferred: !!full && !observed, stage_basis: basis,
+    confirmed_by: confirmedBy,
     events: shown.map((e) => {
       const o = {};
       for (const k of ["ts", "stage", "source", "join", "joins", "confidence", "what"]) if (k in e) o[k] = e[k];
@@ -518,7 +535,9 @@ export function reportDict(ps, c, created, anomalies, idx = null) {
 
 export function summaryForAnomaly(c, created) {
   return { id: c.id, days: c.days.length, entities: c.entities, networks: c.networks, new: created.has(c.id),
-    agentic: c.agentic, full_chain: !!(c.kill_chain && c.kill_chain.full_chain) };
+    agentic: c.agentic, full_chain: !!(c.kill_chain && c.kill_chain.full_chain),
+    full_chain_observed: !!(c.kill_chain && c.kill_chain.full_chain_observed),
+    full_chain_inferred: !!(c.kill_chain && c.kill_chain.full_chain_inferred) };
 }
 
 const ATTACK_IDS = new Set(LIBRARY.filter((d) => d.family === "attack").map((d) => d.id));

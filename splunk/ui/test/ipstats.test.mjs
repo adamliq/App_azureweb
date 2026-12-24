@@ -312,7 +312,7 @@ test("ipstats: per-IP formulas on hand-built aggregates", () => {
   assert.deepEqual(a.types, ["OUTLIER", "PATTERN"]);
   assert.equal(a.max_severity, 3);
   assert.deepEqual(a.attacks, [{ id: "vuln_scanner", sessions: 2, requests: 15, blocked: 3, failed: 2, succeeded: 10,
-    mitre: ["T1595.002"] }]);
+    succeeded_basis: "status_2xx", corroborated: 0, mitre: ["T1595.002"] }]);
   assert.equal(a.first_malicious, t + 20);                     // the probe stage, before the first block
   assert.equal(a.time_to_detect_s, t + 20 - D0 - 500);
   assert.equal(a.time_to_block_s, 30);

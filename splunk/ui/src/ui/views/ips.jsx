@@ -533,7 +533,7 @@ export function IpsView() {
         </Card>
         <Card title="Outcome by attack type" sub={s.data?.waf === false ? "Share of each attack type's requests that failed or were answered 2xx/3xx (status-inferred; no WAF logs: nothing counts as blocked)." : "Share of each attack type's requests the WAF blocked, that failed (4xx/5xx) or that were answered 2xx/3xx (status-inferred, not proof of success)."}>
           {opts.outcome ? <><Chart option={opts.outcome} height={Math.max(140, 24 * att.length + 50)} label={`Outcome per attack type: ${att.map((a) => `${label(a)} blocked ${a.blocked}, failed ${a.failed}, answered 2xx ${a.succeeded}`).join("; ")}`} onClick={(p) => p.data?.id && pickAttack(p.data.id)} />
-            <ChartTable label="Outcome by attack type" head={["Attack type", "Blocked", "Failed", "Answered 2xx (status-inferred)"]} rows={att.map((a) => [label(a), fmtNum(a.blocked), fmtNum(a.failed), fmtNum(a.succeeded)])} /></>
+            <ChartTable label="Outcome by attack type" head={["Attack type", "Blocked", "Failed", "Answered 2xx (status-inferred)", "Corroborated (host telemetry)"]} rows={att.map((a) => [label(a), fmtNum(a.blocked), fmtNum(a.failed), fmtNum(a.succeeded), a.corroborated === undefined ? "\u2014" : fmtNum(a.corroborated)])} /></>
             : <div class="wp-muted">No attack types.</div>}
         </Card>
       </div>

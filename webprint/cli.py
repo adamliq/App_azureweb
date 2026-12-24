@@ -735,7 +735,7 @@ def _print_threat_ips(ips, out, n: int = 10, context=None) -> None:
         if r.get("direct_to_origin"):
             flags.append("direct to origin")
         if r.get("full_chain"):
-            flags.append("FULL CHAIN")
+            flags.append(_full_chain_label(r))
         print(f"  {r['ip']:<16} risk {'-' if risk is None else risk:>2} "
               f"{str(r.get('verdict') or '').upper():<16} {r.get('requests', 0):>6} req "
               f"{r.get('days_seen', 0)}d  {what}; {', '.join(f for f in flags if f)}; "
@@ -746,10 +746,24 @@ def _print_threat_ips(ips, out, n: int = 10, context=None) -> None:
               file=out)
 
 
+def _full_chain_label(kc: dict) -> str:
+    """FULL CHAIN with its basis: observed (a joined host foothold) or web-inferred (the web
+    stages rest on status codes); plain for a report older than the basis."""
+    if kc.get("full_chain_observed"):
+        return "FULL CHAIN (observed)"
+    if kc.get("full_chain_inferred"):
+        return "FULL CHAIN (web-inferred)"
+    return "FULL CHAIN"
+
+
+_BASIS_MARK = {"corroborated": "corroborated", "inferred": "status-inferred", "attempt": "attempt"}
+
+
 def _print_kill_chain(cl: dict, kc: dict, out) -> None:
     """One line per stage, in order of its offset from the campaign's first hostile request,
-    with the joined extra-source evidence for the stages beyond the web logs."""
-    flags = ["FULL CHAIN" if kc.get("full_chain") else "partial chain"]
+    with the joined extra-source evidence for the stages beyond the web logs and the basis of
+    each stage (attempt, status-inferred or corroborated by a backend source)."""
+    flags = [_full_chain_label(kc) if kc.get("full_chain") else "partial chain"]
     if kc.get("machine_speed"):
         flags.append("machine speed")
     if cl.get("agentic"):
@@ -762,9 +776,12 @@ def _print_kill_chain(cl: dict, kc: dict, out) -> None:
         evidence.setdefault(ev.get("stage", ""), []).append(
             f"{ev.get('what', '')} [{ev.get('source')}, joined by {ev.get('join')}]")
     tts = kc.get("time_to_stage") or {}
+    basis = kc.get("stage_basis") or {}
     for st, off in sorted(tts.items(), key=lambda kv: (kv[1], kv[0])):
         ev = evidence.get(st) or ["web logs"]
-        print(f"  +{_fmt_offset(off):>7}  {st:<18} {ev[0]}", file=out)
+        b = _BASIS_MARK.get(basis.get(st, ""), "")
+        print(f"  +{_fmt_offset(off):>7}  {st:<18} {ev[0]}" + (f" ({b})" if b and st not in evidence
+                                                                 else ""), file=out)
         for more in ev[1:3]:
             print(f"  {'':>8}  {'':<18} {more}", file=out)
     if kc.get("missing_stages"):

@@ -316,7 +316,13 @@ def test_artex_kill_chain_is_ordered_and_fast(run):
     camp = next(c for c in rep.campaigns_of(full["entities"]) if c.get("kill_chain"))
     k = camp["kill_chain"]
     assert camp["agentic"] and k["full_chain"] and k["order_ok"] and k["within_window"]
+    # the web-to-host step is observed (a Defender foothold), and the outcome is confirmed by
+    # host telemetry joined at strong confidence; the web exploit stage stays status-inferred
+    assert k["full_chain_observed"] and not k["full_chain_inferred"]
+    assert k["stage_basis"]["foothold"] == "corroborated" and k["stage_basis"]["exploit"] == "inferred"
+    assert k["confirmed_by"]["join"] in ("ip", "device", "identity")
     a = rep.anomalies_of(full["entities"])
+    assert a[0]["outcome"]["level"] == "confirmed"
     assert a[0]["matched_patterns"][0]["id"] == "agentic_attack"
     assert a[0]["matched_patterns"][0]["confidence"] == "high"
     assert a[0]["analysis"]["risk_score"] == 10
@@ -339,6 +345,11 @@ def test_web_only_run_degrades_gracefully(run, tmp_path):
     assert chains and chains[0]["agentic"]
     k = chains[0]["kill_chain"]
     assert k["full_chain"] is False
+    assert k["full_chain_observed"] is False and k["full_chain_inferred"] is False
+    assert k["confirmed_by"] is None
+    assert set(k["stage_basis"].values()) <= {"attempt", "inferred"}
+    # without host telemetry nothing is confirmed, whatever the web responses were
+    assert all(x["outcome"]["level"] != "confirmed" for x in rep.r["anomalies"])
     assert set(k["missing_sources"]) == {"mde_proc", "kv", "aad_audit", "aad_signin", "graph"}
     assert all(rep.r["sources"][s] == 0 for s in k["missing_sources"])
 

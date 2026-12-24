@@ -5,7 +5,7 @@ import { useContext } from "preact/hooks";
 import { Ctx } from "../app.jsx";
 import { Card, Verdict, Risk, MixBar, useAsync } from "./basic.jsx";
 import { fmtNum, fmtTime, fmtDur, fmtBytes, fmtPct, DASH } from "../format.js";
-import { patternLabel, stageLabel, BASELINE_LABEL, BASELINE_NOTE, AGGR_LABEL, AGGR_NOTE, RES_TYPE_LABEL } from "../labels.js";
+import { patternLabel, stageLabel, BASELINE_LABEL, BASELINE_NOTE, AGGR_LABEL, AGGR_NOTE, RES_TYPE_LABEL, fullChainLabel } from "../labels.js";
 import { themeVars } from "../charts.jsx";
 import { PortalLink, capText, ttbText, typesText, hostsText } from "../views/ips.jsx";
 import { CisaBadge, cisaCatsText, cisaTitle, cisaIdsText, cisaSourcesText } from "./CisaBadge.jsx";
@@ -65,7 +65,7 @@ function Row({ row, data, onCampaign }) {
       <dt>Entra sign-ins</dt><dd>{row.signins ? `${fmtNum(row.signins.failed)} failed \u00b7 ${fmtNum(row.signins.ok)} succeeded` : <span class="wp-muted">{data?.signin === false ? "no sign-in logs" : "none"}</span>}</dd>
       <dt>Verdict</dt><dd data-testid="ip-metrics-verdict"><span class="wp-row" style={{ gap: "12px" }}>{row.verdict ? <Verdict verdict={row.verdict} /> : <span class="wp-muted">{row.anomalies ? "not triaged" : "no anomaly"}</span>}{row.max_risk !== null && <Risk score={row.max_risk} />}<span class="wp-muted">{fmtNum(row.anomalies)} {row.anomalies === 1 ? "anomaly" : "anomalies"}</span></span></dd>
       <dt>CISA ARTEX</dt><dd><CisaLine c={row.cisa} data={data} /></dd>
-      <dt>Attacks</dt><dd>{row.attacks?.length ? <span class="wp-ev">{row.attacks.map((a) => <span class="wp-tag" key={a.id} title={`${a.id}: ${fmtNum(a.requests)} requests, blocked ${fmtNum(a.blocked)}, failed ${fmtNum(a.failed)}, answered 2xx (status-inferred) ${fmtNum(a.succeeded)}`}>{patternLabel(a.id)}{a.mitre?.length ? ` \u00b7 ${a.mitre.join(", ")}` : ""}</span>)}</span> : none}</dd>
+      <dt>Attacks</dt><dd>{row.attacks?.length ? <span class="wp-ev">{row.attacks.map((a) => <span class="wp-tag" key={a.id} title={`${a.id}: ${fmtNum(a.requests)} requests, blocked ${fmtNum(a.blocked)}, failed ${fmtNum(a.failed)}, answered 2xx (status-inferred) ${fmtNum(a.succeeded)}${a.corroborated ? `, corroborated by host telemetry in ${fmtNum(a.corroborated)} campaign(s)` : ""}`}>{patternLabel(a.id)}{a.mitre?.length ? ` \u00b7 ${a.mitre.join(", ")}` : ""}</span>)}</span> : none}</dd>
       <dt>Stages</dt><dd>{list(row.stages, stageLabel) || none}{row.mitre?.length ? <div class="wp-small wp-muted wp-mono">{row.mitre.join(", ")}</div> : null}</dd>
       <dt>Assets</dt><dd data-testid="ip-metrics-assets">{hostsText(as)}
         {as.apim_apis?.length ? <div>APIs: {as.apim_apis.map((h) => capText(h)).join(", ")}</div> : null}
@@ -79,7 +79,7 @@ function Row({ row, data, onCampaign }) {
         {row.resources_more ? <li class="wp-muted">and {fmtNum(row.resources_more)} more</li> : null}</ul> : none}</dd>
       <dt>Devices</dt><dd>{row.devices?.length ? row.devices.map((d) => capText(d)).join(", ") : <span class="wp-muted">{data?.defender === false ? "no Defender logs" : "none"}</span>}</dd>
       <dt>Campaigns</dt><dd>{row.campaigns?.length ? <span class="wp-ev">{row.campaigns.map((c) => <button key={c} class="wp-link wp-mono" type="button" onClick={() => onCampaign(c)}>{c}</button>)}
-        {row.full_chain && <span class="wp-tag full" data-testid="ip-metrics-full-chain">FULL CHAIN</span>}</span> : none}</dd>
+        {row.full_chain && <span class="wp-tag full" data-testid="ip-metrics-full-chain">{fullChainLabel(row)}</span>}</span> : none}</dd>
       <dt>Aggressiveness</dt><dd title={AGGR_NOTE}>{AGGR_LABEL[row.aggressiveness] || row.aggressiveness} {"\u00b7"} {fmtNum(row.paths)} paths, {fmtNum(row.paths_per_min, 2)}/min</dd>
       <dt>Detect, block</dt><dd>{row.first_malicious ? <>first malicious {fmtTime(row.first_malicious)}: looked normal for {fmtDur(row.time_to_detect_s)}, blocked {row.time_to_block_s !== null ? `${fmtDur(row.time_to_block_s)} later` : ttbText(row, data)}</> : <span class="wp-muted">no malicious request</span>}</dd>
       <dt>Attribution</dt><dd>{fmtPct(at.direct_share, 0)} direct ({fmtNum(at.direct)}) {"\u00b7"} {fmtNum(at.forwarded)} via a trusted forwarded-for header{at.spoofed_claims ? ` \u00b7 ${fmtNum(at.spoofed_claims)} spoofed claims` : ""}</dd>

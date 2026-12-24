@@ -230,6 +230,11 @@
 .wp-step.seen { border-color: var(--accent); background: var(--accent-wash); }
 .wp-step .t { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 .wp-step .n { font-weight: 600; }
+/* stage basis (DESIGN.md 13.14): corroborated solid, status-inferred hatched, attempt outline */
+.wp-step.seen.basis-inferred { background: repeating-linear-gradient(135deg, var(--accent-wash) 0 6px, transparent 6px 12px); }
+.wp-step.seen.basis-attempt { background: var(--surface-2); border-style: dashed; }
+.wp-step .wp-basis { font-size: 11px; }
+.wp-tag.axis-execution { background: color-mix(in srgb, var(--series-2) 16%, transparent); color: var(--text-primary); margin-left: 4px; }
 @media (max-width: 1100px) { .wp-stepper { grid-template-columns: repeat(4, 1fr); } }
 /* the stepper follows its own width (a narrow card, e.g. Investigate's left column), not the window's */
 .wp-stepper-box { container-type: inline-size; }

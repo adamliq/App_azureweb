@@ -42,6 +42,29 @@ export const STAGE_LABEL = {
   privilege: "Privilege", credential_access: "Credential access", cloud_recon: "Cloud recon", post: "Post-exploit",
 };
 
+// Kill-chain stage basis and attack outcome (DESIGN.md 13.14): web stages are attempts or are
+// inferred from status codes; only a joined backend source corroborates a stage.
+export const BASIS_LABEL = { attempt: "attempt", inferred: "status-inferred", corroborated: "corroborated" };
+export const BASIS_NOTE = {
+  attempt: "attack requests seen in the web logs; nothing says they worked",
+  inferred: "inferred from web responses (2xx, 5xx, WAF-through): not proof of exploitation",
+  corroborated: "seen in a backend source (Defender, Key Vault, Entra, Graph) joined to the campaign",
+};
+export const OUTCOME_LABEL = { attempted: "Attempted", indicated: "Indicated (status-inferred)", confirmed: "Confirmed (host telemetry)" };
+export const AXIS_LABEL = { attack: "attack", execution: "execution" };
+export const AXIS_NOTE = "Execution factor: describes how the traffic was run (tempo, adaptation), not whether it is malicious. It still counts towards the score in this release.";
+/** "FULL CHAIN (observed)", "FULL CHAIN (web-inferred)", or "FULL CHAIN" for a report without the basis */
+export function fullChainLabel(kc, short = false) {
+  const head = short ? "FULL" : "FULL CHAIN";
+  if (kc?.full_chain_observed) return `${head} (observed)`;
+  if (kc?.full_chain_inferred) return `${head} (web-inferred)`;
+  return head;
+}
+export const FULL_CHAIN_NOTE = {
+  observed: "Every stage is present and a host foothold was joined from Defender: the chain is observed.",
+  inferred: "Every stage is present, but the step from web exploitation to the host rests on web responses (status codes): the chain is inferred from web responses.",
+};
+
 export const SOURCE_LABEL = {
   afd: "Front Door access", waf: "Front Door WAF", apim: "API Management", app: "App Service HTTP",
   mde_proc: "Defender process events", kv: "Key Vault audit", aad_audit: "Entra audit", aad_signin: "Entra sign-ins",

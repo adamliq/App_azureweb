@@ -199,7 +199,7 @@ test("search: IP, CIDR, entity id, invalid input, not found, graph and the table
     await page.waitForSelector('[data-testid="inv-summary"]');
     assert.equal(await page.textContent('[data-testid="inv-analyse"]'), "Analyse these addresses over a longer window");
     const camps = await page.$$eval('[data-testid="inv-campaigns"] .wp-inv-camp', (els) => els.map((e) => e.textContent));
-    assert.ok(camps.length >= 1 && camps.some((t) => /^K\d+FULL CHAIN$/.test(t)), JSON.stringify(camps));
+    assert.ok(camps.length >= 1 && camps.some((t) => /^K\d+FULL CHAIN \((observed|web-inferred)\)$/.test(t)), JSON.stringify(camps));
     await search(page, "203.0.113.0/24");
     await page.waitForFunction(() => document.querySelector('[data-testid="inv-analyse"]')?.textContent === "Analyse this range over a longer window");
 

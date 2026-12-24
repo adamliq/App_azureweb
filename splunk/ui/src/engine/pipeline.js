@@ -21,7 +21,7 @@ import { BatchStats, Fingerprint, fingerprintAgg, docFreq, learnStopTokens, sign
 import { HashingEmbedder, dot, percentile } from "./embed.js";
 import { EDGE_FIELDS } from "./aggregate.js";
 import { signalIds } from "./catalogue.js";
-import { heuristicRisk, cisaCorroborated } from "./analyst.js";
+import { heuristicRisk, cisaCorroborated, attackOutcome } from "./analyst.js";
 import * as IPS from "./ipstats.js";
 import * as cisa from "./cisa.js";
 import { PyRandom } from "./pyrandom.js";
@@ -422,6 +422,7 @@ export async function detect(run, state, { learn = false, detail = false, patter
       a.cisa = cisa.anomalyCisa(fpd.cisa);
       a.cisa.corroborated = cisaCorroborated(a);
     }
+    a.outcome = attackOutcome(a);
     return a;
   };
   let trunc = 0;

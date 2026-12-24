@@ -633,8 +633,9 @@ export function build({ fold, lives, types, prun = null, run = null, state, repo
   if (defs === null) defs = prun && prun.ctx && prun.ctx.lib ? prun.ctx.defs || [] : [];
   const lm = libMitre(defs);
   defs = new Map(defs.map((d) => [d.id, d]));
+  const campOf = (cid) => (prun && prun.ps && prun.ps.campaigns ? prun.ps.campaigns.get(cid) || null : null);
   const kcOf = (cid) => {
-    const c = prun && prun.ps && prun.ps.campaigns ? prun.ps.campaigns.get(cid) : null;
+    const c = campOf(cid);
     return c ? c.kill_chain || null : null;
   };
   // the web stages of the reported anomalies, by address
@@ -664,14 +665,14 @@ export function build({ fold, lives, types, prun = null, run = null, state, repo
       const def = defs.get(id);
       if (def) for (const m of def.mitre || []) offerName(m);
       attacks.push({ id, sessions: ns, requests: nr, blocked: nb, failed: Math.max(0, nr - nb - nok), succeeded: nok,
-        mitre: [...(lm.get(id) || [])] });
+        succeeded_basis: "status_2xx", corroborated: 0, mitre: [...(lm.get(id) || [])] });
     }
     attacks.sort((x, y) => (y.requests - x.requests) || cmpStr(x.id, y.id));
     const cids = new Set();
     if (prun) for (const j of l.js) { const c = prun.memberOf.get(j); if (c) cids.add(c); }
     const campaigns = [...cids].sort(cmpStr);
     const devices = new Set();
-    let fullChain = false;
+    let fullChain = false, fullObs = false, fullInf = false;
     const mitre = new Set();
     for (const a of attacks) for (const m of a.mitre) mitre.add(m);
     const stg = new Set(anStages.get(ip) || []);
@@ -680,6 +681,13 @@ export function build({ fold, lives, types, prun = null, run = null, state, repo
       const kc = kcOf(cid);
       if (kc) {
         if (kc.full_chain) fullChain = true;
+        if (kc.full_chain_observed) fullObs = true;
+        if (kc.full_chain_inferred) fullInf = true;
+        if (kc.confirmed_by) {
+          // ipstats.py: each campaign holding the pattern with a strong-join post-exploit episode
+          const pats = campOf(cid).patterns || {};
+          for (const a of attacks) if (Object.hasOwn(pats, a.id)) a.corroborated++;
+        }
         for (const [st] of entries(kc.stages)) if (KILL_CHAIN.includes(st)) stg.add(st);
         for (const m of kc.mitre || []) { const tid = offerName(m); if (tid) mitre.add(tid); }
       }
@@ -707,6 +715,7 @@ export function build({ fold, lives, types, prun = null, run = null, state, repo
         app_sites: sortedNames(p.apps), origins: sortedNames(p.origins) },
       direct_to_origin: p.direct,
       devices: sortedNames(devices), campaigns: campaigns.slice(0, LIST_CAP), full_chain: fullChain,
+      full_chain_observed: fullObs, full_chain_inferred: fullInf && !fullObs,
       paths: d.paths, paths_per_min: d.ppm, aggressiveness: d.aggr,
       first_malicious: fm, time_to_detect_s: fm === null ? null : pyRound(fm - d.first, 3),
       time_to_block_s: fm === null || !(p.fbIp > 0) ? null : pyRound(Math.max(0.0, p.fbIp - fm), 3),
@@ -981,11 +990,12 @@ export function finish(report) {
     for (const a of r.attacks) {
       let c = at.get(a.id);
       if (c === undefined) at.set(a.id, c = { id: a.id, ips: 0, likely_malicious: 0, sessions: 0, requests: 0, blocked: 0,
-        failed: 0, succeeded: 0, mitre: new Set() });
+        failed: 0, succeeded: 0, succeeded_basis: "status_2xx", corroborated: 0, mitre: new Set() });
       c.ips++;
       if (r.verdict === "likely_malicious") c.likely_malicious++;
       c.sessions += a.sessions; c.requests += a.requests; c.blocked += a.blocked; c.failed += a.failed;
       c.succeeded += a.succeeded;
+      c.corroborated += a.corroborated || 0;
       for (const m of a.mitre) c.mitre.add(m);
     }
   }
