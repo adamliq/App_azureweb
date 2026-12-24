@@ -382,6 +382,88 @@ async function assetsFlow(page, report, { shots = false } = {}) {
 }
 
 /** The header search on the full run (22.8): "/" focuses the box, Enter opens Investigate. */
+/**
+ * Two-axis classification (DESIGN.md 13.14 I) on the full run: the Overview matrix equals
+ * report.classify.counts.matrix, a cell filters Anomalies to exactly that many sessions, the
+ * Anomalies table shows the attack tier of each row, Investigate of TARGET shows the statement of
+ * its riskiest session, Campaigns and Threat IPs show the Execution column, Assets the per-host
+ * table of the UI's own model; screenshots 28-31.
+ */
+async function classifyFlow(page, report, ip) {
+  const { pathToFileURL } = require("node:url");
+  const A = await import(pathToFileURL(path.join(ROOT, "splunk/ui/src/ui/model/assets.js")).href);
+  const cl = report.classify || null;
+  const out = { present: !!cl, shots: [] };
+  if (!cl) return out;
+  const shot = async (name, locator = null) => {
+    await page.evaluate(() => document.querySelectorAll(".wp-toast").forEach((el) => el.click()));
+    await page.waitForTimeout(400);
+    const f = path.join(SHOTS, `screenshot-${name}.png`);
+    if (locator) await locator.screenshot({ path: f }); else await page.screenshot({ path: f });
+    out.shots.push(f);
+  };
+  const mx = cl.counts.matrix;
+  await page.click("#tab-overview");
+  await page.waitForSelector('[data-testid="cls-matrix"]', { timeout: 60000 });
+  out.cells = await page.$$eval('[data-testid="cls-matrix"] tbody tr', (trs) => trs.map((tr) => [...tr.querySelectorAll("td")].map((td) => Number(td.textContent.replace(/,/g, "")))));
+  out.matrixOk = JSON.stringify(out.cells) === JSON.stringify(mx.cells);
+  out.unknown = (await page.textContent('[data-testid="cls-unknown-ge-medium"]')).replace(/\s+/g, " ");
+  out.unknownOk = out.unknown.includes(`${cl.unknown.attack_ge_medium.pct}%`);
+  out.ai = (await page.textContent('[data-testid="cls-ai-tile"]')).replace(/\s+/g, " ");
+  out.aiOk = out.ai.includes(`(host telemetry)${(cl.counts.ai?.confirmed ?? 0).toLocaleString("en-US")}`);
+  const card = page.locator("section.wp-card", { has: page.locator('[data-testid="cls-matrix"]') });
+  await card.scrollIntoViewIfNeeded();
+  await shot("classification-overview", card);
+  // a matrix cell (the first non-empty one with attack above none) filters Anomalies to it
+  let ri = -1, ci = -1;
+  mx.cells.forEach((row, i) => row.forEach((n, j) => { if (ri < 0 && n > 0 && mx.rows[i] !== "none") { ri = i; ci = j; } }));
+  out.cell = ri >= 0 ? `${mx.rows[ri]} x ${mx.cols[ci]} = ${mx.cells[ri][ci]}` : "none";
+  if (ri >= 0) {
+    await page.click(`[data-testid="cls-matrix"] tbody tr:nth-child(${ri + 1}) td:nth-of-type(${ci + 1}) button`);
+    await page.waitForFunction(() => location.hash === "#anomalies", null, { timeout: 30000 });
+    const want = `Sessions (${mx.cells[ri][ci].toLocaleString("en-US")})`;
+    out.filterOk = await page.waitForFunction((w) => [...document.querySelectorAll("main h2")].some((h) => h.textContent.startsWith(w)), want, { timeout: 30000 }).then(() => true, () => false);
+  }
+  await page.click("#tab-overview");
+  await page.click("#tab-anomalies");
+  await page.waitForSelector("abbr.wp-basis", { timeout: 60000 });
+  const first = page.locator(".wp-vt .wp-vt-row").first();
+  out.rowText = (await first.textContent()).replace(/\s+/g, " ");
+  const top = [...report.anomalies].sort((a, b) => (b.analysis?.risk_score ?? -1) - (a.analysis?.risk_score ?? -1))[0];
+  out.rowOk = !!top && out.rowText.includes(top.classification.attack.tier);
+  await first.click();
+  await page.waitForTimeout(1500);
+  await page.evaluate(() => document.querySelectorAll(".wp-vt").forEach((el) => { el.scrollLeft = 0; }));
+  await shot("classification-anomalies");
+  // Investigate: the statement of the address's riskiest session
+  await page.evaluate(() => document.activeElement?.blur?.());
+  await page.keyboard.press("/");
+  await page.locator('[data-testid="ip-search"]').fill(ip);
+  await page.locator('[data-testid="ip-search"]').press("Enter");
+  await page.waitForSelector('[data-testid="inv-statement"]', { timeout: 60000 });
+  const own = report.anomalies.filter((a) => a.entity === `ip:${ip}` && a.classification?.statement)
+    .sort((a, b) => (b.analysis?.risk_score ?? -1) - (a.analysis?.risk_score ?? -1));
+  out.statement = (await page.textContent('[data-testid="inv-statement"]')).replace(/\s+/g, " ").trim();
+  out.statementOk = own.length > 0 && out.statement.endsWith(own[0].classification.statement);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await shot("classification-investigate");
+  // Campaigns and Threat IPs: the Execution column
+  await page.click("#tab-campaigns");
+  out.campaignsOk = await page.waitForSelector('.wp-vt [role="columnheader"][title="Execution"], th:has-text("Execution")', { timeout: 30000 }).then(() => true, () => false);
+  await page.click("#tab-ips");
+  out.ipsOk = await page.waitForSelector('.wp-vt [role="columnheader"][title="Execution"]', { timeout: 60000 }).then(() => true, () => false);
+  // Assets: the per-host table equals the UI model's hostClassify
+  const hc = A.hostClassify(report);
+  await page.click("#tab-assets");
+  await page.waitForSelector('[data-testid="asset-cls"]', { timeout: 60000 });
+  out.hostRows = await page.$$eval('[data-testid="asset-cls"] tbody tr', (trs) => trs.map((tr) => [tr.querySelector("th").textContent.trim(), Number(tr.querySelector("td").textContent.replace(/,/g, ""))]));
+  out.hostsOk = !!hc && JSON.stringify(out.hostRows) === JSON.stringify(hc.rows.map((h) => [h.host, h.sessions]));
+  const ac = page.locator("section.wp-card", { has: page.locator('[data-testid="asset-cls"]') });
+  await ac.scrollIntoViewIfNeeded();
+  await shot("classification-assets", ac);
+  return out;
+}
+
 async function searchFlow(page, q) {
   await page.click("#tab-overview");
   await page.waitForTimeout(500);
@@ -667,6 +749,21 @@ async function promptParity(page) {
         ok &= check("Assets: the Table's exact other equals the report's row sums less the shown cells (never negative)", ax.otherOk, ax.otherReq.join(", "));
         ok &= check("Assets: a pinned cell shows its detail and an Azure portal link", ax.detailOk && (ax.portal || []).length === 1 && ax.portal[0][0].startsWith("https://portal.azure.com/#resource/subscriptions/") && /noopener/.test(ax.portal[0][1]), ax.detailWant);
         ok &= check("Assets: screenshots 19-21 (dark, light, detail)", ax.shots.length === 3, ax.shots.map((x) => path.basename(x)).join(", "));
+        // two-axis classification (DESIGN.md 13.14 I): the page against the report; screenshots 28-31
+        const cf = await classifyFlow(page, JSON.parse(f.text), TARGET || "203.0.113.150");
+        result.classify = { cell: cf.cell, unknown: cf.unknown, statement: cf.statement, hosts: (cf.hostRows || []).length };
+        result.screenshots.push(...cf.shots);
+        ok &= check("Classification: the report has report.classify", cf.present);
+        if (cf.present) {
+          ok &= check("Classification: the Overview matrix equals report.classify.counts.matrix", cf.matrixOk, JSON.stringify(cf.cells));
+          ok &= check("Classification: the unknown share (attack >= medium) and the AI tooling tile equal the report", cf.unknownOk && cf.aiOk, `${cf.unknown} | ${cf.ai}`);
+          ok &= check("Classification: a matrix cell filters Anomalies to exactly that cell", cf.filterOk, cf.cell);
+          ok &= check("Classification: the Anomalies row shows the attack tier of the riskiest anomaly", cf.rowOk, cf.rowText.slice(0, 160));
+          ok &= check("Classification: Investigate shows the statement of the riskiest session", cf.statementOk, cf.statement);
+          ok &= check("Classification: Campaigns and Threat IPs show the Execution column", cf.campaignsOk && cf.ipsOk);
+          ok &= check("Classification: the Assets per-host table equals the UI model", cf.hostsOk, `${(cf.hostRows || []).length} hosts`);
+          ok &= check("Classification: screenshots 28-31", cf.shots.length === 4, cf.shots.map((x) => path.basename(x)).join(", "));
+        }
         if (FIXTURE_REPORT) {
           const fx = await cisaFixtureFlow(page, FIXTURE_REPORT);
           result.cisaFixture = { ids: fx.ids.length, anomalies: fx.anomWant, anomIds: fx.anomIds.length, tile: fx.tile, status: fx.status };
@@ -760,6 +857,7 @@ function markdown(r) {
   if (r.cisaFixture) lines.push("", `CISA fixture report through the file input: ${r.cisaFixture.anomalies} anomalies with a CISA block, ${r.cisaFixture.anomIds} indicator ids in their session panels, ${r.cisaFixture.ids} ids in report.cisa, Threat IPs tile ${r.cisaFixture.tile}.`);
   if (r.assets) lines.push("", `Asset engagement on the full run: ${r.assets.rows} rows (${r.assets.names.join(", ")}), ${r.assets.cols} columns in report.assets, ${r.assets.shown} shown (anomalous or CISA), ${r.assets.cells} table cells equal to the report; exact other ${r.assets.other.join(", ")}; caption "${r.assets.caption}"; pinned ${r.assets.detail}.`);
   for (const [k, v] of Object.entries(r.rungs || {})) if (v.target?.assets) lines.push("", `Assets on the targeted run (${k}): ${v.target.assets.rows} rows, ${v.target.assets.shown} columns, ${v.target.assets.cells} cells equal to the targeted report.`);
+  if (r.classify) lines.push("", `Classification on the full run: the Overview matrix equals the report; matrix cell ${r.classify.cell} filters Anomalies; ${r.classify.unknown}; Investigate statement "${r.classify.statement}"; ${r.classify.hosts} hosts on Assets.`);
   if (r.search) lines.push("", `Header search on the full run: ${r.search.ip} -> Investigate, ${r.search.rows} session rows.`);
   lines.push(`Classic view: ${r.classic && !r.classic.err ? "boots" : "FAILED"}. Screenshots: ${r.screenshots.map((x) => `\`${path.relative(path.join(ROOT, "splunk"), x)}\``).join(", ")}.`);
   const failed = r.checks.filter((c) => !c.ok);

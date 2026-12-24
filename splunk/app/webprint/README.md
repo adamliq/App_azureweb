@@ -16,6 +16,13 @@ pattern (**PATTERN**) and sessions that belong to a multi-day campaign (**CAMPAI
 extra sources join a campaign, it shows the kill chain from reconnaissance to cloud discovery,
 including fast, adaptive automated attacks.
 
+Each session also gets two separate assessments: **attack confidence** (is it malicious, and did
+it get anywhere: attempted, indicated by status codes, or confirmed by host telemetry) and
+**execution** (interactive, scripted automation, adaptive automation, or AI tooling recorded by
+host telemetry; *unknown* with its reason when the logs cannot tell). Execution never changes a
+score or verdict. User agents and payload wording are client claims and are never treated as
+evidence of AI involvement.
+
 All of this runs **in your browser**. Splunk runs only the searches that turn each Event Hub
 record into a short row; the analysis, the vector store and the charts live in the browser tab,
 in workers started from this app's own files. Nothing is sent anywhere else.

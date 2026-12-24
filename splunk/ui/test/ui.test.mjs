@@ -580,7 +580,7 @@ test("Threat IPs helpers: notes, cells, reasons, bucket labels, portal links", a
   assert.equal(ttbText({ ...r150, time_to_block_s: null }, { waf: false }), DASH);
   assert.equal(ttbText({ anomalies: 0, time_to_block_s: null }, s.data), DASH);
   assert.equal(capText("x".repeat(100)).length, 80);
-  assert.deepEqual(ipColumns(null, s.data).map((c) => c.label), ["Risk", "IP", "Verdict", "CISA", "Reqs", "Execution", "Accounts", "24 h peak", "Days", "Baseline", "Assets", "Types (MITRE)", "Time to block", "Bytes out"]);
+  assert.deepEqual(ipColumns(null, s.data).map((c) => c.label), ["Risk", "IP", "Verdict", "CISA", "Reqs", "Execution", "Accounts", "24 h peak", "Resumed", "Days", "Baseline", "Assets", "Types (MITRE)", "Time to block", "Bytes out"]);
   // no CISA data in the run (CISA off, an older report): no CISA column
   assert.ok(!ipColumns(null, { ...s.data, cisa: false }).some((c) => c.key === "cisa"));
   assert.equal(addressOf({ cidrs: ["203.0.113.150/32"] }), "203.0.113.150");
@@ -1160,4 +1160,59 @@ test("classification wording: labels name behaviour, CISA claim categories match
   assert.equal(E.indicatorSource("hash", ["mde_proc"], new Set(["mde_proc"])), "host");
   assert.equal(E.indicatorSource("ip", ["afd"], new Set(["mde_proc"])), "intel");
   assert.equal(E.indicatorSource("ja4", ["afd"], new Set(["mde_proc"])), "infra");
+});
+
+test("two-axis classification in the views' models: anomalies, filters, lookup, hosts (DESIGN.md 13.14 I)", async () => {
+  const m = M();
+  const r = report();
+  // the Anomalies attack and AI columns come from each anomaly's classification
+  const all = m.anomalies({ limit: 5000 });
+  assert.equal(all.columns.attack.length, 462);
+  for (let i = 0; i < all.columns.session_id.length; i++) {
+    const an = r.anomalies.find((a) => a.session_id === all.columns.session_id[i]);
+    assert.equal(all.columns.attack[i].tier, an.classification.attack.tier);
+    assert.equal(all.columns.attack[i].basis, an.classification.attack.basis);
+    assert.equal(all.columns.ai[i], an.classification.execution.ai);
+  }
+  // the Overview matrix click: scope all, tier x primary, equals the report's matrix cell
+  const mx = r.classify.counts.matrix;
+  for (const [i, tier] of mx.rows.entries()) {
+    for (const [j, exec] of mx.cols.entries()) {
+      const n = m.anomalies({ filter: { scope: "all", tier, exec }, limit: 0 }).total;
+      assert.equal(n, mx.cells[i][j], `${tier} x ${exec}`);
+    }
+  }
+  const ge = m.anomalies({ filter: { scope: "all", tier: "ge_medium" }, limit: 0 }).total;
+  assert.equal(ge, mx.cells[0].reduce((a, b) => a + b, 0) + mx.cells[1].reduce((a, b) => a + b, 0));
+  const f = m.facets();
+  assert.ok(f.exec.length > 0 && f.tiers.length > 0 && f.ai.length > 0);
+  assert.equal(f.tiers.reduce((a, [, n]) => a + n, 0), 462);
+  // Investigate: the lookup rows carry the cell; the summary has the mix and a statement
+  const { summarise } = await import("../src/ui/model/lookup.js");
+  const lk = m.lookup({ query: "203.0.113.150", limit: 5000, sort: { key: "risk", dir: "desc" } });
+  assert.ok(lk.sessions.columns.cls.every((c) => c && c.tier && c.p));
+  const s = summarise(lk.sessions.columns);
+  assert.ok(s.exec.length > 0 && s.tier);
+  assert.match(s.statement.text, /AI involvement (unconfirmed|suspected|recorded)/);
+  for (const key of ["attack", "exec"]) {
+    const a = m.lookup({ query: "203.0.113.0/24", limit: 5000, sort: { key, dir: "asc" } }).sessions.columns.session_id;
+    assert.equal(new Set(a).size, a.length);
+  }
+  // Assets: per edge host, the cells sum to the host's sessions; AI tooling only from host telemetry
+  const { hostClassify } = await import("../src/ui/model/assets.js");
+  const hc = hostClassify(r);
+  assert.ok(hc.rows.length > 0);
+  for (const h of hc.rows) {
+    assert.equal(h.cells.flat().reduce((a, b) => a + b, 0), h.sessions, h.host);
+    assert.ok(h.unknown_pct >= 0 && h.unknown_pct <= 100);
+    assert.equal(h.ai_confirmed, 0, "the demo records no AI tooling");
+  }
+  assert.equal(hostClassify({ ...r, classify: undefined }), null, "older report: no classification");
+  // an older report (no classify, no cls) renders with null cells
+  const old = { ...r, classify: undefined, results: r.results.map(({ cls, ...x }) => x),
+    anomalies: r.anomalies.map(({ classification, ...a }) => a) };
+  const om = new ReportModel(old, { runId: "old" });
+  assert.equal(om.summary().classify, null);
+  assert.ok(om.anomalies({ limit: 10 }).columns.attack.every((x) => x === null));
+  assert.equal(om.facets().tiers.length, 0);
 });

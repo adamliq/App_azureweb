@@ -346,7 +346,7 @@ export function classifySeriesOption({ series, scale, tiers, names }) {
   }));
   return {
     animation: false, legend: { top: 0, left: 0, textStyle: { color: t.text2 }, itemWidth: 10, itemHeight: 10 },
-    grid: { left: 48, right: 16, top: 30, bottom: 56 },
+    grid: { left: 48, right: 16, top: 52, bottom: 56 },
     tooltip: { ...tooltipBase(t), trigger: "axis", axisPointer: { type: "shadow", shadowStyle: { color: t.grid, opacity: 0.4 } },
       formatter: (ps) => `<span style="color:${t.text2}">${fmtTime(ps[0].value[0] / 1000)}</span><br/>${ps.filter((p) => p.value[1])
         .map((p) => `<span style="color:${t.text2}">${esc(p.seriesName)}</span> <b>${esc(Number(p.value[1]).toLocaleString("en-US"))}</b>`).join("<br/>") || "no sessions"}` },

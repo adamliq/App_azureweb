@@ -337,6 +337,12 @@ def coverage_markdown(library: Sequence | None = None) -> str:
            "`cfg.threat_ips` and, when Splunk context is on in feed mode, the Enterprise Security "
            "ip_intel entries that pass its blast-radius guard, for that run only (DESIGN.md 28). "
            "ES notables, risk and threat matches are shown beside the findings but never scored.",
+           "",
+           "The catalogue lists attack detections (the attack-confidence axis). How a session was run "
+           "(interactive, scripted, adaptive automation; DESIGN.md 13.14) is a separate, descriptive "
+           "execution label with no catalogue id: it changes no score or verdict. WEB-042 (machine-speed "
+           "tempo) and WEB-045 (agent-framework user agent, a client claim) describe behaviour and "
+           "claims, not AI involvement; AI tooling is recorded only from host telemetry.",
            ""]
     last = None
     for r in sorted(_RULE_LIST, key=lambda r: (PREFIXES.index(r.id.split("-")[0]), r.id)):

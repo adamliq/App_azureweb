@@ -355,6 +355,21 @@ the demo the only changed existing field is `ips.version` (2 -> 3).
 | Demo report and targeted report byte-identical with the rollups | `test_demo_report_identical`, `test_targeted_identical`, `engine.test.mjs` | pass |
 | Campaign ids, membership and scores unchanged against the committed demo; series sums equal the session matrix; claims never create an AI tier; removing tooling never confirms (property loops) | `tests/test_rollup.py` | pass |
 
+## Classification in the views and the end-to-end check (2026-12-24)
+
+Classification stage 6 adds no engine code: the views read the classification the two engines
+already write byte-identically. The page models that derive view data from it are pure and
+deterministic (`src/ui/model/report.js` attack/AI columns and the tier / execution filters,
+`src/engine/lookup.js` `clsOf` and the lookup `cls` / `statement` columns, `src/ui/model/lookup.js`
+`summarise` mix and statement, `src/ui/model/assets.js` `hostClassify`), so an engine run and an
+imported Python report show the same numbers.
+
+| Check | Where | Result |
+|---|---|---|
+| Every Overview matrix cell, used as an Anomalies filter (all sessions), counts exactly that cell; facets, sort keys, the lookup's classification columns, the per-host table and an older report without `classify` | `test/ui.test.mjs` ("two-axis classification in the views' models") | pass |
+| Both axes on Overview, Anomalies, Threat IPs, Campaigns, Investigate and Assets in light and dark at 1280, 1440, 1920 and 125% zoom (no overflow, spill, overlap, unnamed control or untitled ellipsis); the page's matrix equals the Python report's; forced colours | `test/browser/classify.spec.cjs` | pass |
+| The installed app in Splunk Web: the Overview matrix, unknown share and AI tile equal the report; a matrix cell filters Anomalies; Investigate's statement; the per-host table | `splunk/docker/page_e2e.cjs` (`classifyFlow`) | see `docker/RESULTS.md` |
+
 ## Tolerances
 
 None in use. `splunk/ui/test/parity_tolerances.json` keeps one reviewed, inactive T1 entry for

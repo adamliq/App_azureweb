@@ -6,7 +6,8 @@ import { Card, Seg, TypeChips, Verdict, Risk, EntityCell, useAsync } from "../co
 import { VirtualTable } from "../components/VirtualTable.jsx";
 import { SessionCard } from "../components/SessionPanel.jsx";
 import { fmtScore, fmtTime, fmtNum } from "../format.js";
-import { TYPES, VERDICTS, VERDICT_LABEL, KIND_LABEL, CISA_FILTERS, sigLabel, patternLabel } from "../labels.js";
+import { TYPES, VERDICTS, VERDICT_LABEL, KIND_LABEL, CISA_FILTERS, sigLabel, patternLabel, EXEC_LABEL, TIER_LABEL, AI_LABEL, AI_SHORT,
+  ATTACK_BASIS_LABEL, OUTCOME_LABEL, attackTitle } from "../labels.js";
 import { CisaBadge, cisaTitle } from "../components/CisaBadge.jsx";
 import { download } from "../download.js";
 import { investigateQuery } from "../model/lookup.js";
@@ -17,8 +18,11 @@ export const anomalyTable = (onInvestigate, withCisa = true) => [
   { key: "risk", label: "Risk", width: 80, num: true, render: (r) => <Risk score={r.risk} /> },
   { key: "entity", label: "Entity", width: 200, render: (r) => <EntityCell entity={r.entity} onInvestigate={onInvestigate} /> },
   { key: "verdict", label: "Verdict", width: 132, render: (r) => <Verdict verdict={r.verdict} />, title: (r) => VERDICT_LABEL[r.verdict] || r.verdict },
+  { key: "attack", label: "Attack", width: 132, render: (r) => <AttackCell a={r.attack} />, title: (r) => attackTitle(r.attack) },
   { key: "exec", label: "Execution", width: 132, render: (r) => (r.exec ? <span>{r.exec}</span> : <span class="wp-muted">{"\u2013"}</span>),
     title: () => "How the session was run (per session). Descriptive only: never changes the risk or the verdict." },
+  { key: "ai", label: "AI", width: 104, render: (r) => (r.ai ? <span class={r.ai === "unconfirmed" ? "wp-muted" : "wp-ai-tag"}>{AI_SHORT[r.ai] || r.ai}</span> : <span class="wp-muted">{"\u2013"}</span>),
+    title: (r) => (r.ai ? `${AI_LABEL[r.ai] || r.ai}. Only host telemetry records AI tooling; user agents and payload wording are client claims.` : "not classified in this report") },
   { key: "cisa", label: "CISA", width: 104, render: (r) => (r.cisa ? <CisaBadge c={r.cisa} compact /> : ""), title: (r) => (r.cisa ? cisaTitle(r.cisa) : "no CISA rule indicator") },
   { key: "display", label: "What", width: 220, grow: true, sortable: false, render: (r) => <span>{r.display}</span> },
   { key: "types", label: "Types", width: 96, render: (r) => <TypeChips types={r.types} />, title: (r) => (r.types || []).join(", ") || "normal" },
@@ -30,13 +34,29 @@ export const anomalyTable = (onInvestigate, withCisa = true) => [
   { key: "cluster", label: "Cluster", width: 64, sortable: false, render: (r) => r.cluster || "" },
 ].filter((c) => withCisa || c.key !== "cisa");
 
+/** The attack-axis cell: tier, a basis mark (A: analyst verdict, S: session signals) and the outcome */
+export function AttackCell({ a }) {
+  if (!a) return <span class="wp-muted">{"\u2013"}</span>;
+  return (
+    <span class="wp-attack">
+      <span class={`wp-tier ${a.tier}`}>{(TIER_LABEL[a.tier] || a.tier).toLowerCase()}</span>
+      {a.basis && <abbr class="wp-basis" title={ATTACK_BASIS_LABEL[a.basis] || a.basis} aria-label={ATTACK_BASIS_LABEL[a.basis] || a.basis}>{a.basis === "analyst" ? "A" : "S"}</abbr>}
+      {a.outcome && <span class="wp-muted"> {"\u00b7"} {a.outcome}</span>}
+    </span>
+  );
+}
+
+const EXEC_FILTERS = ["adaptive", "scripted", "interactive", "mixed", "unknown", "ai_suspected", "ai_confirmed"];
+
 export function AnomaliesView() {
   const { api, env, run, focus, setFocus, toast, setTab, openCampaign, showGraph, investigate } = useContext(Ctx);
   const onInvestigate = useCallback((e) => investigate(investigateQuery(e)), [investigate]);
   const withCisa = !!run?.cisa?.hits?.sessions;
   const columns = useMemo(() => anomalyTable(onInvestigate, withCisa), [onInvestigate, withCisa]);
   const init = focus.filter || {};
-  const [scope, setScope] = useState("anomalies");
+  const [scope, setScope] = useState(init.scope || "anomalies");
+  const [exec, setExec] = useState(init.exec || "");
+  const [tier, setTier] = useState(init.tier || "");
   const [type, setType] = useState(init.type || "");
   const [verdict, setVerdict] = useState(init.verdict || "");
   const [kind, setKind] = useState("");
@@ -63,7 +83,8 @@ export function AnomaliesView() {
   }, [selected, run?.runId]);
 
   const filter = useMemo(() => ({ scope, type: type || null, verdict: verdict || null, kind: kind || null, pattern: pattern || null,
-    campaign: campaign || null, cisa: cisa || null, text: text.trim() || null }), [scope, type, verdict, kind, pattern, campaign, cisa, text]);
+    campaign: campaign || null, cisa: cisa || null, exec: exec || null, tier: tier || null, text: text.trim() || null }),
+  [scope, type, verdict, kind, pattern, campaign, cisa, exec, tier, text]);
   const queryKey = `${run?.runId}|${JSON.stringify(filter)}|${sort.key}:${sort.dir}`;
   const fetchPage = useCallback((offset, limit) => api.q("anomalies", { sort, filter, offset, limit }), [queryKey]);
   const [total, setTotal] = useState(null);
@@ -112,6 +133,15 @@ export function AnomaliesView() {
               const n = v === "any" ? (f.cisa || []).reduce((a, [, c]) => a + c, 0) : (f.cisa || []).find(([k]) => k === v)?.[1];
               return <option key={v} value={v}>{v === "any" ? "CISA IOC: any" : `CISA IOC: ${l.toLowerCase()}`}{n !== undefined ? ` (${fmtNum(n)})` : ""}</option>;
             })}
+          </select>}
+          {(f.tiers?.length > 0 || tier) && <select class="wp-input" aria-label="Attack tier" data-testid="anom-tier" value={tier} onChange={(e) => setTier(e.target.value)}>
+            <option value="">Any attack tier</option>
+            <option value="ge_medium">Attack: medium or high</option>
+            {["high", "medium", "low", "none"].map((v) => { const n = (f.tiers || []).find(([k]) => k === v)?.[1]; return <option key={v} value={v}>Attack: {TIER_LABEL[v].toLowerCase()}{n !== undefined ? ` (${fmtNum(n)})` : ""}</option>; })}
+          </select>}
+          {(f.exec?.length > 0 || exec) && <select class="wp-input" aria-label="Execution" data-testid="anom-exec" value={exec} onChange={(e) => setExec(e.target.value)}>
+            <option value="">Any execution</option>
+            {EXEC_FILTERS.map((v) => { const n = (f.exec || []).find(([k]) => k === v)?.[1]; return <option key={v} value={v}>{v === "unknown" ? "Unknown only" : EXEC_LABEL[v]}{n !== undefined ? ` (${fmtNum(n)})` : ""}</option>; })}
           </select>}
           <input class="wp-input" type="search" placeholder="Filter entity, session, signal" value={text} onInput={(e) => setText(e.target.value)} style={{ flex: "1 1 160px" }} aria-label="Filter text" />
         </div>

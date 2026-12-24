@@ -13,7 +13,9 @@ import { SearchBox } from "../components/SearchBox.jsx";
 import { IpMetrics, addressOf } from "../components/IpMetrics.jsx";
 import { ContextPanel } from "../components/ContextPanel.jsx";
 import { fmtNum, fmtScore, fmtTime, plural } from "../format.js";
-import { VERDICT_LABEL, VERDICTS, KIND_LABEL, sigLabel, patternLabel, targetError, fullChainLabel } from "../labels.js";
+import { VERDICT_LABEL, VERDICTS, KIND_LABEL, sigLabel, patternLabel, targetError, fullChainLabel, execCell, attackTitle, EXEC_LABEL,
+  EXEC_SHORT, TIER_LABEL, AI_LABEL } from "../labels.js";
+import { AttackCell } from "./anomalies.jsx";
 import { rawEventsSpl } from "../env.js";
 import { summarise, investigateQuery, targetOfQuery, checkTarget, whyNoTarget, analyseLabel } from "../model/lookup.js";
 import { SEARCH_MIN_PREFIX } from "../../engine/target.js";
@@ -47,6 +49,9 @@ function sessionColumns(onInvestigate, current, cisaBySid) {
       title: (r) => (r.scope === "net" ? "Same /24 (or /64) network, or a network entity that covers the address" : "Matches the search") },
     { key: "verdict", label: "Verdict", width: 132, render: (r) => <Verdict verdict={r.verdict} />, title: (r) => VERDICT_LABEL[r.verdict] || "not an anomaly" },
     { key: "anomaly", label: "Result", width: 96, render: (r) => <TypeChips types={r.types} />, title: (r) => (r.types || []).join(", ") || "normal" },
+    { key: "attack", label: "Attack", width: 156, render: (r) => <AttackCell a={r.cls} />, title: (r) => attackTitle(r.cls) },
+    { key: "exec", label: "Execution", width: 124, render: (r) => (r.cls ? <span>{execCell({ p: r.cls.p, l: r.cls.conf ? [`${r.cls.p}:${r.cls.conf[0]}`] : [] })}</span> : <span class="wp-muted">{"\u2013"}</span>),
+      title: (r) => (r.cls ? `${EXEC_LABEL[r.cls.p] || r.cls.p}${r.cls.conf ? ` (${r.cls.conf})` : ""}; ${AI_LABEL[r.cls.ai] || ""}. Per session; changes no score or verdict.` : "not classified in this report") },
     ...(cisaBySid?.size ? [{ key: "cisa", label: "CISA", width: 104, sortable: false, render: (r) => { const c = cisaBySid.get(r.session_id); return c ? <CisaBadge c={c} compact /> : ""; },
       title: (r) => { const c = cisaBySid.get(r.session_id); return c ? cisaTitle(c) : "no CISA rule indicator"; } }] : []),
     { key: "start", label: "Start (UTC)", width: 150, render: (r) => fmtTime(r.start) },
@@ -225,6 +230,10 @@ export function InvestigateView() {
             <dt>Sessions</dt><dd data-testid="inv-sessions">{fmtNum(sum.sessions)}{sum.context ? <span class="wp-muted"> (+{fmtNum(sum.context)} in its network)</span> : ""}{" \u00b7 "}{fmtNum(sum.requests)} requests</dd>
             <dt>Anomalies</dt><dd>{fmtNum(sum.anomalies)}{VERDICTS.filter((v) => sum.verdicts[v]).map((v) => ` \u00b7 ${fmtNum(sum.verdicts[v])} ${VERDICT_LABEL[v].toLowerCase()}`).join("")}</dd>
             <dt>Worst verdict</dt><dd data-testid="inv-verdict"><span class="wp-row" style={{ gap: "12px" }}><Verdict verdict={sum.verdict} />{sum.risk !== null && <Risk score={sum.risk} />}</span></dd>
+            {sum.exec.length > 0 && <><dt>Classification</dt><dd data-testid="inv-cls">
+              <span>Attack up to {(TIER_LABEL[sum.tier] || sum.tier || "\u2013").toLowerCase()} {"\u00b7"} execution {sum.exec.map(([k, n]) => `${EXEC_SHORT[k] || k} ${fmtNum(n)}`).join(", ")}{sum.ai ? ` \u00b7 ${AI_LABEL[sum.ai] || sum.ai}` : ""}</span>
+              {sum.statement && <div class="wp-small" data-testid="inv-statement">Highest-risk session: {sum.statement.text}</div>}
+              <div class="wp-small wp-muted">Labels are per session; these sessions can carry different labels.</div></dd></>}
             {cisaSum && <><dt>CISA ARTEX</dt><dd data-testid="inv-cisa"><CisaBadge c={cisaSum.best} showStrength /> <span class="wp-small">{plural(cisaSum.sessions, "session")} with a rule indicator; open one for the indicators.</span></dd></>}
             <dt>Patterns</dt><dd>{sum.patterns.length ? <span class="wp-ev">{sum.patterns.slice(0, 8).map(([id, n]) => <span class="wp-tag" key={id} title={id}>{patternLabel(id)} ({fmtNum(n)})</span>)}</span> : <span class="wp-muted">none</span>}</dd>
             <dt>Campaigns</dt><dd data-testid="inv-campaigns">{sum.campaigns.length ? <span class="wp-ev">{sum.campaigns.map(([id]) => {

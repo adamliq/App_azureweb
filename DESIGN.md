@@ -1959,10 +1959,15 @@ class Edge:
     periodic_share: float = 0.0   # (mode window + missed beats at 2x, 3x) / gaps
 ```
 
-### 8.2 `SessionAgg` (schema version 1)
+### 8.2 `SessionAgg` (schema version 2)
+
+Schema 2 (classification, section 13.14) adds one field, `xm`: the execution-metric block of
+the session's `XAcc` accumulator (`xmetrics.py`, rates, gaps, bursts, concurrency, reactions,
+recovery, first limit; bounded state, no transcendental functions). A schema-1 aggregate reads
+with `xm = None`, and its session is classified `unknown` with the reason `older_aggregate`.
 
 ```python
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 @dataclass
 class SessionAgg:
@@ -3693,6 +3698,12 @@ member sessions' `MotifAcc` stages and signals):
  "mitre": ["T1190", "T1505.003", "T1059", "T1552.005", "T1555.006", "T1098.001"]}
 ```
 
+(Classification, 13.14: the chain also carries `stage_basis`, `full_chain_observed` (full with a
+host foothold joined from Defender), `full_chain_inferred` (full, but the web-to-host step rests on
+a status-inferred web success) and `confirmed_by`. `full_chain` keeps its value, equals observed
+or inferred, and is deprecated as a single flag; the UI and cli say "FULL CHAIN (observed)" or
+"FULL CHAIN (web-inferred)".)
+
 `full_chain` is true when, within `killchain_window` from the first to the last first-of-stage
 time, there are >= `killchain_min_stages` (4) distinct stages including a web `probe` or
 `exploit`, a `foothold` or a web `exploit` with success, and a `privilege` or
@@ -3844,6 +3855,122 @@ list is what ships.
   reduces them to episodes at the poll; an episode spanning two polls is two episodes.
 * **Catalogue ids** of the library point at `catalogue.RULES` as numbered there (for example
   credential stuffing `WEB-021`, distributed spray `COR-002`, key guessing `APIM-002`).
+
+### 13.14 Classification (two axes)
+
+Every session gets two separate assessments, and neither changes the other:
+
+* **Attack confidence**: is the activity malicious? Tier `high | medium | low | none`, with a
+  **basis** (`analyst`: the triage verdict of an anomaly; `signals`: the attack signals and the
+  attack/abuse patterns of any other session) and an **outcome** (`attempted | indicated |
+  confirmed`, or none).
+* **Execution**: how was it run? A primary label `interactive | scripted | adaptive |
+  ai_suspected | ai_confirmed | mixed | unknown`, with per-label confidence and evidence.
+
+In this release the execution axis is descriptive only: it never changes `risk_score`, a
+verdict, ranking, campaign membership or campaign ids. Existing report fields keep their values;
+everything below is additive. The rules follow from what web logs can and cannot show:
+
+* web logs can show automation; they rarely prove AI involvement. `ai_confirmed` needs host
+  telemetry (a Defender `mde_proc` tool artefact joined to the campaign at high confidence: a hash
+  or command line); `ai_suspected` needs adaptive automation at medium or above **plus** a
+  corroborator that is not a claim (an attributed CISA address that is neither shared nor
+  claimed, campaign tooling, an analyst label), and is capped at medium;
+* user agents, referers, AI-like wording and prompt-injection text are written by the client.
+  They are listed under `claims[]` with the note "client-written; not attribution evidence" and
+  never set an execution tier (they can move `scripted`/`interactive` by at most one weight-1
+  step);
+* a WAF match, 403, 500 or 2xx is an indication, not proof of exploitation: the outcome
+  `indicated` always carries "inferred from status codes" in `missing[]`; `confirmed` needs a
+  kill chain confirmed by a backend source joined at strong confidence;
+* `interactive` and `ai_suspected` are capped at medium; telemetry completeness caps every
+  execution label (`tc < 0.4`: low, `tc < 0.7`: medium); one-second timestamps cap timing and
+  concurrency evidence;
+* unknown is shown, never hidden: a session below `exec_min_req` active requests, with mostly
+  status-less responses, an older aggregate, too little telemetry, conflicting labels or no label
+  at low confidence is `unknown` with the reason, and the Overview reports the unknown share among
+  attack medium or high.
+
+**Metrics** (`xmetrics.py` / `engine/xmetrics.js`, per session, constant work per request):
+peak requests per 60 s and 900 s windows (`r60_max`, `r900_max`, saturating at
+`rate_deque_cap`), bursts, gap mean and CV (`gap_cv`, at least `cv_min_gaps` gaps), pauses, idle
+and active time, requests in flight (`conc_max`, `conc_share`, needs latency), new routes per
+minute (`disc_rate`), parameters, the 9 x 6 reaction matrix (trigger class x next step:
+`rca_dep_max`, `rca_classes`, `rca_branching`), recovery after a failure (`recover_classes`), the
+first rate limit / challenge / block and what followed (`post_limit`), known-route share and
+targeting against the baseline's route popularity. Route families come from `route.route_family`.
+Payload contents, state handling, JavaScript execution, link following, application
+authorisation, MFA outcome and field names are **not measurable** from these logs (bodies, query
+values and cookies are redacted at parse time); they are listed in `report.classify.telemetry`.
+
+**Rules as data.** `classify_rules.py` (36 items in 12 evidence groups, thresholds, caps,
+caveats, statement templates, the packed layout) is exported to
+`engine/generated/classify_rules.json`; `classify.py` and `engine/classify.js` read it and use
+comparisons and integer sums only. A label takes the maximum weight per group (3/2/1), contra
+items subtract, and null inputs go to `missing[]` with a reason (`few_gaps`, `no_latency`,
+`no_referer`, ...). `adaptive` needs `scripted` at medium or above on observed (non-claim)
+evidence. The statement follows the templates; the attack-high + adaptive cell uses
+"High-confidence automated attack with adaptive behaviour; AI involvement unconfirmed."
+
+**Report schema (additive).**
+
+| where | what |
+|---|---|
+| `anomalies[].classification` | `{version: 1, attack {tier, basis, outcome, because, missing}, execution {primary, labels[], unknown_reason, claims[], ai}, metrics, completeness {tc, res, missing}, statement}`; evidence capped at 12 per label |
+| `anomalies[].outcome` | `{level, because[], missing[]}` (attack outcome) |
+| `anomalies[].risk_factors[].axis` | `attack` or `execution` (heuristic factors only; no score change) |
+| `results[].cls` | compact cell `{p, l, a, ab, o, ai, u, tc}` for every session (about 90 B) |
+| `report.classify` | `version`, `config` (thresholds, `thresholds_basis: "floors"`), `labels`, `counts` (primaries, attack by basis, the 4 x 7 `matrix` over all sessions, outcome, AI), `unknown` (all, assessable, attack >= medium, by reason), `telemetry` (field shares from the `f_*` parse counters, `tc_bands`, `not_measurable`, `recommend`), `series` (60 s for the last 24 h, 900 s up to 14 days, 86400 s; rows `[idx, 4 x 7 cells, requests]`), `caveats` |
+| `campaigns[].classification` | execution mix, attack tiers and outcome, coordination (networks, entities, repeated sequences across networks, overlap, rotation after a limit within `rotate_s`), labels, `ai`, claims, `unknown_share`, statement; `campaigns[].tooling[]` (at most 8 host artefacts) |
+| `campaigns[].kill_chain` | `stage_basis {stage: attempt / inferred / corroborated}`, `full_chain_observed`, `full_chain_inferred`, `confirmed_by`; `full_chain` keeps its value (= observed or inferred; deprecated as a single flag) |
+| `ips.rows[].classify` (IPS v3) | execution mix, attack tier max, accounts targeted, 24 h peak, resumed sessions (`resume_gap`), schedule period, post-limit mode |
+| `ips.rows[].attacks[]` | `succeeded_basis: "status_2xx"`, `corroborated` |
+
+Version markers: `SessionAgg.SCHEMA_VERSION` 2, `IPS_VERSION` 3, `CLASSIFY_VERSION` 1;
+`STATE_FORMAT` and the IR schema are unchanged. `_Live.cls` holds a packed 32-bit form; the exact
+per-label detail is only in `results[]` and the anomaly.
+
+**Analyst and LLM.** `analyse_all` sets the final attack tier from the verdict and moves the
+counts, series cells and rollup tiers of sessions whose verdict changed. The "Adaptive automated
+attack" action triggers on an execution primary of adaptive or an AI tier (or a machine-speed
+kill chain), never on a user agent alone, and says "AI involvement {state}". The prompt carries
+the classification (statement, both axes, claims, completeness; no metrics); a Claude summary that
+attributes AI beyond the classification gets `llm_note`, and `RESPONSE_SCHEMA` is unchanged.
+
+**UI** (splunk/DESIGN.md 13): the Overview's Classification card (the matrix, whose cells filter
+Anomalies to exactly that cell; the unknown share among attack >= medium; AI tooling recorded from
+host telemetry; telemetry completeness bands and the least complete inputs; the series chart; the
+caveats) and the field completeness and "not measurable" list under Source coverage; Attack,
+Execution and AI columns with tier, execution and "unknown only" filters on Anomalies; the session
+panel's Classification section (statement, Attack and Execution boxes, label cards, metric tags,
+client claims); Execution, Accounts, 24 h peak and Resumed on Threat IPs; Execution and AI on
+Campaigns with the coordination block, tooling and the stage basis drawn solid / hatched / dashed;
+Attack and Execution columns and a classification summary (mix, highest tier, the statement of the
+highest-risk session) on Investigate; per edge host on Assets (sessions by attack x execution, %
+unknown, mean completeness, AI tooling recorded only from host evidence); the thresholds and
+their basis on Settings. A report without `classify` renders as before with "Classification not
+in this report (engine < 0.2)".
+
+**Configuration** (config.py, echoed in `report.classify.config`): `exec_min_req` 10,
+`cv_min_gaps` 10, `pause_s` 30, `idle_s` 300, `burst_gap` 1.0, `burst_min` 5, `rate_deque_cap`
+4096, `conc_cap` 64, `cv_machine` 0.3, `cv_human` 1.0, `thr_r60` 120, `thr_conc` 4, `thr_disc`
+20, `rca_min` 5, `rca_dep_min` 0.3, `recover_k` 5, `rotate_s` 300, `resume_gap` 86400,
+`pop_min_entities` 3. They are fixed floors in this release (`thresholds_basis: "floors"`).
+
+**Parity and tests.** The Python and JS twins are byte-identical (splunk/PARITY.md):
+`generated/xmetric_vectors.json` (232 streams) and `generated/classify_vectors.json` (kill-chain,
+outcome, rule, tier, LLM clamp, campaign, address, series and tooling cases), both written by
+`webprint.jsexport` and checked for staleness. `tests/test_xmetrics.py`, `test_outcome.py`,
+`test_classify.py` and `test_rollup.py` hold behaviour scenarios and seeded property loops (claims
+never raise an execution tier or AI state; removing host evidence never confirms; slowing a stream
+never raises scripted; axes never change a score). The browser spec `classify.spec.cjs` checks
+both axes on every view in light, dark and forced colours at 1280, 1440, 1920 and 125% zoom, and
+the docker e2e compares the page's classification with the report.
+
+**Not in this release** (next minor): baseline-tuned thresholds (`tune --classify`), switching
+the execution factors out of the score (`classify_decouple`, with a published verdict and
+campaign delta), and an analyst feedback store. The design does not report an "AI attack
+percentage".
 
 ---
 

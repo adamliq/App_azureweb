@@ -79,6 +79,13 @@ export const UNKNOWN_REASON_LABEL = {
   older_aggregate: "aggregate from an older engine", no_label: "no label reached low confidence",
 };
 export const TIER_LABEL = { high: "High", medium: "Medium", low: "Low", none: "None" };
+export const ATTACK_BASIS_LABEL = { analyst: "basis: the triage verdict (analyst)", signals: "basis: the session's attack signals (not triaged)" };
+/** The tooltip of an attack cell {tier, basis, outcome} */
+export function attackTitle(a) {
+  if (!a) return "not classified in this report";
+  const o = a.outcome ? `; outcome: ${OUTCOME_LABEL[a.outcome] || a.outcome}` : "; no attack outcome";
+  return `Attack confidence ${a.tier} (${ATTACK_BASIS_LABEL[a.basis] || "basis unknown"})${o}. A WAF match, 403, 500 or 2xx is an indication, not proof of exploitation.`;
+}
 export const CLAIMS_NOTE = "Client claims (not attribution evidence): user agents, referers and payload text are written by the client.";
 export const CLASSIFY_NOTE = "Two separate assessments: attack confidence (is it malicious?) and execution (how was it run?). Neither changes the other, the score or the verdict. Labels are per session.";
 /** "scripted · high" from a label list and primary */

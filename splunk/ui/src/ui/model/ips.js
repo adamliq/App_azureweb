@@ -50,7 +50,7 @@ const SORT_VAL = {
   first_seen: (x) => x.first_seen || 0, cisa: (x) => cisaRank(x.cisa),
   // two-axis rollup (IPS v3): execution primary by strength, accounts targeted, 24 h peak
   exec: (x) => EXEC_RANK[x.classify?.primary] ?? -1, accounts: (x) => x.classify?.accounts_targeted ?? -1,
-  r24h: (x) => x.classify?.r24h_max ?? -1,
+  r24h: (x) => x.classify?.r24h_max ?? -1, resumed: (x) => x.classify?.resumed ?? -1,
   // the ES context key (open, notables, threat matches, risk): only when the user sorts by it (UX4)
   es: (x) => ctxSortKey(x),
 };

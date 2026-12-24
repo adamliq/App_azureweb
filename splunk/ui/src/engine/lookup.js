@@ -20,7 +20,8 @@ const num = (x) => (typeof x === "number" && Number.isFinite(x) ? x : null);
 const VERDICT_RANK = { likely_malicious: 3, suspicious: 2, benign: 1 };
 const SCOPE_RANK = { entity: 0, ip: 0, cidr: 0, text: 0, net: 1 };
 export const LOOKUP_MAX_LIMIT = 5000;
-export const LOOKUP_SORT_KEYS = ["start", "end", "requests", "nn_score", "risk", "verdict", "entity", "scope", "anomaly"];
+export const LOOKUP_SORT_KEYS = ["start", "end", "requests", "nn_score", "risk", "verdict", "entity", "scope", "anomaly", "attack", "exec"];
+const TIER_RANK = { none: 0, low: 1, medium: 2, high: 3 };
 
 /** The kind of a search text (22.8). `error` is a 22.2 error code ("empty", "chars", ...). */
 export function parseQuery(text) {
@@ -92,9 +93,29 @@ function sessionRows(report) {
       related: Array.isArray(an?.related) ? an.related : [],
       neighbours: res?.neighbours?.other_entities || [],
       hosts: [...new Set([...(res?.edges || []), ...(an?.edges || [])].map((e) => e?.host).filter((h) => typeof h === "string"))],
+      cls: clsOf(an?.classification, res?.cls), statement: an?.classification?.statement || null,
     });
   }
   return { rows, coverage: results.length ? "results" : "anomalies" };
+}
+
+const AI_OF = { u: "unconfirmed", s: "suspected", c: "confirmed" };
+const CONF_OF = { l: "low", m: "medium", h: "high" };
+/** The two-axis cell of a session (DESIGN.md 13.14): {p, conf, tier, basis, outcome, ai}, or null
+ * for a report without classification. The anomaly's full classification wins over results[].cls. */
+export function clsOf(cl, cls) {
+  if (cl && cl.execution && cl.attack) {
+    const p = cl.execution.primary || null;
+    const lab = (cl.execution.labels || []).find((l) => l.label === p);
+    return { p, conf: lab?.confidence || null, tier: cl.attack.tier || null, basis: cl.attack.basis || null,
+      outcome: cl.attack.outcome || null, ai: cl.execution.ai || null };
+  }
+  if (cls && cls.p) {
+    const l = (cls.l || []).find((x) => x.startsWith(`${cls.p}:`));
+    return { p: cls.p, conf: l ? CONF_OF[l.split(":")[1]] || null : null, tier: cls.a || null, basis: cls.ab === "a" ? "analyst" : cls.ab === "s" ? "signals" : null,
+      outcome: cls.o || null, ai: AI_OF[cls.ai] || null };
+  }
+  return null;
 }
 
 function comparator(key, dir) {
@@ -103,7 +124,7 @@ function comparator(key, dir) {
     start: (x) => x.start, end: (x) => x.end, requests: (x) => x.requests,
     nn_score: (x) => (x.nn_score === null ? 2 : x.nn_score), risk: (x) => (x.risk === null ? -1 : x.risk),
     verdict: (x) => VERDICT_RANK[x.verdict] || 0, entity: (x) => x.entity, scope: (x) => SCOPE_RANK[x.scope] ?? 2,
-    anomaly: (x) => (x.anomaly ? 1 : 0),
+    anomaly: (x) => (x.anomaly ? 1 : 0), attack: (x) => TIER_RANK[x.cls?.tier] ?? -1, exec: (x) => x.cls?.p || "",
   }[k];
   const sgn = dir === "desc" ? -1 : 1;
   return (a, b) => {
@@ -125,7 +146,7 @@ function columnsOf(page) {
   return { session_id: col("session_id"), entity: col("entity"), display: col("display"), kind: col("kind"),
     scope: col("scope"), start: col("start"), end: col("end"), requests: col("requests"), types: col("types"),
     anomaly: col("anomaly"), nn_score: col("nn_score"), verdict: col("verdict"), risk: col("risk"),
-    pattern: col("pattern"), campaign: col("campaign"), archetype: col("archetype") };
+    pattern: col("pattern"), campaign: col("campaign"), archetype: col("archetype"), cls: col("cls"), statement: col("statement") };
 }
 
 /**

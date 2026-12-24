@@ -50,6 +50,29 @@ The signals follow the behaviour of adaptive automation:
 * fast Key Vault reads after a privilege change;
 * high client error rates combined with path exploration.
 
+### Classification: two axes
+
+Every session gets two separate assessments ([DESIGN.md 13.14](DESIGN.md)):
+
+* **Attack confidence** (is it malicious?): high, medium, low or none, with its basis (the
+  triage verdict, or the session's attack signals) and an outcome: *attempted*, *indicated
+  (status-inferred)* or *confirmed (host telemetry)*. A WAF match, 403, 500 or 2xx is an
+  indication, not proof of exploitation.
+* **Execution** (how was it run?): *interactive*, *scripted automation*, *adaptive automation*,
+  *AI assistance suspected*, *AI tooling recorded*, *mixed* or *unknown*, each with a confidence,
+  the evidence for and against, and the inputs that were missing. The evidence is measured from
+  the logs: request rates and bursts, timing variation, requests in flight, new routes per minute,
+  how the client reacted to failures, limits and blocks.
+
+The two never change each other, and in this release execution changes no score, verdict or
+campaign. User agents, AI-like wording and prompt text are client claims: listed, never
+attribution evidence. "AI tooling recorded" needs host telemetry (Defender) joined to the
+campaign; otherwise the statement says "AI involvement unconfirmed". Sessions that cannot be
+assessed (too few requests, no status, incomplete telemetry, conflicting indicators) are shown as
+*unknown* with the reason, and each session carries a telemetry completeness score that caps its
+confidence. The Overview shows the attack-by-execution matrix (a cell filters Anomalies), the
+unknown share among medium and high attacks and the completeness of each log field.
+
 Each finding then gets a context-aware triage, heuristic by default. Secrets and personal data
 (cookies, bodies, subscription keys, query values, password-like WAF match values) are removed
 at parse time and never stored. See **[DESIGN.md](DESIGN.md)** for the full design, and
@@ -584,11 +607,11 @@ Suppressed:
 
 [OUTLIER+CLUSTER+PATTERN] 192.0.2.10 [ip:192.0.2.10] @2026-12-14T23:00:00Z nn=0.687618 cluster=C1(4 networks) pattern=vuln_scanner (0.849, high) campaign=K0038(1d/1 nets) risk=2/10 BENIGN
 
-Campaign K0028 kill chain (FULL CHAIN, machine speed, adaptive automation, AI unconfirmed; 75 min end to end; ip:203.0.113.150):
+Campaign K0028 kill chain (FULL CHAIN (observed), machine speed, adaptive automation, AI unconfirmed; 75 min end to end; ip:203.0.113.150):
   +  0m00s  credential_attack  40 failed Entra sign-ins from 203.0.113.150 in 2 min [aad_signin, joined by ip]
-  +  0m00s  probe              web logs
-  +  0m00s  recon              web logs
-  +  0m02s  exploit            web logs
+  +  0m00s  probe              web logs (attempt)
+  +  0m00s  recon              web logs (attempt)
+  +  0m02s  exploit            web logs (status-inferred)
   + 25m00s  foothold           w3wp.exe → cmd.exe, certutil.exe, net.exe (download, recon, shell) x25 in 3 min on web-iis01 [mde_proc, joined by device]
   + 40m00s  credential_access  60 Key Vault reads of 60 objects on contoso-kv by oid:1111...,app:a1b2... from 203.0.113.150 in 4 min [kv, joined by ip]
                                80 Key Vault reads of 64 objects on contoso-kv by app:6666... from 203.0.113.150 in 3 min [kv, joined by ip]
@@ -596,10 +619,10 @@ Campaign K0028 kill chain (FULL CHAIN, machine speed, adaptive automation, AI un
   +  1h15m  cloud_recon        300 Graph resources read in 5 min by app:6666...,sp:7777... (10 operations) [graph, joined by ip]
 
 Campaign K0037 kill chain (partial chain, machine speed, adaptive automation, AI unconfirmed; 0 min end to end; ip:198.51.100.160):
-  +  0m00s  credential_attack  web logs
-  +  0m00s  probe              web logs
-  +  0m01s  recon              web logs
-  +  0m02s  exploit            web logs
+  +  0m00s  credential_attack  web logs (attempt)
+  +  0m00s  probe              web logs (attempt)
+  +  0m01s  recon              web logs (attempt)
+  +  0m02s  exploit            web logs (status-inferred)
   not seen: foothold, privilege, credential_access, cloud_recon
 
 Emerging behaviour:

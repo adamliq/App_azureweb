@@ -8,15 +8,18 @@ import { fmtNum } from "../format.js";
 import { TABLES, sourceLabel, SOURCE_NOTE, EXEC_LABEL, TIER_LABEL, UNKNOWN_REASON_LABEL, CLASSIFY_NOTE } from "../labels.js";
 
 /** report.classify (DESIGN.md 13.14 I): attack tier by execution primary, unknown shares, caveats */
-function ClassificationCard({ cl }) {
+function ClassificationCard({ cl, onCell }) {
   const m = cl.counts.matrix;
   const u = cl.unknown || {};
+  const label = (r, c, n) => `${fmtNum(n)} sessions with attack ${TIER_LABEL[r] || r} and execution ${EXEC_LABEL[c] || c}: show them in Anomalies`;
   return (
     <Card title="Classification" sub={CLASSIFY_NOTE} style={{ marginTop: "14px" }}>
       <div class="wp-table-wrap"><table class="wp-table wp-cls-matrix" data-testid="cls-matrix">
         <thead><tr><th>Attack by execution</th>{m.cols.map((c) => <th key={c}>{EXEC_LABEL[c] || c}</th>)}</tr></thead>
-        <tbody>{m.rows.map((r, i) => <tr key={r}><th>{TIER_LABEL[r] || r}</th>{m.cells[i].map((n, j) => <td key={j} class={`num${n ? "" : " zero"}`}>{fmtNum(n)}</td>)}</tr>)}</tbody>
+        <tbody>{m.rows.map((r, i) => <tr key={r}><th scope="row">{TIER_LABEL[r] || r}</th>{m.cells[i].map((n, j) => <td key={j} class={`num${n ? "" : " zero"}`}>
+          {n && onCell ? <button type="button" class="wp-cellbtn" aria-label={label(r, m.cols[j], n)} title={label(r, m.cols[j], n)} onClick={() => onCell(r, m.cols[j])}>{fmtNum(n)}</button> : fmtNum(n)}</td>)}</tr>)}</tbody>
       </table></div>
+      <TelemetryTiles cl={cl} />
       <div class="wp-small" data-testid="cls-unknown">
         Unknown execution: {fmtNum(u.all?.n)} of {fmtNum(cl.counts.sessions)} sessions ({fmtNum(u.all?.pct, 1)}%); among attack medium or high: {fmtNum(u.attack_ge_medium?.n)} ({fmtNum(u.attack_ge_medium?.pct, 1)}%)
         {u.by_reason && Object.keys(u.by_reason).length > 0 && <> {"\u00b7"} {Object.entries(u.by_reason).map(([k, n]) => `${UNKNOWN_REASON_LABEL[k] || k} ${fmtNum(n)}`).join(", ")}</>}
@@ -25,6 +28,32 @@ function ClassificationCard({ cl }) {
       {cl.series && <ClassifySeries series={cl.series} />}
       {cl.caveats?.length > 0 && <ul class="wp-small wp-muted" style={{ margin: "4px 0 0 18px", padding: 0 }}>{cl.caveats.map((x, i) => <li key={i}>{x}</li>)}</ul>}
     </Card>
+  );
+}
+
+const BAND_KEYS = [["lt_0_4", "lo", "below 0.4 (findings capped at low)"], ["0_4_to_0_7", "mid", "0.4 to 0.7 (capped at medium)"], ["ge_0_7", "hi", "0.7 or more"]];
+const FIELD_LABEL = { ms_ts: "millisecond timestamps", latency: "latency", referer: "referer", ja4: "JA4 fingerprint", ua: "user agent", status: "status", bot: "bot-manager verdict" };
+
+/** % unknown among attack >= medium, AI tooling from host telemetry, and telemetry completeness */
+function TelemetryTiles({ cl }) {
+  const u = cl.unknown || {};
+  const bands = cl.tc_bands || {};
+  const tot = BAND_KEYS.reduce((a, [k]) => a + (bands[k] || 0), 0) + (bands.null || 0);
+  const missing = Object.entries(cl.fields || {}).filter(([, v]) => typeof v === "number" && v < 0.95).sort((a, b) => a[1] - b[1] || (a[0] < b[0] ? -1 : 1));
+  return (
+    <div class="wp-cls-tiles" data-testid="cls-tiles">
+      <div data-testid="cls-unknown-ge-medium"><span class="wp-small">Unknown execution (attack medium or high)</span>
+        <b class="big">{u.attack_ge_medium ? `${fmtNum(u.attack_ge_medium.pct, 1)}%` : "\u2013"}</b>
+        <span class="wp-small wp-muted">{fmtNum(u.attack_ge_medium?.n)} sessions; shown, never hidden</span></div>
+      <div data-testid="cls-ai-tile"><span class="wp-small">AI tooling recorded (host telemetry)</span>
+        <b class="big">{fmtNum(cl.counts.ai?.confirmed ?? 0)}</b>
+        <span class="wp-small wp-muted">sessions; web logs alone never record it</span></div>
+      <div data-testid="cls-tc"><span class="wp-small">Telemetry completeness (sessions)</span>
+        <div class="wp-tcbar" role="img" aria-label={BAND_KEYS.map(([k, , l]) => `${fmtNum(bands[k] || 0)} ${l}`).join(", ")}>
+          {tot > 0 && BAND_KEYS.map(([k, c]) => (bands[k] ? <i key={k} class={c} style={{ width: `${(100 * bands[k]) / tot}%` }} /> : null))}</div>
+        <span class="wp-small">{BAND_KEYS.map(([k, , l]) => `${fmtNum(bands[k] || 0)} ${l}`).join(" \u00b7 ")}</span>
+        {missing.length > 0 && <div class="wp-small wp-muted" data-testid="cls-missing">Least complete inputs: {missing.slice(0, 4).map(([k, v]) => `${FIELD_LABEL[k] || k} ${fmtNum(100 * v, 0)}%`).join(", ")}</div>}</div>
+    </div>
   );
 }
 
@@ -97,7 +126,7 @@ export function OverviewView() {
           {opts.heat ? <Chart option={opts.heat} height={360} label="Entity by signal heatmap" /> : <div class="wp-muted">No anomalies.</div>}
         </Card>
       </div>}
-      {run.classify ? <ClassificationCard cl={run.classify} />
+      {run.classify ? <ClassificationCard cl={run.classify} onCell={(tier, exec) => filterTo({ scope: "all", tier, exec })} />
         : <div class="wp-small wp-muted" style={{ marginTop: "14px" }} data-testid="cls-none">Classification not in this report (engine &lt; 0.2).</div>}
       {o && <Card title="Source coverage" sub="Records the run parsed per source. A source with none is not connected; the README says what each adds." style={{ marginTop: "14px" }}>
         <div class="wp-row" data-testid="coverage">
@@ -106,6 +135,13 @@ export function OverviewView() {
               {sourceLabel(s)} <b>{o.sources[s] ? fmtNum(o.sources[s]) : "not connected"}</b>
             </span>))}
         </div>
+        {run.classify?.fields && <div class="wp-small" style={{ marginTop: "8px" }} data-testid="coverage-fields">
+          Field completeness (share of requests): {Object.entries(run.classify.fields).map(([k, v]) => `${FIELD_LABEL[k] || k} ${fmtNum(100 * v, 0)}%`).join(", ")}.</div>}
+        {run.classify?.not_measurable?.length > 0 && <details class="wp-small" style={{ marginTop: "4px" }} data-testid="coverage-nm">
+          <summary>Not measurable from these logs ({fmtNum(run.classify.not_measurable.length)})</summary>
+          <ul style={{ margin: "4px 0 0 18px", padding: 0 }}>{run.classify.not_measurable.map((x) => <li key={x.id}><span class="wp-mono">{x.id}</span>: {x.why}</li>)}</ul>
+          {run.classify.recommend?.length > 0 && <p class="wp-muted" style={{ margin: "4px 0 0" }}>To measure more: {run.classify.recommend.join("; ")}.</p>}
+        </details>}
       </Card>}
     </div>
   );

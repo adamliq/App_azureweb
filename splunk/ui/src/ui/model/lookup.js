@@ -90,6 +90,8 @@ export function rowsOf(columns) {
 }
 
 const VERDICT_RANK = { likely_malicious: 3, suspicious: 2, benign: 1 };
+const TIER_RANK = { none: 0, low: 1, medium: 2, high: 3 };
+const AI_RANK = { unconfirmed: 0, suspected: 1, confirmed: 2 };
 
 /**
  * Summary of the sessions that are the query itself (scope other than "net"): sessions, anomalies,
@@ -101,7 +103,9 @@ export function summarise(columns) {
   const own = rows.filter((r) => r.scope !== "net");
   const ctx = rows.length - own.length;
   const out = { sessions: own.length, context: ctx, anomalies: 0, requests: 0, first: null, last: null, verdict: null,
-    risk: null, verdicts: {}, patterns: [], campaigns: [], entities: [] };
+    risk: null, verdicts: {}, patterns: [], campaigns: [], entities: [], exec: [], tier: null, statement: null, ai: null };
+  const ex = new Map();
+  let top = null;
   const pat = new Map(), camp = new Map(), ents = new Set();
   for (const r of own) {
     if (r.anomaly) out.anomalies++;
@@ -116,11 +120,22 @@ export function summarise(columns) {
     if (r.pattern) pat.set(r.pattern, (pat.get(r.pattern) || 0) + 1);
     if (r.campaign) camp.set(r.campaign, (camp.get(r.campaign) || 0) + 1);
     ents.add(r.entity);
+    // two-axis classification (DESIGN.md 13.14 I): execution mix, the highest attack tier, and the
+    // statement of the highest-risk session that has one
+    const c = r.cls;
+    if (c) {
+      ex.set(c.p || "unknown", (ex.get(c.p || "unknown") || 0) + 1);
+      if ((TIER_RANK[c.tier] ?? -1) > (TIER_RANK[out.tier] ?? -1)) out.tier = c.tier;
+      if ((AI_RANK[c.ai] ?? -1) > (AI_RANK[out.ai] ?? -1)) out.ai = c.ai;
+    }
+    if (r.statement && (top === null || (r.risk ?? -1) > (top.risk ?? -1))) top = r;
   }
   const counted = (m) => [...m].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
   out.patterns = counted(pat);
   out.campaigns = counted(camp);
   out.entities = [...ents].sort();
+  out.exec = counted(ex);
+  if (top) out.statement = { text: top.statement, session_id: top.session_id, risk: top.risk ?? null };
   return out;
 }
 

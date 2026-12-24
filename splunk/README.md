@@ -156,6 +156,7 @@ Then read the results:
 | **Assets** | for each Azure resource on the request path (Front Door, the WAF on each profile, API Management, App Service), which risky addresses and campaigns engaged it and how far they got: Seen, Denied or Got through (below) |
 | **Graph** | clients, sessions, routes, hosts, campaigns and clusters as a WebGL network (ForceAtlas2 layout in a worker); an adjacency table without WebGL2 |
 | **Investigate** | everything the open run knows about one IP, a range, an entity id or a text (below) |
+| *(every view)* | the two-axis classification: attack confidence (tier, basis, outcome) and execution (interactive, scripted, adaptive automation; AI tooling only from host telemetry; *unknown* with its reason). Overview has the attack-by-execution matrix, whose cells filter Anomalies, and the telemetry completeness; execution never changes a score or verdict |
 | **Settings** | the capability table and compute ladder with benchmark times, rung override, storage, memory ledger, the Edge JIT probe, and the engine configuration |
 
 ### Assets
@@ -582,7 +583,9 @@ WEBPRINT_DOCKER_E2E=1 pytest -q tests/test_splunk_e2e.py -k docker      # the do
   `demo.spec.cjs` every view and the demo, `search.spec.cjs` the header search (IP, CIDR, entity,
   invalid, not found), the investigate actions and a targeted demo run (banner on every tab,
   canonical report equal to Python's `report.target.py.json.gz`), with layout checks at 1280,
-  1920 and 125% zoom in both themes.
+  1920 and 125% zoom in both themes; `classify.spec.cjs` the two-axis classification on Overview,
+  Anomalies, Threat IPs, Campaigns, Investigate and Assets (light, dark and forced colours, 1280,
+  1440, 1920 and 125% zoom, the matrix against the Python report and its Anomalies filter).
 
 ## 13. Docker end-to-end (a stand-in for Splunk Cloud)
 
@@ -620,7 +623,11 @@ HEC in all three Event Hub shapes, builds, packages and installs the app, and th
    Investigate view and the search are screenshotted too (`page_e2e.cjs`); then the CISA checks:
    the Threat IPs tile and badge (203.0.113.150 strong), the Anomalies filter and the session
    panel's indicator ids, the Settings rule card, and the fixture's report opened through the
-   Data view's file input (screenshots `cisa-threat-ips`, `cisa-session`, `cisa-rules`);
+   Data view's file input (screenshots `cisa-threat-ips`, `cisa-session`, `cisa-rules`); then
+   the classification checks: the Overview matrix, unknown share and AI tile equal the report, a
+   matrix cell filters Anomalies to exactly that cell, Investigate shows the statement of the
+   riskiest session, Campaigns and Threat IPs show the Execution column and Assets the per-host
+   table (screenshots `classification-overview`, `-anomalies`, `-investigate`, `-assets`);
 5. installs a stand-in for Enterprise Security (`docker/webprint_es_stub/`, test only: the
    notable, risk and threat_activity indexes, a KV ip_intel lookup with CIDR match and a
    notable macro chain), seeds it with notables, risk events and about 200 000 ip_intel rows

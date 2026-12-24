@@ -18,6 +18,38 @@ import { shownColumns, otherColumn, findColumn, cellText, cellReasons, statusCla
   LAYER_LABEL, SIZE_STEPS, F, legendHelp, columnFit, clampWindow, STRIP_COMPACT_BELOW } from "../model/assets.js";
 import { marksDefault } from "../model/context.js";
 import { colMark } from "../components/AssetTable.jsx";
+import { EXEC_SHORT, TIER_LABEL, CLASSIFY_NOTE } from "../labels.js";
+
+/** "high: adaptive 1, scripted 2; medium: scripted 4" from a host's 4 x 7 cells (tiers low and up) */
+export function hostCellsText(h, cols, tiers) {
+  const parts = [];
+  tiers.forEach((t, i) => {
+    if (t === "none") return;
+    const e = cols.map((c, j) => [c, h.cells[i][j]]).filter(([, n]) => n > 0);
+    if (e.length) parts.push(`${TIER_LABEL[t].toLowerCase()}: ${e.map(([c, n]) => `${EXEC_SHORT[c] || c} ${fmtNum(n)}`).join(", ")}`);
+  });
+  return parts.join("; ");
+}
+
+/** Per edge host: sessions by attack x execution, % unknown, completeness, AI tooling (host telemetry only) */
+function HostClassCard({ hc }) {
+  if (!hc) return <div class="wp-small wp-muted" data-testid="asset-cls-none">Classification not in this report (engine &lt; 0.2).</div>;
+  return (
+    <Card title="Classification by host" sub={`${CLASSIFY_NOTE} Each session counts once on every host it reached.`}>
+      <div class="wp-table-wrap"><table class="wp-table wp-hostcls" data-testid="asset-cls" aria-label="Sessions per host by attack confidence and execution">
+        <thead><tr><th scope="col">Host</th><th scope="col" class="num">Sessions</th><th scope="col" class="num">Attack medium+</th>
+          <th scope="col">Attack by execution (low and up)</th><th scope="col" class="num">Unknown</th><th scope="col" class="num">Completeness</th>
+          <th scope="col" class="num" title="Only host telemetry (Defender) records AI tooling; web evidence never does">AI tooling recorded</th></tr></thead>
+        <tbody>{hc.rows.map((h) => <tr key={h.host}>
+          <th scope="row" class="wp-mono">{h.host}</th><td class="num">{fmtNum(h.sessions)}</td><td class="num">{fmtNum(h.attack_ge_medium)}</td>
+          <td class="wrap">{hostCellsText(h, hc.cols, hc.tiers) || <span class="wp-muted">none</span>}</td>
+          <td class="num">{fmtNum(h.unknown_pct, 1)}%</td><td class="num">{h.tc === null ? DASH : fmtNum(h.tc, 2)}</td>
+          <td class="num">{fmtNum(h.ai_confirmed)}</td></tr>)}</tbody>
+      </table></div>
+      {hc.more > 0 && <p class="wp-small wp-muted">{fmtNum(hc.more)} more hosts not shown.</p>}
+    </Card>
+  );
+}
 
 const METRICS = [["requests", "Requests"], ["paths", "Distinct paths"], ["blocked", "WAF blocks"]];
 const METRIC_WORD = { requests: "requests", paths: "distinct paths", blocked: "WAF blocks" };
@@ -373,6 +405,7 @@ export function AssetsView() {
           {notes.map((x) => <p key={x.key}>{x.text}{x.link === "sab" && <> <button class="wp-link" type="button" data-testid="asset-sab-link" onClick={() => openIps({ filter: "sab" })}>Threat IPs: blocked then succeeded</button></>}</p>)}
         </div>}
       </Card>
+      <HostClassCard hc={m.hostCls} />
     </div>
   );
 }

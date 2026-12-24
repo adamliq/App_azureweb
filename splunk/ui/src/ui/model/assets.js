@@ -6,6 +6,7 @@
 // ReportModel give the same answer, and the result is plain data (structured-cloneable).
 
 import { parseIp } from "../../engine/net.js";
+import { clsOf } from "../../engine/lookup.js";
 
 const cmpStr = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const num = (x) => (typeof x === "number" && Number.isFinite(x) ? x : null);
@@ -122,8 +123,54 @@ export function assetsModel(r) {
     mitre, available: true, version: a.version, unit: a.unit, t0: a.t0, buckets: a.buckets || 0, series_step: a.series_step || 1,
     detail: a.detail !== false, targeted: !!a.targeted, partial: a.partial || [], reason: a.reason ?? null, data: a.data || {},
     defaults: a.defaults || {}, caps: a.caps || {}, layers: a.layers || [], totals: a.totals || {}, dropped: a.dropped || {},
-    rows, cols, cells, order, groups: a.groups || {}, target: r.target ?? null,
+    rows, cols, cells, order, groups: a.groups || {}, target: r.target ?? null, hostCls: hostClassify(r),
   };
+}
+
+const TIERS = ["high", "medium", "low", "none"];
+const HOST_CLS_MAX = 40;
+/**
+ * Two-axis classification per edge host (DESIGN.md 13.14 I, Assets): sessions by attack tier x
+ * execution primary, % unknown, mean telemetry completeness and the sessions whose host telemetry
+ * recorded AI tooling (never from web evidence). Joins every session's classification (the
+ * anomaly's, else results[].cls) to the hosts of its edges; null for a report without it.
+ * {cols, rows: [{host, sessions, cells (4 x cols), unknown, unknown_pct, tc, ai_confirmed, attack_ge_medium}], more}
+ */
+export function hostClassify(r) {
+  const m = r?.classify?.counts?.matrix;
+  if (!m || !Array.isArray(m.cols)) return null;
+  const cols = m.cols.map(String);
+  const ci = new Map(cols.map((c, i) => [c, i]));
+  const by = new Map();
+  for (const x of Array.isArray(r.results) ? r.results : []) if (x && typeof x.session_id === "string") by.set(x.session_id, { res: x, an: null });
+  for (const a of r.anomalies || []) {
+    if (!a || typeof a.session_id !== "string") continue;
+    const e = by.get(a.session_id);
+    if (e) e.an = a; else by.set(a.session_id, { res: null, an: a });
+  }
+  const hosts = new Map();
+  for (const { res, an } of by.values()) {
+    const c = clsOf(an?.classification, res?.cls);
+    if (!c) continue;
+    const tc = num(an?.classification?.completeness?.tc ?? res?.cls?.tc);
+    const hs = new Set([...(res?.edges || []), ...(an?.edges || [])].map((e) => e?.host).filter((h) => typeof h === "string" && h));
+    for (const h of hs) {
+      let x = hosts.get(h);
+      if (!x) hosts.set(h, x = { host: h, sessions: 0, cells: TIERS.map(() => cols.map(() => 0)), unknown: 0, tcSum: 0, tcN: 0, ai_confirmed: 0, attack_ge_medium: 0 });
+      x.sessions++;
+      const ti = TIERS.indexOf(c.tier), cj = ci.get(c.p);
+      if (ti >= 0 && cj !== undefined) x.cells[ti][cj]++;
+      if (c.p === "unknown") x.unknown++;
+      if (c.tier === "high" || c.tier === "medium") x.attack_ge_medium++;
+      if (tc !== null) { x.tcSum += tc; x.tcN++; }
+      if (c.ai === "confirmed") x.ai_confirmed++;
+    }
+  }
+  const rows = [...hosts.values()].map((x) => ({ host: x.host, sessions: x.sessions, cells: x.cells, unknown: x.unknown,
+    unknown_pct: x.sessions ? Math.round((1000 * x.unknown) / x.sessions) / 10 : 0, tc: x.tcN ? Math.round((100 * x.tcSum) / x.tcN) / 100 : null,
+    ai_confirmed: x.ai_confirmed, attack_ge_medium: x.attack_ge_medium }))
+    .sort((a, b) => b.attack_ge_medium - a.attack_ge_medium || b.sessions - a.sessions || cmpStr(a.host, b.host));
+  return { cols, tiers: TIERS, rows: rows.slice(0, HOST_CLS_MAX), more: Math.max(0, rows.length - HOST_CLS_MAX) };
 }
 
 /** The shown columns in UI order: every column, or those passing the filter. */

@@ -42,7 +42,7 @@ export function fnv32(s) {
   return h >>> 0;
 }
 
-export const SORT_KEYS = ["risk", "start", "nn_score", "requests", "entity", "types", "verdict", "campaign", "pattern", "cisa"];
+export const SORT_KEYS = ["risk", "start", "nn_score", "requests", "entity", "types", "verdict", "campaign", "pattern", "cisa", "exec", "attack", "ai"];
 export const ANOMALY_COLUMNS = ["session_id", "entity", "display", "kind", "start", "end", "requests", "nn_score", "risk",
   "verdict", "types", "cluster", "pattern", "campaign", "archetype", "anomaly", "signals", "cisa"];
 
@@ -88,7 +88,7 @@ export class ReportModel {
         campaign: x.campaign?.id ?? (typeof x.campaign === "string" ? x.campaign : null),
         pattern: mp[0]?.id || null, patterns: mp.map((m) => m.id),
         archetype: x.archetype?.id || null, signals: sig, cisa: cisaRow(an?.cisa ?? res?.cisa),
-        ...execOf(an?.classification?.execution, res?.cls),
+        ...execOf(an?.classification?.execution, res?.cls), ...attackOf(an?.classification, res?.cls),
       });
     }
     rows.sort((a, b) => cmpStr(a.sid, b.sid));
@@ -193,7 +193,9 @@ export class ReportModel {
       && (!f.archetype || x.archetype === f.archetype)
       && (!f.signal || x.signals.includes(f.signal))
       && (!f.cisa || cisaWant(x.cisa, f.cisa))
-      && (!f.exec || x.exec === f.exec)
+      && (!f.exec || x.exec === f.exec || (f.exec === "unknown" && x.exec === null && x.tier !== null))
+      && (!f.tier || x.tier === f.tier || (f.tier === "ge_medium" && (x.tier === "high" || x.tier === "medium")))
+      && (!f.ai || x.ai === f.ai)
       && (!f.sessions || f.sessions.includes(x.sid))
       && (f.minRisk === undefined || f.minRisk === null || (x.risk ?? 0) >= f.minRisk)
       && (!text || x.entity.toLowerCase().includes(text) || x.sid.toLowerCase().includes(text) || x.display.toLowerCase().includes(text)
@@ -206,7 +208,8 @@ export class ReportModel {
       risk: (x) => x.risk ?? -1, start: (x) => x.start, nn_score: (x) => (x.nn === null ? 2 : x.nn), requests: (x) => x.requests,
       entity: (x) => x.entity, types: (x) => x.types.join(","), verdict: (x) => VERDICT_RANK[x.verdict] || 0,
       campaign: (x) => x.campaign || "", pattern: (x) => x.pattern || "", cisa: (x) => cisaRank(x.cisa),
-      exec: (x) => x.execCell || "",
+      exec: (x) => x.execCell || "", attack: (x) => (TIER_RANK[x.tier] ?? -1) * 4 + (OUTCOME_RANK[x.outcome] ?? 0),
+      ai: (x) => AI_RANK[x.ai] ?? -1,
     }[key];
     if (!val) throw new Error(`unknown sort key ${key}`);
     return (a, b) => {
@@ -231,6 +234,7 @@ export class ReportModel {
       campaign: page.map((x) => x.campaign), archetype: page.map((x) => x.archetype),
       anomaly: Uint8Array.from(page, (x) => (x.anomaly ? 1 : 0)), signals: page.map((x) => x.signals),
       cisa: page.map((x) => x.cisa), exec: page.map((x) => x.execCell),
+      attack: page.map((x) => (x.tier ? { tier: x.tier, basis: x.basis, outcome: x.outcome } : null)), ai: page.map((x) => x.ai),
     };
     return { total: all.length, offset, columns: cols };
   }
@@ -239,7 +243,8 @@ export class ReportModel {
   facets() {
     const c = (f) => { const m = new Map(); for (const x of this.rows) if (x.anomaly) for (const v of [].concat(f(x))) if (v) m.set(v, (m.get(v) || 0) + 1); return [...m.entries()].sort((a, b) => b[1] - a[1] || cmpStr(a[0], b[0])); };
     return { types: c((x) => x.types), verdicts: c((x) => x.verdict), kinds: c((x) => x.kind), patterns: c((x) => x.patterns),
-      campaigns: c((x) => x.campaign), signals: c((x) => x.signals), cisa: c((x) => (x.cisa ? x.cisa.strength || "weak" : null)) };
+      campaigns: c((x) => x.campaign), signals: c((x) => x.signals), cisa: c((x) => (x.cisa ? x.cisa.strength || "weak" : null)),
+      exec: c((x) => (x.tier !== null ? x.exec || "unknown" : null)), tiers: c((x) => x.tier), ai: c((x) => x.ai) };
   }
 
   /** Everything about one session (anomaly fields win over the plain result). */
@@ -478,6 +483,25 @@ function execOf(ex, cls) {
   return { exec: null, execCell: "" };
 }
 
+const TIER_RANK = { none: 0, low: 1, medium: 2, high: 3 };
+const OUTCOME_RANK = { attempted: 1, indicated: 2, confirmed: 3 };
+const AI_RANK = { unconfirmed: 0, suspected: 1, confirmed: 2 };
+const AI_OF = { u: "unconfirmed", s: "suspected", c: "confirmed" };
+const BASIS_OF = { a: "analyst", s: "signals" };
+
+/** The attack-axis fields of a row (tier, basis, outcome) and the AI state: from the anomaly's
+ * classification, else the results row's compact cell; all null for a report without them */
+function attackOf(cl, cls) {
+  if (cl && cl.attack) {
+    return { tier: cl.attack.tier || null, basis: cl.attack.basis || null, outcome: cl.attack.outcome || null,
+      ai: cl.execution?.ai || null, statement: cl.statement || null, tc: num(cl.completeness?.tc) };
+  }
+  if (cls && cls.a) {
+    return { tier: cls.a, basis: BASIS_OF[cls.ab] || null, outcome: cls.o || null, ai: AI_OF[cls.ai] || null, statement: null, tc: num(cls.tc) };
+  }
+  return { tier: null, basis: null, outcome: null, ai: null, statement: null, tc: null };
+}
+
 /** report.classify for the Overview: counts, unknown shares and caveats (null for older reports) */
 /** execution primaries of adaptive automation or AI tiers (campaign bands, counts) */
 const ADAPTIVE_SET = new Set(["adaptive", "ai_suspected", "ai_confirmed"]);
@@ -488,6 +512,7 @@ function classifySummary(r) {
   const camps = (r.campaigns || []).filter((x) => x && x.classification);
   return { counts: c.counts, unknown: c.unknown || null, caveats: c.caveats || [],
     tc_bands: c.telemetry?.tc_bands || null, not_measurable: c.telemetry?.not_measurable || [],
+    fields: c.telemetry?.fields || null, recommend: c.telemetry?.recommend || [], config: c.config || null,
     series: c.series && c.series.scales ? c.series : null,
     // campaigns whose host telemetry recorded AI tooling (never from web or client-written evidence)
     campaigns_ai_confirmed: camps.length ? camps.filter((x) => x.classification.ai === "confirmed").length : null };

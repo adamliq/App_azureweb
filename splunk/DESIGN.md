@@ -1187,6 +1187,14 @@ coloured by verdict); top entities by risk; entity × signal heatmap; source cov
 (`sources` from the report: the four web categories and the five extra sources, "not connected"
 when zero, linking to the README section that explains what each adds).
 
+**Classification card** (DESIGN.md 13.14): the 4 x 7 matrix of attack tier by execution primary
+over all sessions (a non-zero cell is a button that opens Anomalies on all sessions filtered to
+exactly that cell); tiles "Unknown execution (attack medium or high)", "AI tooling recorded (host
+telemetry)" and "Telemetry completeness" (tc bands and the least complete inputs); the unknown
+reasons; the series chart (1 min / 15 min / 1 day, attack-tier filter); the caveats. Source
+coverage adds the field shares and the "not measurable from these logs" list. A report without
+`classify` shows "Classification not in this report (engine < 0.2)".
+
 ### 13.2 Anomalies
 
 A virtual table of anomalies (risk, verdict, types, entity, display, start, requests, nn_score,
@@ -1197,6 +1205,19 @@ recommended actions, key signals, the fingerprint text, the edge table (virtual)
 timing (shape, think time, period, jitter), motifs, stages, the campaign link, related sessions,
 "Open raw events in Search" (a Splunk search link built from the entity, the host and the session
 times; in the demo it is disabled) and "Copy LLM prompt" (`analyst.build_prompt` output).
+
+Two-axis columns: **Attack** (tier, a basis mark `A` analyst / `S` signals, outcome),
+**Execution** (primary and confidence) and **AI** (unconfirmed drawn muted), sortable; filters for
+the attack tier (including "medium or high") and execution (including "Unknown only" and
+"Mixed"). The session panel opens with the Classification section: the statement, the Attack and
+Execution boxes, label cards (groups, because, against, missing inputs, caveat), metric tags,
+completeness and a grey "Client claims (not attribution evidence)" box. Investigate's session
+table has the Attack and Execution columns and its summary the execution mix, the highest tier
+and the statement of the highest-risk session; Threat IPs has Execution, Accounts, 24 h peak and
+Resumed; Campaigns has Execution and AI; Assets has "Classification by host" (sessions by attack x
+execution, % unknown, mean completeness, AI tooling recorded only from host evidence); Settings
+lists the classification thresholds with their basis. Every view is checked in light, dark and
+forced colours at 1280, 1440, 1920 and 125% zoom (`test/browser/classify.spec.cjs`).
 
 ### 13.3 Patterns
 

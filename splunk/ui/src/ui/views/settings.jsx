@@ -139,6 +139,18 @@ function Config() {
   );
 }
 
+/** Classification thresholds of the open run (report.classify.config), read-only, with their basis */
+function ClassifyConfig() {
+  const { run } = useContext(Ctx);
+  const c = run?.classify?.config;
+  if (!c) return <div class="wp-muted wp-small" data-testid="cls-config-none">{run ? "Classification not in this report (engine < 0.2)." : "Open a run to see its classification thresholds."}</div>;
+  const e = Object.entries(c).filter(([k]) => k !== "thresholds_basis");
+  return (<>
+    <p class="wp-small">Basis: <b>{c.thresholds_basis === "floors" ? "fixed floors (not tuned to this estate)" : c.thresholds_basis || "unknown"}</b>. These thresholds set execution labels only; they never change a score, verdict or campaign.</p>
+    <dl class="wp-kv" data-testid="cls-config">{e.flatMap(([k, v]) => [<dt class="wp-mono" key={`k${k}`}>{k}</dt>, <dd key={`v${k}`}>{typeof v === "number" ? fmtNum(v, 3) : String(v)}</dd>])}</dl>
+  </>);
+}
+
 export function SettingsView() {
   const { caps, api, toast } = useContext(Ctx);
   return (
@@ -152,6 +164,9 @@ export function SettingsView() {
       </Card>
       <Card title="Privacy" sub="Data stays in this browser profile, under your Splunk user. Browser storage is shared by everyone who uses this profile on this Splunk site.">
         <button class="wp-btn danger" type="button" disabled={!api.has("clear")} onClick={() => api.call("clear", { scope: "all" }).then(() => toast("Cleared this user's webprint data"), (e) => toast(e.message, "error"))}>Clear my data</button>
+      </Card>
+      <Card title="Classification thresholds" sub="Execution-label thresholds of the open run (read-only; DESIGN.md 13.14 L).">
+        <ClassifyConfig />
       </Card>
       <CisaRulesCard />
       <ContextSettingsCard />
