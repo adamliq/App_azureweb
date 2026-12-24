@@ -192,8 +192,23 @@ async function flow(page) {
     await clean(page, false);
     await lists.scrollIntoViewIfNeeded();
     await page.evaluate(() => window.scrollBy(0, -260));
+    // the Execution, Keys/users, 24 h peak and Resumed columns push the ES context column past the
+    // right edge at 1440 px: scroll the Top IPs table to its right end (Risk and IP stay frozen) so
+    // the ES context, Types (MITRE) and Time to block columns are in the frame
+    const esView = await page.evaluate(() => {
+      const t = document.querySelector('.wp-vt[aria-label="Top IPs"]');
+      if (!t) return null;
+      t.scrollLeft = t.scrollWidth;
+      t.dispatchEvent(new Event("scroll"));
+      const box = t.getBoundingClientRect();
+      const heads = [...t.querySelectorAll('.wp-vt-head [role="columnheader"], .wp-vt-head > *')];
+      const inView = (re) => heads.some((h) => re.test(h.textContent) && h.getBoundingClientRect().left >= box.left - 1 && h.getBoundingClientRect().right <= box.right + 1);
+      return { es: inView(/ES context/), types: inView(/Types/), ttb: inView(/Time to block/) };
+    });
+    check("Threat IPs screenshot: the ES context, Types and Time to block columns are in view", !!esView && esView.es && esView.types && esView.ttb, JSON.stringify(esView));
     await page.waitForTimeout(500);
     await page.screenshot({ path: shot("context-threat-ips") });
+    await page.evaluate(() => { const t = document.querySelector('.wp-vt[aria-label="Top IPs"]'); if (t) { t.scrollLeft = 0; t.dispatchEvent(new Event("scroll")); } });
     await theme(page, "light");
     await clean(page);
     await page.locator('[data-testid="ctx-chip"]').scrollIntoViewIfNeeded();
