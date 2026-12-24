@@ -170,3 +170,21 @@ test("end to end: the demo IR gives the Python engine's report and tune, byte fo
   const page = s.model(r.runId).anomalies({ limit: 5 });
   assert.equal(page.total, man.report.anomalies);
 });
+
+test("O6': a low report cap keeps the same anomalies and campaign lists as selecting after building all", { timeout: 600_000 }, async () => {
+  // golden: the canonical report of the demo IR with report_max_anomalies = 7, made before the
+  // running top-K (a149c1a); 462 sessions are flagged, so 455 are cut
+  const mpath = join(DEMO, "manifest.json");
+  if (!existsSync(mpath)) return;
+  const man = JSON.parse(readFileSync(mpath, "utf8"));
+  const file = (n) => ({ name: n, data: new Uint8Array(readFileSync(join(DEMO, n))) });
+  const s = new EngineSession();
+  s.setConfig({ config: { ...JSON.parse(readFileSync(join(DEMO, man.config), "utf8")), report_max_anomalies: 7 } });
+  await s.buildBaseline({ files: man.baseline.map(file), name: "demo" });
+  await s.tune({ apply: man.flow.tune_apply });
+  const r = await s.detect({ files: man.live.map(file), learn: man.flow.learn, detail: man.flow.detail });
+  const rep = s.model(r.runId).r;
+  assert.equal(rep.anomalies.length, 7);
+  assert.equal(rep.anomalies_truncated, 455);
+  assert.equal(sha(s.exportRun({ runId: r.runId, format: "canonical" }).text), "7f97b9fa73d92c4eb6c063e4029ab35f2590b94718a5193237ccb6e574b9b2e2");
+});

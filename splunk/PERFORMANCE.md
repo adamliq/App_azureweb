@@ -375,6 +375,48 @@ k > 1). The smallest old space that fits the whole run is unchanged within the 3
 in the fetch. The memory model still charges the whole fetched text (`MEM.textByte`), which is
 now conservative; it is recalibrated with the other Tier 2 fixes.
 
+### Floods: the emerging fold (O5) and the running top-K (O6')
+
+A flood of near-identical novel sessions from many addresses is the worst case for two passes:
+
+* **Emerging links (O5).** The emerging pass range-searched the residual sessions against each
+  other and held every link (`rangeMany`, about 81 B per pair, O(n^2) within
+  `emerging_residual_max`). Now `SparseStore.rangeEach` streams the pairs and each is folded into
+  the degree count and the union-find at once. Unions go toward the smaller root, so each
+  component's root is its smallest member and the groups do not depend on the order.
+* **Report cap (O6').** Every flagged session is still built in flagged order (building annotates
+  the campaigns' anomaly lists with every flagged member), but over `report_max_anomalies` only a
+  running top-K on `[-risk, start, entity, flagged index]` is kept, cut back when it reaches
+  2K + 1 024. The key is a total order, so the kept anomalies are those of sorting them all.
+
+The flood fixture is `bench/flood_ir.mjs`: the demo IR plus 3 000 addresses of 10.64.0.0/10 that
+send the same six novel requests (3 486 flagged sessions, one emerging group of 3 000).
+
+| Case | Before (a149c1a) | After |
+|---|---|---|
+| Node, smallest old space, report cap 20 000 | 938 MB (fails at 912) | **310 MB** (fails at 284) |
+| Node, smallest old space, report cap 100 | 947 MB (fails at 919) | **310 MB** (fails at 284) |
+| Node, heap at the end of the pattern pass | 1 012 MB | 342 MB |
+| Chromium, peak worker heap (js rung, Export JSON) | 702 MB | **292 MB** |
+| Chromium, peak renderer RSS | 1 105 MB | 776 MB |
+
+The reports are the same (flood `bbb75d00`, cap 100 `69448a74`, cap 500 `4eb68c22`, cap 0
+`6992bfeb`; demo with cap 7 `7f97b9fa`, before and after). T-MEM now also runs the flood (cap 100,
+so the top-K is cut back several times) at a 384 MB ceiling with the golden sha. At 1M and 1.5M
+records (no flood) nothing changes: peak worker heap 907 / 983 MB and 1 344 / 1 357 MB, run to
+run.
+
+### Steps 5 to 8 together (Chromium, js rung, one Analyse after baseline and tune, then Export JSON)
+
+| Records | Peak worker heap at 01db58d | after O-EXP, O1, O2, O4, O5, O6' | Peak renderer RSS at 01db58d | after |
+|---|---|---|---|---|
+| 1 000 000 | 1 934 MB | 983 MB | 2 922 MB | 2 104 MB |
+| 1 500 000 | 2 653 MB | 1 357 MB | 3 833 MB | 2 766 MB |
+| 1 500 000, canonical export | renderer crashed | 1 898 MB (after O-EXP alone) | crashed | 2 693 MB |
+
+The memory model (`MEM`, version 1) predates these fixes and now over-estimates; it is
+recalibrated, with the Sizing table, in the plan's step 13.
+
 Findings not acted on yet: splitting a window into partitions that spill to OPFS; opt-in
 sampling (`allow: "sample"` is rejected for now).
 

@@ -528,15 +528,22 @@ export class SparseStore {
 
   /** (query, row, score) for every alive row scoring >= minScore, sorted by (query, row). */
   rangeMany(Q, minScore) {
+    const out = [];
+    this.rangeEach(Q, minScore, (j, i, s) => { out.push([j, i, s]); });
+    return out;
+  }
+
+  /** rangeMany as a stream (O5, splunk/PERFORMANCE.md "Memory guard"): fn(query, row, score)
+   * for each pair in the same order, without holding the pairs (O(n^2) for a flood of
+   * near-identical rows). */
+  rangeEach(Q, minScore, fn) {
     Q = normCsr(Q);
     const thr = Math.fround(minScore);
-    const out = [];
     const nq = Q.indptr.length - 1;
     for (let j = 0; j < nq; j++) {
       const s = this.scoresOne({ cols: Q.indices.subarray(Q.indptr[j], Q.indptr[j + 1]), vals: Q.data.subarray(Q.indptr[j], Q.indptr[j + 1]) });
-      for (let i = 0; i < s.length; i++) if (s[i] >= thr) out.push([j, i, s[i]]);
+      for (let i = 0; i < s.length; i++) if (s[i] >= thr) fn(j, i, s[i]);
     }
-    return out;
   }
 
   /** The cluster linking pass over CSR Q against itself (engine._links_np): per row the links

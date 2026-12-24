@@ -479,16 +479,27 @@ export async function detect(run, state, { learn = false, detail = false, patter
   };
   if (canStop) watchdog?.flagged(flagged.length, "classify");
   let trunc = 0;
-  let anomalies = flagged.map((j, i) => {
+  // O6' (PERFORMANCE.md "Memory guard"): every flagged session is built, in flagged order (build
+  // annotates: the campaigns' anomaly lists count every flagged member), but over the report cap
+  // only a running top-K on [-risk, start, entity, flagged index] is kept, cut back whenever it
+  // doubles. The key is a total order, so the kept anomalies are those of sorting them all.
+  const cap = cfg.report_max_anomalies;
+  const over = flagged.length > cap;
+  const byRisk = (x, y) => (x[0] - y[0]) || num(x[1], y[1]) || cmpStr(x[2], y[2]) || (x[3] - y[3]);
+  const cut = Number.isFinite(cap) && cap >= 0 ? Math.trunc(cap) : null;
+  let anomalies = [];
+  for (let i = 0; i < flagged.length; i++) {
     if (((i + 1) & 63) === 0) quiet({ stage: "classify", done: i + 1 });
-    return build(j);
-  });
-  if (flagged.length > cfg.report_max_anomalies) {
-    trunc = flagged.length - cfg.report_max_anomalies;
-    quiet({ stage: "classify", warn: { code: "truncated", text: `showing the ${cfg.report_max_anomalies} riskiest of ${flagged.length} flagged sessions` } });
-    const keyed = anomalies.map((a, i) => [-heuristicRisk(a), a.start, a.entity, i, a]);
-    keyed.sort((x, y) => (x[0] - y[0]) || num(x[1], y[1]) || cmpStr(x[2], y[2]) || (x[3] - y[3]));
-    anomalies = keyed.slice(0, cfg.report_max_anomalies).map((x) => x[4]);
+    const a = build(flagged[i]);
+    if (!over) { anomalies.push(a); continue; }
+    anomalies.push([-heuristicRisk(a), a.start, a.entity, i, a]);
+    if (cut !== null && anomalies.length >= 2 * cut + 1024) { anomalies.sort(byRisk); anomalies.length = cut; }
+  }
+  if (over) {
+    trunc = flagged.length - cap;
+    quiet({ stage: "classify", warn: { code: "truncated", text: `showing the ${cap} riskiest of ${flagged.length} flagged sessions` } });
+    anomalies.sort(byRisk);
+    anomalies = anomalies.slice(0, cap).map((x) => x[4]);
   }
   anomalies.sort((x, y) => byStartEntity(x, y));
   // the reported anomalies carry the analyst-basis classification; every other session keeps its

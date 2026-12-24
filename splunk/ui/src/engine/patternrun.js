@@ -432,19 +432,22 @@ export class PatternRun {
     const tmp = new SparseStore({ dim: DIM, segmentRows: Math.max(un.length, 1), blockCells: cfg.score_block_cells });
     tmp.addCsr(sub.indptr, sub.indices, sub.data, un.map((j, n) => ({ session_id: `q${n}`, entity: lives[j].entity,
       kind: lives[j].kind, start: lives[j].start })));
-    const links = tmp.rangeMany(sub, cfg.emerging_link);
     const parent = un.map((_, i) => i);
     const find = (a) => {
       while (parent[a] !== a) { parent[a] = parent[parent[a]]; a = parent[a]; }
       return a;
     };
+    // O5 (PERFORMANCE.md "Memory guard"): the links are folded into the degrees and the
+    // union-find as they are found, never held (a flood of identical residuals links every pair).
+    // Unions go toward the smaller root, so every component's root is its smallest member and
+    // the groups do not depend on the order of the links.
     const deg = new Map();
-    for (const [a, b] of links) {
-      if (a === b || lives[un[a]].entity === lives[un[b]].entity) continue;
+    tmp.rangeEach(sub, cfg.emerging_link, (a, b) => {
+      if (a === b || lives[un[a]].entity === lives[un[b]].entity) return;
       deg.set(a, (deg.get(a) || 0) + 1);
       const ra = find(a), rb = find(b);
       if (ra !== rb) parent[Math.max(ra, rb)] = Math.min(ra, rb);
-    }
+    });
     const groups = new Map();
     for (let n = 0; n < un.length; n++) {
       const r = find(n);

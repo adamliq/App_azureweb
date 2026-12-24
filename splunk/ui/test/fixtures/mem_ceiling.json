@@ -5,5 +5,13 @@
  "sha256": "c3e88c4cb1ca9099cfdf1941078239c33fb4538adb7f789cc3c360fea82ee676",
  "sessions": 2711,
  "detects": 3,
- "retainedGrowthMax": 0.1
+ "retainedGrowthMax": 0.1,
+ "flood": {
+  "about": "bench/flood_ir.mjs DIR 3000 --max-anomalies 100: the demo IR plus 3 000 sessions that send the same novel requests (the emerging pass links every pair; 3 486 flagged, 100 kept). sha256 made before O5/O6' (a149c1a). Smallest old space: 947 MB before (fails at 919), 310 MB after (fails at 284).",
+  "sessions": 3000,
+  "maxAnomalies": 100,
+  "totalSessions": 4290,
+  "ceilMB": 384,
+  "sha256": "69448a74f158cc994048f50edb8baab5ae1b1e6492c67774afd6391347f2f726"
+ }
 }
