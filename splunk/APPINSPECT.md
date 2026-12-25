@@ -41,6 +41,14 @@ encoded in the bundles: the CISA addresses are now reported from `default/macros
 | cloud            |     0 |       0 |              0 |       1 |      96 |            150 |       1 |
 | private_victoria |     0 |       0 |              0 |       1 |      94 |            148 |       1 |
 
+The per-IP time lapse and graph filtering (2026-12-25, `webprint-0.1.1.spl`) give the same counts
+(cloud 0/0/0, 1 warning, 96 success; private_victoria 0/0/0, 1 warning, 94 success; the warning is
+still only `check_hostnames_and_ips`). They add no file to the package (the new modules are in
+`webprint.js`), no host, endpoint, dependency, permission or storage key: the time lapse is a view
+query over the report already in the page, links carry only a validated address, and nothing is
+fetched or sent. `test/package.test.mjs` checks their sources for dynamic code, network calls,
+HTML strings and inline handlers, and browser storage, and that the built page carries both.
+
 The skipped check is `check_for_valid_package_id`. It applies only to packages that ship an
 `app.manifest`. Webprint does not ship one; `app.conf` carries `[package] id = webprint`.
 

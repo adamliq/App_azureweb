@@ -1359,10 +1359,10 @@ test("time lapse UI helpers: playback ticks, the focus trap, the chart option, t
 
 test("the #graph hash: parseHash validates it, hashOf writes the view's state, and the view starts from it", async () => {
   const { parseHash, hashOf, setGraphPref, initialGraphState } = await jsx();
-  const ok = parseHash("#graph?scope=entity&id=ip%3A203.0.113.150&v=likely_malicious&risk=40&mode=dim&k=c,s&d=1&max=8000&q=admin&tl=203.0.113.150");
+  const ok = parseHash("#graph?scope=entity&id=ip%3A203.0.113.150&v=likely_malicious&risk=4&mode=dim&k=c,s&d=1&max=8000&q=admin&tl=203.0.113.150");
   assert.equal(ok.graphInvalid, false);
   assert.equal(ok.tl, "203.0.113.150");
-  assert.deepEqual(ok.graph.filter, { verdict: ["likely_malicious"], minRisk: 40 });
+  assert.deepEqual(ok.graph.filter, { verdict: ["likely_malicious"], minRisk: 4 });
   assert.deepEqual(ok.graph.view, { mode: "dim", kinds: ["client", "session"], depth: 1 });
   const forged = parseHash(`#graph?scope=entity&id=ip%3A999.1.1.1&q=${"x".repeat(500)}&v=benign`);
   assert.equal(forged.graphInvalid, true);

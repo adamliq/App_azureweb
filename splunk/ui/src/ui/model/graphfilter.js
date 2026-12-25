@@ -264,6 +264,8 @@ export const G_SCOPES = ["anomalies", "all", "entity", "campaign", "cluster"];
 export const G_ENTITY_KINDS = ["ip", "net", "key", "origin", "ip+ua", "user"];
 export const MAX_NODES_MIN = 100;
 export const MAX_NODES_MAX = 20000;
+/** A session's risk is the analyst risk score, 0 (benign) to 10 (confirmed compromise) */
+export const RISK_MAX = 10;
 const HASH_ENUMS = {
   v: ["verdict", G_VERDICTS], tier: ["tier", [...G_TIERS, "ge_medium"]], exec: ["exec", G_EXEC], outcome: ["outcome", [...G_OUTCOMES, "none"]],
   ai: ["ai", G_AI], cisa: ["cisa", G_CISA], seen: ["baseline", G_BASELINE], layer: ["layer", G_LAYERS], kind: ["kind", G_ENTITY_KINDS], es: ["es", G_ES],
@@ -320,7 +322,7 @@ export function parseGraphParams(qs) {
     if (re.test(raw)) st.filter[key] = raw; else bad();
   }
   const risk = p.get("risk");
-  if (risk !== null) { const n = Number(risk); if (INT.test(risk) && n >= 0 && n <= 100) { if (n > 0) st.filter.minRisk = n; } else bad(); }
+  if (risk !== null) { const n = Number(risk); if (INT.test(risk) && n >= 0 && n <= RISK_MAX) { if (n > 0) st.filter.minRisk = n; } else bad(); }
   for (const k of ["from", "to"]) {
     const raw = p.get(k);
     if (raw === null) continue;

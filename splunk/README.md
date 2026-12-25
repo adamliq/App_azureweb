@@ -180,7 +180,7 @@ Then read the results:
 | **Campaigns** | the campaign timeline across days, networks and extra-source events; for a selected campaign, the **kill chain** stage by stage with the evidence and how each event was joined |
 | **Threat IPs** | one row per client address of the run (below): tiles with changes against the previous half day or day, per-hour or per-day series, the top-IP table, attack types with MITRE ATT&CK ids, the outcome per attack type, targeted assets and Azure resources, engagement |
 | **Assets** | for each Azure resource on the request path (Front Door, the WAF on each profile, API Management, App Service), which risky addresses and campaigns engaged it and how far they got: Seen, Denied or Got through (below) |
-| **Graph** | clients, sessions, routes, hosts, campaigns and clusters as a WebGL network (ForceAtlas2 layout in a worker); an adjacency table without WebGL2 |
+| **Graph** | clients, sessions, routes, hosts, campaigns and clusters as a WebGL network (ForceAtlas2 layout in a worker); scopes Flagged entities, All sessions, one entity, campaign or cluster; **filters** (verdict, min risk 0-10, type, attack tier, execution, outcome, AI, CISA, pattern, signal, campaign, cluster, seen before, Splunk context, Azure resource, layer, entity kind, a time range) with presets, that hide or dim the rest without moving it, or *Lay out filtered set*; a polite "Showing n of N nodes" status line; Find; a Table view (always available, the default under forced colours and without WebGL2) with CSV; the state in a validated `#graph?...` link |
 | **Investigate** | everything the open run knows about one IP, a range, an entity id or a text (below) |
 | *(every view)* | the two-axis classification: attack confidence (tier, basis, outcome) and execution (interactive, scripted, adaptive automation; AI tooling only from host telemetry; *unknown* with its reason). Overview has the attack-by-execution matrix, whose cells filter Anomalies, and the telemetry completeness; execution never changes a score or verdict |
 | **Settings** | the capability table and compute ladder with benchmark times, rung override, storage, memory ledger, the Edge JIT probe, and the engine configuration |
@@ -252,6 +252,17 @@ X-Forwarded-For value never gets a row).
   session, listed or not), with subscription and resource-group
   filters that also narrow the table, and an **Open in Azure portal** link for ids of the strict
   `/subscriptions/<guid>/resourceGroups/<name>/providers/<ns>/<type>/<name>` form.
+* **Time lapse**: the *Time lapse* button of a row (also a card in Investigate and a button in
+  the Graph's node panel) opens a drawer that plays the address's activity bucket by bucket from
+  `report.ips.rows[].timeline`: requests by status with the blocked line, WAF actions, its
+  sessions in lanes of attack tier (signals) with the outcome, its events (first malicious
+  request, detection, first block, CISA, the campaign's kill-chain stages, ES notables) and its
+  Azure resources. Keyboard playback (Step back, Play/Pause, Step forward, a scrubber that reads
+  out the bucket), a coarser bucket size, and a Table of every bucket with Download CSV. It is a
+  modal dialog: Tab stays inside, Esc closes it and returns focus. The link `#ips?tl=<ip>` takes
+  only one exact, valid address. Reduced motion slows the ticks and drops the animation; forced
+  colours open the table first. An address past the report's 40 000-point cap, or a report from
+  before this version, gets a lower bound from its sessions, marked "≥", with a note.
 * **Engagement**: how long the addresses stayed, returning against new, spray against focused
   (spray: at least 50 distinct paths and either 10 paths a minute or 3 hosts), and how many
   requests were attributed through a trusted forwarded-for header.

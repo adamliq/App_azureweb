@@ -2,7 +2,11 @@
 // Dim in the polite status line, the #graph?... hash (written, reloaded, and a forged one ignored
 // with one notice), the Table view with Enter selecting, the Find combobox, "Lay out filtered set"
 // (deterministic), the time range inputs, the canvas aria-label, hidden nodes that cannot be
-// clicked, and forced colours opening the table. Screenshots go to test/browser/out/.
+// clicked, and forced colours opening the table. A second test checks the other presets (CISA,
+// Confirmed outcome, Campaign and Resource with their counts and "n of N"), a full hash round trip
+// (every key the link writes comes back unchanged after a reload) and invalid values (an
+// out-of-range risk, a bad enum, a forged time lapse address) dropped with one notice, and the
+// dark screenshots. Screenshots go to test/browser/out/.
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -216,6 +220,107 @@ test("graph filters: presets, hide and dim, hash, table, find, filtered layout, 
     assert.equal(await r3.page.getAttribute('.wp-seg[aria-label="Scope"] button:has-text("Flagged entities")', "aria-pressed"), "true");
     await waitStatus(r3.page, /^Showing/);
     assert.ok(!(await r3.page.evaluate(() => location.hash)).includes("999.1.1.1"));
+    await r3.page.context().close();
+  } finally {
+    await browser.close();
+    await srv.close();
+  }
+});
+
+const hashParams = (h) => [...new URLSearchParams(h.replace(/^#graph\??/, "")).entries()].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+
+test("graph filters: the other presets with counts, a full hash round trip, invalid values dropped", { skip, timeout: 900000 }, async () => {
+  fs.mkdirSync(OUT, { recursive: true });
+  const srv = await serve({ extraRoots: { "/demo-data/": DEMO_DATA } });
+  const browser = await launch();
+  try {
+    const { page, errors } = await openUi(browser, srv, { theme: "dark", width: 1024, height: 640 });
+    await page.click("#tab-graph");
+    await page.waitForSelector(".wp-graph canvas", { timeout: 120000 });
+    await waitStatus(page, /^Showing/);
+    const all = await counts(page);
+    // Confirmed outcome, then CISA (when the report has its table): each narrows, each is a toggle
+    for (const id of ["graph-preset-confirmed", "graph-preset-cisa"]) {
+      if (!(await page.locator(`[data-testid="${id}"]`).count())) continue;
+      await page.click(`[data-testid="${id}"]`);
+      await page.waitForFunction(([sel]) => /^(Showing|Highlighting) /.test(document.querySelector(sel)?.textContent || ""), [STATUS]);
+      await page.waitForTimeout(200);
+      const c = await counts(page);
+      assert.ok(c.matched <= all.matched, `${id}: ${c.matched} of ${all.matched}`);
+      assert.equal(c.nodesTotal, all.nodesTotal, "the drawn graph is unchanged");
+      assert.equal(await page.getAttribute(`[data-testid="${id}"]`, "aria-pressed"), "true");
+      await page.click(`[data-testid="${id}"]`);
+      await waitStatus(page, new RegExp(`^Showing ${all.nodesTotal.toLocaleString("en-US")} of`));
+    }
+    // Campaign and Resource: options carry counts; a long resource list says "n of N"
+    for (const id of ["graph-preset-campaign", "graph-preset-resource"]) {
+      const opts = await page.$$eval(`[data-testid="${id}"] option`, (os) => os.map((o) => [o.value, o.textContent]));
+      assert.equal(opts[0][0], "", "Any first");
+      for (const [, t] of opts.slice(1)) assert.match(t, /\([\d,]+\)$/, `a count: ${t}`);
+      const note = await page.locator(`[data-testid="${id}"]`).evaluate((el) => el.closest("label").textContent);
+      const m = /([\d,]+) of ([\d,]+)$/.exec(note.trim());
+      if (m) assert.equal(Number(m[1].replace(/,/g, "")), opts.length - 1);
+      if (opts.length > 1) {
+        await page.selectOption(`[data-testid="${id}"]`, opts[1][0]);
+        await page.waitForFunction(([sel, n]) => {
+          const t = document.querySelector(sel)?.textContent || "";
+          return /drawn sessions match/.test(t) && !t.startsWith(`Showing ${n} of ${n} nodes`);
+        }, [STATUS, all.nodesTotal.toLocaleString("en-US")], { timeout: 20000 });
+        const c = await counts(page);
+        assert.ok(c.matched < all.matched, `${id} narrows (${c.matched} of ${all.matched})`);
+        await page.selectOption(`[data-testid="${id}"]`, "");
+        await waitStatus(page, new RegExp(`^Showing ${all.nodesTotal.toLocaleString("en-US")} of`));
+      }
+    }
+    // a full state: preset, min risk, Dim, kinds, isolated, max nodes; the hash follows 300 ms later
+    await page.click('[data-testid="graph-preset-malicious"]');
+    await page.click('[data-testid="graph-filters-toggle"]');
+    await page.waitForSelector("#wp-graph-filters");
+    await page.locator('[data-testid="graph-f-risk"]').fill("6");
+    await page.click('#wp-graph-filters .wp-seg[aria-label="Filtered-out nodes"] button:has-text("Dim")');
+    await page.check('[data-testid="graph-isolated"]');
+    await page.screenshot({ path: path.join(OUT, "graph-filter-dark-1024-panel.png"), fullPage: true });
+    await page.waitForFunction(() => /[?&]risk=6\b/.test(location.hash) && /[?&]mode=dim\b/.test(location.hash) && /[?&]iso=1\b/.test(location.hash) && /[?&]v=likely_malicious\b/.test(location.hash), null, { timeout: 5000 });
+    await waitStatus(page, /^Highlighting/);
+    const before = await counts(page);
+    const hash = await page.evaluate(() => location.hash);
+    assert.ok(!/(\d{1,3}\.){3}\d{1,3}/.test(hash), "no address in the hash");
+    await page.click('#wp-graph-filters .wp-seg[aria-label="Filtered-out nodes"] button:has-text("Hide")');
+    await waitStatus(page, /^Showing/);
+    await page.screenshot({ path: path.join(OUT, "graph-filter-dark-1024-hide.png") });
+    assert.deepEqual(errors, []);
+    await page.context().close();
+
+    // the reload: the same controls, the same counts, the same hash
+    const r2 = await openUi(browser, srv, { hash, width: 1024, height: 640 });
+    await r2.page.waitForSelector(".wp-graph canvas", { timeout: 120000 });
+    await waitStatus(r2.page, /^Highlighting/);
+    assert.deepEqual(await counts(r2.page), before);
+    assert.equal(await r2.page.getAttribute('[data-testid="graph-preset-malicious"]', "aria-pressed"), "true");
+    assert.match(await r2.page.textContent('[data-testid="graph-filters-toggle"]'), /Filters \(2 active\)/);
+    await r2.page.click('[data-testid="graph-filters-toggle"]');
+    assert.equal(await r2.page.inputValue('[data-testid="graph-f-risk"]'), "6");
+    assert.equal(await r2.page.isChecked('[data-testid="graph-isolated"]'), true);
+    await r2.page.waitForTimeout(600);
+    assert.deepEqual(hashParams(await r2.page.evaluate(() => location.hash)), hashParams(hash), "the hash round-trips");
+    assert.equal(await r2.page.locator(".wp-toast").count(), 0, "a valid link gives no notice");
+    assert.deepEqual(r2.errors, []);
+    await r2.page.context().close();
+
+    // invalid values: each dropped, the valid ones kept, one notice
+    const r3 = await openUi(browser, srv, { hash: "#graph?risk=500&tier=bogus&tl=1.2.3.999&v=likely_malicious&d=9&max=99999&zz=1", width: 1024, height: 640 });
+    await r3.page.waitForSelector(".wp-toast", { timeout: 20000 });
+    assert.match(await r3.page.textContent(".wp-toasts"), /Some graph filters in the link were not valid and were ignored\./);
+    assert.equal(await r3.page.locator(".wp-toast").count(), 1);
+    await r3.page.waitForSelector(".wp-graph canvas", { timeout: 120000 });
+    await waitStatus(r3.page, /^Showing/);
+    assert.equal(await r3.page.getAttribute('[data-testid="graph-preset-malicious"]', "aria-pressed"), "true");
+    assert.equal(await r3.page.locator('[data-testid="ip-drawer"]').count(), 0, "no time lapse for a forged address");
+    await r3.page.waitForTimeout(600);
+    const h3 = await r3.page.evaluate(() => location.hash);
+    assert.ok(!/risk=|tier=|tl=|d=|max=|zz=/.test(h3), `invalid keys dropped: ${h3}`);
+    assert.match(h3, /v=likely_malicious/);
+    assert.deepEqual(r3.errors, []);
     await r3.page.context().close();
   } finally {
     await browser.close();

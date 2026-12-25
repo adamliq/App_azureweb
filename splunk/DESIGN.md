@@ -1453,8 +1453,15 @@ colours and replaces the canvas without WebGL2. The canvas is `role="img"` with 
 Find (a combobox over shown labels, at most 20 matches) and the Table view. `#graph?...` carries
 the scope, the filters and the view options; every value is validated (strict IPs only, enums,
 ranges, code-point caps; `from`/`to` clamped to the report window), unknown keys are ignored and
-invalid ones dropped with one notice. Log-derived labels never enter the hash except a scope id
-the analyst chose.
+invalid ones dropped with one notice (a forged `tl` in a graph link counts as one more graph key,
+so the link still gives one notice). Min risk is the analyst risk score, 0 to 10 (`RISK_MAX`), in
+the slider and the hash alike. Log-derived labels never enter the hash except a scope id the
+analyst chose. The selection panel adds "Time lapse" for a node of one address (23.14) and "Show
+only its neighbours". Checked by `test/graphfilter.test.mjs`, the hash tests in `ui.test.mjs` and
+`test/browser/graph_filter.spec.cjs` (presets with counts and "n of N", Hide and Dim in the status
+line, a full hash round trip after a reload, forged and out-of-range values dropped with one
+notice, the Table view with Enter, Find, a deterministic filtered layout, the time range inputs,
+the canvas label, hidden nodes not picked, forced colours).
 
 ### 13.6 Data
 
@@ -2664,6 +2671,11 @@ signatures, cost).
 
 ### 23.2 `report.ips` (shape, version 1)
 
+Later versions are additive: 2 adds the CISA fields (24), 3 the Azure resources and asset
+engagement inputs, and **4** (`IPS_VERSION = 4`) adds `ips.timeline`, `caps.timeline` and
+`rows[].timeline` / `rows[].timeline_omitted`, the per-IP time lapse of 23.14. Readers never gate
+on a version: `ui/model/ips.js` passes it through.
+
 ```json
 "ips": {
   "version": 1,
@@ -2996,6 +3008,8 @@ Every comparison of addresses and names is by code point (Python `str` order, JS
 | FPRINT (per partition, `_detect_part` / the JS part loop) | `IpPart.add(agg, att, known)` for each `ip:` session, after the block's patterns; `IpPart.close(thin, signins, known_nets, window)` writes every per-IP partial to a spill (`ips{p}.run`, marshal tuples, address order) and returns the partition's population sums (totals, series, compare sides, histograms, geo counters) | O(IPs in the partition): about 0.5-1.5 KB an IP in Python, at most 64 sessions' worth of sets |
 | parent, after `prun.finish` | rank anomalous IPs from `lives`; stream the spills (step 2 above); build rows from partial + lives + `prun` (`member_of`, `devices_of`, campaign kill chains); `report["ips"]` | O(`IPS_ANOMALOUS_MAX + IPS_TOP`) partials + the bucket arrays |
 | `analyse_all` tail | `ipstats.finish(report)` (idempotent) | O(rows) |
+| FPRINT `IpAcc.add` / `merge` (23.14) | the time lapse fold: the status / WAF tally of each session by start bucket, at the address's own step | 0 B for a single-bucket address; else about 88 B a key in a Python partial, about 44 B amortised in the JS fold; keys <= min(sessions, 400) |
+| parent, `ipstats.build` (23.14) | the per-row timeline of each kept address from its lives (dense arrays of <= 400 buckets, freed after the row); the 40 000 points cap in build order | O(400) per row at a time; the stored points (<= 40 000, about 2.4 MB of JSON at worst) |
 
 **Cost at 1M+ records.** Folding a session costs about as much as one `waf_actions` pass and an
 edge sum: small next to fingerprinting. The spill is about 300 bytes an IP. 1M IPs read once
@@ -3022,6 +3036,11 @@ except:
 * `attacks`, when `batch_popularity` moves a pattern score.
 
 The tests compare them on the six attackers.
+
+The time lapse (23.14) exists in targeted runs too: every target address is a kept row, so each
+address of a range target has its own `timeline`, with the same buckets as the full run's for the
+same address (the fold and the lives of that address are the same). In a run without a baseline
+it is unchanged; only "seen before" is not compared.
 
 ### 23.8 Edge cases
 
@@ -3219,6 +3238,10 @@ methods are added to `VIEW_QUERIES` (`ui/model/api.js`) and `VIEW_METHODS`
 | `splunk/ui/test/browser/ips.spec.cjs` (new) | UI | Demo: the tab is reachable by keyboard; the tiles show non-zero numbers; the table sorts and filters; 203.0.113.150 is first with FULL CHAIN; a row opens Investigate with the Metrics card; no overflow at 1 280/1 920 × 100/125% light/dark (bounding-box checks as `ui.spec.cjs`); targeted demo run shows the targeted note |
 | `splunk/docker/page_e2e.cjs` | UI | after Analyse: open Threat IPs, assert 203.0.113.150 row (801 requests, FULL CHAIN) and the canonical report equality (now including `ips`) with the regenerated `report_spl_py.json` and the targeted report |
 | `splunk/ui/test/browser/ui_audit.cjs` | UI | capture `14-threat-ips.png` (light and dark) and the Metrics card; README table row |
+| `tests/test_ip_timeline.py` | PY | The time lapse (23.14): the `timeline_step` table and its power-of-two folds; exact sparse rows of a hand-built address; the column sums equal `row.status`, `row.waf` and the non-thin requests; the points cap in build order; targeted and no-baseline runs; `IpAcc.add` totals unchanged; order-freedom under permuted partitions and merges, the spill round trip and older spills; `tally_missing == 0` on every fixture |
+| `tests/test_js_parity.py`, `splunk/ui/test/ipstats.test.mjs` | JS | `report.ips` canonical-identical with the timeline on the full, targeted and cold fixtures; the `ipstats_timeline` vectors; the growable buffers (insert, bump, re-key) |
+| `splunk/ui/test/timeline.test.mjs`, `ui.test.mjs` | UI | `ipTimeline`: engine source, the lower-bound fallback for older reports, `rebin`, `allowedSteps`, `invalid_ip`, `net:` excluded, `ip|ua` grouped, markers sorted and capped, no "succeeded" string, CSV formula cells quoted |
+| `splunk/ui/test/browser/timelapse.spec.cjs` | UI | The drawer from Threat IPs, Investigate (one address, a range with "n of N") and the Graph selection panel (by pointer and through the Table view by keyboard); focus trap, Esc and focus return; the `tl` hash and a forged one dropped; Chart / Table; keyboard playback and the scrubber's value text; the CSV name and cells; reduced motion, forced colours, the 819 px sheet; a targeted run without a baseline ("not compared"); screenshots at 1 024 x 640 and 1 440 x 900, light and dark |
 
 ### 23.12 File ownership
 
@@ -3227,6 +3250,13 @@ methods are added to `VIEW_QUERIES` (`ui/model/api.js`) and `VIEW_METHODS`
 | **PY** | `webprint/ipstats.py` (new: `IpAcc`, `IpPart`, `build`, `finish`, constants); `webprint/aggregate.py` (3 fields, acc slots); `webprint/sessionize.py` (`on_drop`); `webprint/parallel.py` (thin side output, sign-in tally merge, `ReduceOut`/`PlanResult` fields); `webprint/extras.py` (`reduce_events(signins=)`); `webprint/campaigns.py` (`device` in joined events); `webprint/patternrun.py` (`devices_of`); `webprint/engine.py` (`AggRun.thin`/`signins`, `_detect_part` fold, `report["ips"]`); `webprint/analyst.py` (`finish` at the end of `analyse_all`); `webprint/target.py` (`PARTIAL`); `webprint/ir.py` (`vectors()["ipstats"]`); `tests/**` except the JS parity additions; `tests/fixtures/ir/vectors.json`; `docs/demo/data/*` (regenerated); `DESIGN.md` section 25; `README.md` (report fields); the regenerated Python e2e reports (`report_spl_py.json`, `report_target_py.json`) |
 | **JS** | `splunk/ui/src/engine/ipstats.js` (new); `engine/aggregate.js`, `sessionize.js`, `plan.js`, `extras.js`, `campaigns.js`, `patternrun.js`, `pipeline.js`, `analyst.js`, `target.js`, `index.js` (exports); `splunk/ui/tools/parity_dump.mjs`; `splunk/ui/test/ipstats.test.mjs` (new), `engine.test.mjs`; the parity additions in `tests/test_js_parity.py`; `splunk/PARITY.md` |
 | **UI** (after JS) | `splunk/ui/src/ui/**` (`app.jsx`, `views/ips.jsx` new, `views/investigate.jsx`, `components/IpMetrics.jsx` new, `charts.jsx` (`ipSeriesOption`, `stackedBarsOption`, `outcomeBarsOption`, `categoryBarsOption`), `model/report.js`, `model/api.js`, `labels.js` (`BASELINE_LABEL`, `AGGR_LABEL`, `WAF_LABEL`, `TARGET_LABELS.partial.ips_population`), `format.js` (`fmtDelta`), `style.css` (`.wp-delta`, the 100% bars)); the one line in `engine/index.js` `VIEW_METHODS`; `splunk/ui/test/ui.test.mjs`; `splunk/ui/test/browser/ips.spec.cjs`, `ui_audit.cjs`; `splunk/docker/page_e2e.cjs`; `docs/demo` (rebuilt with `node build.mjs --demo`); `screenshots/14-threat-ips.png` and the README table; `splunk/README.md`; `splunk/DESIGN.md` as-built notes |
+
+The time lapse (23.14) follows the same split: PY `webprint/ipstats.py` and
+`tests/test_ip_timeline.py`; JS `engine/ipstats.js`, `engine/memmodel.js` (`MEM.ipTlKey`) and
+the vectors; UI `ui/model/timeline.js`, `ui/model/ips.js` (`ipTimeline`),
+`ui/components/IpTimelapse.jsx`, `ui/charts.jsx` (`ipTimelapseOption`, `Chart.onReady`),
+`ui/app.jsx` (`openIpDrawer`, the `tl` hash), `views/ips.jsx`, `views/investigate.jsx`,
+`views/graph.jsx`, `labels.js`, `style.css` and `test/browser/timelapse.spec.cjs`.
 
 PY and JS start together from 23.2 to 23.6 and the `vectors.json` `ipstats` format:
 `[[input, expected], ...]`, where `input` is `{aggs: [SessionAgg.to_dict()], pats: [att id |
@@ -3274,6 +3304,103 @@ report once PY regenerates it, and on a hand-written `ips` block before that.
   `ui_audit.cjs` (views `ips` default, malicious, resources; `investigate` metrics) and
   `splunk/docker/page_e2e.cjs` (203.0.113.150 with 801 requests, the estate's resource ids, the
   Metrics card with FULL CHAIN and portal links).
+
+### 23.14 Per-IP time lapse (version 4)
+
+**What it answers.** "What did this address do, bucket by bucket": requests by status and WAF
+action, sessions started and active, the attack tier and execution of its sessions, the outcome,
+and the events of its row (first malicious request, detection, first WAF block, CISA, kill chain,
+ES notables) on one time axis, with a table equivalent. It is drawn from the engine's own fold,
+not from the sessions the page happens to hold, so it is exact for every session of the address,
+flagged or not.
+
+**Basis.** A session counts in the bucket it **started** in, the same basis as
+`ips.series.requests` and `IpAcc.breq`; a session can run up to 4 hours, so a long session's
+requests sit in its first bucket. `active` is the number of sessions running in a bucket (start
+to end).
+
+**Step.** `timeline_step(first, last)` (JS `timelineStep`) from the address's own span of regular
+sessions: 1 minute up to 2 h, 5 minutes up to 8 h, 15 minutes up to 48 h, 1 hour up to 14 days,
+1 day above, then 1 day x 2^k so that there are at most `TL_BUCKETS_MAX = 400` buckets. Every step
+divides every larger one, so `floor(floor(t/g)*g/G) == floor(t/G)`: re-keying is exact.
+
+**The fold (`IpAcc`, FPRINT).** Two new slots, `tlg` (the current step) and `tl` (sorted parallel
+int arrays of keys and 10 values each: 2xx, 3xx, 4xx, 5xx, no status, blocked, WAF detect,
+challenge, log, allow). `session_tally` computes the 10 values once per session and adds them to
+both the totals (`st`, `waf`) and the timeline, so the two cannot drift apart. A single-bucket
+address stores nothing (its one key's tally is `st` + `waf`). `add` re-keys to a coarser step when
+the span grows; `merge` re-keys both sides to the union span's step and merges the sorted runs.
+Integer sums commute and the final step depends only on the union span, so any order of `add` and
+`merge` gives the same keys and values (order-freedom, tested by permuting partitions). The spill
+tuple appends `(tlg, k1, keys, vals)` and is read by length, so older spills load (no timeline).
+`IpAcc.to_json`, the `ipstats` partial vectors, is unchanged. JS keeps the keys and values in
+growable `Int32Array` buffers that start from one shared empty buffer.
+
+**No new live column.** Lives are kept for every session for the whole detect; a per-session
+timeline column would cost every session about 70-150 B. Instead, everything else per bucket
+(started, active, anomalous, requests, max severity, attack tier, execution) comes from the live
+columns that already exist (`start`, `end`, `requests`, `maxsev`, `cls`, `types`), and only for
+kept addresses, in `ipstats.build`'s `ses_of` loop (JS: the `L` map).
+
+**The row (`ipstats.build`).** For each kept address: dense arrays of `nb <= 400` buckets (freed
+after the row); each `ip:` live (never a `net:` copy) adds to the bucket of its start, and `active`
+is a prefix sum of start/end differences; `cls` gives `tier_max` (none/low/medium/high, attack tier
+on the **signals** basis) and `exec_mask` (bits in `MATRIX_COLS` order: adaptive, scripted,
+interactive, mixed, unknown, ai_suspected, ai_confirmed). The status and WAF columns come from the
+fold. Sparse rows are emitted where something started, ran or was requested. Thin sessions (under
+3 requests) stay in `thin` triples `[start, unit, requests]` by hour or day (the existing thin
+keys and caps), never split by status. `tally_missing` is a consistency flag (expected 0).
+
+**Shape.** `report.ips.timeline` = `{version: 1, basis: "session_start", steps, cols, exec_bits,
+tiers, tier_basis: "signals", buckets_max: 400, points_max: 40000, rows_with, rows_total, points,
+omitted_rows}`; `caps.timeline` = `{buckets_per_row: 400, points: 40000}`; each row gains
+`timeline` = `{step, t0, nb, rows: [[i, started, active, anomalous, requests, blocked, s2xx, s3xx,
+s4xx, s5xx, s_none, waf_detect, waf_challenge, waf_log, waf_allow, max_sev, tier_max, exec_mask],
+...], thin: [[start, unit, requests], ...], tally_missing}`. Keys are in this order in both engines.
+
+**Caps.** At most 400 buckets a row and 40 000 stored points (sparse rows plus thin triples) over
+the report, about 2.4 MB of JSON at worst. The points cap runs in **build order** (rows sorted by
+anomalies, requests, address at the end of `build`): a row that would pass it gets `timeline:
+null, timeline_omitted: true`, and a later, smaller row can still fit. That order is
+deterministic; `finish` (which re-sorts by risk) never touches a timeline. The counts are in
+`ips.timeline` (`rows_with` of `rows_total`, `omitted_rows`) and the page says "n of N".
+
+**Run types.** Full and targeted runs (each address of a range target has its own timeline); no
+baseline (the timeline does not depend on it; the page says "Seen before: not compared (run
+without a baseline)"); detail off (unaffected: the fold and the lives, not the results; only the
+page's sessions lane falls back to flagged sessions, and says so). No window: no timelines
+(`rows_with` 0).
+
+**Page model.** `ui/model/timeline.js` (pure: `stepLabel`, `allowedSteps`, `rebin` (sums; max for
+severity and tier; OR for execution; `active` becomes the peak), `fromEngine`, the lower-bound
+`fromSessions` fallback for older reports, `outcomeByBucket` (attempted < indicated < confirmed;
+never "succeeded"), `tableRows`, `toCsv` through `csvCell`) and `ReportModel.ipTimeline({ip,
+step})` (`ui/model/ips.js`, a view query): the address is validated as one exact IP at full prefix
+length (`invalid_ip` otherwise); the sessions lane (`ip:` rows of the address and its `ip|ua`
+entities, at most 2 000, "n of N"), markers (at most 200: first malicious, detected = first seen +
+time to detect, first block = first malicious + time to block, CISA first/last, kill-chain events
+labelled campaign-level, ES notable times, 26.2) and resource lanes (25.2). The result stays under
+about 200 KB.
+
+**UI.** One `IpTimelapse` component in three places: the Investigate card (after the Metrics
+card; a range offers a `<select>` over its listed addresses, at most 50, "n of N"), the
+`IpDrawer` opened from a Threat IPs row's "Time lapse" button, and the Graph selection panel's
+"Time lapse" button (a client `ip:` node or a session of one). The drawer is a modal dialog with
+its own focus trap; Esc closes it and focus returns to the opener; below 900 CSS px it is a
+full-width sheet, above a 720 px right drawer. `#ips?tl=<ip>` and `#graph?...&tl=<ip>` reopen it;
+only a strict single address is accepted, anything else is dropped with a notice. The chart (one
+ECharts instance, `role="img"`, a summary label) has requests by status with a dashed Blocked
+line, WAF actions, session bars in lanes High / Medium / Low / None of attack tier (signals) with
+an outcome glyph, events and resource lanes. Playback (step back, play/pause, step forward, a
+scrubber with UTC value text, speed, highlight or build up) moves only a cursor series; it never
+autoplays, stops when hidden or closed, and with reduced motion runs without animation at ticks
+of at least 1.5 s. The Table (the default under forced colours) lists every bucket, the cursor row
+`aria-current`, with Download CSV (`<runId>.<ip, ":" as "_">.timelapse.csv`, every column, formula
+cells quoted). The tier and execution come from the engine's classification, whose rules are unchanged
+(interactive and AI-suspected sessions are capped at medium); the text always lists Unknown when
+its bit is set, and AI reads "AI tooling: suspected (not attribution)" or "confirmed (host
+telemetry)" (a user-agent claim is never attribution). All log-derived text is rendered as text nodes; no address is written
+to storage or to a progress event.
 
 ## 24. CISA rule indicators: IR slot, SPL and parity
 
@@ -3432,6 +3559,13 @@ high-cardinality limit drops to about 1 million addresses per 4 GB worker, or 1.
   addresses whose resource list was cut at 16, through `report.assets.ip_rows`) filters, and
   an exact `ip` filter for the Assets view's "Threat IPs row".
 * `style.css`: the `--cell-*` tokens for both themes.
+* **Time lapse resource lanes (23.14).** When the address is an Assets column, its lanes come
+  from its Assets cells (one lane per resource, with the cell's first and last times, requests,
+  blocked and outcome), ordered by first time then name, at most 64 ("n of N"; 4 drawn at
+  1 024 px, 8 from 1 200 px). Otherwise (the column cap left it out, or the report predates
+  `report.assets`) they fall back to the row's `resources` list, which has no times: the names are
+  listed in the notes only, and the page says so. "New resources" per bucket counts lanes whose
+  first time falls in it.
 
 All log-derived text (resource names, rule labels, hosts, campaign samples) is rendered as text
 nodes or escaped tooltip HTML. Portal links are built only from strict resource ids
@@ -3520,6 +3654,10 @@ host, dependency or permission is added, so `APPINSPECT.md` is unchanged.
   same-origin assert, `rel="noopener noreferrer"`; "Show in Search" takes only a validated
   address and validated field names. Imported reports never link.
 * **Session panel.** A compact "ES context: 5 notables (2 open) · ES risk 140 · TI 80 (scored)".
+* **Time lapse markers (23.14).** With `report.context`, each notable rule of the address adds
+  `es_first` and `es_last` markers (and `es_event` when its event time differs from both), shown
+  as squares in the Events lane and as notes of their bucket, labelled "ES notable first: <rule
+  title>" as text. They are display only and never scored. Without context there are none.
 * **Settings.** The card of 13.7.
 * **Data.** A `ctx_input*.json` file is applied to the open engine run (refused when its feed hash
   differs from the run's: load it before Analyse, or refresh); "Skip Splunk TI for this run".

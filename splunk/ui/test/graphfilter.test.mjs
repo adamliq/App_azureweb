@@ -116,7 +116,7 @@ test("graphfilter: the instant mask and the model's filter agree on the demo rep
   const g = D().graph({});
   const ix = buildIndex(g);
   for (const f of [{ verdict: ["likely_malicious"] }, { tier: ["ge_medium"], exec: ["unknown"] }, { baseline: ["new"] }, { layer: ["apim"] },
-    { minRisk: 50 }, { outcome: ["none"] }, { type: ["OUTLIER", "PATTERN"] }, { campaign: "K0018" }, { cisa: ["any"] }, { kind: ["net"] },
+    { minRisk: 6 }, { outcome: ["none"] }, { type: ["OUTLIER", "PATTERN"] }, { campaign: "K0018" }, { cisa: ["any"] }, { kind: ["net"] },
     { pattern: "credential_stuffing" }, { ai: ["unconfirmed"], resource: "contoso-fd" }]) {
     const v = visible(ix, g, f);
     const want = new Set(D().graph({ filter: f }).nodes.sid.filter(Boolean));
@@ -193,7 +193,7 @@ test("graphfilter: status text, presets, counts of active filters and the canvas
 });
 
 test("graph hash: round trip, and invalid values dropped (strict IPs, enums, ranges, lengths)", () => {
-  const st = { scope: "entity", id: "ip:2001:db8::1|curl/8.1", filter: { verdict: ["likely_malicious", "suspicious"], tier: ["ge_medium"], minRisk: 35,
+  const st = { scope: "entity", id: "ip:2001:db8::1|curl/8.1", filter: { verdict: ["likely_malicious", "suspicious"], tier: ["ge_medium"], minRisk: 7,
     from: 1797238800, to: 1797242400, campaign: "K0018", resource: "contoso-fd", es: ["open"], baseline: ["new"], layer: ["apim"], kind: ["ip"] },
   view: { mode: "dim", kinds: ["client", "session", "host"], depth: 2, isolated: true }, max: 12000, q: "admin", tl: "203.0.113.150" };
   const qs = graphParams(st);
@@ -201,7 +201,7 @@ test("graph hash: round trip, and invalid values dropped (strict IPs, enums, ran
   assert.equal(back.invalid, false);
   assert.deepEqual(back.state, { scope: "entity", id: "ip:2001:db8::1|curl/8.1", filter: normFilter(st.filter), view: st.view, max: 12000, q: "admin", tl: "203.0.113.150" });
   assert.equal(graphParams({ scope: "anomalies", filter: {}, view: { mode: "hide", kinds: G_KINDS }, max: 5000 }), "", "defaults write nothing");
-  for (const bad of ["scope=entity&id=ip%3A999.1.1.1", `q=${"a".repeat(500)}`, "v=likely_malicious,evil", "risk=101", "risk=-5", "risk=5.5",
+  for (const bad of ["scope=entity&id=ip%3A999.1.1.1", `q=${"a".repeat(500)}`, "v=likely_malicious,evil", "risk=11", "risk=-5", "risk=5.5",
     "max=50", "max=20001", "d=4", "iso=2", "mode=blink", "k=c,x", "tl=1.2.3.0%2F24", "res=a%20b", "pat=%3Cscript%3E", "from=abc", "scope=everything",
     "scope=campaign&id=K%3Cx", "scope=entity&id=user%3A%01x", `scope=entity&id=ip%3A1.2.3.4%7C${"u".repeat(65)}`]) {
     const r = parseGraphParams(bad);

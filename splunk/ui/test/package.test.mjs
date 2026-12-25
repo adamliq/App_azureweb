@@ -168,3 +168,24 @@ test("appinspect.sh exists and is a POSIX shell script", () => {
   assert.match(text, /--included-tags "\$tags"/);
   execFileSync("sh", ["-n", p]);
 });
+
+test("the time lapse and graph filter code: in the bundle, no dynamic code, no network, no inline handlers, no storage", () => {
+  ensureBuilt();
+  const SRC = join(UI, "src", "ui");
+  const files = ["components/IpTimelapse.jsx", "model/timeline.js", "model/graphfilter.js", "model/ips.js", "views/graph.jsx", "views/ips.jsx", "views/investigate.jsx", "charts.jsx"];
+  for (const f of files) {
+    const text = readFileSync(join(SRC, f), "utf8");
+    assert.deepEqual(forbiddenIn(text), [], f);
+    // no request of its own (every query goes through the engine's view methods), no HTML strings
+    // or inline handlers (JSX handlers are camelCase props, never an on...= attribute), nothing kept in the browser's storage (no addresses in localStorage)
+    for (const re of [/\bfetch\s*\(/, /XMLHttpRequest/, /\bWebSocket\b/, /sendBeacon/, /\bEventSource\b/, /innerHTML|outerHTML|insertAdjacentHTML|dangerouslySetInnerHTML/,
+      /setAttribute\(\s*["']on/i, /\son[a-z]+\s*=\s*["'{]/, /\blocalStorage\b|\bsessionStorage\b|\bindexedDB\b/, /\bnew\s+Function\b/]) {
+      assert.ok(!re.test(text), `${f}: ${re}`);
+    }
+  }
+  // the built page carries both features (the package test of the .spl covers this bundle)
+  const page = readFileSync(join(PAGES, "webprint.js"), "utf8");
+  for (const s of ["Time lapse of ", "Some graph filters in the link were not valid and were ignored.", "Lay out filtered set", "Use Find or the Table view to reach nodes by keyboard."]) {
+    assert.ok(page.includes(s), `webprint.js has "${s}"`);
+  }
+});

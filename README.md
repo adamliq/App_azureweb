@@ -235,7 +235,11 @@ not change.
 
 The report's `ips` block holds the Threat IPs metrics (rows for every anomalous address and the
 500 busiest others, the rest summed in `other`), and `detect` prints a short "Top threat IPs"
-section after the anomalies.
+section after the anomalies. Since `ips` version 4 each row also carries its **time lapse**
+(`rows[].timeline`: requests by status and WAF action, sessions started and active, anomalous
+sessions, the attack tier and execution, bucket by bucket from the address's first to its last
+session; at most 400 buckets a row and 40 000 points a report, the rest marked
+`timeline_omitted`).
 
 Input can be Event Hub message bodies, NDJSON, JSON arrays, Log Analytics exports or the hourly
 `PT1H.json` files Azure archives to storage, gzipped or not. What the demo finds is in the
@@ -377,6 +381,17 @@ reputation feeds other than ES threat intel, response and ticket metrics (time t
 or close, SOAR), and outbound traffic. Geo and ASN appear only when a MaxMind database is
 configured. In a targeted run, the rows and totals cover the targeted addresses only and the
 population numbers are marked partial.
+
+**Time lapse of one address.** Each Top IPs row has a *Time lapse* button (also on Investigate,
+as a card under Metrics, and in the Graph's node panel for a client address or its session). It
+plays the address's activity bucket by bucket: requests by status with the WAF-blocked line, WAF
+actions, its sessions as bars in lanes of attack tier, the events of the row (first malicious
+request, detection, first WAF block, CISA indicators, the campaign's kill-chain stages, ES
+notables in Splunk) and the Azure resources it reached. The bucket size follows the address's
+span (1, 5 or 15 minutes, 1 hour, 1 day) and can be made coarser. A session counts in the bucket
+it started in. Step, play and pause by keyboard; a Table view lists every bucket and downloads as
+CSV. The link (`#ips?tl=<ip>`) reopens it, and only an exact, valid address is accepted. Reports
+from before this version show a lower bound from the sessions they hold, marked "≥".
 
 ### F. Asset engagement
 

@@ -19,7 +19,7 @@ import { VIEW_CAPS, csvCell, clampNodes } from "../model/report.js";
 import { strictIp } from "../model/timeline.js";
 import { buildIndex, visible, search, statusText, normFilter, activeCount, shownDegree, nodeRows, linkRows, NODE_COLS, LINK_COLS,
   canvasLabel, clampTime, validScopeId, PRESETS, G_KINDS, G_VERDICTS, G_TYPES, G_TIERS, G_EXEC, G_OUTCOMES, G_AI, G_CISA,
-  G_BASELINE, MAX_NODES_MIN } from "../model/graphfilter.js";
+  G_BASELINE, MAX_NODES_MIN, RISK_MAX } from "../model/graphfilter.js";
 import { VERDICT_LABEL, TYPE_LABEL, TIER_LABEL, EXEC_SHORT, OUTCOME_LABEL, AI_LABEL, CISA_STRENGTH_LABEL, BASELINE_LABEL,
   KIND_LABEL, sigLabel, humanize, patternInfo } from "../labels.js";
 
@@ -548,7 +548,7 @@ export function GraphView() {
       {panel && <div class="wp-gf-panel" id="wp-graph-filters" data-testid="graph-filter-panel">
         <fieldset class="wp-gf-section"><legend>Sessions</legend>
           <Checks legend="Verdict" value={filter.verdict} options={opt(fc?.verdicts, VERDICT_LABEL, G_VERDICTS)} onChange={(v) => patch({ verdict: v })} testId="graph-f-verdict" />
-          <label class="wp-check">Min risk <input type="range" min="0" max="100" step="5" value={filter.minRisk || 0} aria-valuetext={`${filter.minRisk || 0} or more`}
+          <label class="wp-check">Min risk <input type="range" min="0" max={RISK_MAX} step="1" value={filter.minRisk || 0} aria-valuetext={`${filter.minRisk || 0} or more`}
             data-testid="graph-f-risk" onInput={(e) => patch({ minRisk: Number(e.currentTarget.value) }, { later: true })} /> <span class="wp-small">{filter.minRisk || 0}</span></label>
           <Checks legend="Type" value={filter.type} options={opt(fc?.types, TYPE_LABEL, G_TYPES, cold ? { OUTLIER: "not available without a baseline", CLUSTER: "not available without a baseline" } : {})} onChange={(v) => patch({ type: v })} />
           <Checks legend="Attack tier" value={filter.tier} options={[...opt(fc?.tiers, TIER_LABEL, [...G_TIERS].reverse()), ["ge_medium", "Medium or higher", null, null]]} onChange={(v) => patch({ tier: v })} />

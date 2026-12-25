@@ -486,6 +486,34 @@ every cap). A report file dropped on the Data view is checked before it is read:
 trailer gives the text size, and above 400 MB of JSON, or above a fifth of the budget (the parse
 takes about 5x the text), it is refused with the CLI as the way to open it.
 
+### The per-IP time lapse and graph filtering (December 2026)
+
+The time lapse (`report.ips.rows[].timeline`, `IPS_VERSION` 4, `DESIGN.md` 23.14) adds one term
+to the memory model: `MEM.ipTlKey` = 48 B, one key of the Threat IPs fold's status / WAF split by
+start bucket (`IpAcc` `tlK`/`tlV`, about 44 B amortised in growable `Int32Array` buffers), times
+`MEM.ipTlShare` = 0.5 of the sessions (a conservative share of sessions that open a second key of
+their address; a single-bucket address stores nothing). It is held until the end of detect and is
+part of the detect peak in `estimate()` (term `iptl`), so the preflight and the watchdog count it.
+At most 400 keys an address.
+
+There is deliberately **no live column**: the lives (`MEM.liveRow`, about 2 600 B) are kept for
+every session for the whole detect, so a per-session time lapse column would have cost every
+session 70-150 B whether or not its address is kept. Everything else per bucket comes from the
+live columns that already exist, only for kept addresses, in dense arrays of at most 400 buckets
+freed after each row. The worst case is about +44 B a session (+1.7 % of a live row).
+
+The report side is capped too: at most **40 000 stored points** (sparse bucket rows and thin
+triples) over all rows, about 2.4 MB of JSON and about 6 MB of retained arrays in the page at
+worst. Rows past the cap (in build order, so deterministic) carry `timeline_omitted` and the page
+says "n of N addresses" and falls back to a lower bound from sessions. The page model's answer for
+one address is bounded at 400 buckets, 2 000 sessions, 200 markers and 64 resource lanes (under
+about 200 KB). The demo report stores 2 886 points for its 618 rows (every row has one).
+
+Graph filtering adds no graph rebuild and no relayout: hiding or dimming sets sigma node and edge
+states. Its extra memory is typed per-node attributes (about 40 B a node) and a CSR index (about
+8 B a link direction), at most 20 000 nodes (`VIEW_CAPS.graphNodes`; the input and the model clamp
+`maxNodes` to 100..20 000). "All sessions" copies references to the filtered rows only.
+
 ### Bounded inputs (O9, O10, O12, O13)
 
 * **O9.** A targeted run on dropped files passes the File handles to the engine, which streams

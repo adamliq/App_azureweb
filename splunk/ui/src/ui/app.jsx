@@ -190,11 +190,13 @@ export function App({ api, env, boot = null }) {
   const setTab = useCallback((t, f = null) => { setTabState(t); try { history.replaceState(null, "", hashOf(t, f || focusRef.current)); } catch { /* sandboxed */ } }, []);
   useEffect(() => { try { localStorage.setItem("webprint:theme", theme); } catch { /* storage blocked */ } }, [theme]);
   useEffect(() => { if (!tab) setTab(run ? "overview" : "data"); }, []);
-  // a link whose time lapse address is not one exact IP: dropped, said once
+  // a link whose time lapse address or graph filters are not valid: dropped, said once
   useEffect(() => {
     const ph = parseHash(location.hash);
-    if (ph.tlInvalid) toast("The time lapse address in the link was not a valid IP address and was ignored.", "warn");
-    if (ph.graphInvalid) toast("Some graph filters in the link were not valid and were ignored.", "warn");
+    // on #graph a forged tl is one more graph key: one notice for the whole link
+    const graphBad = ph.graphInvalid || (ph.tab === "graph" && ph.tlInvalid);
+    if (ph.tlInvalid && !graphBad) toast("The time lapse address in the link was not a valid IP address and was ignored.", "warn");
+    if (graphBad) toast("Some graph filters in the link were not valid and were ignored.", "warn");
   }, []);
   // a new tab opens at its top (a long view's scroll position would otherwise carry over and
   // leave the next view's first cards under the sticky header)
