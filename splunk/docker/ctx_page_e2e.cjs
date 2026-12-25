@@ -67,11 +67,22 @@ async function openApp(page, query = "") {
   if (err) throw new Error(`the page did not start: ${err}`);
 }
 
+/** Every job ended (a finished job keeps its summary until dismissed: progress v2); failures throw. */
 async function settle(page, label, timeout = 900000) {
   await page.waitForTimeout(200);
-  await page.waitForFunction(() => !document.querySelector(".wp-progress"), null, { timeout });
+  await page.waitForFunction(() => !document.querySelector(".wp-progress:not(.end)"), null, { timeout });
+  const failed = await page.$$eval(".wp-progress.end:not(.done)", (ps) => ps.map((p) => p.textContent.replace(/\s+/g, " ").trim()));
   const errs = await page.$$eval(".wp-toast.error", (ts) => ts.map((t) => t.textContent));
-  if (errs.length) throw new Error(`${label}: ${errs.join(" | ")}`);
+  if (failed.length || errs.length) throw new Error(`${label}: ${[...failed, ...errs].join(" | ")}`);
+  await dismissJobs(page);
+}
+
+/** Dismiss the kept job summaries so they cover nothing in a screenshot. */
+async function dismissJobs(page) {
+  for (let n = 0; n < 10 && (await page.locator('[data-testid="job-dismiss"]').count()); n++) {
+    await page.locator('[data-testid="job-dismiss"]').first().click();
+    await page.waitForTimeout(100);
+  }
 }
 
 const card = (page, title) => page.locator("section.wp-card", { has: page.locator("h2", { hasText: new RegExp(`^${title}$`) }) });
@@ -106,6 +117,7 @@ async function settingsShot(page, file) {
   // an element screenshot taller than the viewport scrolls under the sticky header: unstick it
   const st = await page.addStyleTag({ content: ".wp-top { position: static !important; }" });
   await c.scrollIntoViewIfNeeded();
+  await dismissJobs(page);
   await c.screenshot({ path: file });
   await st.evaluate((el) => el.remove());
   return (await c.textContent()).replace(/\s+/g, " ");
@@ -207,14 +219,14 @@ async function flow(page) {
     });
     check("Threat IPs screenshot: the ES context, Types and Time to block columns are in view", !!esView && esView.es && esView.types && esView.ttb, JSON.stringify(esView));
     await page.waitForTimeout(500);
-    await page.screenshot({ path: shot("context-threat-ips") });
+    await dismissJobs(page); await page.screenshot({ path: shot("context-threat-ips") });
     await page.evaluate(() => { const t = document.querySelector('.wp-vt[aria-label="Top IPs"]'); if (t) { t.scrollLeft = 0; t.dispatchEvent(new Event("scroll")); } });
     await theme(page, "light");
     await clean(page);
     await page.locator('[data-testid="ctx-chip"]').scrollIntoViewIfNeeded();
     await page.evaluate(() => window.scrollBy(0, -330));
     await page.waitForTimeout(500);
-    await page.screenshot({ path: shot("context-threat-ips-light") });
+    await dismissJobs(page); await page.screenshot({ path: shot("context-threat-ips-light") });
 
     // Investigate: the panel ---------------------------------------------------------------
     await page.evaluate(() => window.scrollTo(0, 0));
@@ -245,6 +257,7 @@ async function flow(page) {
     await panel.scrollIntoViewIfNeeded();
     await page.waitForTimeout(400);
     const st = await page.addStyleTag({ content: ".wp-top { position: static !important; }" });
+    await dismissJobs(page);
     await panel.screenshot({ path: shot("context-ip-panel") });
     await st.evaluate((el) => el.remove());
     // the notables table fits the panel: no column cut at its edge (screenshot 24 once read "Inciden…")
@@ -290,6 +303,7 @@ async function flow(page) {
     const ast = await page.addStyleTag({ content: ".wp-top { position: static !important; }" });
     const acard = page.locator('[data-testid="assets-view"] section.wp-card').first();
     await acard.scrollIntoViewIfNeeded();
+    await dismissJobs(page);
     await acard.screenshot({ path: shot("context-asset-marks") });
     await ast.evaluate((el) => el.remove());
 

@@ -386,12 +386,18 @@ test("breadcrumb: counters only (no address, no query), parse drops unknown fiel
 test("MemoryGuard helpers: Shorten from the census or the measured share; the CLI text", async () => {
   const dir = mkdtempSync(join(tmpdir(), "wp-mg-"));
   const entry = join(dir, "e.mjs");
-  writeFileSync(entry, `export { shortenOptions, splitOptions, sampleOptions, samplingText, cliText, CONFIRM } from ${JSON.stringify(join(UI, "src", "ui", "components", "MemoryGuard.jsx"))};\nexport { preflightWindow, memLine } from ${JSON.stringify(join(UI, "src", "ui", "views", "data.jsx"))};`);
+  writeFileSync(entry, `export { shortenOptions, splitOptions, sampleOptions, samplingText, cliText, gbPair, CONFIRM } from ${JSON.stringify(join(UI, "src", "ui", "components", "MemoryGuard.jsx"))};\nexport { preflightWindow, memLine } from ${JSON.stringify(join(UI, "src", "ui", "views", "data.jsx"))};`);
   const out = join(dir, "b.mjs");
   await build({ entryPoints: [entry], outfile: out, bundle: true, format: "esm", platform: "node", write: true, logLevel: "silent",
     jsx: "automatic", jsxImportSource: "preact", loader: { ".css": "text", ".json": "json" },
     define: { __WP_VERSION__: '"test"' }, nodePaths: [join(UI, "node_modules")] });
   const M = await import(pathToFileURL(out).href);
+  // the estimate and the budget never read the same: decimals until they differ (at most 3)
+  const G = 2 ** 30;
+  assert.deepEqual(M.gbPair(2.5 * G, 1.2 * G), ["2.5 GB", "1.2 GB"]);
+  assert.deepEqual(M.gbPair(0.234 * G, 0.189 * G), ["0.23 GB", "0.19 GB"]);
+  assert.deepEqual(M.gbPair(0.2341 * G, 0.2339 * G), ["0.234 GB", "0.234 GB"], "at most 3 decimals");
+  assert.deepEqual(M.gbPair(undefined, G), ["?", "1.0 GB"]);
   const census = [[T0, 100], [T0 + 3600, 200], [T0 + 7200, 300], [T0 + 10800, 400]];
   const w = [T0, T0 + 4 * 3600];
   const o = M.shortenOptions({ plan: { census, rowsPerEvent: 1, estRows: 1000 }, window: w, fits: 700 });

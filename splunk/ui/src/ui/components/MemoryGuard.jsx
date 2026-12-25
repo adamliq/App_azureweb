@@ -10,7 +10,14 @@ import { fmtNum } from "../format.js";
 import { windowThatFits, splitWindows, planBlocks } from "../../ingest/plan.js";
 
 const GB = 2 ** 30;
-const gb = (b) => (Number.isFinite(Number(b)) ? `${(Number(b) / GB).toFixed(1)} GB` : "?");
+const gb = (b, d = 1) => (Number.isFinite(Number(b)) ? `${(Number(b) / GB).toFixed(d)} GB` : "?");
+/** The estimate and the budget, with as many decimals (up to 3) as it takes to tell them apart:
+ *  never "about 0.2 GB, more than the 0.2 GB". */
+export const gbPair = (a, b) => {
+  let d = 1;
+  while (d < 3 && gb(a, d) === gb(b, d) && Number(a) !== Number(b)) d++;
+  return [gb(a, d), gb(b, d)];
+};
 const iso = (t) => new Date(t * 1000).toISOString().slice(0, 16).replace("T", " ");
 const hours = (w) => Math.max(1, Math.round((w[1] - w[0]) / 3600));
 export const CONFIRM = "run anyway";
@@ -115,10 +122,11 @@ export function MemoryGuard({ g, onShorten, onTarget, onOverride, onClose, onSpl
   const smp = onSample ? sampleOptions({ ...g, fits: m.fits }) : null;
   // without browser storage a released run cannot be opened again: each report is downloaded
   const mustDl = !m.spill;
+  const [estGB, budgetGB] = gbPair(est, budget);
   const why = g.stopped
-    ? `The run was stopped${m.stage ? ` during ${m.stage}` : ""} before the tab ran out of memory: it was heading for about ${gb(est)}, more than the ${gb(budget)} this tab can use. Nothing was saved.`
-    : over ? `This window holds about ${fmtNum(rows)} rows, more than the ${fmtNum(m.limitRows)} one Analyse in a browser tab supports (about ${gb(est)} of memory, ${gb(budget)} available). Nothing was fetched.`
-      : `This window needs about ${gb(est)} of memory, more than the ${gb(budget)} this tab can use (${fmtNum(rows)} rows). Nothing was fetched.`;
+    ? `The run was stopped${m.stage ? ` during ${m.stage}` : ""} before the tab ran out of memory: it was heading for about ${estGB}, more than the ${budgetGB} this tab can use. Nothing was saved.`
+    : over ? `This window holds about ${fmtNum(rows)} rows, more than the ${fmtNum(m.limitRows)} one Analyse in a browser tab supports (about ${estGB} of memory, ${budgetGB} available). Nothing was fetched.`
+      : `This window needs about ${estGB} of memory, more than the ${budgetGB} this tab can use (${fmtNum(rows)} rows). Nothing was fetched.`;
   const copy = async () => {
     try { await navigator.clipboard.writeText(cliText(g.window, { target: g.target, cold: g.kind === "cold" })); setCopied(true); } catch { setCopied(false); }
   };

@@ -26,7 +26,9 @@
 // On the first rung, after the full run, SEARCH (default 198.51.100.160, "none" to skip) is typed
 // into the header search box ("/" then Enter) and its sessions must be listed in Investigate.
 // Screenshots of the targeted Data card, the targeted Investigate view and the search go to SHOTS
-// too. Timings, targeted against full, go to RESULTS.
+// too, and on the first rung: the targeted card with "Use baseline" off (data-use-baseline), the
+// job panel mid-run on the full Analyse (job-panel) and the memory preflight dialog
+// (memory-preflight). A finished job keeps its summary (progress v2): settle dismisses it. Timings, targeted against full, go to RESULTS.
 //
 // CISA ARTEX indicators (design_final.md 5, 7.3, 11.7), on the first rung after Threat IPs: the
 // "CISA ARTEX indicator" tile filters Threat IPs to the report's matching addresses (203.0.113.150,
@@ -107,17 +109,62 @@ async function openApp(page, query = "") {
   if (err) throw new Error(`the page did not start: ${err}`);
 }
 
-/** Wait for the job panel to go away; error toasts fail the step. */
+/**
+ * Wait for every job to end (progress v2: a finished job keeps its summary on the panel until it
+ * is dismissed); a failed job or an error toast fails the step; the summaries are dismissed.
+ */
 async function settle(page, label, timeout = 900000) {
   await page.waitForTimeout(200);
-  await page.waitForFunction(() => !document.querySelector(".wp-progress"), null, { timeout });
+  await page.waitForFunction(() => !document.querySelector(".wp-progress:not(.end)"), null, { timeout });
+  const failed = await page.$$eval(".wp-progress.end:not(.done)", (ps) => ps.map((p) => p.textContent.replace(/\s+/g, " ").trim()));
   const errs = await page.$$eval(".wp-toast.error", (ts) => ts.map((t) => t.textContent));
-  if (errs.length) throw new Error(`${label}: ${errs.join(" | ")}`);
+  if (failed.length || errs.length) throw new Error(`${label}: ${[...failed, ...errs].join(" | ")}`);
+  await dismissJobs(page);
+}
+
+/** Dismiss the kept job summaries (the panel's close button), so they cover nothing. */
+async function dismissJobs(page) {
+  for (let n = 0; n < 10 && (await page.locator('[data-testid="job-dismiss"]').count()); n++) {
+    await page.locator('[data-testid="job-dismiss"]').first().click();
+    await page.waitForTimeout(100);
+  }
 }
 
 const card = (page, title) => page.locator("section.wp-card", { has: page.locator("h2", { hasText: new RegExp(`^${title}$`) }) });
 
-async function flow(page, beforeAnalyse = null) {
+/**
+ * The job panel mid-run (progress v2, DESIGN.md 8.4) on the full Analyse: the stage, "Step n of m",
+ * counts and Details with the stages done so far; screenshot-job-panel. The panel's header and
+ * its Details list must fit the viewport (nothing clipped).
+ */
+async function jobPanelShot(page) {
+  const panel = page.locator('[data-testid="job-panel"]');
+  await panel.waitFor({ timeout: 60000 });
+  // the Analyse job itself (not the preflight's "Estimating the window"), past its first stage
+  await page.waitForFunction(() => {
+    const m = /step (\d+) of \d+/i.exec(document.querySelector('[data-testid="job-step"]')?.textContent || "");
+    return m && Number(m[1]) >= 4 && /^Analysing/.test(document.querySelector('[data-testid="job-title"]')?.textContent || "")
+      && document.querySelector('[data-testid="job-panel"]')?.dataset.status === "running";
+  }, null, { timeout: 120000, polling: 50 });
+  await page.evaluate(() => document.querySelectorAll(".wp-toast").forEach((el) => el.click()));
+  await page.click('[data-testid="job-details"]');
+  await page.waitForSelector('[data-testid="job-detail"] li.st.done', { timeout: 60000 }).catch(() => {});
+  await page.waitForTimeout(300);
+  const out = await page.evaluate(() => {
+    const p = document.querySelector('[data-testid="job-panel"]');
+    const r = p.getBoundingClientRect();
+    return { status: p.dataset.status, title: document.querySelector('[data-testid="job-title"]')?.textContent || "",
+      step: document.querySelector('[data-testid="job-step"]')?.textContent || "",
+      done: document.querySelectorAll('[data-testid="job-detail"] li.st.done').length,
+      fits: r.top >= 0 && r.left >= 0 && r.bottom <= innerHeight + 0.5 && r.right <= innerWidth + 0.5 };
+  });
+  out.shot = path.join(SHOTS, "screenshot-job-panel.png");
+  await dismissJobs(page); await page.screenshot({ path: out.shot });
+  if (await page.locator('[data-testid="job-details"]').count()) await page.click('[data-testid="job-details"]').catch(() => {});
+  return out;
+}
+
+async function flow(page, beforeAnalyse = null, shoot = false) {
   const t = {};
   let t0 = Date.now();
   await page.click("#tab-data");
@@ -150,6 +197,7 @@ async function flow(page, beforeAnalyse = null) {
   await an.locator("label:has-text('To (UTC)') input").fill(LIVE[1]);
   t0 = Date.now();
   await an.locator("button:has-text('Analyse')").click();
+  const job = shoot ? await jobPanelShot(page) : null;
   await settle(page, "analyse");
   t.detect_ms = Date.now() - t0;
   const out = await page.evaluate(async () => {
@@ -160,7 +208,7 @@ async function flow(page, beforeAnalyse = null) {
       c.call("lastFetch"), c.call("irDiagnostics"), c.call("storeStats")]);
     return { runId, text: canon.text, ladder: status.ladder, storage: status.storage, fetch, diag, store };
   });
-  return { t, planText, mid, ...out };
+  return { t, planText, mid, job, ...out };
 }
 
 /** The targeted run (22.9): Data -> Analyse one IP over the live day; the banner, FULL CHAIN, the report. */
@@ -178,7 +226,26 @@ async function targetFlow(page, shoot = true) {
   await page.waitForTimeout(500);
   if (shoot) {
     shots.push(path.join(SHOTS, "screenshot-data-target.png"));
-    await page.screenshot({ path: shots[shots.length - 1] });
+    await dismissJobs(page); await page.screenshot({ path: shots[shots.length - 1] });
+  }
+  // "Use baseline" (22.12): on with a baseline loaded; off shows the no-baseline note
+  // (screenshot-data-use-baseline); back on for the run, which must equal Python's targeted run
+  const useB = tc.locator('[data-testid="target-baseline"]');
+  const useBaseline = { present: (await useB.count()) === 1 };
+  if (useBaseline.present) {
+    useBaseline.on = await useB.isChecked();
+    useBaseline.enabled = !(await useB.isDisabled());
+    await useB.uncheck();
+    await page.waitForSelector('[data-testid="target-nobaseline"]', { timeout: 10000 }).catch(() => {});
+    useBaseline.note = (await tc.locator('[data-testid="target-nobaseline"]').count()) ? (await tc.locator('[data-testid="target-nobaseline"]').textContent()).replace(/\s+/g, " ").trim() : "";
+    if (shoot) {
+      await page.evaluate(() => { document.activeElement?.blur?.(); document.getElementById("wp-target-card")?.scrollIntoView({ block: "center" }); });
+      await page.waitForTimeout(400);
+      shots.push(path.join(SHOTS, "screenshot-data-use-baseline.png"));
+      await dismissJobs(page); await page.screenshot({ path: shots[shots.length - 1] });
+    }
+    await useB.check();
+    useBaseline.restored = (await useB.isChecked()) && (await tc.locator('[data-testid="target-nobaseline"]').count()) === 0;
   }
   const t0 = Date.now();
   await tc.locator('[data-testid="target-analyse"]').click();
@@ -194,7 +261,7 @@ async function targetFlow(page, shoot = true) {
   await page.waitForTimeout(500);
   if (shoot) {
     shots.push(path.join(SHOTS, "screenshot-investigate-target.png"));
-    await page.screenshot({ path: shots[shots.length - 1] });
+    await dismissJobs(page); await page.screenshot({ path: shots[shots.length - 1] });
   }
   const tabs = await page.$$eval(".wp-tab", (ts) => ts.map((t) => t.id.replace(/^tab-/, "")));
   const missing = [];
@@ -206,7 +273,7 @@ async function targetFlow(page, shoot = true) {
   await page.click("#tab-campaigns");
   await page.waitForTimeout(800);
   const fullChain = /FULL/.test(await page.textContent("main"));
-  if (shoot) await page.screenshot({ path: path.join(OUT, "targeted-campaigns.png") });
+  if (shoot) await dismissJobs(page); await page.screenshot({ path: path.join(OUT, "targeted-campaigns.png") });
   const out = await page.evaluate(async () => {
     const c = window.__webprint.client;
     const runs = await c.call("runs");
@@ -216,7 +283,7 @@ async function targetFlow(page, shoot = true) {
   });
   // the Assets tab on the targeted run: its table against the targeted report's assets block
   const assets = await assetsFlow(page, JSON.parse(out.text));
-  return { ms, learnOff, missing, fullChain, invFullChain, invHasIp: invText.includes(TARGET), shots, assets, banner: (await page.textContent('[data-testid="target-banner"]')).replace(/\s+/g, " ").trim(), ...out };
+  return { ms, learnOff, useBaseline, missing, fullChain, invFullChain, invHasIp: invText.includes(TARGET), shots, assets, banner: (await page.textContent('[data-testid="target-banner"]')).replace(/\s+/g, " ").trim(), ...out };
 }
 
 async function screenshots(page, report) {
@@ -224,7 +291,7 @@ async function screenshots(page, report) {
     // transient notifications are dismissed so they do not cover the view
     await page.evaluate(() => document.querySelectorAll(".wp-toast").forEach((el) => el.click()));
     await page.waitForTimeout(150);
-    const f = path.join(SHOTS, `screenshot-${name}.png`); await page.screenshot({ path: f }); return f;
+    const f = path.join(SHOTS, `screenshot-${name}.png`); await dismissJobs(page); await page.screenshot({ path: f }); return f;
   };
   const quiet = async (ms = 1200) => {
     await page.waitForFunction(() => !document.querySelector("main")?.textContent.includes("Loading\u2026"), null, { timeout: 120000 });
@@ -339,10 +406,10 @@ async function assetsFlow(page, report, { shots = false } = {}) {
   if (shots) {
     await theme("dark"); await clean();
     out.shots.push(path.join(SHOTS, "screenshot-asset-engagement.png"));
-    await page.screenshot({ path: out.shots[out.shots.length - 1] });
+    await dismissJobs(page); await page.screenshot({ path: out.shots[out.shots.length - 1] });
     await theme("light"); await clean();
     out.shots.push(path.join(SHOTS, "screenshot-asset-engagement-light.png"));
-    await page.screenshot({ path: out.shots[out.shots.length - 1] });
+    await dismissJobs(page); await page.screenshot({ path: out.shots[out.shots.length - 1] });
   }
   // the Table view: exactly the chart's cells (shown columns) and the exact other
   await page.click('.wp-assets .wp-seg[aria-label="View"] button:has-text("Table")');
@@ -374,7 +441,7 @@ async function assetsFlow(page, report, { shots = false } = {}) {
     if (shots) {
       await theme("dark"); await clean();
       out.shots.push(path.join(SHOTS, "screenshot-asset-detail.png"));
-      await page.screenshot({ path: out.shots[out.shots.length - 1] });
+      await dismissJobs(page); await page.screenshot({ path: out.shots[out.shots.length - 1] });
     }
   }
   await page.click('.wp-assets .wp-seg[aria-label="View"] button:has-text("Chart")');
@@ -400,7 +467,8 @@ async function classifyFlow(page, report, ip) {
     await page.evaluate(() => document.querySelectorAll(".wp-toast").forEach((el) => el.click()));
     await page.waitForTimeout(400);
     const f = path.join(SHOTS, `screenshot-${name}.png`);
-    if (locator) await locator.screenshot({ path: f }); else await page.screenshot({ path: f });
+    await dismissJobs(page);
+    if (locator) await locator.screenshot({ path: f }); else await dismissJobs(page); await page.screenshot({ path: f });
     out.shots.push(f);
   };
   const mx = cl.counts.matrix;
@@ -485,7 +553,7 @@ async function searchFlow(page, q) {
   await page.evaluate(() => { document.querySelectorAll(".wp-toast").forEach((el) => el.click()); window.scrollTo(0, 0); });
   await page.waitForTimeout(500);
   const shot = path.join(SHOTS, "screenshot-search.png");
-  await page.screenshot({ path: shot });
+  await dismissJobs(page); await page.screenshot({ path: shot });
   return { focused, rows, rowText, summary, hash, shot };
 }
 
@@ -516,7 +584,7 @@ async function threatIpsFlow(page, report) {
   await page.waitForTimeout(600);
   await page.evaluate(() => { document.activeElement?.blur?.(); document.querySelectorAll(".wp-toast").forEach((el) => el.click()); window.scrollTo(0, 0); });
   await page.waitForTimeout(300);
-  await page.screenshot({ path: shot });
+  await dismissJobs(page); await page.screenshot({ path: shot });
   await page.fill('[data-testid="ips-filter"]', ip);
   await page.waitForTimeout(600);
   await page.locator('.wp-vt[aria-label="Top IPs"] .wp-vt-row').first().click();
@@ -526,6 +594,7 @@ async function threatIpsFlow(page, report) {
   await page.evaluate(() => { document.activeElement?.blur?.(); document.querySelectorAll(".wp-toast").forEach((el) => el.click()); });
   await page.locator("#ip-metrics").scrollIntoViewIfNeeded();
   await page.waitForTimeout(300);
+  await dismissJobs(page);
   await page.locator("#ip-metrics").screenshot({ path: metricsShot });
   const links = await page.$$eval('[data-testid="ip-metrics-resources"] a', (as) => as.map((a) => a.href));
   const row = (report.ips?.rows || []).find((x) => x.ip === ip) || null;
@@ -562,7 +631,7 @@ async function cisaFlow(page, report) {
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.waitForTimeout(500);
   out.shots.push(path.join(SHOTS, "screenshot-cisa-threat-ips.png"));
-  await page.screenshot({ path: out.shots[out.shots.length - 1] });
+  await dismissJobs(page); await page.screenshot({ path: out.shots[out.shots.length - 1] });
   out.tileWant = Number(tc.ips_matching || 0).toLocaleString("en-US");
   // Anomalies: the CISA IOC filter, the session panel's indicators
   await page.click("#tab-anomalies");
@@ -580,7 +649,7 @@ async function cisaFlow(page, report) {
   await page.evaluate(() => window.scrollBy(0, 120));
   await page.waitForTimeout(500);
   out.shots.push(path.join(SHOTS, "screenshot-cisa-session.png"));
-  await page.screenshot({ path: out.shots[out.shots.length - 1] });
+  await dismissJobs(page); await page.screenshot({ path: out.shots[out.shots.length - 1] });
   // Settings: the rule card
   await page.click("#tab-settings");
   await page.waitForSelector('[data-testid="cisa-provenance"]', { timeout: 60000 });
@@ -593,7 +662,7 @@ async function cisaFlow(page, report) {
   await page.evaluate(() => { const el = document.getElementById("cisa-rules"); if (el) window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 95); });
   await page.waitForTimeout(500);
   out.shots.push(path.join(SHOTS, "screenshot-cisa-rules.png"));
-  await page.screenshot({ path: out.shots[out.shots.length - 1] });
+  await dismissJobs(page); await page.screenshot({ path: out.shots[out.shots.length - 1] });
   return out;
 }
 
@@ -637,7 +706,52 @@ async function cisaFixtureFlow(page, file) {
   await page.waitForSelector('[data-testid="cisa-status"]', { timeout: 60000 });
   out.status = (await page.textContent('[data-testid="cisa-status"]')).replace(/\s+/g, " ");
   out.shot = path.join(OUT, "cisa-fixture-settings.png");
-  await page.screenshot({ path: out.shot });
+  await dismissJobs(page); await page.screenshot({ path: out.shot });
+  return out;
+}
+
+/**
+ * The memory preflight (splunk/PERFORMANCE.md "Memory guard") on the live day: the tab's budget
+ * is set (setMemBudget, what Settings' memory field does) halfway between the estimate without
+ * the window and with it, so
+ * Analyse is refused before any fetch and the dialog lists the choices; screenshot-memory-preflight.
+ * Close; the budget goes back to the device default. Nothing is analysed, the runs are unchanged.
+ */
+async function memoryFlow(page) {
+  await page.click("#tab-data");
+  const an = card(page, "Analyse");
+  await an.locator("label:has-text('From (UTC)') input").fill(LIVE[0]);
+  await an.locator("label:has-text('To (UTC)') input").fill(LIVE[1]);
+  const pre = await page.evaluate(async (w) => {
+    const c = window.__webprint.client;
+    const [a, b] = w.map((x) => Date.parse(`${x}:00Z`) / 1000);
+    const runs = (await c.call("runs")).length;
+    const plan = await c.call("planIr", { purpose: "live", earliest: a, latest: b, extras: true });
+    const mem = await c.call("memEstimate", { plan, learn: false, detail: true, baseline: true });
+    // the budget between the estimate without the window (the baseline, the engine) and with it
+    const est0 = (await c.call("memEstimate", { learn: false, detail: true, baseline: true })).est;
+    const budget = await c.call("setMemBudget", { budgetGB: (est0 + (mem.est - est0) / 2) / 2 ** 30 });
+    return { runs, est: mem.est, est0, verdict: mem.verdict, budget: budget.bytes ?? budget };
+  }, LIVE);
+  const out = { ...pre };
+  try {
+    await an.locator("button", { hasText: /^Analyse$/ }).click();
+    const g = page.locator('[data-testid="mem-guard"]').first();
+    await g.waitFor({ timeout: 120000 });
+    await settle(page, "memory preflight");
+    out.why = (await g.locator('[data-testid="mem-guard-why"]').textContent()).replace(/\s+/g, " ").trim();
+    out.options = await g.locator('[data-testid^="mem-opt-"]').evaluateAll((els) => els.map((e) => e.dataset.testid));
+    await page.evaluate(() => { document.activeElement?.blur?.(); document.querySelectorAll(".wp-toast").forEach((el) => el.click()); document.querySelector('[data-testid="mem-guard"]')?.scrollIntoView({ block: "start" }); window.scrollBy(0, -140); });
+    await page.waitForTimeout(500);
+    out.fits = await g.evaluate((el) => { const r = el.getBoundingClientRect(); return el.scrollWidth <= el.clientWidth + 1 && r.left >= 0 && r.right <= innerWidth + 0.5; });
+    out.shot = path.join(SHOTS, "screenshot-memory-preflight.png");
+    await dismissJobs(page); await page.screenshot({ path: out.shot });
+    await g.locator('[data-testid="mem-close"]').click();
+    out.closed = (await page.locator('[data-testid="mem-guard"]').count()) === 0;
+  } finally {
+    await page.evaluate(() => window.__webprint.client.call("setMemBudget", { budgetGB: null }));
+  }
+  out.runsAfter = (await page.evaluate(() => window.__webprint.client.call("runs"))).length;
   return out;
 }
 
@@ -684,7 +798,7 @@ async function promptParity(page) {
         result.caps = env.init.caps;
       }
       const t0 = Date.now();
-      const f = await flow(page, TARGET ? () => targetFlow(page, i === 0) : null);
+      const f = await flow(page, TARGET ? () => targetFlow(page, i === 0) : null, i === 0);
       r.ms = Date.now() - t0;
       r.steps = f.t;
       r.ladder = { rung: f.ladder.rung, P: f.ladder.P, kernel: f.ladder.kernel, gpuStats: f.ladder.gpuStats || null };
@@ -765,6 +879,20 @@ async function promptParity(page) {
           ok &= check("Classification: the Assets per-host table equals the UI model", cf.hostsOk, `${(cf.hostRows || []).length} hosts`);
           ok &= check("Classification: screenshots 28-31", cf.shots.length === 4, cf.shots.map((x) => path.basename(x)).join(", "));
         }
+        // progress v2 (DESIGN.md 8.4): the job panel mid-run on the full Analyse
+        if (f.job) {
+          result.jobPanel = { title: f.job.title, step: f.job.step, done: f.job.done };
+          result.screenshots.push(f.job.shot);
+          ok &= check("Job panel: the full Analyse mid-run shows its stage, step and the stages done in Details; the panel fits the viewport",
+            f.job.status === "running" && /^Analysing/.test(f.job.title) && /step \d+ of \d+/i.test(f.job.step) && f.job.done >= 1 && f.job.fits, `${f.job.title} | ${f.job.step} | ${f.job.done} stages done`);
+        }
+        // the memory guard's preflight (PERFORMANCE.md "Memory guard"): refused before any fetch
+        const mf = await memoryFlow(page);
+        result.memory = { why: mf.why, options: mf.options, est: mf.est, est0: mf.est0, budget: mf.budget };
+        if (mf.shot) result.screenshots.push(mf.shot);
+        ok &= check("Memory preflight: with the budget below the live day's estimate, Analyse is refused before the run with the choices (Analyse one IP among them)",
+          !!mf.why && /rows|GB/.test(mf.why) && (mf.options || []).includes("mem-opt-target") && mf.fits, `${mf.why} | ${(mf.options || []).join(", ")} | est ${mf.est}, without the window ${mf.est0}, budget ${mf.budget}`);
+        ok &= check("Memory preflight: Close removes the dialog; no run was added", mf.closed && mf.runsAfter === mf.runs, `${mf.runs} -> ${mf.runsAfter} runs`);
         if (FIXTURE_REPORT) {
           const fx = await cisaFixtureFlow(page, FIXTURE_REPORT);
           result.cisaFixture = { ids: fx.ids.length, anomalies: fx.anomWant, anomIds: fx.anomIds.length, tile: fx.tile, status: fx.status };
@@ -781,6 +909,8 @@ async function promptParity(page) {
         ok &= check(`${rung}: target ${TARGET}: FULL CHAIN on Campaigns`, tf.fullChain);
         ok &= check(`${rung}: target ${TARGET}: the run opens in Investigate on the IP with FULL CHAIN`, tf.invFullChain && tf.invHasIp);
         if (i === 0) result.screenshots.push(...tf.shots);
+        ok &= check(`${rung}: target ${TARGET}: "Use baseline" is on with the baseline loaded; off shows the no-baseline note; back on for the run`,
+          tf.useBaseline.present && tf.useBaseline.on && tf.useBaseline.enabled && /current settings/.test(tf.useBaseline.note || "") && tf.useBaseline.restored, tf.useBaseline.note || JSON.stringify(tf.useBaseline));
         r.target.assets = { rows: tf.assets.rows, shown: tf.assets.shown, cells: tf.assets.tableCells, reason: tf.assets.reason || null };
         ok &= check(`${rung}: target ${TARGET}: the Assets tab's table equals the targeted report.assets`, tf.assets.available && !tf.assets.reason && tf.assets.stripBad.length === 0 && tf.assets.cellsOk && tf.assets.headsOk && tf.assets.otherOk, `${tf.assets.tableCells} cells, ${tf.assets.shown} columns, ${tf.assets.rows} rows`);
         ok &= check(`${rung}: target ${TARGET}: the SPL fetched only the target's web rows`, (tf.fetch.rows || 0) > 0 && (tf.fetch.rows || 0) < (r.fetch.rows || Infinity), `${tf.fetch.rows} rows against ${r.fetch.rows}`);
@@ -819,7 +949,7 @@ async function promptParity(page) {
       const s = await page.evaluate(() => ({ err: window.__webprintError || null, tabs: document.querySelectorAll(".wp-tab").length }));
       result.classic = s;
       ok &= check("the classic view boots", !s.err && s.tabs === 10, s.err || `${s.tabs} tabs`);
-      await page.screenshot({ path: path.join(OUT, "classic.png") });
+      await dismissJobs(page); await page.screenshot({ path: path.join(OUT, "classic.png") });
     } catch (e) { ok &= check("the classic view boots", false, e.message); }
     ok &= check("classic: no page errors", errors.length === 0, errors.slice(0, 3).join(" | "));
     await page.close();
@@ -859,6 +989,8 @@ function markdown(r) {
   if (r.assets) lines.push("", `Asset engagement on the full run: ${r.assets.rows} rows (${r.assets.names.join(", ")}), ${r.assets.cols} columns in report.assets, ${r.assets.shown} shown (all columns; the anomalous-only toggle starts unchecked), ${r.assets.cells} table cells equal to the report; exact other ${r.assets.other.join(", ")}; caption "${r.assets.caption}"; pinned ${r.assets.detail}.`);
   for (const [k, v] of Object.entries(r.rungs || {})) if (v.target?.assets) lines.push("", `Assets on the targeted run (${k}): ${v.target.assets.rows} rows, ${v.target.assets.shown} columns, ${v.target.assets.cells} cells equal to the targeted report.`);
   if (r.classify) lines.push("", `Classification on the full run: the Overview matrix equals the report; matrix cell ${r.classify.cell} filters Anomalies; ${r.classify.unknown}; Investigate statement "${r.classify.statement}"; ${r.classify.hosts} hosts on Assets.`);
+  if (r.jobPanel) lines.push("", `Job panel mid-run on the full Analyse: "${r.jobPanel.title}", ${r.jobPanel.step}, ${r.jobPanel.done} stages done in Details.`);
+  if (r.memory) lines.push("", `Memory preflight on the live day (budget set halfway between the estimate without and with the window): ${r.memory.why}; choices ${(r.memory.options || []).join(", ")}.`);
   if (r.search) lines.push("", `Header search on the full run: ${r.search.ip} -> Investigate, ${r.search.rows} session rows.`);
   lines.push(`Classic view: ${r.classic && !r.classic.err ? "boots" : "FAILED"}. Screenshots: ${r.screenshots.map((x) => `\`${path.relative(path.join(ROOT, "splunk"), x)}\``).join(", ")}.`);
   const failed = r.checks.filter((c) => !c.ok);
