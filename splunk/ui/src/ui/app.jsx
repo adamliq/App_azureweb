@@ -23,6 +23,9 @@ import { InvestigateView } from "./views/investigate.jsx";
 import { SearchBox } from "./components/SearchBox.jsx";
 import { TargetBanner } from "./components/TargetBanner.jsx";
 import { RenderClient } from "../render/client.js";
+import { IpDrawer } from "./components/IpTimelapse.jsx";
+import { strictIp } from "./model/timeline.js";
+import { TL_TEXT } from "./labels.js";
 
 export const Ctx = createContext(null);
 
@@ -37,7 +40,12 @@ const storedLookup = () => { try { return sessionStorage.getItem(LOOKUP_KEY) || 
  * view's host filter (DESIGN.md 27), so a reload keeps it. */
 export function parseHash(h) {
   const [tab, qs] = String(h || "").replace(/^#/, "").split("?", 2);
-  const out = { tab, hosts: null, resource: null, resourceName: null, esMarks: null };
+  const out = { tab, hosts: null, resource: null, resourceName: null, esMarks: null, tl: null, tlInvalid: false };
+  // "#ips?tl=<ip>", "#graph?tl=<ip>": the time lapse drawer of one exact address (anything else is dropped)
+  if (qs && (tab === "ips" || tab === "graph")) {
+    const v = new URLSearchParams(qs).get("tl");
+    if (v !== null) { out.tl = strictIp(v.slice(0, 64)); out.tlInvalid = !out.tl; }
+  }
   // "#assets?es=1|0": the Assets view's ES context marks toggle (design ctx 11.6)
   if (qs && tab === "assets") { const e = new URLSearchParams(qs).get("es"); out.esMarks = e === "1" ? true : e === "0" ? false : null; }
   if (qs && tab === "investigate") {
@@ -58,7 +66,8 @@ export function esMarksPref() {
   return esPrefMem;
 }
 export function setEsMarksPref(v) { esPrefMem = v === true ? true : v === false ? false : null; }
-export const hashOf = (tab, f) => (tab === "investigate" && f?.lookupHosts?.length
+export const hashOf = (tab, f) => ((tab === "ips" || tab === "graph") && f?.tl && strictIp(f.tl) ? `#${tab}?${new URLSearchParams({ tl: strictIp(f.tl) })}`
+  : tab === "investigate" && f?.lookupHosts?.length
   ? `#investigate?${new URLSearchParams({ hosts: f.lookupHosts.join(","), resource: f.lookupResource || "", name: f.lookupResourceName || "" })}`
   : tab === "assets" && esMarksPref() !== null ? `#assets?es=${esMarksPref() ? 1 : 0}` : `#${tab}`);
 
@@ -75,6 +84,8 @@ export function App({ api, env, boot = null }) {
     const h = parseHash(location.hash).tab;
     return TABS.some(([k]) => k === h) ? h : null;
   });
+  const tabRef = useRef(tab);
+  tabRef.current = tab;
   // jobs (progress v2, splunk/DESIGN.md 8.4): every runOp is a page job with its own panel state;
   // the engine's snapshots reach it through its AbortSignal's sink (model/api.js progressSinks)
   const jobsRef = useRef(new Map());
@@ -94,7 +105,8 @@ export function App({ api, env, boot = null }) {
     const lookup = storedLookup();
     // the hash's host filter only narrows a search this tab made (no query: nothing to narrow)
     const hostsOk = !!lookup && !!ph.hosts;
-    return { session: null, campaign: null, graph: null, pattern: null, lookup, target: null, ips: null,
+    const tlOk = ph.tl && (ph.tab === "ips" || ph.tab === "graph");
+    return { session: null, campaign: null, graph: null, pattern: null, lookup, target: null, ips: null, tl: tlOk ? ph.tl : null,
       lookupHosts: hostsOk ? ph.hosts : null, lookupResource: hostsOk ? ph.resource : null, lookupResourceName: hostsOk ? ph.resourceName : null };
   });
   const focusRef = useRef(focus);
@@ -154,6 +166,8 @@ export function App({ api, env, boot = null }) {
   const setTab = useCallback((t, f = null) => { setTabState(t); try { history.replaceState(null, "", hashOf(t, f || focusRef.current)); } catch { /* sandboxed */ } }, []);
   useEffect(() => { try { localStorage.setItem("webprint:theme", theme); } catch { /* storage blocked */ } }, [theme]);
   useEffect(() => { if (!tab) setTab(run ? "overview" : "data"); }, []);
+  // a link whose time lapse address is not one exact IP: dropped, said once
+  useEffect(() => { if (parseHash(location.hash).tlInvalid) toast("The time lapse address in the link was not a valid IP address and was ignored.", "warn"); }, []);
   // a new tab opens at its top (a long view's scroll position would otherwise carry over and
   // leave the next view's first cards under the sticky header)
   const lastTab = useRef(tab);
@@ -393,6 +407,23 @@ export function App({ api, env, boot = null }) {
     setTab("investigate", nf);
     requestAnimationFrame(() => document.getElementById("wp-panel")?.scrollIntoView?.({ block: "start" }));
   }, []);
+  /** The time lapse drawer of one exact address (Threat IPs, Graph): its opener gets focus back on close. */
+  const drawerOpener = useRef(null);
+  const openIpDrawer = useCallback((ip, opener = null) => {
+    const a = strictIp(String(ip ?? ""));
+    if (!a) { toast(TL_TEXT.invalid, "warn"); return; }
+    drawerOpener.current = opener || (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    const nf = { ...focusRef.current, tl: a };
+    focusRef.current = nf;
+    setFocus(nf);
+    try { history.replaceState(null, "", hashOf(tabRef.current, nf)); } catch { /* sandboxed */ }
+  }, []);
+  const closeIpDrawer = useCallback(() => {
+    const nf = { ...focusRef.current, tl: null };
+    focusRef.current = nf;
+    setFocus(nf);
+    try { history.replaceState(null, "", hashOf(tabRef.current, nf)); } catch { /* sandboxed */ }
+  }, []);
   /** Open Threat IPs filtered: {q, resource: id, blocked, name, filter, anomalousOnly} (from Assets). */
   const openIps = useCallback((args) => { setFocus((f) => ({ ...f, ips: { ...args, at: Date.now() } })); setTab("ips"); }, []);
   /** Open Data's "Analyse one IP" card with the address (and a window) filled in. */
@@ -417,7 +448,7 @@ export function App({ api, env, boot = null }) {
     crashed: crashed ? crumbText(crashed, { stageLabel, fmtNum }) : null, sampled: run?.sampling ? samplingText(run.sampling) : null });
   if (boot?.engineError) notes.unshift({ id: "engine", level: "error", text: `The browser engine did not start (${boot.engineError}). Imported reports still open read-only.` });
   const ctx = { api, engine, env, run, setRun: openRunSummary, ladder, setLadder, caps, runOp, toast, openSession, openCampaign, openPattern, jobs, bgJob, jobHistory,
-    showGraph, focus, setFocus, setTab, logs, theme, render, badge, setBadge, init, investigate, analyseTarget, openIps, ctxGen, bumpCtx: () => setCtxGen((g) => g + 1) };
+    showGraph, focus, setFocus, setTab, logs, theme, render, badge, setBadge, init, investigate, analyseTarget, openIps, openIpDrawer, ctxGen, bumpCtx: () => setCtxGen((g) => g + 1) };
 
   return (
     <Ctx.Provider value={ctx}>
@@ -460,6 +491,7 @@ export function App({ api, env, boot = null }) {
       </main>
       <Progress job={activeJob} others={otherJobs} now={clock && Date.now()} onCancel={cancel} onDismiss={dismissJob} onSwitch={setActiveId}
         onInvestigate={() => { const t = activeJob?.params?.target; if (t?.length) investigate(t.join(" ")); }} />
+      {focus.tl && run && <IpDrawer ip={focus.tl} opener={drawerOpener.current} onClose={closeIpDrawer} />}
       <div class="wp-toasts">{toasts.map((t) => (
         <div key={t.id} class={`wp-toast ${t.level}`} role={t.level === "error" || t.level === "warn" ? "alert" : "status"} title="Click to dismiss"
           onClick={() => dropToast(t.id)} onMouseEnter={() => pauseToast(t.id)} onMouseLeave={() => resumeToast(t.id)} onFocusIn={() => pauseToast(t.id)} onFocusOut={() => resumeToast(t.id)}>

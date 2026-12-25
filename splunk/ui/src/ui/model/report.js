@@ -10,7 +10,7 @@ import { TABLES, patternInfo, execCell } from "../labels.js";
 import { buildPrompt, primaryType, SYSTEM_PROMPT } from "../../engine/prompt.js";
 import { lookupReport, lookupRows } from "../../engine/lookup.js";
 import { stringifyTo, jsonlTo } from "../../engine/jsonout.js";
-import { ipsPage, ipsSummary, ipRow, ipRows } from "./ips.js";
+import { ipsPage, ipsSummary, ipRow, ipRows, ipTimeline } from "./ips.js";
 import { assetsModel } from "./assets.js";
 import { ctxSummary, ctxPanel, gapList, closedList, compactLine, ctxOf, assetMarksOf } from "./context.js";
 import { cisaRow, cisaWant, cisaRank, cisaSummary, cisaSession } from "./cisa.js";
@@ -374,6 +374,8 @@ export class ReportModel {
   ipRow(args = {}) { return ipRow(this.r, args); }
   /** The kept rows of several addresses. */
   ipRows(args = {}) { return ipRows(this.r, args); }
+  /** One address's time lapse ({ip, step}): the stored timeline (IPS v4), else a lower bound from its sessions. */
+  ipTimeline(args = {}) { return ipTimeline(this.r, this, args); }
   /** The Assets view model over report.assets (DESIGN.md 27): rows, ordered columns, cells. */
   assets() { return assetsModel(this.r); }
 

@@ -57,6 +57,9 @@ async function jsx() {
     `export { parseHash, hashOf, esMarksPref, setEsMarksPref } from ${src("ui/app.jsx")};`,
     `export { esTipText } from ${src("ui/views/assets.jsx")};`,
     `export { NotableLinks } from ${src("ui/components/ContextPanel.jsx")};`,
+    `export { tickMs, trapNext, tlAriaLabel, tlUnavailableText, TL_TICK_MS, TL_REDUCED_TICK_MS } from ${src("ui/components/IpTimelapse.jsx")};`,
+    `export { ipTimelapseOption, tlCursorArea, TL_LANES } from ${src("ui/charts.jsx")};`,
+    `export { nodeAddress } from ${src("ui/views/graph.jsx")};`,
   ].join("\n"));
   const out = join(dir, "out.mjs");
   await build({
@@ -1280,4 +1283,75 @@ test("classification cells: address mix, claims, accounts and completeness input
   assert.equal(tcInputLabel("bot_manager"), "Bot Manager verdicts");
   // the status-inferred wording of the outcome filter
   assert.ok(IP_FILTERS.some(([k, l]) => k === "sab" && l === "2xx/3xx after a block"));
+});
+
+test("time lapse UI helpers: playback ticks, the focus trap, the chart option, the hash and the Graph address", async () => {
+  const { tickMs, trapNext, tlAriaLabel, tlUnavailableText, TL_TICK_MS, TL_REDUCED_TICK_MS, ipTimelapseOption, tlCursorArea, TL_LANES,
+    nodeAddress, parseHash, hashOf, ipColumns } = await jsx();
+  // ticks: 700 ms at 1x; never under 1.5 s with reduced motion
+  assert.equal(TL_TICK_MS, 700);
+  assert.equal(tickMs(1, false), 700);
+  assert.equal(tickMs(4, false), 175);
+  assert.equal(tickMs(0.5, false), 1400);
+  assert.equal(tickMs(4, true), TL_REDUCED_TICK_MS);
+  assert.equal(tickMs(0.5, true), 1500);
+  // the focus trap wraps at both ends and pulls focus back in from outside
+  const L = ["a", "b", "c"];
+  assert.equal(trapNext(L, "c", false), "a");
+  assert.equal(trapNext(L, "a", true), "c");
+  assert.equal(trapNext(L, "b", false), null);
+  assert.equal(trapNext(L, "zz", false), "a");
+  assert.equal(trapNext(L, "zz", true), "c");
+  assert.equal(trapNext([], "a", false), null);
+  // the chart: one frame series "cursor", lanes High to None, no animation, labels escaped in tooltips
+  const v = M().ipTimeline({ ip: "203.0.113.150" });
+  const theme = { text: "#000", text2: "#666", grid: "#eee", axis: "#ccc", surface: "#fff", s1: "#1", s3: "#3", s4: "#4", s5: "#5", base: "#b", critical: "#c", serious: "#s", warning: "#w", good: "#g", band: "rgba(0,0,0,.1)" };
+  const { option, height, lanesShown } = ipTimelapseOption({ v, lanes: 4, theme });
+  assert.equal(option.animation, false);
+  assert.ok(height >= 254);
+  assert.equal(lanesShown, Math.min(4, v.resources.lanes.length));
+  assert.equal(option.series.filter((x) => x.id === "cursor").length, 1);
+  assert.deepEqual(TL_LANES, ["high", "medium", "low", "none"]);
+  assert.deepEqual(option.yAxis[2].data, ["None", "Low", "Medium", "High"]);
+  const sess = option.series.find((x) => x.name === "Sessions");
+  assert.equal(sess.data.length, v.sessions.n);
+  assert.match(sess.tooltip.formatter({ value: [0, 1, 0, 0] }), /^<b>/);
+  assert.deepEqual(tlCursorArea(null, 10, "highlight", theme).data, []);
+  assert.equal(tlCursorArea(2, 10, "highlight", theme).data.length, 1);
+  assert.equal(tlCursorArea(2, 10, "build", theme).data.length, 2, "build up veils the buckets still to come");
+  assert.equal(tlCursorArea(9, 10, "build", theme).data.length, 1);
+  // a lower bound says so in the legend
+  const lb = ipTimelapseOption({ v: { ...v, lower_bound: true }, theme }).option;
+  assert.ok(lb.legend.data.some((n) => n === "2xx (status-inferred) (\u2265, flagged sessions only)"));
+  assert.match(tlAriaLabel(v), /^Time lapse of 203\.0\.113\.150: \d+ buckets of 1 minute, [\d,]+ requests, [\d,]+ blocked; the table lists every bucket\.$/);
+  assert.equal(tlUnavailableText({ reason: "invalid_ip" }), "Not a valid IP address.");
+  assert.equal(tlUnavailableText({ reason: "absent" }), "No sessions of this address in the window.");
+  // the hash: tl is one strict address, on #ips and #graph only; anything else is dropped
+  assert.equal(parseHash("#ips?tl=203.0.113.150").tl, "203.0.113.150");
+  assert.equal(parseHash("#graph?tl=2001%3Adb8%3A%3A1").tl, "2001:db8::1");
+  for (const bad of ["#ips?tl=999.1.1.1", "#ips?tl=1.2.3.0%2F24", "#graph?tl=ip%3A1.2.3.4", `#ips?tl=${"1".repeat(500)}`]) {
+    const h = parseHash(bad);
+    assert.equal(h.tl, null, bad);
+    assert.equal(h.tlInvalid, true, bad);
+  }
+  assert.equal(parseHash("#overview?tl=203.0.113.150").tl, null);
+  assert.equal(parseHash("#ips").tlInvalid, false);
+  assert.equal(hashOf("ips", { tl: "203.0.113.150" }), "#ips?tl=203.0.113.150");
+  assert.equal(parseHash(hashOf("graph", { tl: "2001:db8::1" })).tl, "2001:db8::1");
+  assert.equal(hashOf("ips", { tl: "nope" }), "#ips");
+  assert.equal(hashOf("overview", { tl: "203.0.113.150" }), "#overview");
+  // Threat IPs: the time lapse column only when the run answers it
+  const cols = ipColumns(null, M().ipsSummary().data, null, null, { onTimelapse: () => {} }).map((c) => c.key);
+  assert.deepEqual(cols.slice(0, 3), ["risk", "ip", "tl"]);
+  // Graph: a client ip: node, or a session's client; anything else has no address
+  const nodes = { c: { kind: "client", label: "ip:203.0.113.150|curl/8" }, s: { kind: "session", label: "x" }, u: { kind: "client", label: "user:bob" },
+    bad: { kind: "client", label: "ip:999.1.1.1" }, h: { kind: "host", label: "ip:1.2.3.4" } };
+  const adj = { s: ["c", "r"], c: ["s"] };
+  const g = { hasNode: (n) => n in nodes, getNodeAttributes: (n) => nodes[n], getNodeAttribute: (n, k) => nodes[n]?.[k], neighbors: (n) => adj[n] || [] };
+  assert.equal(nodeAddress(g, "c"), "203.0.113.150");
+  assert.equal(nodeAddress(g, "s"), "203.0.113.150");
+  assert.equal(nodeAddress(g, "u"), null);
+  assert.equal(nodeAddress(g, "bad"), null);
+  assert.equal(nodeAddress(g, "h"), null);
+  assert.equal(nodeAddress(g, "missing"), null);
 });

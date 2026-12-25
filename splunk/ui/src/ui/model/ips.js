@@ -4,9 +4,11 @@
 // the page's ReportModel answer the same. A report from before Threat IPs has no `ips`: every
 // function answers `available: false` / empty instead of throwing.
 
-import { patternInfo, cisaCategory } from "../labels.js";
+import { patternInfo, cisaCategory, stageLabel, tlNotes } from "../labels.js";
 import { cisaWant, cisaRank, cisaIpIndicators } from "./cisa.js";
 import { ctxWant, ctxSortKey, ctxOf, ctxSummary } from "./context.js";
+import { strictIp, stepFor, allowedSteps, fromEngine, fromSessions, outcomeByBucket, rebin, thinOf, TL_CAPS, DENSE_COLS,
+  EXEC_BITS, TIERS } from "./timeline.js";
 
 const cmpStr = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const num = (x) => (typeof x === "number" && Number.isFinite(x) ? x : null);
@@ -192,3 +194,180 @@ export function ipRows(r, { ips: list = [] } = {}) {
 }
 
 export { firstMitre };
+
+// ------------------------------------------------------------------ per-IP time lapse (time lapse design 1.2.2)
+
+const EDGES_REPORTED = 25;                 // engine.EDGES_REPORTED: a session row lists at most 25 edges
+const OUTCOME_KINDS = new Set(["attempted", "indicated", "confirmed"]);
+const STATUS_KEYS = [["2xx", "s2xx"], ["3xx", "s3xx"], ["4xx", "s4xx"], ["5xx", "s5xx"], ["0", "s_none"], ["none", "s_none"]];
+
+/** address (lower case) -> indices of the model rows of its ip: sessions (entity "ip:<a>" or "ip:<a>|..."); net: copies excluded */
+export function ipRowsIndex(rows) {
+  const m = new Map();
+  for (let i = 0; i < rows.length; i++) {
+    const x = rows[i];
+    if (x.kind !== "ip" || !x.entity.startsWith("ip:")) continue;
+    const a = x.entity.slice(3).split("|", 1)[0].toLowerCase();
+    let l = m.get(a);
+    if (!l) m.set(a, l = []);
+    l.push(i);
+  }
+  return m;
+}
+
+/** A session's numbers for the lower-bound fallback: status from features.status_classes, else its (at most 25) edges */
+function sessionItem(x, e) {
+  const src = e?.an || e?.res || {};
+  const it = { start: x.start, end: x.end, requests: x.requests || 0, anomalous: !!x.anomaly, blocked: 0,
+    s2xx: 0, s3xx: 0, s4xx: 0, s5xx: 0, s_none: 0, max_sev: 0, tier: null, exec: null, outcome: x.outcome || null, cut: false, analystTier: false };
+  const edges = Array.isArray(src.edges) ? src.edges : [];
+  for (const ed of edges) it.blocked += Number(ed.waf_blocked) || 0;
+  const sc = src.features?.status_classes;
+  if (sc && typeof sc === "object") {
+    for (const [k, col] of STATUS_KEYS) it[col] += Number(sc[k]) || 0;
+  } else {
+    for (const ed of edges) { it.s2xx += Number(ed.s2xx) || 0; it.s3xx += Number(ed.s3xx) || 0; it.s4xx += Number(ed.s4xx) || 0; it.s5xx += Number(ed.s5xx) || 0; it.s_none += Number(ed.s0) || 0; }
+  }
+  if (edges.length >= EDGES_REPORTED) it.cut = true;
+  for (const s of Array.isArray(src.signals) ? src.signals : []) if (s && typeof s === "object") it.max_sev = Math.max(it.max_sev, Number(s.severity) || 0);
+  // the attack tier on the signals basis (the results row's cls); else the anomaly's, which can be the triage basis
+  const cls = e?.res?.cls;
+  if (cls && typeof cls.a === "string") it.tier = cls.a;
+  else if (x.tier) { it.tier = x.tier; it.analystTier = x.basis !== "signals"; }
+  it.exec = x.exec || (it.tier !== null ? "unknown" : null);
+  return it;
+}
+
+/** The Assets cells of an address that is an Assets column: resource lanes with first / last times */
+function assetLanes(r, ip) {
+  const a = r?.assets;
+  if (!a || typeof a !== "object" || !Array.isArray(a.rows)) return null;
+  const cf = a.cols?.fields || [], kf = a.cells?.fields || [];
+  const ki = cf.indexOf("kind"), kk = cf.indexOf("key");
+  const col = (a.cols?.data || []).findIndex((v) => Array.isArray(v) && v[ki] === 0 && typeof v[kk] === "string" && v[kk].toLowerCase() === ip);
+  if (col < 0) return null;
+  const f = Object.fromEntries(kf.map((k, j) => [k, j]));
+  const det = a.cells?.detail || [];
+  const lanes = [];
+  (a.cells?.data || []).forEach((v, i) => {
+    if (!Array.isArray(v) || v[f.col] !== col) return;
+    const row = a.rows[v[f.row]] || {};
+    const d = det[i] || {};
+    lanes.push({ name: String(row.name ?? row.key ?? ""), type: row.type ?? null, layer: row.layer ?? null, virtual: !!row.virtual,
+      first: num(d.first), last: num(d.last), requests: v[f.requests] || 0, blocked: v[f.blocked] || 0, outcome: v[f.outcome] ?? 0 });
+  });
+  lanes.sort((x, y) => (x.first ?? Infinity) - (y.first ?? Infinity) || cmpStr(x.name, y.name));
+  return lanes;
+}
+
+/** The markers of an address: its row's times, CISA, its campaigns' kill-chain events, ES notable rule times */
+function markersOf(r, row, ip) {
+  const out = [];
+  const push = (t, kind, label, scope, detail = null) => { if (num(t) !== null && t > 0) out.push({ t, kind, label, scope, detail }); };
+  if (row) {
+    const fm = num(row.first_malicious);
+    push(fm, "first_malicious", "First malicious request", "address");
+    if (num(row.first_seen) !== null && num(row.time_to_detect_s) !== null) push(row.first_seen + row.time_to_detect_s, "detected", "Detected (first seen + time to detect)", "address");
+    // time_to_block_s is measured from first_malicious (ipstats._row: fbs - fm), not from first_seen
+    if (fm !== null && num(row.time_to_block_s) !== null) push(fm + row.time_to_block_s, "first_block", "First WAF block", "address");
+    if (row.cisa && typeof row.cisa === "object") {
+      push(row.cisa.first, "cisa_first", "CISA indicator first seen", "address");
+      push(row.cisa.last, "cisa_last", "CISA indicator last seen", "address");
+    }
+    const camps = new Map((Array.isArray(r.campaigns) ? r.campaigns : []).filter((c) => c && typeof c.id === "string").map((c) => [c.id, c]));
+    for (const id of Array.isArray(row.campaigns) ? row.campaigns : []) {
+      for (const ev of camps.get(id)?.kill_chain?.events || []) {
+        push(ev.ts, "killchain", `Campaign ${id}, stage ${stageLabel(ev.stage)} (campaign-level; may involve other addresses)`, "campaign", typeof ev.what === "string" ? ev.what : null);
+      }
+    }
+  }
+  const cx = ctxOf(r);
+  const nb = cx?.ips && typeof cx.ips === "object" ? cx.ips[row?.ip ?? ip]?.notables : null;
+  for (const q of Array.isArray(nb?.rules) ? nb.rules : []) {
+    const title = String(q?.title || q?.rule || "notable");
+    push(q?.first, "es_first", `ES notable first: ${title}`, "es");
+    push(q?.last, "es_last", `ES notable last: ${title}`, "es");
+    if (num(q?.event_time) !== null && q.event_time !== q.first && q.event_time !== q.last) push(q.event_time, "es_event", `ES notable event: ${title}`, "es");
+  }
+  out.sort((a, b) => a.t - b.t || cmpStr(a.kind, b.kind) || cmpStr(a.label, b.label));
+  return out;
+}
+
+/**
+ * One address's time lapse: {ip, step = null (the stored step)} ->
+ * {available, ip, reason, source: "engine" | "sessions", basis, step, steps, t0, nb, window, compared, targeted,
+ *  buckets: {i, started, active, ..., exec_mask, outcome, new_resources, notes}, lower_bound, thin, sessions,
+ *  markers, markers_total, resources, coverage, notes}. At most 400 buckets, 2 000 sessions, 200 markers, 64 lanes.
+ * `m` is the ReportModel (its rows, bySid and the lazy address index).
+ */
+export function ipTimeline(r, m, { ip = "", step = null } = {}) {
+  const a = strictIp(String(ip ?? ""));
+  if (!a) return { available: false, ip: null, reason: "invalid_ip" };
+  const ips = ipsBlock(r);
+  const low = a.toLowerCase();
+  const row = ips ? ips.rows.find((x) => x && typeof x.ip === "string" && x.ip.toLowerCase() === low) || null : null;
+  const idx = (m._ipRowsIdx ||= ipRowsIndex(m.rows)).get(low) || [];
+  const reason = !ips ? "no_ips" : row ? "listed" : idx.length ? "not_listed" : "absent";
+  const base = { ip: row ? row.ip : a, reason, window: r.window || null, targeted: !!(r.target && typeof r.target === "object"),
+    compared: !(ips?.totals && "baseline" in ips.totals && ips.totals.baseline === null) };
+  // the sessions lane: every session of the address (detail rows), else its flagged sessions
+  const srows = idx.map((i) => m.rows[i]).sort((x, y) => x.start - y.start || cmpStr(x.sid, y.sid));
+  const stored = row ? fromEngine(row, ips.timeline?.cols) : null;
+  if (!stored && !srows.length) return { ...base, available: false };
+  let d0, source;
+  const items = stored ? null : srows.map((x) => sessionItem(x, m.bySid.get(x.sid)));
+  if (stored) {
+    source = "engine";
+    d0 = stored;
+    d0.outcome = outcomeByBucket(srows, d0.step, d0.t0, d0.nb);
+  } else {
+    source = "sessions";
+    let f = Infinity, l = -Infinity;
+    for (const x of srows) { f = Math.min(f, x.start); l = Math.max(l, x.end ?? x.start, x.start); }
+    const [st, t0, nb] = stepFor(f, l);
+    d0 = fromSessions(items, st, t0, nb);
+  }
+  const steps = allowedSteps(d0.step, d0.t0, d0.t0 + (d0.nb - 1) * d0.step);
+  const want = Number(step);
+  const d = Number.isFinite(want) && steps.includes(want) ? rebin(d0, want) : d0;
+  const nb = d.nb;
+  const buckets = { i: Array.from({ length: nb }, (_, i) => i) };
+  for (const k of DENSE_COLS) buckets[k] = d.cols[k];
+  buckets.outcome = d.outcome;
+  // resource lanes: the Assets cells when the address is an Assets column, else its row's list (no times)
+  const lanesAll = assetLanes(r, low);
+  let resources;
+  if (lanesAll) resources = { source: "assets", lanes: lanesAll.slice(0, TL_CAPS.lanes), shown: Math.min(TL_CAPS.lanes, lanesAll.length), total: lanesAll.length, listed: [], more: 0 };
+  else {
+    const listed = (row?.resources || []).map((x) => String(x?.name || x?.id || "")).filter(Boolean);
+    resources = { source: listed.length ? "row" : null, lanes: [], shown: 0, total: listed.length, listed: listed.slice(0, TL_CAPS.lanes), more: (row?.resources_more || 0) + Math.max(0, listed.length - TL_CAPS.lanes) };
+  }
+  const end = d.t0 + nb * d.step;
+  const bi = (t) => Math.floor(t / d.step) - Math.floor(d.t0 / d.step);
+  buckets.new_resources = new Array(nb).fill(0);
+  for (const x of resources.lanes) if (x.first !== null && x.first >= d.t0 && x.first < end) buckets.new_resources[bi(x.first)]++;
+  const mAll = markersOf(r, row, low);
+  const markers = mAll.slice(0, TL_CAPS.markers);
+  buckets.notes = Array.from({ length: nb }, () => []);
+  for (const k of markers) if (k.t >= d.t0 && k.t < end) buckets.notes[bi(k.t)].push(k.label);
+  const thin = thinOf(d);
+  const sl = srows.slice(0, TL_CAPS.sessions);
+  const sessions = {
+    n: sl.length, total: srows.length, sid: sl.map((x) => x.sid), start: sl.map((x) => x.start), end: sl.map((x) => x.end),
+    requests: sl.map((x) => x.requests), anomaly: sl.map((x) => !!x.anomaly), verdict: sl.map((x) => x.verdict),
+    // the lane tier: the signals basis (results cls) where stored, else the anomaly's
+    tier: sl.map((x) => { const c = m.bySid.get(x.sid)?.res?.cls; return typeof c?.a === "string" ? c.a : x.tier || null; }),
+    exec: sl.map((x) => x.exec || (x.tier ? "unknown" : null)), outcome: sl.map((x) => (OUTCOME_KINDS.has(x.outcome) ? x.outcome : null)),
+    risk: sl.map((x) => x.risk), ai: sl.map((x) => x.ai || null),
+  };
+  const coverage = { sessions: Array.isArray(r.results) && r.results.length ? "results" : "anomalies",
+    edges_cut: items ? items.filter((x) => x.cut).length : 0, analyst_tier: items ? items.filter((x) => x.analystTier).length : 0,
+    timeline_omitted: !!row?.timeline_omitted, stored: !!ips?.timeline, rows_total: ips?.timeline?.rows_total ?? null,
+    omitted_rows: ips?.timeline?.omitted_rows ?? null, points_max: ips?.timeline?.points_max ?? null,
+    sessions_listed: num(row?.sessions), tally_missing: d.tally_missing || 0 };
+  const out = { ...base, available: true, source, basis: "session_start", tier_basis: "signals", step: d.step, base_step: d0.step, steps, t0: d.t0, nb,
+    rebinned: d.step !== d0.step, buckets, lower_bound: !!d.lower_bound, thin, sessions, markers, markers_total: mAll.length, resources, coverage,
+    exec_bits: [...EXEC_BITS], tiers: [...TIERS] };
+  out.notes = tlNotes(out);
+  return out;
+}

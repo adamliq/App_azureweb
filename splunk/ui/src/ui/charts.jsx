@@ -10,6 +10,7 @@ import { fmtTime, fmtScore } from "./format.js";
 import { sigLabel, stageLabel, sourceLabel, VERDICT_LABEL } from "./labels.js";
 import { fnv32 } from "./model/report.js";
 import { campMarkLabel } from "./model/context.js";
+import { stepLabel, classText } from "./model/timeline.js";
 
 echarts.use([BarChart, ScatterChart, HeatmapChart, CustomChart, GridComponent, TooltipComponent, LegendComponent,
   MarkLineComponent, MarkAreaComponent, DataZoomComponent, VisualMapComponent, CanvasRenderer]);
@@ -34,21 +35,31 @@ export const paletteOf = (key) => PALETTE[fnv32(String(key)) % PALETTE.length];
 
 export const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-export function Chart({ option, height = 280, onClick, label }) {
+/**
+ * One ECharts instance. `option` replaces the whole option when it changes (notMerge), so callers
+ * memoise it. onReady(inst) hands the instance over after each full option set (and null on
+ * dispose): a caller that updates one series on a timer (the time lapse cursor) merges into it
+ * with setOption({series: [{id, ...}]}, {lazyUpdate: true}) instead of replacing the option.
+ */
+export function Chart({ option, height = 280, onClick, label, onReady = null, testId = undefined }) {
   const ref = useRef(null);
   const inst = useRef(null);
   const handlers = useRef({});
-  handlers.current = { onClick };
+  handlers.current = { onClick, onReady };
   useEffect(() => {
     const c = echarts.init(ref.current, null, { renderer: "canvas" });
     inst.current = c;
     c.on("click", (p) => handlers.current.onClick?.(p));
     const ro = new ResizeObserver(() => c.resize());
     ro.observe(ref.current);
-    return () => { ro.disconnect(); c.dispose(); };
+    return () => { ro.disconnect(); handlers.current.onReady?.(null); inst.current = null; c.dispose(); };
   }, []);
-  useEffect(() => { if (inst.current && option) inst.current.setOption(option, true); }, [option]);
-  return <div ref={ref} style={{ height: `${height}px`, width: "100%" }} role="img" aria-label={label} />;
+  useEffect(() => {
+    if (!inst.current || !option) return;
+    inst.current.setOption(option, true);
+    handlers.current.onReady?.(inst.current);
+  }, [option]);
+  return <div ref={ref} style={{ height: `${height}px`, width: "100%" }} role="img" aria-label={label} data-testid={testId} />;
 }
 
 const axisCommon = (t) => ({
@@ -540,3 +551,168 @@ export function assetEngagementOption({ m, shown, rows, other, metric = "request
     series,
   };
 }
+
+// ---------------------------------------------------------------- per-IP time lapse (time lapse design 1.3)
+/** Lanes of the sessions panel, top to bottom */
+export const TL_LANES = ["high", "medium", "low", "none"];
+const TL_LANE_WORD = { high: "High", medium: "Medium", low: "Low", none: "None" };
+/** Outcome glyphs: shape and text, never colour alone (attempted open, indicated half, confirmed filled) */
+export const TL_OUTCOME_GLYPH = { attempted: "\u25cb", indicated: "\u25d0", confirmed: "\u25cf" };
+const TL_MARK = {
+  first_malicious: ["Address", "triangle"], detected: ["Address", "triangle"], first_block: ["Address", "triangle"],
+  cisa_first: ["Address", "pin"], cisa_last: ["Address", "pin"], killchain: ["Campaign", "diamond"],
+  es_first: ["ES", "rect"], es_last: ["ES", "rect"], es_event: ["ES", "rect"],
+};
+const TL_EVENT_ROWS = ["Address", "Campaign", "ES"];
+/** The cursor series' markArea: the bucket (highlight) or a veil over the buckets still to come (build up) */
+export function tlCursorArea(i, nb, mode, t) {
+  if (i === null || i === undefined || i < 0) return { silent: true, data: [] };
+  const band = [{ xAxis: i, itemStyle: { color: t.band || "rgba(37,125,224,0.12)", borderColor: t.s1, borderWidth: 1 } }, { xAxis: i + 1 }];
+  if (mode !== "build" || i + 1 >= nb) return { silent: true, data: [band] };
+  return { silent: true, data: [band, [{ xAxis: i + 1, itemStyle: { color: t.surface, opacity: 0.86 } }, { xAxis: nb }]] };
+}
+
+/**
+ * The time lapse chart of one address (ReportModel.ipTimeline's answer v): A requests by status
+ * (stacked) with the blocked line, B WAF actions, C sessions in attack-tier lanes, D events, E
+ * Azure resource lanes. Panels A and B use a category axis of the buckets, the others a value
+ * axis in bucket units over the same pixels. The cursor is one markArea on a full-height frame
+ * series (id "cursor"), updated alone during playback. -> {option, height, lanesShown}
+ */
+export function ipTimelapseOption({ v, mode = "highlight", lanes = 4, cursor = null, theme = null }) {
+  const t = theme || themeVars();
+  const nb = v.nb, step = v.step, t0 = v.t0, b = v.buckets;
+  const ge = v.lower_bound ? "\u2265" : "";
+  const lbTag = v.lower_bound ? " (\u2265, flagged sessions only)" : "";
+  const labels = Array.from({ length: nb }, (_, i) => stepLabel(t0 + i * step, step));
+  const thin = v.thin?.shown_in_buckets ? v.thin.buckets : null;
+  const resLanes = (v.resources?.lanes || []).slice(0, Math.max(0, lanes));
+  // layout (px): legend, A, B, C, D, E, axis labels
+  const L = 56, R = 16;
+  let y = 28;
+  const gA = { top: y, height: 84 }; y += 84 + 12;
+  const gB = { top: y, height: 34 }; y += 34 + 12;
+  const gC = { top: y, height: 60 }; y += 60 + 8;
+  const gD = { top: y, height: 36 }; y += 36 + 8;
+  const gE = resLanes.length ? { top: y, height: 13 * resLanes.length } : null;
+  if (gE) y += gE.height + 8;
+  const height = y + 26;
+  const grid = [gA, gB, gC, gD, ...(gE ? [gE] : []), { top: gA.top, height: y - gA.top - 4 }].map((g) => ({ left: L, right: R, ...g }));
+  const FRAME = grid.length - 1;
+  const ax = axisCommon(t);
+  const catAxis = (gi) => ({ type: "category", gridIndex: gi, data: labels, boundaryGap: true, axisLabel: { show: false }, axisTick: { show: false }, axisLine: ax.axisLine });
+  const timeFmt = (x) => {
+    const tt = t0 + Math.round(x) * step;
+    const d = new Date(tt * 1000);
+    if (!Number.isFinite(d.getTime())) return "";
+    return step >= 86400 || (d.getUTCHours() === 0 && d.getUTCMinutes() === 0) ? `${MON[d.getUTCMonth()]} ${d.getUTCDate()}` : `${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}`;
+  };
+  const valAxis = (gi, show) => ({ type: "value", gridIndex: gi, min: 0, max: nb, axisLabel: { show, color: t.text2, fontSize: 11, formatter: timeFmt, hideOverlap: true },
+    axisTick: { show }, axisLine: { show: gi !== FRAME, lineStyle: { color: t.axis } }, splitLine: { show: false }, minInterval: 1 });
+  const lastGrid = gE ? 4 : 3;
+  const xAxis = [catAxis(0), catAxis(1), valAxis(2, false), valAxis(3, lastGrid === 3), ...(gE ? [valAxis(4, true)] : []), { ...valAxis(FRAME, false), show: false }];
+  const yAxis = [
+    { type: "value", gridIndex: 0, name: "Requests", nameLocation: "middle", nameGap: 40, nameTextStyle: { color: t.text2, fontSize: 10 }, splitNumber: 2, minInterval: 1, ...ax, axisLabel: { color: t.text2, fontSize: 10 } },
+    { type: "value", gridIndex: 1, name: "WAF", nameLocation: "middle", nameGap: 40, nameTextStyle: { color: t.text2, fontSize: 10 }, splitNumber: 1, minInterval: 1, ...ax, axisLabel: { color: t.text2, fontSize: 10 } },
+    { type: "category", gridIndex: 2, data: [...TL_LANES].reverse().map((k) => TL_LANE_WORD[k]), axisLabel: { color: t.text2, fontSize: 10, interval: 0 }, axisTick: { show: false }, axisLine: ax.axisLine, splitLine: { show: true, lineStyle: { color: t.grid } } },
+    { type: "category", gridIndex: 3, data: [...TL_EVENT_ROWS].reverse(), axisLabel: { color: t.text2, fontSize: 10, interval: 0 }, axisTick: { show: false }, axisLine: ax.axisLine, splitLine: { show: true, lineStyle: { color: t.grid } } },
+    ...(gE ? [{ type: "category", gridIndex: 4, data: resLanes.map((x) => plainText(x.name, 12)).reverse(), axisLabel: { color: t.text2, fontSize: 10, width: L - 6, overflow: "truncate", interval: 0 }, axisTick: { show: false }, axisLine: ax.axisLine }] : []),
+    { type: "value", gridIndex: FRAME, min: 0, max: 1, show: false },
+  ];
+  const tipBucket = (i) => {
+    const parts = [`<b>${esc(labels[i])} UTC</b>`, `${ge}${fmtN(b.requests[i])} requests \u00b7 ${ge}${fmtN(b.blocked[i])} blocked`,
+      `2xx ${fmtN(b.s2xx[i])} (status-inferred) \u00b7 3xx ${fmtN(b.s3xx[i])} \u00b7 4xx ${fmtN(b.s4xx[i])} \u00b7 5xx ${fmtN(b.s5xx[i])}${b.s_none[i] ? ` \u00b7 no status ${fmtN(b.s_none[i])}` : ""}`,
+      `${fmtN(b.started[i])} started \u00b7 ${fmtN(b.active[i])} active${v.rebinned ? " (peak)" : ""}`];
+    const c = classText(b.tier_max[i], b.exec_mask[i]);
+    if (c) parts.push(esc(c));
+    if (thin && thin[i]) parts.push(`${fmtN(thin[i])} requests in thin sessions (no status)`);
+    for (const n of (b.notes[i] || []).slice(0, 4)) parts.push(esc(n));
+    return parts.join("<br/>");
+  };
+  const stack = (name, key, color) => ({ name: `${name}${lbTag}`, type: "bar", xAxisIndex: 0, yAxisIndex: 0, stack: "status", data: b[key], itemStyle: { color }, barMaxWidth: 28,
+    tooltip: { formatter: (p) => tipBucket(p.dataIndex) } });
+  const series = [
+    // the frame: a full-height empty series that carries the cursor markArea and the address markLines
+    { id: "cursor", name: "cursor", type: "scatter", xAxisIndex: FRAME, yAxisIndex: yAxis.length - 1, data: [], silent: true, z: 0, tooltip: { show: false },
+      markArea: tlCursorArea(cursor, nb, mode, t),
+      markLine: { silent: true, symbol: "none", label: { show: false }, lineStyle: { color: t.text2, type: "dashed", width: 1 },
+        data: (v.markers || []).filter((m) => m.kind === "first_malicious" || m.kind === "first_block").filter((m) => m.t >= t0 && m.t < t0 + nb * step)
+          .map((m) => ({ xAxis: (m.t - t0) / step, lineStyle: m.kind === "first_block" ? { type: "solid" } : undefined })) } },
+    stack("2xx (status-inferred)", "s2xx", t.critical), stack("3xx", "s3xx", t.serious), stack("4xx", "s4xx", t.base), stack("5xx", "s5xx", t.s4),
+    stack("No status", "s_none", t.grid),
+  ];
+  if (thin) {
+    series.push({ name: "Thin sessions (by hour, no status)", type: "bar", xAxisIndex: 0, yAxisIndex: 0, stack: "status", data: thin, barMaxWidth: 28,
+      itemStyle: { color: t.surface, borderColor: t.text2, borderWidth: 1, decal: { symbol: "rect", dashArrayX: [1, 0], dashArrayY: [2, 3], rotation: Math.PI / 4, color: t.text2 } },
+      tooltip: { formatter: (p) => tipBucket(p.dataIndex) } });
+  }
+  // the blocked line: one dashed polyline over the bucket centres (a custom series: no line chart in the bundle)
+  series.push({ name: `Blocked${lbTag}`, type: "custom", xAxisIndex: 0, yAxisIndex: 0, data: [[0, Math.max(0, ...b.blocked)]], encode: { x: 0, y: 1 },
+    itemStyle: { color: t.text }, silent: true, z: 5, tooltip: { show: false },
+    renderItem: (params, api) => ({ type: "polyline", shape: { points: b.blocked.map((x, i) => api.coord([i, x])) },
+      style: { stroke: t.text, lineWidth: 1.5, lineDash: [4, 3], fill: null } }) });
+  const waf = (name, key, color) => ({ name, type: "bar", xAxisIndex: 1, yAxisIndex: 1, stack: "waf", data: b[key], itemStyle: { color }, barMaxWidth: 28,
+    tooltip: { formatter: (p) => `<b>${esc(labels[p.dataIndex])} UTC</b><br/>${esc(name)}: ${fmtN(p.value)}` } });
+  series.push(waf("WAF detect", "waf_detect", t.warning), waf("WAF challenge", "waf_challenge", t.s5), waf("WAF log", "waf_log", t.s1), waf("WAF allow", "waf_allow", t.s3));
+  // C: sessions from start to end in their attack-tier lane
+  const s = v.sessions;
+  const sdata = [];
+  for (let k = 0; k < s.n; k++) {
+    const x0 = Math.max(0, (s.start[k] - t0) / step), x1 = Math.min(nb, Math.max(x0, (s.end[k] - t0) / step));
+    const lane = TL_LANES.indexOf(s.tier[k] || "none");
+    sdata.push({ value: [x0, x1, TL_LANES.length - 1 - (lane < 0 ? 3 : lane), k] });
+  }
+  series.push({ name: "Sessions", type: "custom", xAxisIndex: 2, yAxisIndex: 2, data: sdata, encode: { x: [0, 1], y: 2 }, clip: true,
+    renderItem: (params, api) => {
+      const k = api.value(3);
+      const a = api.coord([api.value(0), api.value(2)]), z = api.coord([api.value(1), api.value(2)]);
+      const h = Math.max(4, api.size([0, 1])[1] * 0.56);
+      const w = Math.max(2, z[0] - a[0]);
+      const color = s.anomaly[k] ? verdictColor(t, s.verdict[k] || "suspicious") : t.base;
+      const g = { type: "group", children: [{ type: "rect", shape: { x: a[0], y: a[1] - h / 2, width: w, height: h, r: 1 }, style: { fill: color } }] };
+      const glyph = TL_OUTCOME_GLYPH[s.outcome[k]];
+      if (glyph) g.children.push({ type: "text", x: a[0] + w + 2, y: a[1], style: { text: glyph, fill: t.text, fontSize: 10, verticalAlign: "middle" } });
+      return g;
+    },
+    tooltip: { formatter: (p) => {
+      const k = p.value[3];
+      return `<b>${esc(s.sid[k])}</b><br/>${esc(fmtTime(s.start[k]))} \u2192 ${esc(fmtTime(s.end[k]))}<br/>${fmtN(s.requests[k])} requests${s.anomaly[k] ? ` \u00b7 ${esc(VERDICT_LABEL[s.verdict[k]] || "flagged")}${s.risk[k] !== null && s.risk[k] !== undefined ? `, risk ${fmtN(s.risk[k])}` : ""}` : " \u00b7 not flagged"}`
+        + `<br/>Attack tier (signals): ${esc(TL_LANE_WORD[s.tier[k]] || "not classified")}${s.exec[k] ? ` \u00b7 execution ${esc(s.exec[k])}` : ""}${s.outcome[k] ? ` \u00b7 outcome ${esc(s.outcome[k])}` : ""}`;
+    } } });
+  // D: events (address times, campaign kill chain, ES)
+  const byRow = { Address: [], Campaign: [], ES: [] };
+  for (const m of v.markers || []) {
+    if (!(m.t >= t0 && m.t < t0 + nb * step)) continue;
+    const [row, sym] = TL_MARK[m.kind] || ["Address", "circle"];
+    byRow[row].push({ value: [(m.t - t0) / step, row], symbol: sym, m });
+  }
+  for (const [row, color] of [["Address", t.critical], ["Campaign", t.s5], ["ES", t.s1]]) {
+    series.push({ name: `${row} events`, type: "scatter", xAxisIndex: 3, yAxisIndex: 3, data: byRow[row], symbolSize: 9, itemStyle: { color, borderColor: t.surface, borderWidth: 1 },
+      tooltip: { formatter: (p) => `<b>${esc(fmtTime(p.data.m.t))}</b><br/>${esc(p.data.m.label)}${p.data.m.detail ? `<br/>${esc(String(p.data.m.detail).slice(0, 200))}` : ""}` } });
+  }
+  // E: Azure resource lanes (first to last request on the resource)
+  if (gE) {
+    const rdata = resLanes.map((x, k) => ({ value: [x.first === null ? 0 : Math.max(0, (x.first - t0) / step), x.last === null ? nb : Math.min(nb, (x.last - t0) / step), resLanes.length - 1 - k, k] }));
+    series.push({ name: "Azure resources", type: "custom", xAxisIndex: 4, yAxisIndex: 4, data: rdata, encode: { x: [0, 1], y: 2 }, clip: true,
+      renderItem: (params, api) => {
+        const a = api.coord([api.value(0), api.value(2)]), z = api.coord([api.value(1), api.value(2)]);
+        const h = Math.max(3, api.size([0, 1])[1] * 0.5);
+        const x = resLanes[api.value(3)];
+        return { type: "rect", shape: { x: a[0], y: a[1] - h / 2, width: Math.max(2, z[0] - a[0]), height: h, r: 1 },
+          style: { fill: x.outcome === 3 ? t.critical : x.outcome === 2 ? t.warning : t.base } };
+      },
+      tooltip: { formatter: (p) => { const x = resLanes[p.value[3]]; return `<b>${esc(x.name)}</b><br/>${esc(fmtTime(x.first))} \u2192 ${esc(fmtTime(x.last))}<br/>${fmtN(x.requests)} requests \u00b7 ${fmtN(x.blocked)} blocked`; } } });
+  }
+  const legendNames = series.filter((x) => x.xAxisIndex === 0 || x.xAxisIndex === 1).map((x) => x.name);
+  return {
+    height, lanesShown: resLanes.length,
+    option: {
+      animation: false, grid, xAxis, yAxis, series,
+      legend: { top: 0, left: L - 4, right: R, type: "scroll", textStyle: { color: t.text2, fontSize: 11 }, itemWidth: 10, itemHeight: 10, data: legendNames,
+        pageIconColor: t.text2, pageTextStyle: { color: t.text2 } },
+      tooltip: { ...tooltipBase(t), trigger: "item" },
+    },
+  };
+}
+const fmtN = (n) => Number(n || 0).toLocaleString("en-US");
+const plainText = (x, n) => { const cp = [...String(x ?? "").replace(/[{}|]/g, "")]; return cp.length > n ? `${cp.slice(0, n - 1).join("")}\u2026` : cp.join(""); };

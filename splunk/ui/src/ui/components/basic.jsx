@@ -148,3 +148,8 @@ export function Delta({ d, vs }) {
   if (!d || !d.dir) return null;
   return <span class={`wp-delta ${d.dir}`}><span aria-hidden="true">{d.arrow} </span>{d.text}{vs ? <span class="vs"> {vs}</span> : null}</span>;
 }
+
+/** Is the page in forced-colours mode (Windows high contrast)? Charts default to their table then. */
+export const forcedColors = () => { try { return matchMedia("(forced-colors: active)").matches; } catch { return false; } };
+/** Does the user ask for reduced motion? */
+export const reducedMotion = () => { try { return matchMedia("(prefers-reduced-motion: reduce)").matches; } catch { return false; } };

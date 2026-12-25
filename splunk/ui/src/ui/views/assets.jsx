@@ -8,7 +8,7 @@
 // the logs reaches the page as text nodes, or the tooltip through esc().
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { Ctx, NoRun, esMarksPref, setEsMarksPref, hashOf } from "../app.jsx";
-import { Card, Seg, Empty, ErrorNote, useAsync } from "../components/basic.jsx";
+import { Card, Seg, Empty, ErrorNote, useAsync, forcedColors } from "../components/basic.jsx";
 import { AssetStrip } from "../components/AssetStrip.jsx";
 import { AssetTable } from "../components/AssetTable.jsx";
 import { AssetDetail, assetTime, multiDayOf } from "../components/AssetDetail.jsx";
@@ -56,7 +56,6 @@ const METRIC_WORD = { requests: "requests", paths: "distinct paths", blocked: "W
 const VIEWS = [["chart", "Chart"], ["table", "Table"]];
 const BOTTOM = 42, MAX_W = 1680;
 const MONO = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
-const forcedColors = () => { try { return matchMedia("(forced-colors: active)").matches; } catch { return false; } };
 
 /** The rotated column labels' height (canvas measureText), within 90-170 px. */
 function labelHeight(labels) {

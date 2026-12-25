@@ -12,6 +12,20 @@ import { themeVars } from "../charts.jsx";
 import { fmtNum } from "../format.js";
 import { investigateQuery } from "../model/lookup.js";
 import { VIEW_CAPS } from "../model/report.js";
+import { strictIp } from "../model/timeline.js";
+
+/** The address a node's time lapse is for: a client "ip:<a>[|ua]" node, or a session node's client
+ * (its "owns" neighbour); null for anything that is not one exact IP. */
+export function nodeAddress(g, node) {
+  if (!g || !node || !g.hasNode(node)) return null;
+  const of = (label) => (typeof label === "string" && label.startsWith("ip:") ? strictIp(label.slice(3).split("|", 1)[0]) : null);
+  const a = g.getNodeAttributes(node);
+  if (a.kind === "client") return of(a.label);
+  if (a.kind === "session") {
+    for (const n of g.neighbors(node)) if (g.getNodeAttribute(n, "kind") === "client") return of(g.getNodeAttribute(n, "label"));
+  }
+  return null;
+}
 
 // Squares are the non-session nodes (clients, hosts, campaigns, clusters; colour tells them apart),
 // small grey circles are routes, and a session's shape is its type: OUTLIER diamond, CLUSTER
@@ -72,7 +86,7 @@ function toGraphology(data, pos, t) {
 }
 
 export function GraphView() {
-  const { api, run, render, runOp, focus, setFocus, openSession, openCampaign, toast, setTab, theme, investigate } = useContext(Ctx);
+  const { api, run, render, runOp, focus, setFocus, openSession, openCampaign, toast, setTab, theme, investigate, openIpDrawer = null } = useContext(Ctx);
   const [scope, setScope] = useState("anomalies");
   const [arg, setArg] = useState("");
   const [maxNodes, setMaxNodes] = useState(5000);
@@ -227,6 +241,7 @@ export function GraphView() {
   if (!api.can("graph")) return <Empty title="The graph is not available">The browser engine does not serve the graph for this run yet.</Empty>;
   const g = graphRef.current;
   const sel = selected && g?.hasNode(selected) ? g.getNodeAttributes(selected) : null;
+  const selIp = sel && openIpDrawer && api.can("ipTimeline") ? nodeAddress(g, selected) : null;
   const counts = data ? data.nodes.kind.reduce((m, k) => { m[k] = (m[k] || 0) + 1; return m; }, {}) : {};
   return (
     <Card title="Graph" sub="Clients own sessions; sessions reach routes on hosts and join their campaign and cluster. Squares are clients, hosts, campaigns and clusters (by colour); a session's shape is its type. Click a node to trace it (Esc clears), double-click a session to open it.">
@@ -253,6 +268,7 @@ export function GraphView() {
           {labelled !== null && g.degree(selected) + 1 > labelled && <div class="wp-small wp-muted" style={{ margin: "4px 0" }}>{fmtNum(labelled)} of {fmtNum(g.degree(selected) + 1)} labels shown; hover a node for the rest.</div>}
           <div class="wp-row" style={{ marginTop: "6px" }}>
             {sel.sid && <button class="wp-btn sm primary" type="button" onClick={() => openSession(sel.sid)}>Open session</button>}
+            {selIp && <button class="wp-btn sm" type="button" data-testid="graph-timelapse" aria-label={`Time lapse of ${selIp}`} onClick={(e) => openIpDrawer(selIp, e.currentTarget)}>Time lapse</button>}
             {sel.kind === "campaign" && <>
               <button class="wp-btn sm primary" type="button" onClick={() => openCampaign(sel.label)}>Open campaign</button>
               <button class="wp-btn sm" type="button" onClick={() => { setScope("campaign"); setArg(sel.label); draw("campaign", sel.label); }}>Graph this campaign</button></>}

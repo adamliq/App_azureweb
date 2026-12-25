@@ -332,3 +332,54 @@ export const CTX_FILTERS = [["any", "ES: any", null], ["notables", "In notables"
   ["ti", "TI", "ti"], ["risk", "Risk > 0", "risk"], ["near", "Near activity", "notables"]];
 export const ctxReason = (k) => (Object.hasOwn(CTX_REASON, k) ? CTX_REASON[k] : k ? CTX_REASON.error : "");
 export const ctxPartial = (k) => (Object.hasOwn(CTX_PARTIAL, k) ? CTX_PARTIAL[k] : "Some results may be missing.");
+
+// Per-IP time lapse (time lapse design 1.3): the wording of the card, the drawer and the notes
+const tlN = (n) => Number(n || 0).toLocaleString("en-US");
+const tlAdj = (s) => (s % 86400 === 0 ? `${s / 86400}-day` : s % 3600 === 0 ? `${s / 3600}-hour` : `${s / 60}-minute`);
+export const TL_TEXT = {
+  title: "Time lapse",
+  subtitle: (ip, step) => `Requests and sessions of ${ip} by the bucket each session started in, ${tlAdj(step)} buckets (UTC).`,
+  basis: "A session counts in the bucket it started in; a session can run up to 4 hours.",
+  empty: "No sessions of this address in the window.",
+  invalid: "Not a valid IP address.",
+  noIps: "This report has no Threat IPs block and no session of this address.",
+  bucketSize: "Bucket size",
+  noBaseline: "Seen before: not compared (run without a baseline).",
+  lanes: "Attack tier (signals)",
+  outcomeFoot: "Outcome: from flagged sessions.",
+  peak: "Sessions active is the peak within each bucket at this size.",
+  killchain: "Kill-chain events are campaign-level; they may involve other addresses.",
+};
+/** The notes of a time lapse view (ReportModel.ipTimeline), in display order. */
+export function tlNotes(v) {
+  const out = [TL_TEXT.basis];
+  const cov = v.coverage || {};
+  if (v.source === "sessions") {
+    const why = cov.timeline_omitted
+      ? `the cap of ${tlN(cov.points_max ?? 40000)} stored points was reached: ${tlN(cov.omitted_rows)} of ${tlN(cov.rows_total)} addresses without one`
+      : v.reason === "not_listed" ? "the address is counted but not listed in Threat IPs" : "older report";
+    out.push(`This report has no stored time lapse for this address (${why}). Shown from sessions: status and WAF counts are lower bounds (\u2265).`);
+  }
+  const s = v.sessions || { n: 0, total: 0 };
+  if (cov.sessions === "anomalies") {
+    const all = cov.sessions_listed ?? s.total;
+    out.push(v.source === "engine"
+      ? `The sessions lane shows flagged sessions only (${tlN(s.total)} of ${tlN(all)}); the bars include every session.`
+      : `The sessions lane and the bars show flagged sessions only (${tlN(s.total)} of ${tlN(all)}).`);
+  }
+  if (s.total > s.n) out.push(`The sessions lane shows the first ${tlN(s.n)} of ${tlN(s.total)} sessions; the bars include every one.`);
+  if (v.thin?.requests > 0) {
+    out.push(`${tlN(v.thin.requests)} requests in sessions with fewer than 3 requests are kept by hour only and are not split by status${v.thin.shown_in_buckets ? "; they are drawn as their own series." : "; they are not drawn at this bucket size."}`);
+  }
+  if (cov.edges_cut > 0) out.push(`${tlN(cov.edges_cut)} ${cov.edges_cut === 1 ? "session lists only its" : "sessions list only their"} 25 busiest routes: the counts are lower bounds.`);
+  if (cov.analyst_tier > 0) out.push(`For ${tlN(cov.analyst_tier)} flagged ${cov.analyst_tier === 1 ? "session" : "sessions"} without a stored signals tier, the attack tier is the triage verdict's.`);
+  if (v.rebinned) out.push(TL_TEXT.peak);
+  if (cov.tally_missing) out.push("The stored status split does not cover every session of this address.");
+  if ((v.markers || []).some((m) => m.kind === "killchain")) out.push(TL_TEXT.killchain);
+  if (v.markers_total > (v.markers || []).length) out.push(`${tlN(v.markers.length)} of ${tlN(v.markers_total)} events shown.`);
+  const rs = v.resources || {};
+  if (rs.source === "assets" && rs.total > rs.shown) out.push(`${tlN(rs.shown)} of ${tlN(rs.total)} Azure resources have a lane.`);
+  if (rs.source === "row") out.push(`Azure resources (no times: the address is not an Assets column): ${rs.listed.join(", ")}${rs.more ? ` and ${tlN(rs.more)} more` : ""}.`);
+  if (v.compared === false) out.push(TL_TEXT.noBaseline);
+  return out;
+}

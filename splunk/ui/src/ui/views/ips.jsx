@@ -116,10 +116,12 @@ export function hostsText(as) {
 export const ES_UNAVAILABLE = { parts: [{ t: "\u2013", kind: "none" }], empty: true,
   title: `ES context: not available here. ${ctxReason("not_splunk")} It is never shown as 0.` };
 
-export function ipColumns(onInvestigate, data, context = null, now = null, { unavailable = false } = {}) {
+export function ipColumns(onInvestigate, data, context = null, now = null, { unavailable = false, onTimelapse = null } = {}) {
   const cols = [
     { key: "risk", label: "Risk", width: 80, num: true, render: (r) => <Risk score={r.max_risk} />, title: (r) => (r.max_risk === null ? "no anomaly" : `max risk ${r.max_risk}`) },
     { key: "ip", label: "IP", width: 170, render: (r) => <EntityCell entity={r.ip} onInvestigate={onInvestigate} />, title: (r) => `${r.ip} (${r.net})` },
+    ...(onTimelapse ? [{ key: "tl", label: "Time lapse", width: 84, sortable: false, headTitle: "Open the address's time lapse (requests, blocks and sessions by time)",
+      render: (r) => <TimelapseButton ip={r.ip} onOpen={onTimelapse} />, title: (r) => `Time lapse of ${r.ip}` }] : []),
     { key: "verdict", label: "Verdict", width: context ? 156 : 132, render: (r) => { const tg = tiTag(r, context); return <span class="wp-ctx-verdict">{r.verdict ? <Verdict verdict={r.verdict} /> : <span class="wp-muted">{r.anomalies ? "not triaged" : "normal"}</span>}{tg && <span class="wp-ti-tag" data-testid="ctx-ti-tag" title={tg.title}>{tg.text}</span>}</span>; },
       title: (r) => { const tg = tiTag(r, context); return `${VERDICT_LABEL[r.verdict] || (r.anomalies ? "anomalous" : "no anomaly")}${tg ? ` \u00b7 ${tg.title}` : ""}`; } },
     ...(data?.cisa ? [{ key: "cisa", label: "CISA", width: 108, render: (r) => (r.cisa ? <CisaBadge c={r.cisa} compact /> : ""),
@@ -158,6 +160,17 @@ export function ipColumns(onInvestigate, data, context = null, now = null, { una
     render: (r) => <EsCell c={ctxCell(r, context, now)} />, title: (r) => ctxCell(r, context, now).title };
   const at = cols.findIndex((c) => c.key === "types");
   return [...cols.slice(0, at), es, ...cols.slice(at)].filter((c) => c.key !== "bytes");
+}
+
+/** The time lapse action of a Threat IPs row: a mouse shortcut (tabIndex -1: the row keeps the
+ * single tab stop; the keyboard path is the row's Investigate view, whose card has the time lapse). */
+export function TimelapseButton({ ip, onOpen }) {
+  return (
+    <button class="wp-inv wp-tl-btn" type="button" title={`Time lapse of ${ip}`} aria-label={`Time lapse of ${ip}`} tabIndex={-1} data-testid="ips-timelapse"
+      onClick={(e) => { e.stopPropagation(); onOpen(ip, e.currentTarget); }} onKeyDown={(e) => e.stopPropagation()}>
+      <svg width="14" height="12" viewBox="0 0 18 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M1 13h16" /><path d="M3 13V8M7 13V4M11 13V6M15 13V2" /></svg>
+    </button>
+  );
 }
 
 /** The ES column's text: glyphs come with words (11.5). */
@@ -433,7 +446,7 @@ function CtxLists({ api, run, ctxGen, c, onInvestigate }) {
 }
 
 export function IpsView() {
-  const { api, run, setTab, theme, investigate, focus, setFocus, ctxGen = 0, toast, runOp, bgJob = null } = useContext(Ctx);
+  const { api, run, setTab, theme, investigate, focus, setFocus, ctxGen = 0, toast, runOp, bgJob = null, openIpDrawer = null } = useContext(Ctx);
   const can = !!run && api.can("ipsSummary");
   const sum = useAsync(() => (can ? api.q("ipsSummary") : null), [run?.runId, can, ctxGen]);
   // Splunk context of the run: pending while the post-pass runs (the ES filter is disabled then)
@@ -470,7 +483,8 @@ export function IpsView() {
   const nowS = Math.floor(Date.now() / 1000);
   // outside Splunk Web (the demo) the ES column says why it is empty: a dash and the reason, never 0
   const esOffline = !!cst.data && !cst.data.inSplunk;
-  const columns = useMemo(() => ipColumns(onInvestigate, s?.data, s?.context || null, nowS, { unavailable: esOffline }), [onInvestigate, s, esOffline]);
+  const canTl = !!run && api.can("ipTimeline") && !!openIpDrawer;
+  const columns = useMemo(() => ipColumns(onInvestigate, s?.data, s?.context || null, nowS, { unavailable: esOffline, onTimelapse: canTl ? openIpDrawer : null }), [onInvestigate, s, esOffline, canTl]);
   const esOn = !!s?.context && esF !== "any";
   const args = { filter, q: q.trim(), attack, subscription: sub || null, resource_group: rg || null, sort, ...(esOn ? { es: esF, es_src: esSrc } : {}),
     ...(resF ? { resource: resF.resource, resource_blocked: resF.blocked, resource_row: resF.row } : {}), ...(ipF ? { ip: ipF } : {}), ...(filter === "cisa" && cisaF !== "any" ? { cisa: cisaF } : {}) };

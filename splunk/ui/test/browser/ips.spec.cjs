@@ -138,7 +138,8 @@ test("Threat IPs: keyboard, tiles, table sort and filters, a row opens Investiga
     await settle(page);
     const reqs = await page.evaluate(() => [...document.querySelectorAll('.wp-vt[aria-label="Top IPs"] .wp-vt-row')]
       .sort((a, b) => a.getAttribute("aria-rowindex") - b.getAttribute("aria-rowindex")).slice(0, 10)
-      .map((r) => Number(r.querySelectorAll("[role=cell]")[4].textContent.replace(/,/g, ""))));
+      .map((r) => Number(r.querySelectorAll("[role=cell]")[[...document.querySelectorAll('.wp-vt[aria-label="Top IPs"] [role=columnheader]')]
+        .findIndex((h) => h.textContent.startsWith("Reqs"))].textContent.replace(/,/g, ""))));
     assert.deepEqual(reqs, [...reqs].sort((a, b) => b - a));
     assert.ok(reqs[0] >= 801, JSON.stringify(reqs));
     await page.click('.wp-vt[aria-label="Top IPs"] [role=columnheader]:has-text("Reqs")');
