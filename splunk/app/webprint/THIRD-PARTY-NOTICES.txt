@@ -1,4 +1,4 @@
-webprint 0.1.2 bundles the following third-party packages (from npm).
+webprint 0.1.3 bundles the following third-party packages (from npm).
 Each is redistributed under its own licence, reproduced below.
 
 ==============================================================================
