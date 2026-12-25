@@ -55,8 +55,8 @@ test("view caps on the demo report: map points, timeline points and graph nodes;
   assert.equal(full.shown, full.total);
   const g = m.graph({ scope: "anomalies", maxNodes: 1e9 });
   assert.ok(g.nodes.id.length <= VIEW_CAPS.graphNodes);
-  const g2 = m.graph({ scope: "anomalies", maxNodes: 50 });
-  assert.ok(g2.nodes.id.length <= 50 && g2.dropped > 0 && g2.sessions + g2.dropped > g2.sessions);
+  const g2 = m.graph({ scope: "anomalies", maxNodes: 50 });     // clamped to the 100-node floor
+  assert.ok(g2.nodes.id.length <= 100 && g2.maxNodes === 100 && g2.dropped > 0 && g2.sessions + g2.dropped > g2.sessions);
   assert.equal(JSON.stringify(rep), before, "the report is unchanged");
 });
 

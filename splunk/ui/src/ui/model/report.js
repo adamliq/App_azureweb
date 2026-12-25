@@ -12,8 +12,10 @@ import { lookupReport, lookupRows } from "../../engine/lookup.js";
 import { stringifyTo, jsonlTo } from "../../engine/jsonout.js";
 import { ipsPage, ipsSummary, ipRow, ipRows, ipTimeline } from "./ips.js";
 import { assetsModel } from "./assets.js";
-import { ctxSummary, ctxPanel, gapList, closedList, compactLine, ctxOf, assetMarksOf } from "./context.js";
+import { ctxSummary, ctxPanel, gapList, closedList, compactLine, ctxOf, assetMarksOf, ctxWant, ctxFilterOptions } from "./context.js";
 import { cisaRow, cisaWant, cisaRank, cisaSummary, cisaSession } from "./cisa.js";
+import { normFilter, hasClientFilter, IPF, CISA_BITS, G_ES, G_LAYERS, G_VERDICTS, G_TYPES, G_TIERS, G_EXEC, G_OUTCOMES, G_AI, G_BASELINE,
+  SIG_BITS, SIG_OTHER, RES_PER_IP } from "./graphfilter.js";
 
 const cmpStr = (a, b) => (a < b ? -1 : a > b ? 1 : 0);   // code-point order, as Python sorts
 const num = (x) => (typeof x === "number" && Number.isFinite(x) ? x : null);
@@ -101,7 +103,10 @@ export class ReportModel {
       const x = an || res;
       const types = Array.isArray(x.types) ? x.types : [];
       const mp = (an?.matched_patterns || res?.matched_patterns || []);
-      const sig = (an?.signals || res?.signals || []).map((s) => (typeof s === "string" ? s : s?.kind)).filter(Boolean);
+      const sigs = an?.signals || res?.signals || [];
+      const sig = sigs.map((s) => (typeof s === "string" ? s : s?.kind)).filter(Boolean);
+      let sev = 0;
+      for (const g of sigs) if (g && typeof g === "object" && num(g.severity) !== null && g.severity > sev) sev = g.severity;
       rows.push({
         sid, entity: String(x.entity ?? ""), display: String(x.display ?? ""), kind: String(x.kind ?? ""),
         start: num(x.start) ?? 0, end: num(x.end) ?? num(x.start) ?? 0,
@@ -112,7 +117,7 @@ export class ReportModel {
         types, anomaly: !!an, cluster: x.cluster?.id ?? (typeof x.cluster === "string" ? x.cluster : null),
         campaign: x.campaign?.id ?? (typeof x.campaign === "string" ? x.campaign : null),
         pattern: mp[0]?.id || null, patterns: mp.map((m) => m.id),
-        archetype: x.archetype?.id || null, signals: sig, cisa: cisaRow(an?.cisa ?? res?.cisa),
+        archetype: x.archetype?.id || null, signals: sig, sev, cisa: cisaRow(an?.cisa ?? res?.cisa),
         ...execOf(an?.classification?.execution, res?.cls), ...attackOf(an?.classification, res?.cls),
       });
     }
@@ -216,23 +221,28 @@ export class ReportModel {
   _filter(f = {}) {
     const scope = f.scope || "anomalies";
     const text = String(f.text || "").trim().toLowerCase();
-    return this.rows.filter((x) => (scope === "all" || x.anomaly)
-      && (!f.type || x.types.includes(f.type))
-      && (!f.verdict || x.verdict === f.verdict)
-      && (!f.kind || x.kind === f.kind)
-      && (!f.pattern || x.patterns.includes(f.pattern))
-      && (!f.campaign || x.campaign === f.campaign)
-      && (!f.cluster || x.cluster === f.cluster)
-      && (!f.archetype || x.archetype === f.archetype)
-      && (!f.signal || x.signals.includes(f.signal))
-      && (!f.cisa || cisaWant(x.cisa, f.cisa))
-      && (!f.exec || x.exec === f.exec || (f.exec === "unknown" && x.exec === null && x.tier !== null))
-      && (!f.tier || x.tier === f.tier || (f.tier === "ge_medium" && (x.tier === "high" || x.tier === "medium")))
-      && (!f.ai || x.ai === f.ai)
-      && (!f.sessions || f.sessions.includes(x.sid))
-      && (f.minRisk === undefined || f.minRisk === null || (x.risk ?? 0) >= f.minRisk)
-      && (!text || x.entity.toLowerCase().includes(text) || x.sid.toLowerCase().includes(text) || x.display.toLowerCase().includes(text)
-        || x.signals.some((s) => s.includes(text)) || (x.pattern || "").includes(text)));
+    return this.rows.filter((x) => (scope === "all" || x.anomaly) && rowPasses(x, f, text));
+  }
+
+  /** The address row (report.ips.rows) of a session's client, by address; built once. */
+  _ipRowOf(x) {
+    if (!this._ipIdx) {
+      this._ipIdx = new Map();
+      for (const r of Array.isArray(this.r.ips?.rows) ? this.r.ips.rows : []) if (r && typeof r.ip === "string") this._ipIdx.set(r.ip, r);
+    }
+    const a = addrOf(x.entity);
+    return a ? this._ipIdx.get(a) || null : null;
+  }
+
+  /** The sessions of a graph scope (before any filter). */
+  _scopeRows({ scope = "anomalies", entity = null, campaign = null, cluster = null } = {}) {
+    if (scope === "entity") return this.rows.filter((x) => x.entity === entity);
+    if (scope === "campaign") return this.rows.filter((x) => x.campaign === campaign);
+    if (scope === "cluster") return this.rows.filter((x) => x.cluster === cluster);
+    if (scope === "all") return this.rows;
+    const flagged = new Set();
+    for (const x of this.rows) if (x.anomaly) flagged.add(x.entity);
+    return this.rows.filter((x) => flagged.has(x.entity));
   }
 
   static comparator(key = "risk", dir = "desc") {
@@ -390,37 +400,45 @@ export class ReportModel {
   ctxAssetMarks() { return assetMarksOf(this.r); }
 
   // ---------------------------------------------------------------- graph model (13.5)
-  /** scope: "anomalies" | "entity" | "campaign" | "cluster"; nodes and edges as columns. */
-  graph({ scope = "anomalies", entity = null, campaign = null, cluster = null, maxNodes = 5000, routesPerSession = 6 } = {}) {
-    maxNodes = Math.max(1, Math.min(VIEW_CAPS.graphNodes, Math.floor(Number(maxNodes)) || 5000));
-    let sel;
-    if (scope === "entity") sel = this.rows.filter((x) => x.entity === entity);
-    else if (scope === "campaign") sel = this.rows.filter((x) => x.campaign === campaign);
-    else if (scope === "cluster") sel = this.rows.filter((x) => x.cluster === cluster);
-    else {
-      const flagged = new Set(this.rows.filter((x) => x.anomaly).map((x) => x.entity));
-      sel = this.rows.filter((x) => flagged.has(x.entity));
-    }
+  /**
+   * scope: "anomalies" (every session of a flagged entity) | "all" | "entity" | "campaign" |
+   * "cluster"; filter: the graph filter (graphfilter.js normFilter keys), applied before the sort
+   * and the node cap. Nodes and edges as columns, attrs (typed arrays, -1 = not applicable) and
+   * their dict; matched / scope_total / drawn / dropped / capped say what was left out.
+   */
+  graph({ scope = "anomalies", entity = null, campaign = null, cluster = null, maxNodes = 5000, routesPerSession = 6, filter = null } = {}) {
+    maxNodes = clampNodes(maxNodes);
+    const all = this._scopeRows({ scope, entity, campaign, cluster });
+    const nf = normFilter(filter);
+    const layers = this._layers();
+    const ctx = { ipRow: (x) => this._ipRowOf(x), layers };
+    let sel = Object.keys(nf).length ? all.filter((x) => graphPasses(x, nf, ctx)) : all;
+    const matched = sel.length;
     sel = [...sel].sort((a, b) => (b.anomaly - a.anomaly) || ((b.risk ?? -1) - (a.risk ?? -1)) || cmpStr(a.sid, b.sid));
     const nodes = { id: [], label: [], kind: [], type: [], size: [], sid: [] };
     const idx = new Map();
     const edges = { src: [], dst: [], kind: [] };
+    const rowOf = [];                       // node -> its session row or address row source
+    const refused = { route: new Set(), host: new Set(), campaign: new Set(), cluster: new Set() };
     let dropped = 0;
-    const add = (id, label, kind, type, size, sid = null) => {
+    const add = (id, label, kind, type, size, sid = null, src = null) => {
       let i = idx.get(id);
       if (i !== undefined) { nodes.size[i] = Math.max(nodes.size[i], size); return i; }
-      if (nodes.id.length >= maxNodes) return -1;
+      if (nodes.id.length >= maxNodes) { refused[kind]?.add(id); return -1; }
       i = nodes.id.length; idx.set(id, i);
       nodes.id.push(id); nodes.label.push(label); nodes.kind.push(kind); nodes.type.push(type); nodes.size.push(size); nodes.sid.push(sid);
+      rowOf.push(src);
       return i;
     };
     const link = (a, b, kind) => { if (a >= 0 && b >= 0) { edges.src.push(a); edges.dst.push(b); edges.kind.push(kind); } };
     for (const x of sel) {
-      if (nodes.id.length >= maxNodes) { dropped++; continue; }
+      // room for the session and its client, or neither (no orphan client, no session without its owner)
+      const cid = `c:${x.entity}`, sidKey = `s:${x.sid}`;
+      const need = (idx.has(cid) ? 0 : 1) + (idx.has(sidKey) ? 0 : 1);
+      if (nodes.id.length + need > maxNodes) { dropped++; continue; }
       const type = x.types.includes("CLUSTER") ? "CLUSTER" : x.types.includes("OUTLIER") ? "OUTLIER" : x.types.includes("CAMPAIGN") ? "CAMPAIGN" : x.types.includes("PATTERN") ? "PATTERN" : "normal";
-      const c = add(`c:${x.entity}`, x.entity, "client", null, 6);
-      const s = add(`s:${x.sid}`, x.sid.split("@")[1] || x.sid, "session", type, x.anomaly ? 6 : 3.5, x.sid);
-      if (s < 0) { dropped++; continue; }
+      const c = add(cid, x.entity, "client", null, 6, null, x);
+      const s = add(sidKey, x.sid.split("@")[1] || x.sid, "session", type, x.anomaly ? 6 : 3.5, x.sid, x);
       link(c, s, "owns");
       const e = this.bySid.get(x.sid);
       const edgesOf = [...((e.an || e.res)?.edges || [])].sort((a, b) => (b.requests || 0) - (a.requests || 0) || cmpStr(`${a.host} ${a.route}`, `${b.host} ${b.route}`));
@@ -435,7 +453,121 @@ export class ReportModel {
     // de-duplicate edges (same pair and kind), deterministic order
     const seen = new Set(), E = { src: [], dst: [], kind: [] };
     edges.src.forEach((a, i) => { const b = edges.dst[i], k = `${Math.min(a, b)}:${Math.max(a, b)}:${edges.kind[i]}`; if (!seen.has(k)) { seen.add(k); E.src.push(a); E.dst.push(b); E.kind.push(edges.kind[i]); } });
-    return { nodes, edges: { src: Int32Array.from(E.src), dst: Int32Array.from(E.dst), kind: E.kind }, dropped, sessions: sel.length - dropped };
+    const { attrs, dict } = this._graphAttrs(nodes, rowOf, layers);
+    const drawn = sel.length - dropped;
+    return { nodes, edges: { src: Int32Array.from(E.src), dst: Int32Array.from(E.dst), kind: E.kind }, dropped, sessions: drawn,
+      drawn, matched, scope_total: all.length, maxNodes, filtered: Object.keys(nf).length > 0,
+      capped: { routes: refused.route.size, hosts: refused.host.size, campaigns: refused.campaign.size, clusters: refused.cluster.size },
+      attrs, dict };
+  }
+
+  /** The resource layers (report.assets.layers, else the default list). */
+  _layers() {
+    const l = this.r.assets?.layers;
+    return Array.isArray(l) && l.length && l.length <= 16 && l.every((x) => typeof x === "string") ? l : G_LAYERS;
+  }
+
+  /** Per-node typed attributes of a graph and their dictionaries (about 40 B a node). */
+  _graphAttrs(nodes, rowOf, layers) {
+    const N = nodes.id.length;
+    const attrs = {
+      anomaly: new Uint8Array(N), vr: new Int8Array(N).fill(-1), risk: new Int16Array(N).fill(-1), typ: new Uint8Array(N),
+      tier: new Int8Array(N).fill(-1), exec: new Int8Array(N).fill(-1), outcome: new Int8Array(N).fill(-1), ai: new Int8Array(N).fill(-1),
+      cisa: new Int8Array(N).fill(-1), camp: new Int32Array(N).fill(-1), clu: new Int32Array(N).fill(-1), ek: new Int8Array(N).fill(-1),
+      start: new Float64Array(N).fill(NaN), end: new Float64Array(N).fill(NaN), sig: new Uint32Array(N),
+      patPtr: new Uint32Array(N + 1), patIdx: null, ipf: new Uint16Array(N), esf: new Uint16Array(N),
+      resPtr: new Uint32Array(N + 1), resIdx: null, layer: new Uint16Array(N),
+    };
+    const pats = new Map(), camps = new Map(), clus = new Map(), kinds = new Map(), res = new Map(), sigCount = new Map();
+    const slot = (m, v) => { let i = m.get(v); if (i === undefined) { i = m.size; m.set(v, i); } return i; };
+    for (let i = 0; i < N; i++) if (nodes.kind[i] === "session") for (const g of new Set(rowOf[i].signals)) sigCount.set(g, (sigCount.get(g) || 0) + 1);
+    const signals = [...sigCount.entries()].sort((a, b) => b[1] - a[1] || cmpStr(a[0], b[0])).slice(0, SIG_BITS).map(([g]) => g);
+    const sigBit = new Map(signals.map((g, b) => [g, b]));
+    const patIdx = [], resIdx = [];
+    for (let i = 0; i < N; i++) {
+      const x = rowOf[i], kind = nodes.kind[i];
+      if (kind === "session") {
+        attrs.anomaly[i] = x.anomaly ? 1 : 0;
+        attrs.vr[i] = x.verdict ? G_VERDICTS.indexOf(x.verdict) : -1;
+        attrs.risk[i] = x.risk === null ? -1 : Math.max(-1, Math.min(32767, Math.round(x.risk)));
+        let t = 0;
+        G_TYPES.forEach((n, b) => { if (x.types.includes(n)) t |= 1 << b; });
+        attrs.typ[i] = t;
+        attrs.tier[i] = x.tier ? G_TIERS.indexOf(x.tier) : -1;
+        attrs.exec[i] = x.exec ? G_EXEC.indexOf(x.exec) : x.tier !== null ? G_EXEC.indexOf("unknown") : -1;
+        attrs.outcome[i] = x.outcome ? G_OUTCOMES.indexOf(x.outcome) : -1;
+        attrs.ai[i] = x.ai ? G_AI.indexOf(x.ai) : -1;
+        if (x.cisa) {
+          let c = CISA_BITS[x.cisa.strength] || CISA_BITS.weak;
+          if (x.cisa.ip === "attributed") c |= CISA_BITS.attributed;
+          else if (x.cisa.ip === "shared") c |= CISA_BITS.shared;
+          else if (x.cisa.ip === "claimed") c |= CISA_BITS.claimed;
+          attrs.cisa[i] = c;
+        }
+        for (const p of x.patterns) patIdx.push(slot(pats, p));
+        if (x.campaign) attrs.camp[i] = slot(camps, x.campaign);
+        if (x.cluster) attrs.clu[i] = slot(clus, x.cluster);
+        attrs.ek[i] = slot(kinds, x.kind);
+        attrs.start[i] = x.start; attrs.end[i] = x.end;
+        let sg = 0;
+        for (const g of x.signals) { const b = sigBit.get(g); sg = (b === undefined ? sg | SIG_OTHER : sg | (1 << b)) >>> 0; }
+        attrs.sig[i] = sg;
+      } else if (kind === "client") {
+        attrs.ek[i] = slot(kinds, x.kind);
+        const facts = clientFacts(this._ipRowOf(x), layers);
+        if (facts) {
+          attrs.ipf[i] = facts.ipf; attrs.esf[i] = facts.esf; attrs.layer[i] = facts.layer;
+          for (const n of facts.res) resIdx.push(slot(res, n));
+        }
+      }
+      attrs.patPtr[i + 1] = patIdx.length;
+      attrs.resPtr[i + 1] = resIdx.length;
+    }
+    attrs.patIdx = Int32Array.from(patIdx);
+    attrs.resIdx = Int32Array.from(resIdx);
+    const keys = (m) => [...m.keys()];
+    return { attrs, dict: { patterns: keys(pats), campaigns: keys(camps), clusters: keys(clus), signals, kinds: keys(kinds), resources: keys(res), layers } };
+  }
+
+  /**
+   * The graph filter menus of a scope: counts per option (sessions), the resources (top 50 of N, by
+   * sessions), layers, the time extent and 48 start-histogram bins, and what the run can answer.
+   */
+  graphFacets({ scope = "anomalies", entity = null, campaign = null, cluster = null } = {}) {
+    const rows = this._scopeRows({ scope, entity, campaign, cluster });
+    const layers = this._layers();
+    const count = (f) => { const m = new Map(); for (const x of rows) for (const v of new Set([].concat(f(x)))) if (v) m.set(v, (m.get(v) || 0) + 1); return [...m.entries()].sort((a, b) => b[1] - a[1] || cmpStr(a[0], b[0])); };
+    const facts = new Map();
+    const factsOf = (x) => { if (!facts.has(x.entity)) facts.set(x.entity, clientFacts(this._ipRowOf(x), layers)); return facts.get(x.entity); };
+    const resAll = count((x) => factsOf(x)?.res || []);
+    let t0 = Infinity, t1 = -Infinity;
+    for (const x of rows) { if (x.start < t0) t0 = x.start; if (x.end > t1) t1 = x.end; }
+    const BINS = 48;
+    const bins = new Array(BINS).fill(0);
+    if (rows.length) {
+      const w = Math.max(1, (t1 - t0) / BINS);
+      for (const x of rows) bins[Math.min(BINS - 1, Math.max(0, Math.floor((x.start - t0) / w)))]++;
+    } else { t0 = null; t1 = null; }
+    const ips = Array.isArray(this.r.ips?.rows) ? this.r.ips.rows : [];
+    const c = ctxOf(this.r);
+    return {
+      scope_total: rows.length,
+      verdicts: count((x) => x.verdict), types: count((x) => x.types), tiers: count((x) => x.tier),
+      exec: count((x) => (x.tier !== null ? x.exec || "unknown" : x.exec)), outcomes: count((x) => (x.tier !== null ? x.outcome || "none" : null)),
+      ai: count((x) => x.ai), cisa: count((x) => (x.cisa ? ["any", x.cisa.strength || "weak", CISA_ROLE_KEY[x.cisa.ip] || null] : null)),
+      patterns: count((x) => x.patterns), campaigns: count((x) => x.campaign), clusters: count((x) => x.cluster),
+      signals: count((x) => x.signals), kinds: count((x) => x.kind),
+      baseline: count((x) => { const f = factsOf(x); return f ? G_BASELINE_OF(f.ipf) : null; }),
+      es: c ? count((x) => { const f = factsOf(x); return f ? G_ES.filter((k, b) => f.esf & (1 << b)) : []; }) : [],
+      esOptions: c ? ctxFilterOptions(c) : [],
+      resources: resAll.slice(0, 50), resources_total: resAll.length,
+      layers: count((x) => { const f = factsOf(x); return f ? layers.filter((l, b) => f.layer & (1 << b)) : []; }),
+      time: { from: t0, to: t1, bins },
+      window: this.r.window || null,
+      compared: ips.some((x) => x && G_BASELINE.includes(x.baseline)),
+      hasCisa: !!this.r.cisa, hasContext: !!c,
+      cold: this.r.target?.baseline === "none",
+    };
   }
 
   // ---------------------------------------------------------------- vectors for the archetype map
@@ -521,6 +653,83 @@ export function parseReportText(text) {
   const results = t.split(/\r?\n/).filter((l) => l.trim()).map((l) => JSON.parse(l));
   if (!results.length || typeof results[0].session_id !== "string") throw new Error("not a webprint report or results JSONL");
   return { anomalies: results.filter((x) => x.types?.length), results, sessions: results.length };
+}
+
+/** a filter value as a list: one value, a list of values, or none (no filter) */
+const anyOf = (v, pred) => (Array.isArray(v) ? v.length === 0 || v.some(pred) : !v || pred(v));
+const ANY_TIER = (x, t) => x.tier === t || (t === "ge_medium" && (x.tier === "high" || x.tier === "medium"));
+const ANY_EXEC = (x, e) => x.exec === e || (e === "unknown" && x.exec === null && x.tier !== null);
+
+/**
+ * The session predicate shared by the Anomalies filter, the graph filter and the facets: every
+ * key is one value or a list of values (any of them). `text` is the lower-cased free text.
+ */
+export function rowPasses(x, f, text = String(f?.text || "").trim().toLowerCase()) {
+  return anyOf(f.type, (t) => x.types.includes(t))
+    && anyOf(f.verdict, (v) => x.verdict === v)
+    && anyOf(f.kind, (k) => x.kind === k)
+    && anyOf(f.pattern, (p) => x.patterns.includes(p))
+    && anyOf(f.campaign, (c) => x.campaign === c)
+    && anyOf(f.cluster, (c) => x.cluster === c)
+    && anyOf(f.archetype, (a) => x.archetype === a)
+    && anyOf(f.signal, (g) => x.signals.includes(g))
+    && anyOf(f.cisa, (c) => cisaWant(x.cisa, c))
+    && anyOf(f.exec, (e) => ANY_EXEC(x, e))
+    && anyOf(f.tier, (t) => ANY_TIER(x, t))
+    && anyOf(f.ai, (a) => x.ai === a)
+    && (!f.sessions || f.sessions.includes(x.sid))
+    && (f.minRisk === undefined || f.minRisk === null || (x.risk ?? 0) >= f.minRisk)
+    && (!text || x.entity.toLowerCase().includes(text) || x.sid.toLowerCase().includes(text) || x.display.toLowerCase().includes(text)
+      || x.signals.some((s) => s.includes(text)) || (x.pattern || "").includes(text));
+}
+
+const CISA_ROLE_KEY = { attributed: "attributed", shared: "shared_egress", claimed: "claimed" };
+const G_BASELINE_OF = (ipf) => (ipf & IPF.new ? "new" : ipf & IPF.new_in_known_net ? "new_in_known_net" : ipf & IPF.returning ? "returning" : null);
+/** maxNodes of a graph: [100, VIEW_CAPS.graphNodes] (20 000), 5 000 when unusable. */
+export const clampNodes = (n) => Math.max(100, Math.min(VIEW_CAPS.graphNodes, Math.floor(Number(n)) || 5000));
+
+/** The address of an "ip:<a>[|ua]" entity, else null. */
+function addrOf(entity) {
+  return typeof entity === "string" && entity.startsWith("ip:") ? entity.slice(3).split("|", 1)[0] : null;
+}
+
+/** The ES filter bits, the baseline and flag bits, the resources and layers of an address row (graph attrs). */
+function clientFacts(row, layers) {
+  if (!row) return null;
+  let ipf = IPF.row;
+  if (row.baseline && IPF[row.baseline]) ipf |= IPF[row.baseline];
+  if (row.cisa) ipf |= IPF.cisa;
+  if ((row.success_after_block || 0) > 0) ipf |= IPF.sab;
+  if (row.direct_to_origin) ipf |= IPF.direct;
+  let esf = 0;
+  if (row.ctx) G_ES.forEach((k, b) => { if (ctxWant(row, k)) esf |= 1 << b; });
+  const res = [];
+  let layer = 0;
+  for (const r of Array.isArray(row.resources) ? row.resources.slice(0, RES_PER_IP) : []) {
+    const name = String(r?.name || r?.id || "");
+    if (name && !res.includes(name)) res.push(name);
+    const li = layers.indexOf(r?.type);
+    layer |= 1 << (li >= 0 ? li : Math.max(0, layers.indexOf("other")));
+  }
+  return { ipf, esf, res, layer };
+}
+
+/** graphPasses: rowPasses (the session keys of the graph filter, normFilter form) plus outcome,
+ * time overlap and the client joins (baseline, ES, resource, layer) through `ipRow(x)`. */
+export function graphPasses(x, f, ctx) {
+  if (!f) return true;
+  if (!rowPasses(x, f, "")) return false;
+  if (f.outcome && !f.outcome.some((o) => (o === "none" ? !x.outcome : x.outcome === o))) return false;
+  if (f.from !== undefined && !(x.end >= f.from)) return false;
+  if (f.to !== undefined && !(x.start <= f.to)) return false;
+  if (!hasClientFilter(f)) return true;
+  const facts = clientFacts(ctx.ipRow(x), ctx.layers);
+  if (!facts) return false;
+  if (f.baseline && !f.baseline.some((b) => G_BASELINE.includes(b) && (facts.ipf & IPF[b]))) return false;
+  if (f.es && !f.es.some((e) => { const b = G_ES.indexOf(e); return b >= 0 && (facts.esf & (1 << b)); })) return false;
+  if (f.resource && !facts.res.includes(f.resource)) return false;
+  if (f.layer && !f.layer.some((l) => { const b = ctx.layers.indexOf(l); return b >= 0 && (facts.layer & (1 << b)); })) return false;
+  return true;
 }
 
 /** The execution cell of a row: from the anomaly's classification, else the results row's cls */

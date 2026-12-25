@@ -144,7 +144,8 @@ test("time lapse: drawer from Threat IPs, focus trap, hash, chart and table, pla
     assert.ok(found, "a node of the address offers the time lapse");
     await page.click('[data-testid="graph-timelapse"]');
     await page.waitForSelector('[data-testid="ip-drawer"] [data-testid="timelapse"]', { timeout: 60000 });
-    assert.equal(await page.evaluate(() => location.hash), `#graph?tl=${IP}`);
+    // the graph's own state (its scope) rides along; tl is the one validated address
+    assert.equal(await page.evaluate(() => location.hash), `#graph?scope=entity&id=ip%3A${IP}&tl=${IP}`);
     await page.click('[data-testid="ip-drawer-close"]');
     await page.waitForSelector('[data-testid="ip-drawer"]', { state: "detached" });
     assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("data-testid")), "graph-timelapse");

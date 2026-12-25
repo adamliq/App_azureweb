@@ -1421,8 +1421,40 @@ sigma (WebGL) graph of client → session → route / host / backend, session �
 session → campaign, with node shapes per anomaly type (fortiprint's SDF shapes). ForceAtlas2 and
 noverlap run in a pool worker (graphology layouts are pure functions). Scopes: anomalies (the
 flagged entities and their other sessions), one entity, one campaign, one cluster. Capped at
-`maxNodes` (default 5 000) with anomalies first. With no WebGL2 (GPU-less VDI) the view shows an
+`maxNodes` (default 5 000, clamped to 100..20 000 in the model and the input) with anomalies first. With no WebGL2 (GPU-less VDI) the view shows an
 adjacency table instead and says why.
+
+**Filtering** (`ui/model/graphfilter.js`, `ReportModel.graph({filter})`, `graphFacets`). Scopes
+add "All sessions" (every session, references only). One filter object narrows sessions
+(verdict, min risk, type, attack tier with "Medium or higher", execution with unknown always
+offered, outcome, AI, CISA, pattern, signal, campaign, cluster, entity kind, start/end overlap)
+and their client addresses through `report.ips.rows` (seen before, Splunk context, resource,
+layer). `rowPasses` is the one session predicate the Anomalies filter, the graph and the facets
+share. Two modes:
+
+* **Instant**: `visible()` over the drawn graph. Sessions pass the mask (their client's address
+  filters included); clients, routes, hosts, campaigns and clusters show when a shown session
+  reaches them; kind toggles, the neighbourhood of the selection (depth 1-3) and "hide isolated"
+  apply after that; a link shows when both ends do. The view sets sigma's `isHidden` (Hide) or a
+  custom `isDimmed` (Dim) state with explicit `visibility` styles for nodes and edges: no graph
+  attribute writes, no relayout. Hidden nodes are neither drawn nor picked; label placement and
+  the selection highlight skip them. O(N + E) per change over typed `attrs` (about 40 B a node,
+  -1 = not applicable) and a CSR index (8 B a link direction).
+* **"Lay out filtered set"**: the model filters before the sort and the node cap and the render
+  worker lays out only that set; the same scope, filter and maxNodes give the same nodes and the
+  same seeded layout. The footer says which layout is shown.
+
+The node cap checks for room for a session and its client together, so neither is drawn without
+the other; refused routes, hosts, campaigns and clusters are counted (`capped`). The status line
+(`role="status"`, polite) reads "Showing n of N nodes and e of E links · m of S drawn sessions
+match · d sessions in scope not drawn (node cap C)." The Table view (Nodes and Links tabs, shown
+or every drawn item, CSV through `csvCell`) is always available, is the default under forced
+colours and replaces the canvas without WebGL2. The canvas is `role="img"` with a label naming
+Find (a combobox over shown labels, at most 20 matches) and the Table view. `#graph?...` carries
+the scope, the filters and the view options; every value is validated (strict IPs only, enums,
+ranges, code-point caps; `from`/`to` clamped to the report window), unknown keys are ignored and
+invalid ones dropped with one notice. Log-derived labels never enter the hash except a scope id
+the analyst chose.
 
 ### 13.6 Data
 

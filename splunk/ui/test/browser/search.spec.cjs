@@ -146,7 +146,7 @@ test("search: IP, CIDR, entity id, invalid input, not found, graph and the table
 
     // Show in graph: graph scope "One entity" on the IP
     await page.click('button:has-text("Show in graph")');
-    await page.waitForFunction(() => location.hash === "#graph");
+    await page.waitForFunction(() => location.hash === "#graph" || location.hash.startsWith("#graph?"));
     assert.equal(await page.getAttribute('.wp-seg button:has-text("One entity")', "aria-pressed"), "true");
     assert.equal(await page.inputValue('input[aria-label="Scope id"]'), "ip:203.0.113.150");
 

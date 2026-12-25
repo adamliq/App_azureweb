@@ -59,7 +59,8 @@ async function jsx() {
     `export { NotableLinks } from ${src("ui/components/ContextPanel.jsx")};`,
     `export { tickMs, trapNext, tlAriaLabel, tlUnavailableText, TL_TICK_MS, TL_REDUCED_TICK_MS } from ${src("ui/components/IpTimelapse.jsx")};`,
     `export { ipTimelapseOption, tlCursorArea, TL_LANES } from ${src("ui/charts.jsx")};`,
-    `export { nodeAddress } from ${src("ui/views/graph.jsx")};`,
+    `export { nodeAddress, initialGraphState } from ${src("ui/views/graph.jsx")};`,
+    `export { graphPref, setGraphPref } from ${src("ui/app.jsx")};`,
   ].join("\n"));
   const out = join(dir, "out.mjs");
   await build({
@@ -167,7 +168,7 @@ test("graph columns are consistent and deterministic", () => {
   for (let i = 0; i < g.edges.src.length; i++) assert.ok(g.edges.src[i] < n && g.edges.dst[i] < n);
   assert.deepEqual(M().graph({}), g);
   const small = M().graph({ maxNodes: 50 });
-  assert.ok(small.nodes.id.length <= 50 + 64, "maxNodes bounds sessions");
+  assert.ok(small.nodes.id.length <= 100, "maxNodes (clamped to at least 100) bounds every node");
   assert.ok(small.dropped > 0);
 });
 
@@ -1354,4 +1355,28 @@ test("time lapse UI helpers: playback ticks, the focus trap, the chart option, t
   assert.equal(nodeAddress(g, "bad"), null);
   assert.equal(nodeAddress(g, "h"), null);
   assert.equal(nodeAddress(g, "missing"), null);
+});
+
+test("the #graph hash: parseHash validates it, hashOf writes the view's state, and the view starts from it", async () => {
+  const { parseHash, hashOf, setGraphPref, initialGraphState } = await jsx();
+  const ok = parseHash("#graph?scope=entity&id=ip%3A203.0.113.150&v=likely_malicious&risk=40&mode=dim&k=c,s&d=1&max=8000&q=admin&tl=203.0.113.150");
+  assert.equal(ok.graphInvalid, false);
+  assert.equal(ok.tl, "203.0.113.150");
+  assert.deepEqual(ok.graph.filter, { verdict: ["likely_malicious"], minRisk: 40 });
+  assert.deepEqual(ok.graph.view, { mode: "dim", kinds: ["client", "session"], depth: 1 });
+  const forged = parseHash(`#graph?scope=entity&id=ip%3A999.1.1.1&q=${"x".repeat(500)}&v=benign`);
+  assert.equal(forged.graphInvalid, true);
+  assert.equal(forged.graph.id, null);
+  assert.equal(forged.graph.q, null);
+  assert.deepEqual(forged.graph.filter, { verdict: ["benign"] });
+  assert.equal(parseHash("#ips?v=evil").graphInvalid, false, "only the graph tab reads graph keys");
+  const st = initialGraphState(forged.graph, null);
+  assert.equal(st.scope, "anomalies", "a scope whose id was dropped falls back to flagged entities");
+  assert.equal(st.max, 5000);
+  setGraphPref(ok.graph);
+  const h = hashOf("graph", { tl: "203.0.113.150" });
+  assert.deepEqual(parseHash(h).graph, { ...ok.graph, tl: null });
+  assert.equal(parseHash(h).tl, "203.0.113.150");
+  setGraphPref(null);
+  assert.equal(hashOf("graph", {}), "#graph");
 });

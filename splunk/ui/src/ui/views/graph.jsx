@@ -1,18 +1,27 @@
 // Graph (DESIGN.md 13.5): sigma (WebGL) graph of client → session → route → host, session →
 // campaign and cluster, with shapes per anomaly type. ForceAtlas2 and noverlap run in the render
-// worker. Without WebGL2 (GPU-less VDI) the view shows an adjacency table and says why.
-import { useContext, useEffect, useMemo, useRef, useState } from "preact/hooks";
+// worker. Filters work in two modes: instantly, as sigma isHidden / isDimmed states over the drawn
+// graph (graphfilter.js visible(); no relayout, no graph rebuild), or "Lay out filtered set", which
+// asks the model for the filtered graph. The Table view is always available (the default under
+// forced colours, and the only view without WebGL2).
+import { useContext, useEffect, useMemo, useRef, useState, useCallback } from "preact/hooks";
 import Graph from "graphology";
 import Sigma from "sigma";
 import { sdfCircle, sdfDiamond, sdfTriangle, sdfSquare } from "sigma/rendering";
-import { Ctx, NoRun } from "../app.jsx";
-import { Card, Seg, Empty } from "../components/basic.jsx";
+import { Ctx, NoRun, graphPref, setGraphPref, hashOf } from "../app.jsx";
+import { Card, Seg, Empty, forcedColors, reducedMotion } from "../components/basic.jsx";
 import { VirtualTable } from "../components/VirtualTable.jsx";
-import { themeVars } from "../charts.jsx";
+import { Chart, themeVars, graphTimeOption } from "../charts.jsx";
 import { fmtNum } from "../format.js";
+import { download } from "../download.js";
 import { investigateQuery } from "../model/lookup.js";
-import { VIEW_CAPS } from "../model/report.js";
+import { VIEW_CAPS, csvCell, clampNodes } from "../model/report.js";
 import { strictIp } from "../model/timeline.js";
+import { buildIndex, visible, search, statusText, normFilter, activeCount, shownDegree, nodeRows, linkRows, NODE_COLS, LINK_COLS,
+  canvasLabel, clampTime, validScopeId, PRESETS, G_KINDS, G_VERDICTS, G_TYPES, G_TIERS, G_EXEC, G_OUTCOMES, G_AI, G_CISA,
+  G_BASELINE, MAX_NODES_MIN } from "../model/graphfilter.js";
+import { VERDICT_LABEL, TYPE_LABEL, TIER_LABEL, EXEC_SHORT, OUTCOME_LABEL, AI_LABEL, CISA_STRENGTH_LABEL, BASELINE_LABEL,
+  KIND_LABEL, sigLabel, humanize, patternInfo } from "../labels.js";
 
 /** The address a node's time lapse is for: a client "ip:<a>[|ua]" node, or a session node's client
  * (its "owns" neighbour); null for anything that is not one exact IP. */
@@ -76,21 +85,162 @@ function toGraphology(data, pos, t) {
       z: kind === "session" && type !== "normal" ? 4 : kind === "host" ? 3 : 1, kind, type, nid: data.nodes.id[i], sid: data.nodes.sid[i],
     });
   }
+  // edge keys are the edge index, so the filter's edge mask maps onto sigma states directly
   for (let e = 0; e < data.edges.src.length; e++) {
     const a = String(data.edges.src[e]), b = String(data.edges.dst[e]);
     if (a === b || g.hasEdge(a, b)) continue;
     const k = data.edges.kind[e];
-    g.addEdge(a, b, { size: k === "cluster" || k === "campaign" ? 1.4 : 0.7, color: k === "cluster" ? t.s3 : k === "campaign" ? t.s5 : t.grid, kind: k });
+    g.addEdgeWithKey(String(e), a, b, { size: k === "cluster" || k === "campaign" ? 1.4 : 0.7, color: k === "cluster" ? t.s3 : k === "campaign" ? t.s5 : t.grid, kind: k });
   }
   return g;
 }
 
+const KIND_TEXT = { client: "Clients", session: "Sessions", route: "Routes", host: "Hosts", campaign: "Campaigns", cluster: "Clusters" };
+const SCOPES = [["anomalies", "Flagged entities"], ["all", "All sessions"], ["entity", "One entity"], ["campaign", "One campaign"], ["cluster", "One cluster"]];
+const CISA_TEXT = { any: "Any CISA hit", strong: CISA_STRENGTH_LABEL.strong, medium: CISA_STRENGTH_LABEL.medium, weak: CISA_STRENGTH_LABEL.weak,
+  attributed: "Attributed", shared_egress: "Shared egress", claimed: "Claimed only" };
+const LAYER_TEXT = { frontdoor: "Front Door", waf: "WAF", apim: "API Management", appservice: "App Service", other: "Other" };
+const AI_HINT = "Confirmed only from host telemetry; a user-agent claim is never attribution.";
+const BINS = 48;
+const DEFAULT_VIEW = { mode: "hide", kinds: G_KINDS, depth: 0, isolated: false };
+const utc = (t) => (Number.isFinite(t) ? `${new Date(t * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC` : "");
+const countOf = (pairs) => new Map(pairs || []);
+
+/** The graph state a link or an earlier visit left (validated by parseHash), with defaults. */
+export function initialGraphState(pref, window = null) {
+  const p = pref || {};
+  const scope = p.scope || "anomalies";
+  const needsId = scope === "entity" || scope === "campaign" || scope === "cluster";
+  const id = needsId ? validScopeId(scope, p.id) : null;
+  return {
+    scope: needsId && !id ? "anomalies" : scope, arg: id || "", filter: normFilter(clampTime(p.filter || {}, window)),
+    view: { ...DEFAULT_VIEW, ...(p.view || {}) }, max: clampNodes(p.max || 5000), q: typeof p.q === "string" ? p.q : "",
+  };
+}
+
+/** One checkbox group of a multi-value filter key: options [value, label, count, disabled reason]. */
+function Checks({ legend, value = [], options, onChange, hint = null, testId }) {
+  const set = new Set(value);
+  return (
+    <fieldset class="wp-gf-group" data-testid={testId}>
+      <legend>{legend}</legend>
+      {options.map(([v, label, n, why]) => (
+        <label class="wp-check" key={v} title={why || undefined}>
+          <input type="checkbox" checked={set.has(v)} disabled={!!why && !set.has(v)}
+            onChange={(e) => { const next = new Set(set); if (e.currentTarget.checked) next.add(v); else next.delete(v); onChange([...next]); }} />
+          {label}{n !== undefined && n !== null && <span class="wp-muted"> {fmtNum(n)}</span>}{why && <span class="wp-small wp-muted"> ({why})</span>}
+        </label>))}
+      {hint && <div class="wp-small wp-muted">{hint}</div>}
+    </fieldset>
+  );
+}
+
+/** A single-value filter key as a select with counts ("Any" clears it). */
+function Pick({ label, value, pairs, onChange, name = (v) => v, testId, total = null }) {
+  return (
+    <label class="wp-check wp-gf-pick">{label}
+      <select class="wp-input" value={value || ""} data-testid={testId} onChange={(e) => onChange(e.currentTarget.value || null)}>
+        <option value="">Any</option>
+        {value && !(pairs || []).some(([v]) => v === value) && <option value={value}>{name(value)}</option>}
+        {(pairs || []).map(([v, n]) => <option value={v} key={v}>{name(v)} ({fmtNum(n)})</option>)}
+      </select>
+      {total !== null && total > (pairs || []).length && <span class="wp-small wp-muted">{fmtNum((pairs || []).length)} of {fmtNum(total)}</span>}
+    </label>
+  );
+}
+
+/** The Find combobox: up to 20 shown nodes whose label contains the text; Enter selects one. */
+function FindBox({ data, vis, q, setQ, onPick }) {
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(0);
+  const hits = useMemo(() => (data ? search(data, q, vis, 20) : []), [data, q, vis]);
+  const id = "wp-graph-find-list";
+  const pick = (h) => { if (h) { onPick(h.i); setOpen(false); } };
+  return (
+    <div class="wp-gf-find">
+      <input class="wp-input" role="combobox" aria-label="Find a node" aria-autocomplete="list" aria-expanded={open && hits.length ? "true" : "false"}
+        aria-controls={id} aria-activedescendant={open && hits[active] ? `${id}-${hits[active].i}` : undefined} value={q} placeholder="label contains" maxLength={64}
+        data-testid="graph-find" onInput={(e) => { setQ(e.currentTarget.value); setOpen(true); setActive(0); }}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowDown") { e.preventDefault(); setOpen(true); setActive((a) => Math.min(hits.length - 1, a + 1)); }
+          else if (e.key === "ArrowUp") { e.preventDefault(); setActive((a) => Math.max(0, a - 1)); }
+          else if (e.key === "Enter") { e.preventDefault(); pick(hits[active]); }
+          else if (e.key === "Escape") { setOpen(false); }
+        }} onBlur={() => setTimeout(() => setOpen(false), 150)} />
+      {open && hits.length > 0 && <ul class="wp-gf-list" role="listbox" id={id} aria-label="Matching nodes">
+        {hits.map((h, k) => <li role="option" id={`${id}-${h.i}`} key={h.i} aria-selected={k === active ? "true" : "false"}
+          onMouseDown={(e) => { e.preventDefault(); pick(h); }}><span class="wp-muted">{h.kind}</span> <span class="wp-mono">{h.label}</span></li>)}
+      </ul>}
+      {q && !hits.length && <div class="wp-small wp-muted">No shown node matches.</div>}
+    </div>
+  );
+}
+
+/** The time strip (a 40 px brush chart) and its keyboard equivalent, From / To over the 48 bins. */
+function TimeFilter({ time, filter, onRange, theme }) {
+  const t0 = time?.from, t1 = time?.to;
+  const ok = Number.isFinite(t0) && Number.isFinite(t1) && t1 >= t0;
+  const w = ok ? Math.max(1, (t1 - t0) / BINS) : 1;
+  // from / to are whole seconds at bin edges (floor and ceil), so a bin is read back by rounding
+  const binOf = (t, dflt) => (typeof t === "number" && ok ? Math.max(0, Math.min(BINS - 1, Math.round((t - t0) / w))) : dflt);
+  const a = binOf(filter.from, 0), b = typeof filter.to === "number" && ok ? Math.max(0, Math.min(BINS - 1, Math.round((filter.to - t0) / w) - 1)) : BINS - 1;
+  const inst = useRef(null);
+  const cb = useRef(null);
+  cb.current = (i0, i1) => {
+    const lo = Math.max(0, Math.min(i0, i1)), hi = Math.min(BINS - 1, Math.max(i0, i1));
+    onRange(lo <= 0 ? null : Math.floor(t0 + lo * w), hi >= BINS - 1 ? null : Math.ceil(t0 + (hi + 1) * w));
+  };
+  const option = useMemo(() => (ok ? graphTimeOption({ bins: time.bins }) : null), [time, theme]);
+  const paint = (c) => {
+    if (!c) return;
+    c.dispatchAction({ type: "takeGlobalCursor", key: "brush", brushOption: { brushType: "lineX", brushMode: "single" } });
+    c.dispatchAction({ type: "brush", areas: a === 0 && b === BINS - 1 ? [] : [{ brushType: "lineX", xAxisIndex: 0, coordRange: [a, b] }] });
+  };
+  const onReady = useCallback((c) => {
+    inst.current = c;
+    if (!c) return;
+    c.off("brushEnd");
+    c.on("brushEnd", (ev) => {
+      const area = ev?.areas?.[0];
+      if (!area) { cb.current(0, BINS - 1); return; }
+      const r = area.coordRange || [0, BINS - 1];
+      cb.current(Math.round(r[0]), Math.round(r[1]));
+    });
+    paint(c);
+  }, []);
+  useEffect(() => { paint(inst.current); }, [a, b]);
+  if (!ok) return <div class="wp-small wp-muted">No session times in this scope.</div>;
+  const at = (i) => utc(t0 + i * w), end = (i) => utc(t0 + (i + 1) * w);
+  return (
+    <div class="wp-gf-time">
+      <Chart option={option} height={40} onReady={onReady} label={`Session starts in ${BINS} bins from ${utc(t0)} to ${utc(t1)}; drag to choose a time range, or use From and To.`} testId="graph-time-strip" />
+      <div class="wp-row">
+        <label class="wp-check">From <input type="range" min="0" max={BINS - 1} step="1" value={a} aria-valuetext={at(a)} data-testid="graph-from"
+          onInput={(e) => cb.current(Number(e.currentTarget.value), Math.max(Number(e.currentTarget.value), b))} /></label>
+        <label class="wp-check">To <input type="range" min="0" max={BINS - 1} step="1" value={b} aria-valuetext={end(b)} data-testid="graph-to"
+          onInput={(e) => cb.current(Math.min(a, Number(e.currentTarget.value)), Number(e.currentTarget.value))} /></label>
+      </div>
+      <div class="wp-small wp-muted" data-testid="graph-time-text">{at(a)} {"\u2013"} {end(b)}</div>
+    </div>
+  );
+}
+
 export function GraphView() {
   const { api, run, render, runOp, focus, setFocus, openSession, openCampaign, toast, setTab, theme, investigate, openIpDrawer = null } = useContext(Ctx);
-  const [scope, setScope] = useState("anomalies");
-  const [arg, setArg] = useState("");
-  const [maxNodes, setMaxNodes] = useState(5000);
+  const init = useMemo(() => initialGraphState(graphPref(), run?.window), []);
+  const [scope, setScope] = useState(init.scope);
+  const [arg, setArg] = useState(init.arg);
+  const [maxNodes, setMaxNodes] = useState(init.max);
+  const [filter, setFilter] = useState(init.filter);        // what the controls show
+  const [applied, setApplied] = useState(init.filter);      // what the graph shows (text, slider and brush: 150 ms later)
+  const [view, setView] = useState(init.view);
+  const [q, setQ] = useState(init.q);
+  const [panel, setPanel] = useState(false);
+  const [table, setTable] = useState(() => forcedColors());
+  const [tableTab, setTableTab] = useState("nodes");
+  const [tableAll, setTableAll] = useState(false);
   const [data, setData] = useState(null);
+  const [facets, setFacets] = useState(null);
   const [selected, setSelected] = useState(null);
   const [labelled, setLabelled] = useState(null);
   const [glError, setGlError] = useState(() => (hasWebGL2() ? null : "This browser has no WebGL2 (often a virtual desktop without a GPU)."));
@@ -98,6 +248,9 @@ export function GraphView() {
   const sigma = useRef(null);
   const graphRef = useRef(null);
   const highlightRef = useRef(null);
+  const applyRef = useRef(null);
+  const debounce = useRef(0);
+  const forced = useMemo(() => forcedColors(), []);
   const close = () => { setSelected(null); highlightRef.current?.(null); };
   useEffect(() => {
     if (!selected) return undefined;
@@ -105,20 +258,33 @@ export function GraphView() {
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [selected]);
+  useEffect(() => () => clearTimeout(debounce.current), []);
 
-  const draw = async (sc = scope, a = arg) => {
-    if (sc !== "anomalies" && !a) { toast("Enter an entity, campaign or cluster id first", "warn"); return; }
+  /** Change filter keys: selects apply now, text / slider / brush after 150 ms. */
+  const patch = (p, { later = false } = {}) => {
+    setFilter((f) => {
+      const next = normFilter({ ...f, ...p });
+      clearTimeout(debounce.current);
+      if (later) debounce.current = setTimeout(() => setApplied(next), 150); else setApplied(next);
+      return next;
+    });
+  };
+  const clearFilters = () => { clearTimeout(debounce.current); setFilter({}); setApplied({}); };
+
+  const scopeArgs = (sc, a) => ({ scope: sc, entity: sc === "entity" ? a : null, campaign: sc === "campaign" ? a : null, cluster: sc === "cluster" ? a : null });
+  const draw = async (sc = scope, a = arg, { filtered = false } = {}) => {
+    if ((sc === "entity" || sc === "campaign" || sc === "cluster") && !a) { toast("Enter an entity, campaign or cluster id first", "warn"); return; }
     try {
       const d = await runOp("graph", async () => {
-        const args = { scope: sc, maxNodes, entity: sc === "entity" ? a : null, campaign: sc === "campaign" ? a : null, cluster: sc === "cluster" ? a : null };
+        const args = { ...scopeArgs(sc, a), maxNodes, ...(filtered ? { filter: applied } : {}) };
         const g = await api.q("graph", args);
         const n = g.nodes.id.length;
         const pos = g.pos || (await render.op("layout", { n, src: g.edges.src, dst: g.edges.dst, size: Float32Array.from(g.nodes.size) })).pos;
-        return { ...g, pos };
+        return { ...g, pos, layoutFiltered: filtered };
       });
       setSelected(null);
       setData(d);
-      if (d.dropped) toast(`Showing ${fmtNum(d.nodes.id.length)} nodes; ${fmtNum(d.dropped)} sessions were left out (raise the limit or narrow the scope)`, "warn");
+      if (api.can("graphFacets")) api.q("graphFacets", scopeArgs(sc, a)).then(setFacets, () => setFacets(null));
     } catch { /* toast shown */ }
   };
 
@@ -132,32 +298,50 @@ export function GraphView() {
     } else if (!data) draw();
   }, [run?.runId, focus.graph]);
 
+  // the hash (#graph?...): scope, filters and view options, written 300 ms after a change
   useEffect(() => {
-    if (!data || !container.current || glError) return undefined;
+    setGraphPref({ scope, id: arg, filter: applied, view, max: maxNodes, q });
+    const tm = setTimeout(() => { try { history.replaceState(null, "", hashOf("graph", { tl: focus.tl })); } catch { /* sandboxed */ } }, 300);
+    return () => clearTimeout(tm);
+  }, [scope, arg, applied, view, maxNodes, q, focus.tl]);
+
+  const index = useMemo(() => (data ? buildIndex(data) : null), [data]);
+  const selIdx = selected !== null && selected !== undefined ? Number(selected) : null;
+  const vis = useMemo(() => (data && index ? visible(index, data, applied, view, view.depth ? selIdx : null) : null),
+    [data, index, applied, view, view.depth ? selIdx : null]);
+  const deg = useMemo(() => (index && vis ? shownDegree(index, vis) : null), [index, vis]);
+  const showCanvas = !glError && !table;
+
+  useEffect(() => {
+    if (!data || !container.current || !showCanvas) return undefined;
     const t = themeVars();
     const halo = t.dark ? "rgba(25,25,25,0.82)" : "rgba(255,255,255,0.82)";
     const g = toGraphology(data, data.pos, t);
     graphRef.current = g;
     let s;
+    const off = (st) => st.isHidden || st.isDimmed;
     try {
       s = new Sigma(g, container.current, {
         primitives: { nodes: { shapes: [sdfCircle(), sdfSquare(), sdfDiamond(), sdfTriangle()] } },
         styles: {
           nodes: {
             x: { attribute: "x" }, y: { attribute: "y" }, shape: { attribute: "shape", defaultValue: "circle" },
+            // the app replaces sigma's default styles, so hiding is declared here (hidden nodes are not drawn or picked)
+            visibility: (a, st) => (st.isHidden ? "hidden" : "visible"),
             size: (a, st) => (st.isHovered ? a.size * 1.35 : a.size),
-            color: (a, st, gs) => (gs.hasHighlighted && !st.isHighlighted ? t.grid : a.color),
+            color: (a, st, gs) => (st.isDimmed || (gs.hasHighlighted && !st.isHighlighted) ? t.grid : a.color),
             zIndex: { attribute: "z", defaultValue: 0 }, label: { attribute: "label" }, labelPosition: { attribute: "labelPosition", defaultValue: "right" },
             labelColor: (a, st, gs) => (gs.hasHighlighted && !st.isHighlighted ? t.text2 : t.text), labelSize: 11,
             // only placeLabels (collision-free) and hover show labels; highlighting alone does not
-            labelVisibility: (a, st) => (st.isHovered || a.showLabel ? "visible" : "hidden"),
-            labelBackgroundColor: (a, st) => (st.isHovered || a.showLabel ? halo : "transparent"), labelBackgroundPadding: 2,
-            backdropVisibility: (a, st) => (st.isHovered ? "visible" : "hidden"), backdropColor: t.surface,
+            labelVisibility: (a, st) => (off(st) ? "hidden" : st.isHovered || a.showLabel ? "visible" : "hidden"),
+            labelBackgroundColor: (a, st) => (!off(st) && (st.isHovered || a.showLabel) ? halo : "transparent"), labelBackgroundPadding: 2,
+            backdropVisibility: (a, st) => (st.isHovered && !st.isHidden ? "visible" : "hidden"), backdropColor: t.surface,
             depth: (a, st) => (st.isHovered || st.isHighlighted ? "topNodes" : "nodes"), cursor: "pointer",
           },
           edges: {
+            visibility: (a, st) => (st.isHidden ? "hidden" : "visible"),
             size: { attribute: "size", defaultValue: 1 },
-            color: (a, st, gs) => (gs.hasHighlighted && !st.isHighlighted ? t.grid : a.color),
+            color: (a, st, gs) => (st.isDimmed || (gs.hasHighlighted && !st.isHighlighted) ? t.grid : a.color),
             depth: (a, st) => (st.isHighlighted ? "topEdges" : "edges"),
           },
         },
@@ -171,10 +355,14 @@ export function GraphView() {
     // whose box, in screen pixels, clears every label already placed and every labelled node's glyph.
     // With a node selected, the candidates are the node and its neighbours (any kind, sessions
     // included), so the same placement caps how many neighbour labels show; the rest show on hover.
+    // Nodes the filter hides or dims are never candidates.
     const PRIO = { host: 3, campaign: 2, cluster: 1 };
     const byPrio = (a, b) => b.p - a.p || b.s - a.s || (a.n < b.n ? -1 : 1);
     const entry = (n) => ({ n, p: PRIO[g.getNodeAttribute(n, "kind")] || 0, s: g.getNodeAttribute(n, "size") || 1 });
-    const base = g.nodes().filter((n) => g.getNodeAttribute(n, "label") && PRIO[g.getNodeAttribute(n, "kind")]).map(entry).sort(byPrio);
+    const baseAll = g.nodes().filter((n) => g.getNodeAttribute(n, "label") && PRIO[g.getNodeAttribute(n, "kind")]).map(entry).sort(byPrio);
+    let shownMask = null;
+    const isShown = (n) => !shownMask || shownMask[Number(n)] === 1;
+    let base = baseAll;
     let order = base, focusNode = null;
     let shown = new Map(), frame = 0;
     const placeLabels = () => {
@@ -215,74 +403,216 @@ export function GraphView() {
     const schedule = () => { if (!frame) frame = requestAnimationFrame(placeLabels); };
     s.getCamera().on("updated", schedule);
     schedule();
+    const neighboursOf = (node) => g.neighbors(node).filter(isShown);
     const highlight = (node) => {
       s.setNodesState(g.nodes(), { isHighlighted: false });
       s.setEdgesState(g.edges(), { isHighlighted: false });
-      if (node) { s.setNodesState([node, ...g.neighbors(node)], { isHighlighted: true }); s.setEdgesState(g.edges(node), { isHighlighted: true }); }
+      if (node) {
+        s.setNodesState([node, ...neighboursOf(node)], { isHighlighted: true });
+        s.setEdgesState(g.edges(node).filter((e) => isShown(g.source(e)) && isShown(g.target(e))), { isHighlighted: true });
+      }
       s.setGraphState({ hasHighlighted: !!node });
       focusNode = node || null;
-      order = node ? [{ ...entry(node), p: 99 }, ...g.neighbors(node).filter((n) => g.getNodeAttribute(n, "label")).map(entry).sort(byPrio)] : base;
+      order = node ? [{ ...entry(node), p: 99 }, ...neighboursOf(node).filter((n) => g.getNodeAttribute(n, "label")).map(entry).sort(byPrio)] : base;
       if (!node) setLabelled(null);
       schedule();
     };
     highlightRef.current = highlight;
+    // the filter: isHidden (mode hide) or isDimmed (mode dim) states; no attribute writes, no relayout
+    applyRef.current = (v, mode) => {
+      const hide = [], show = [], dim = [], undim = [];
+      g.forEachNode((n) => {
+        const on = !v || v.nodes[Number(n)] === 1;
+        if (on) { show.push(n); undim.push(n); } else if (mode === "dim") { show.push(n); dim.push(n); } else { hide.push(n); undim.push(n); }
+      });
+      s.setNodesState(hide, { isHidden: true }); s.setNodesState(show, { isHidden: false });
+      s.setNodesState(dim, { isDimmed: true }); s.setNodesState(undim, { isDimmed: false });
+      const eh = [], es = [], ed = [], eu = [];
+      g.forEachEdge((e) => {
+        const on = !v || v.edges[Number(e)] === 1;
+        if (on) { es.push(e); eu.push(e); } else if (mode === "dim") { es.push(e); ed.push(e); } else { eh.push(e); eu.push(e); }
+      });
+      s.setEdgesState(eh, { isHidden: true }); s.setEdgesState(es, { isHidden: false });
+      s.setEdgesState(ed, { isDimmed: true }); s.setEdgesState(eu, { isDimmed: false });
+      shownMask = v ? v.nodes : null;
+      base = baseAll.filter((x) => isShown(x.n));
+      highlight(focusNode && isShown(focusNode) ? focusNode : null);
+    };
     s.on("clickNode", ({ node }) => { setSelected(node); highlight(node); });
     s.on("doubleClickNode", ({ node }) => { const sid = g.getNodeAttribute(node, "sid"); if (sid) openSession(sid); });
     s.on("clickStage", () => { setSelected(null); highlight(null); });
-    return () => { if (frame) cancelAnimationFrame(frame); s.getCamera().removeListener?.("updated", schedule); s.kill(); sigma.current = null; highlightRef.current = null; };
-  }, [data, theme, glError]);
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      s.getCamera().removeListener?.("updated", schedule);
+      s.kill(); sigma.current = null; highlightRef.current = null; applyRef.current = null;
+    };
+  }, [data, theme, glError, showCanvas]);
 
-  const adjacency = useMemo(() => {
-    if (!data || !glError) return null;
-    return Array.from(data.edges.src, (a, e) => ({ k: e, a: data.nodes.label[a], ak: data.nodes.kind[a], b: data.nodes.label[data.edges.dst[e]], bk: data.nodes.kind[data.edges.dst[e]], kind: data.edges.kind[e], sid: data.nodes.sid[a] || data.nodes.sid[data.edges.dst[e]] }));
-  }, [data, glError]);
+  useEffect(() => { applyRef.current?.(vis, view.mode); }, [vis, view.mode, data, theme, showCanvas]);
+
+  /** Select a node (Find, the Table view): highlight it and centre the camera on it. */
+  const selectNode = (i) => {
+    const key = String(i);
+    setSelected(key);
+    const s = sigma.current;
+    if (!s || !graphRef.current?.hasNode(key)) return;
+    highlightRef.current?.(key);
+    const d = s.getNodeDisplayData(key);
+    if (!d) return;
+    const cam = s.getCamera();
+    const to = { x: d.x, y: d.y, ratio: Math.min(cam.getState().ratio, 0.5) };
+    if (reducedMotion()) cam.setState(to); else cam.animate(to, { duration: 400 });
+  };
+
+  const fc = facets;
+  const cold = !!fc?.cold || run?.target?.baseline === "none";
+  const n = activeCount(filter);
+  const status = data && vis ? statusText(vis.counts, { dropped: data.dropped, maxNodes: data.maxNodes ?? maxNodes, mode: view.mode, fmt: fmtNum }) : "";
+  const nodeTable = useMemo(() => (data && (table || glError) ? nodeRows(data, vis, deg, { all: tableAll, mode: view.mode }) : null), [data, vis, deg, tableAll, view.mode, table, glError]);
+  const linkTable = useMemo(() => (data && (table || glError) ? linkRows(data, tableAll ? null : vis) : null), [data, vis, tableAll, table, glError]);
+  const csv = () => {
+    const cols = tableTab === "nodes" ? NODE_COLS : LINK_COLS, rows = tableTab === "nodes" ? nodeTable : linkTable;
+    const text = [cols.map(([, h]) => csvCell(h)).join(","), ...(rows || []).map((r) => cols.map(([k]) => csvCell(r[k])).join(","))].join("\r\n");
+    const safe = String(run?.runId || "run").replace(/[^A-Za-z0-9._-]/g, "") || "run";
+    download(`${safe}.graph-${tableTab}.csv`, `${text}\r\n`, "text/csv");
+  };
 
   if (!run) return <NoRun setTab={setTab} what="The graph" />;
   if (!api.can("graph")) return <Empty title="The graph is not available">The browser engine does not serve the graph for this run yet.</Empty>;
   const g = graphRef.current;
-  const sel = selected && g?.hasNode(selected) ? g.getNodeAttributes(selected) : null;
-  const selIp = sel && openIpDrawer && api.can("ipTimeline") ? nodeAddress(g, selected) : null;
+  const selN = selIdx !== null && data && selIdx >= 0 && selIdx < data.nodes.id.length ? selIdx : null;
+  const sel = selN !== null ? { label: data.nodes.label[selN], nid: data.nodes.id[selN], kind: data.nodes.kind[selN], type: data.nodes.type[selN] || "normal", sid: data.nodes.sid[selN] } : null;
+  const selDeg = selN !== null && index ? index.ptr[selN + 1] - index.ptr[selN] : 0;
+  // the address of a client node, or of a session node's client (the table finds it through the index)
+  const ipOfLabel = (l) => (typeof l === "string" && l.startsWith("ip:") ? strictIp(l.slice(3).split("|", 1)[0]) : null);
+  const selIp = sel && openIpDrawer && api.can("ipTimeline") ? (g && showCanvas ? nodeAddress(g, selected)
+    : sel.kind === "client" ? ipOfLabel(sel.label) : sel.kind === "session" && index && index.own[selN] >= 0 ? ipOfLabel(data.nodes.label[index.own[selN]]) : null) : null;
   const counts = data ? data.nodes.kind.reduce((m, k) => { m[k] = (m[k] || 0) + 1; return m; }, {}) : {};
+  const opt = (pairs, names, vals, extra = {}) => { const c = countOf(pairs); return vals.map((v) => [v, names[v] || humanize(v), c.get(v) || 0, extra[v] || null]); };
+  const kindsOn = new Set(view.kinds || G_KINDS);
+  const setKinds = (k, on) => { const next = G_KINDS.filter((x) => (x === k ? on : kindsOn.has(x))); setView((v) => ({ ...v, kinds: next })); };
+  const isPreset = (k) => Object.entries(PRESETS[k]).every(([key, vals]) => vals.every((x) => (filter[key] || []).includes(x)));
+  const togglePreset = (k) => {
+    const on = isPreset(k);
+    const p = {};
+    for (const [key, vals] of Object.entries(PRESETS[k])) p[key] = on ? (filter[key] || []).filter((x) => !vals.includes(x)) : [...new Set([...(filter[key] || []), ...vals])];
+    patch(p);
+  };
+  const details = sel && (
+    <div class={showCanvas ? "wp-graph-info" : "wp-graph-info static"} role="region" aria-label="Node details" data-testid="graph-node-info">
+      <div class="wp-card-head"><b class="wp-mono" style={{ wordBreak: "break-all" }}>{sel.label || sel.nid}</b><button class="wp-iconbtn" type="button" onClick={close} aria-label="Close">{"\u2715"}</button></div>
+      <dl class="wp-kv" style={{ marginTop: "6px" }}><dt>Kind</dt><dd>{sel.kind}{sel.kind === "session" ? ` (${sel.type})` : ""}</dd><dt>Links</dt><dd>{fmtNum(selDeg)}{deg && deg[selN] !== selDeg ? ` (${fmtNum(deg[selN])} shown)` : ""}</dd>
+        {sel.label && sel.label !== sel.nid && <><dt>Id</dt><dd class="wp-mono wp-small" style={{ wordBreak: "break-all" }}>{sel.nid}</dd></>}</dl>
+      {showCanvas && labelled !== null && selDeg + 1 > labelled && <div class="wp-small wp-muted" style={{ margin: "4px 0" }}>{fmtNum(labelled)} of {fmtNum(selDeg + 1)} labels shown; hover a node for the rest.</div>}
+      <div class="wp-row" style={{ marginTop: "6px" }}>
+        {sel.sid && <button class="wp-btn sm primary" type="button" onClick={() => openSession(sel.sid)}>Open session</button>}
+        {selIp && <button class="wp-btn sm" type="button" data-testid="graph-timelapse" aria-label={`Time lapse of ${selIp}`} onClick={(e) => openIpDrawer(selIp, e.currentTarget)}>Time lapse</button>}
+        <button class="wp-btn sm" type="button" data-testid="graph-only-neighbours" onClick={() => setView((v) => ({ ...v, depth: v.depth || 1 }))}>Show only its neighbours</button>
+        {sel.kind === "campaign" && <>
+          <button class="wp-btn sm primary" type="button" onClick={() => openCampaign(sel.label)}>Open campaign</button>
+          <button class="wp-btn sm" type="button" onClick={() => { setScope("campaign"); setArg(sel.label); draw("campaign", sel.label); }}>Graph this campaign</button></>}
+        {sel.kind === "cluster" && <button class="wp-btn sm" type="button" onClick={() => { setScope("cluster"); setArg(sel.label); draw("cluster", sel.label); }}>Graph this cluster</button>}
+        {sel.kind === "client" && <>
+          <button class="wp-btn sm" type="button" onClick={() => { setScope("entity"); setArg(sel.label); draw("entity", sel.label); }}>Graph this entity</button>
+          <button class="wp-btn sm" type="button" onClick={() => { setFocus((f) => ({ ...f, filter: { text: sel.label } })); setTab("anomalies"); }}>Show its anomalies</button>
+          <button class="wp-btn sm" type="button" data-testid="investigate" onClick={() => investigate(investigateQuery(sel.label))}>Investigate</button></>}
+      </div>
+    </div>
+  );
   return (
     <Card title="Graph" sub="Clients own sessions; sessions reach routes on hosts and join their campaign and cluster. Squares are clients, hosts, campaigns and clusters (by colour); a session's shape is its type. Click a node to trace it (Esc clears), double-click a session to open it.">
-      <div class="wp-row" style={{ marginBottom: "10px" }}>
-        <Seg value={scope} label="Scope" options={[["anomalies", "Flagged entities"], ["entity", "One entity"], ["campaign", "One campaign"], ["cluster", "One cluster"]]}
-          onChange={(v) => { setScope(v); if (v === "anomalies") draw(v, ""); }} />
-        {scope !== "anomalies" && <form class="wp-row" onSubmit={(e) => { e.preventDefault(); draw(scope, arg.trim()); }}>
+      <div class="wp-row wp-gf-bar" style={{ marginBottom: "8px" }}>
+        <Seg value={scope} label="Scope" options={SCOPES}
+          onChange={(v) => { setScope(v); if (v === "anomalies" || v === "all") draw(v, ""); }} />
+        {(scope === "entity" || scope === "campaign" || scope === "cluster") && <form class="wp-row" onSubmit={(e) => { e.preventDefault(); draw(scope, arg.trim()); }}>
           <input class="wp-input" value={arg} onInput={(e) => setArg(e.target.value)} placeholder={scope === "entity" ? "ip:<address> or user:<name>" : scope === "campaign" ? "K0001" : "C1"} aria-label="Scope id" />
           <button class="wp-btn sm" type="submit">Draw</button></form>}
-        <label class="wp-check">max nodes <input class="wp-input" type="number" min="100" max={VIEW_CAPS.graphNodes} step="100" value={maxNodes} style={{ width: "86px" }} onChange={(e) => setMaxNodes(Math.min(VIEW_CAPS.graphNodes, Number(e.target.value) || 5000))} /></label>
-        <button class="wp-btn sm" type="button" onClick={() => draw()}>Redraw</button>
-        <button class="wp-btn sm" type="button" disabled={!sigma.current} onClick={() => sigma.current?.getCamera().animatedReset()}>Fit</button>
+        <button class="wp-btn sm" type="button" aria-expanded={panel ? "true" : "false"} aria-controls="wp-graph-filters" data-testid="graph-filters-toggle"
+          onClick={() => setPanel((x) => !x)}>Filters ({n} active)</button>
+        <Seg value={table || glError ? "table" : "graph"} label="Show as" options={glError ? [["table", "Table"]] : [["graph", "Graph"], ["table", "Table"]]} onChange={(v) => setTable(v === "table")} />
+        <button class="wp-btn sm" type="button" onClick={() => draw(scope, arg, { filtered: !!data?.layoutFiltered })}>Redraw</button>
+        <button class="wp-btn sm" type="button" disabled={!sigma.current || !showCanvas} onClick={() => sigma.current?.getCamera().animatedReset()}>Fit</button>
+        <label class="wp-check">max nodes <input class="wp-input" type="number" min={MAX_NODES_MIN} max={VIEW_CAPS.graphNodes} step="100" value={maxNodes} style={{ width: "86px" }}
+          data-testid="graph-max" onChange={(e) => setMaxNodes(clampNodes(e.currentTarget.value))} /></label>
       </div>
-      {glError ? <>
-        <div class="wp-banner info">{glError} The graph is shown as a table of its links instead.</div>
-        {adjacency && <VirtualTable rows={adjacency} rowKey={(r) => r.k} height={560} label="Graph links" onRowClick={(r) => r.sid && openSession(r.sid)} columns={[
+      <div class="wp-row wp-gf-presets" role="group" aria-label="Filter presets">
+        <button class="wp-btn sm" type="button" aria-pressed={isPreset("malicious") ? "true" : "false"} data-testid="graph-preset-malicious" onClick={() => togglePreset("malicious")}>Likely malicious</button>
+        {fc?.hasCisa && <button class="wp-btn sm" type="button" aria-pressed={isPreset("cisa") ? "true" : "false"} data-testid="graph-preset-cisa" onClick={() => togglePreset("cisa")}>CISA</button>}
+        <button class="wp-btn sm" type="button" aria-pressed={isPreset("confirmed") ? "true" : "false"} data-testid="graph-preset-confirmed" onClick={() => togglePreset("confirmed")}>Confirmed outcome</button>
+        <Pick label="Campaign" value={filter.campaign} pairs={fc?.campaigns} onChange={(v) => patch({ campaign: v })} testId="graph-preset-campaign" />
+        <Pick label="Resource" value={filter.resource} pairs={fc?.resources} total={fc?.resources_total ?? null} onChange={(v) => patch({ resource: v })} testId="graph-preset-resource" />
+        <button class="wp-btn sm" type="button" disabled={!n} data-testid="graph-clear" onClick={clearFilters}>Clear filters</button>
+        {data && n > 0 && <button class="wp-btn sm" type="button" data-testid="graph-layout-filtered" onClick={() => draw(scope, arg, { filtered: true })}>Lay out filtered set</button>}
+        {data?.layoutFiltered && <button class="wp-btn sm" type="button" onClick={() => draw(scope, arg)}>Lay out whole scope</button>}
+      </div>
+      {panel && <div class="wp-gf-panel" id="wp-graph-filters" data-testid="graph-filter-panel">
+        <fieldset class="wp-gf-section"><legend>Sessions</legend>
+          <Checks legend="Verdict" value={filter.verdict} options={opt(fc?.verdicts, VERDICT_LABEL, G_VERDICTS)} onChange={(v) => patch({ verdict: v })} testId="graph-f-verdict" />
+          <label class="wp-check">Min risk <input type="range" min="0" max="100" step="5" value={filter.minRisk || 0} aria-valuetext={`${filter.minRisk || 0} or more`}
+            data-testid="graph-f-risk" onInput={(e) => patch({ minRisk: Number(e.currentTarget.value) }, { later: true })} /> <span class="wp-small">{filter.minRisk || 0}</span></label>
+          <Checks legend="Type" value={filter.type} options={opt(fc?.types, TYPE_LABEL, G_TYPES, cold ? { OUTLIER: "not available without a baseline", CLUSTER: "not available without a baseline" } : {})} onChange={(v) => patch({ type: v })} />
+          <Checks legend="Attack tier" value={filter.tier} options={[...opt(fc?.tiers, TIER_LABEL, [...G_TIERS].reverse()), ["ge_medium", "Medium or higher", null, null]]} onChange={(v) => patch({ tier: v })} />
+          <Checks legend="Execution" value={filter.exec} options={opt(fc?.exec, EXEC_SHORT, G_EXEC)} onChange={(v) => patch({ exec: v })} />
+          <Checks legend="Outcome" value={filter.outcome} options={opt(fc?.outcomes, { ...OUTCOME_LABEL, none: "None" }, [...G_OUTCOMES, "none"])} onChange={(v) => patch({ outcome: v })} testId="graph-f-outcome" />
+          <Checks legend="AI" value={filter.ai} options={opt(fc?.ai, AI_LABEL, G_AI)} onChange={(v) => patch({ ai: v })} hint={AI_HINT} />
+          {fc?.hasCisa && <Checks legend="CISA" value={filter.cisa} options={opt(fc?.cisa, CISA_TEXT, G_CISA)} onChange={(v) => patch({ cisa: v })} />}
+          <Pick label="Pattern" value={filter.pattern} pairs={fc?.patterns} name={(v) => patternInfo(v).name || v} onChange={(v) => patch({ pattern: v })} />
+          <Pick label="Signal" value={filter.signal} pairs={fc?.signals} name={sigLabel} onChange={(v) => patch({ signal: v })} />
+          <Pick label="Cluster" value={filter.cluster} pairs={fc?.clusters} onChange={(v) => patch({ cluster: v })} />
+        </fieldset>
+        <fieldset class="wp-gf-section"><legend>Addresses</legend>
+          <Checks legend="Seen before" value={filter.baseline} options={opt(fc?.baseline, BASELINE_LABEL, G_BASELINE, fc && !fc.compared ? Object.fromEntries(G_BASELINE.map((b) => [b, "not compared (run without a baseline)"])) : {})} onChange={(v) => patch({ baseline: v })} />
+          {fc?.hasContext && fc.esOptions?.length > 0 && <Checks legend="Splunk context" value={filter.es}
+            options={fc.esOptions.filter(([k]) => k !== "any").map(([k, label, why]) => [k, label, countOf(fc.es).get(k) || 0, why])} onChange={(v) => patch({ es: v })} />}
+          <Pick label="Resource" value={filter.resource} pairs={fc?.resources} total={fc?.resources_total ?? null} onChange={(v) => patch({ resource: v })} />
+          {fc?.layers?.length > 0 && <Checks legend="Layer" value={filter.layer} options={fc.layers.map(([l, c]) => [l, LAYER_TEXT[l] || humanize(l), c, null])} onChange={(v) => patch({ layer: v })} />}
+          <Checks legend="Entity kind" value={filter.kind} options={(fc?.kinds || []).map(([k, c]) => [k, KIND_LABEL[k] || k, c, null])} onChange={(v) => patch({ kind: v })} />
+        </fieldset>
+        <fieldset class="wp-gf-section"><legend>Time</legend>
+          <TimeFilter time={fc?.time} filter={filter} theme={theme} onRange={(from, to) => patch({ from, to }, { later: true })} />
+        </fieldset>
+        <fieldset class="wp-gf-section"><legend>Find</legend>
+          <FindBox data={data} vis={vis} q={q} setQ={setQ} onPick={(i) => { if (!showCanvas) setSelected(String(i)); else selectNode(i); }} />
+        </fieldset>
+        <fieldset class="wp-gf-section"><legend>View</legend>
+          <Seg value={view.mode} label="Filtered-out nodes" options={[["hide", "Hide"], ["dim", "Dim"]]} onChange={(m) => setView((v) => ({ ...v, mode: m }))} />
+          <fieldset class="wp-gf-group"><legend>Kinds</legend>
+            {G_KINDS.map((k) => <label class="wp-check" key={k}><input type="checkbox" checked={kindsOn.has(k)} onChange={(e) => setKinds(k, e.currentTarget.checked)} />{KIND_TEXT[k]}</label>)}
+          </fieldset>
+          <label class="wp-check">Neighbours <select class="wp-input" value={String(view.depth || 0)} disabled={selN === null && !view.depth} data-testid="graph-depth"
+            onChange={(e) => setView((v) => ({ ...v, depth: Number(e.currentTarget.value) }))}>
+            <option value="0">Off</option><option value="1">1</option><option value="2">2</option><option value="3">3</option></select></label>
+          {selN === null && <span class="wp-small wp-muted">Select a node first.</span>}
+          <label class="wp-check"><input type="checkbox" checked={!!view.isolated} data-testid="graph-isolated" onChange={(e) => setView((v) => ({ ...v, isolated: e.currentTarget.checked }))} />Hide isolated nodes</label>
+        </fieldset>
+      </div>}
+      <p class="wp-small wp-gf-status" role="status" aria-live="polite" data-testid="graph-status">{status}</p>
+      {cold && data && scope === "anomalies" && (data.matched ?? data.sessions) < 20 && <div class="wp-small wp-muted" data-testid="graph-suggest-all">
+        Few sessions are flagged without a baseline. <button class="wp-link" type="button" onClick={() => { setScope("all"); draw("all", ""); }}>Show all sessions</button></div>}
+      {glError && <div class="wp-banner info">{glError} The graph is shown as a table instead.</div>}
+      {forced && table && !glError && <div class="wp-banner info" data-testid="graph-forced">Forced colours are on, so the graph opens as a table. Choose Graph above to see the canvas.</div>}
+      {(table || glError) ? <div data-testid="graph-table" key="table">
+        <div class="wp-row" style={{ margin: "6px 0" }}>
+          <Seg value={tableTab} label="Table" options={[["nodes", "Nodes"], ["links", "Links"]]} onChange={setTableTab} />
+          <label class="wp-check"><input type="checkbox" checked={tableAll} onChange={(e) => setTableAll(e.currentTarget.checked)} />List every drawn {tableTab === "nodes" ? "node" : "link"}, not only shown ones</label>
+          <button class="wp-btn sm" type="button" data-testid="graph-csv" disabled={!data} onClick={csv}>Download CSV</button>
+        </div>
+        {details}
+        {tableTab === "nodes" && nodeTable && <VirtualTable rows={nodeTable} rowKey={(r) => r.key} height={480} label="Graph nodes" selectedKey={selected}
+          onRowClick={(r) => { if (r.kind === "session" && r.sid && selected === r.key) openSession(r.sid); else setSelected(r.key); }} columns={[
+            { key: "kind", label: "Kind", width: 80 }, { key: "label", label: "Label", width: 280, render: (r) => <span class="wp-mono">{r.label}</span> },
+            { key: "type", label: "Type", width: 90 }, { key: "verdict", label: "Verdict", width: 120 }, { key: "risk", label: "Risk", width: 60, render: (r) => (r.risk === null ? "" : r.risk) },
+            { key: "start", label: "Start (UTC)", width: 170 }, { key: "links", label: "Links", width: 60 }, { key: "shown", label: "Shown", width: 80 }]} />}
+        {tableTab === "links" && linkTable && <VirtualTable rows={linkTable} rowKey={(r) => r.k} height={480} label="Graph links" onRowClick={(r) => r.sid && openSession(r.sid)} columns={[
           { key: "a", label: "From", width: 300, render: (r) => <span class="wp-mono">{r.a}</span> }, { key: "ak", label: "Kind", width: 80 },
           { key: "kind", label: "Link", width: 90 }, { key: "b", label: "To", width: 300, render: (r) => <span class="wp-mono">{r.b}</span> }, { key: "bk", label: "Kind", width: 80 }]} />}
-      </> : <div class="wp-graph" ref={container} data-testid="graph">{!data && <div class="wp-empty">Laying out{"\u2026"}</div>}
-        {sel && <div class="wp-graph-info" role="region" aria-label="Node details">
-          <div class="wp-card-head"><b class="wp-mono" style={{ wordBreak: "break-all" }}>{sel.label || sel.nid}</b><button class="wp-iconbtn" type="button" onClick={close} aria-label="Close">{"\u2715"}</button></div>
-          <dl class="wp-kv" style={{ marginTop: "6px" }}><dt>Kind</dt><dd>{sel.kind}{sel.kind === "session" ? ` (${sel.type})` : ""}</dd><dt>Links</dt><dd>{fmtNum(g.degree(selected))}</dd>
-            {sel.label && sel.label !== sel.nid && <><dt>Id</dt><dd class="wp-mono wp-small" style={{ wordBreak: "break-all" }}>{sel.nid}</dd></>}</dl>
-          {labelled !== null && g.degree(selected) + 1 > labelled && <div class="wp-small wp-muted" style={{ margin: "4px 0" }}>{fmtNum(labelled)} of {fmtNum(g.degree(selected) + 1)} labels shown; hover a node for the rest.</div>}
-          <div class="wp-row" style={{ marginTop: "6px" }}>
-            {sel.sid && <button class="wp-btn sm primary" type="button" onClick={() => openSession(sel.sid)}>Open session</button>}
-            {selIp && <button class="wp-btn sm" type="button" data-testid="graph-timelapse" aria-label={`Time lapse of ${selIp}`} onClick={(e) => openIpDrawer(selIp, e.currentTarget)}>Time lapse</button>}
-            {sel.kind === "campaign" && <>
-              <button class="wp-btn sm primary" type="button" onClick={() => openCampaign(sel.label)}>Open campaign</button>
-              <button class="wp-btn sm" type="button" onClick={() => { setScope("campaign"); setArg(sel.label); draw("campaign", sel.label); }}>Graph this campaign</button></>}
-            {sel.kind === "cluster" && <button class="wp-btn sm" type="button" onClick={() => { setScope("cluster"); setArg(sel.label); draw("cluster", sel.label); }}>Graph this cluster</button>}
-            {sel.kind === "client" && <>
-              <button class="wp-btn sm" type="button" onClick={() => { setScope("entity"); setArg(sel.label); draw("entity", sel.label); }}>Graph this entity</button>
-              <button class="wp-btn sm" type="button" onClick={() => { setFocus((f) => ({ ...f, filter: { text: sel.label } })); setTab("anomalies"); }}>Show its anomalies</button>
-              <button class="wp-btn sm" type="button" data-testid="investigate" onClick={() => investigate(investigateQuery(sel.label))}>Investigate</button></>}
-          </div>
-        </div>}
+      </div> : <div class="wp-graph" ref={container} key="canvas" data-testid="graph" role="img" tabIndex={0}
+        aria-label={data ? canvasLabel(data.nodes.id.length, data.edges.src.length, fmtNum) : "Graph (laying out)"}>{!data && <div class="wp-empty">Laying out{"\u2026"}</div>}
+        {details}
       </div>}
-      {!glError && data && <GraphLegend />}
-      {data && data.dropped > 0 && <div class="wp-small" data-testid="graph-capped" style={{ marginTop: "8px" }}>{fmtNum(data.sessions)} of {fmtNum(data.sessions + data.dropped)} sessions shown (at most {fmtNum(maxNodes)} nodes{maxNodes >= VIEW_CAPS.graphNodes ? ", the most one graph draws in this tab" : ""}); narrow the scope to an entity, a campaign or a cluster to see the rest.</div>}
-      {data && <div class="wp-small wp-muted" style={{ marginTop: "8px" }}>{Object.entries(counts).map(([k, n]) => `${fmtNum(n)} ${k}${n === 1 ? "" : "s"}`).join(" \u00b7 ")} {"\u00b7"} {fmtNum(data.edges.src.length)} links {"\u00b7"} layout: ForceAtlas2 + noverlap in the render worker</div>}
+      {showCanvas && data && <GraphLegend />}
+      {data && data.dropped > 0 && <div class="wp-small" data-testid="graph-capped" style={{ marginTop: "8px" }}>{fmtNum(data.sessions)} of {fmtNum(data.sessions + data.dropped)} sessions shown (at most {fmtNum(data.maxNodes ?? maxNodes)} nodes{(data.maxNodes ?? maxNodes) >= VIEW_CAPS.graphNodes ? ", the most one graph draws in this tab" : ""}); narrow the scope to an entity, a campaign or a cluster to see the rest.</div>}
+      {data && <div class="wp-small wp-muted" style={{ marginTop: "8px" }} data-testid="graph-footer">{Object.entries(counts).map(([k, c]) => `${fmtNum(c)} ${k}${c === 1 ? "" : "s"}`).join(" \u00b7 ")} {"\u00b7"} {fmtNum(data.edges.src.length)} links {"\u00b7"} layout: ForceAtlas2 + noverlap in the render worker {"\u00b7"} {data.layoutFiltered ? "Layout of the filtered set" : "Layout of the whole scope; filters hide nodes without moving the rest"}</div>}
     </Card>
   );
 }

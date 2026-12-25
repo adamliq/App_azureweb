@@ -212,6 +212,29 @@
 .wp-graph { position: relative; height: 640px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-1); overflow: hidden; }
 .wp-graph-info { position: absolute; top: 10px; right: 10px; width: 320px; max-height: calc(100% - 20px); overflow: auto; background: var(--surface-1);
   border: 1px solid var(--border-strong); border-radius: 8px; padding: 10px 12px; z-index: 2; font-size: 12.5px; }
+.wp-graph { min-height: 300px; }
+.wp-graph:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.wp-graph-info.static { position: static; width: auto; max-height: none; margin: 6px 0; }
+.wp-gf-presets { margin-bottom: 8px; }
+.wp-gf-panel { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 0 0 10px; }
+@media (max-width: 900px) { .wp-gf-panel { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.wp-gf-section { border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px 10px; margin: 0; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.wp-gf-section > legend { font-weight: 600; padding: 0 4px; }
+.wp-gf-group { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 2px 10px; min-width: 0; }
+.wp-gf-group > legend { font-size: 12px; color: var(--text-secondary); padding: 0; margin-bottom: 2px; width: 100%; }
+.wp-gf-group .wp-check { font-size: 12.5px; }
+.wp-gf-pick select { max-width: 220px; }
+.wp-gf-find { position: relative; }
+.wp-gf-find .wp-input { width: 100%; }
+.wp-gf-list { position: absolute; z-index: 5; left: 0; right: 0; margin: 2px 0 0; padding: 2px 0; list-style: none; max-height: 260px; overflow: auto;
+  background: var(--surface-1); border: 1px solid var(--border-strong); border-radius: 6px; font-size: 12.5px; }
+.wp-gf-list li { padding: 3px 8px; cursor: pointer; word-break: break-all; }
+.wp-gf-list li[aria-selected="true"] { background: var(--accent-wash); }
+.wp-gf-status { margin: 4px 0 8px; min-height: 1.2em; }
+@media (forced-colors: active) {
+  .wp-gf-list li[aria-selected="true"] { outline: 2px solid Highlight; }
+  .wp-gf-section, .wp-gf-list { border-color: CanvasText; }
+}
 .wp-kv { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; font-size: 12.5px; }
 .wp-kv dt { color: var(--text-secondary); }
 .wp-kv dd { margin: 0; font-variant-numeric: tabular-nums; word-break: break-word; }

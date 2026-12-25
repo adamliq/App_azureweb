@@ -4,7 +4,7 @@
 import { useEffect, useRef } from "preact/hooks";
 import * as echarts from "echarts/core";
 import { BarChart, ScatterChart, HeatmapChart, CustomChart } from "echarts/charts";
-import { GridComponent, TooltipComponent, LegendComponent, MarkLineComponent, MarkAreaComponent, DataZoomComponent, VisualMapComponent } from "echarts/components";
+import { GridComponent, TooltipComponent, LegendComponent, MarkLineComponent, MarkAreaComponent, DataZoomComponent, VisualMapComponent, BrushComponent } from "echarts/components";
 import { CanvasRenderer } from "echarts/renderers";
 import { fmtTime, fmtScore } from "./format.js";
 import { sigLabel, stageLabel, sourceLabel, VERDICT_LABEL } from "./labels.js";
@@ -13,7 +13,7 @@ import { campMarkLabel } from "./model/context.js";
 import { stepLabel, classText } from "./model/timeline.js";
 
 echarts.use([BarChart, ScatterChart, HeatmapChart, CustomChart, GridComponent, TooltipComponent, LegendComponent,
-  MarkLineComponent, MarkAreaComponent, DataZoomComponent, VisualMapComponent, CanvasRenderer]);
+  MarkLineComponent, MarkAreaComponent, DataZoomComponent, VisualMapComponent, BrushComponent, CanvasRenderer]);
 
 export { echarts };
 
@@ -716,3 +716,18 @@ export function ipTimelapseOption({ v, mode = "highlight", lanes = 4, cursor = n
 }
 const fmtN = (n) => Number(n || 0).toLocaleString("en-US");
 const plainText = (x, n) => { const cp = [...String(x ?? "").replace(/[{}|]/g, "")]; return cp.length > n ? `${cp.slice(0, n - 1).join("")}\u2026` : cp.join(""); };
+
+/** The Graph filter's 40 px time strip: session starts in 48 bins, with a lineX brush (graph.jsx
+ * listens to brushEnd and mirrors it in the From / To range inputs). */
+export function graphTimeOption({ bins, theme = null }) {
+  const t = theme || themeVars();
+  return {
+    animation: false, grid: { left: 4, right: 4, top: 2, bottom: 2 },
+    xAxis: { type: "category", data: bins.map((_, i) => i), show: false },
+    yAxis: { type: "value", show: false, min: 0 },
+    brush: { xAxisIndex: 0, brushMode: "single", brushType: "lineX", transformable: true, throttleType: "debounce", throttleDelay: 150,
+      brushStyle: { borderWidth: 1, color: t.dark ? "rgba(51,140,237,0.22)" : "rgba(37,125,224,0.16)", borderColor: t.s1 },
+      outOfBrush: { colorAlpha: 0.35 } },
+    series: [{ type: "bar", data: bins, barWidth: "90%", itemStyle: { color: t.s1 }, silent: true }],
+  };
+}

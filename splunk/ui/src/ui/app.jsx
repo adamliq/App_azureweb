@@ -25,6 +25,7 @@ import { TargetBanner } from "./components/TargetBanner.jsx";
 import { RenderClient } from "../render/client.js";
 import { IpDrawer } from "./components/IpTimelapse.jsx";
 import { strictIp } from "./model/timeline.js";
+import { parseGraphParams, graphParams } from "./model/graphfilter.js";
 import { TL_TEXT } from "./labels.js";
 
 export const Ctx = createContext(null);
@@ -40,11 +41,20 @@ const storedLookup = () => { try { return sessionStorage.getItem(LOOKUP_KEY) || 
  * view's host filter (DESIGN.md 27), so a reload keeps it. */
 export function parseHash(h) {
   const [tab, qs] = String(h || "").replace(/^#/, "").split("?", 2);
-  const out = { tab, hosts: null, resource: null, resourceName: null, esMarks: null, tl: null, tlInvalid: false };
+  const out = { tab, hosts: null, resource: null, resourceName: null, esMarks: null, tl: null, tlInvalid: false, graph: null, graphInvalid: false };
   // "#ips?tl=<ip>", "#graph?tl=<ip>": the time lapse drawer of one exact address (anything else is dropped)
   if (qs && (tab === "ips" || tab === "graph")) {
     const v = new URLSearchParams(qs).get("tl");
     if (v !== null) { out.tl = strictIp(v.slice(0, 64)); out.tlInvalid = !out.tl; }
+  }
+  // "#graph?scope=...&v=...": the Graph view's scope, filters and view options, each value checked
+  // (graphfilter.js parseGraphParams); tl is read above
+  if (qs && tab === "graph") {
+    const p = new URLSearchParams(qs);
+    p.delete("tl");
+    const { state, invalid } = parseGraphParams(p);
+    out.graph = state;
+    out.graphInvalid = invalid;
   }
   // "#assets?es=1|0": the Assets view's ES context marks toggle (design ctx 11.6)
   if (qs && tab === "assets") { const e = new URLSearchParams(qs).get("es"); out.esMarks = e === "1" ? true : e === "0" ? false : null; }
@@ -66,7 +76,21 @@ export function esMarksPref() {
   return esPrefMem;
 }
 export function setEsMarksPref(v) { esPrefMem = v === true ? true : v === false ? false : null; }
-export const hashOf = (tab, f) => ((tab === "ips" || tab === "graph") && f?.tl && strictIp(f.tl) ? `#${tab}?${new URLSearchParams({ tl: strictIp(f.tl) })}`
+/** The Graph view's state as the hash carries it (null: nothing chosen). Kept here, as the ES marks
+ * toggle is, so a tab switch back to Graph writes it into the hash again. */
+let graphPrefMem;
+export function graphPref() {
+  if (graphPrefMem !== undefined) return graphPrefMem;
+  try { graphPrefMem = parseHash(globalThis.location?.hash).graph; } catch { graphPrefMem = null; }
+  return graphPrefMem;
+}
+export function setGraphPref(st) { graphPrefMem = st && typeof st === "object" ? st : null; }
+const graphHash = (f) => {
+  const qs = graphParams({ ...(graphPref() || {}), tl: f?.tl || null });
+  return qs ? `#graph?${qs}` : "#graph";
+};
+export const hashOf = (tab, f) => (tab === "graph" ? graphHash(f)
+  : tab === "ips" && f?.tl && strictIp(f.tl) ? `#${tab}?${new URLSearchParams({ tl: strictIp(f.tl) })}`
   : tab === "investigate" && f?.lookupHosts?.length
   ? `#investigate?${new URLSearchParams({ hosts: f.lookupHosts.join(","), resource: f.lookupResource || "", name: f.lookupResourceName || "" })}`
   : tab === "assets" && esMarksPref() !== null ? `#assets?es=${esMarksPref() ? 1 : 0}` : `#${tab}`);
@@ -167,7 +191,11 @@ export function App({ api, env, boot = null }) {
   useEffect(() => { try { localStorage.setItem("webprint:theme", theme); } catch { /* storage blocked */ } }, [theme]);
   useEffect(() => { if (!tab) setTab(run ? "overview" : "data"); }, []);
   // a link whose time lapse address is not one exact IP: dropped, said once
-  useEffect(() => { if (parseHash(location.hash).tlInvalid) toast("The time lapse address in the link was not a valid IP address and was ignored.", "warn"); }, []);
+  useEffect(() => {
+    const ph = parseHash(location.hash);
+    if (ph.tlInvalid) toast("The time lapse address in the link was not a valid IP address and was ignored.", "warn");
+    if (ph.graphInvalid) toast("Some graph filters in the link were not valid and were ignored.", "warn");
+  }, []);
   // a new tab opens at its top (a long view's scroll position would otherwise carry over and
   // leave the next view's first cards under the sticky header)
   const lastTab = useRef(tab);
