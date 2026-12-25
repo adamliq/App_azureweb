@@ -139,8 +139,12 @@ engine's byte for byte. Click an image for full size. To try it yourself, open t
 | [![Classification in Investigate](screenshots/30-classification-investigate.png)](screenshots/30-classification-investigate.png) | [![Classification by host](screenshots/31-classification-assets.png)](screenshots/31-classification-assets.png) |
 | **Analyse one IP without a baseline**: *Use baseline* unticked on the Data card of the docker run (it is checked when a baseline is loaded, and forced off and explained when none is): the address is analysed from the window alone, with the current settings; only a strong attack match (an attack pattern or a threat indicator) flags a session, so 0 flagged is possible | **Job panel, mid-run**: the full Analyse of the live day from Splunk: the stage and "Step n of m", the counts so far, and Details with every engine stage (the preflight's *Estimating the window* done), the compute rung and the memory estimate |
 | [![Use baseline off](screenshots/32-data-use-baseline.png)](screenshots/32-data-use-baseline.png) | [![Job panel](screenshots/33-job-panel.png)](screenshots/33-job-panel.png) |
-| **Memory preflight**: Analyse with the tab's memory budget set below what the live day needs: refused before anything is fetched, with the choices: shorten the window, analyse one IP, split into consecutive runs, sample whole time blocks, the CLI command for a bigger machine, or run anyway (typed confirmation) | |
-| [![Memory preflight](screenshots/34-memory-preflight.png)](screenshots/34-memory-preflight.png) | |
+| **Memory preflight**: Analyse with the tab's memory budget set below what the live day needs: refused before anything is fetched, with the choices: shorten the window, analyse one IP, split into consecutive runs, sample whole time blocks, the CLI command for a bigger machine, or run anyway (typed confirmation) | **Time lapse in Investigate**: the card of `203.0.113.150` on the full run: 801 requests in 1 session in 1-minute buckets (UTC), requests by status with the WAF-blocked line, WAF actions, the session in its attack-tier lane, the address and campaign events and the Azure resource lanes ("3 of 3"); Play, Step and the scrubber move the cursor |
+| [![Memory preflight](screenshots/34-memory-preflight.png)](screenshots/34-memory-preflight.png) | [![Time lapse in Investigate](screenshots/35-ip-timelapse.png)](screenshots/35-ip-timelapse.png) |
+| **Time lapse table**: the same card in its Table view: one row per bucket (requests, blocked, status classes, WAF actions, sessions active), the cursor's bucket marked, "70 of 70 buckets have activity", *Columns* for the rest and *Download CSV* | **Time lapse drawer in Threat IPs**: the row's *Time lapse* button opens a modal drawer over the tab (`#ips?tl=203.0.113.150`; only an exact, valid address is taken); the cursor stepped to 09:03, its bucket read out above the chart; Esc closes it and returns focus to the button |
+| [![Time lapse table](screenshots/36-ip-timelapse-table.png)](screenshots/36-ip-timelapse-table.png) | [![Time lapse drawer](screenshots/37-threat-ips-timelapse.png)](screenshots/37-threat-ips-timelapse.png) |
+| **Graph filters**: the *Likely malicious* preset with *Dim*: the other nodes stay in place, greyed; the status line says "Highlighting 293 of 1,027 nodes and 559 of 1,956 links · 114 of 470 drawn sessions match"; *Filters (1 active)* opens the panel of every filter with its counts | **Graph Table view**: the same filter as a table of the shown nodes (kind, label, type, verdict, risk, start, links), "Showing 293 of 1,027 nodes"; Nodes or Links, every drawn node on request, and CSV. It is always available, and the default under forced colours or without WebGL2 |
+| [![Graph filters](screenshots/38-graph-filters.png)](screenshots/38-graph-filters.png) | [![Graph table](screenshots/39-graph-table.png)](screenshots/39-graph-table.png) |
 
 ## Overview
 
@@ -392,6 +396,8 @@ span (1, 5 or 15 minutes, 1 hour, 1 day) and can be made coarser. A session coun
 it started in. Step, play and pause by keyboard; a Table view lists every bucket and downloads as
 CSV. The link (`#ips?tl=<ip>`) reopens it, and only an exact, valid address is accepted. Reports
 from before this version show a lower bound from the sessions they hold, marked "≥".
+
+[![The time lapse drawer of 203.0.113.150 over Threat IPs](screenshots/37-threat-ips-timelapse.png)](screenshots/37-threat-ips-timelapse.png)
 
 ### F. Asset engagement
 

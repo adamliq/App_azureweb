@@ -185,6 +185,11 @@ Then read the results:
 | *(every view)* | the two-axis classification: attack confidence (tier, basis, outcome) and execution (interactive, scripted, adaptive automation; AI tooling only from host telemetry; *unknown* with its reason). Overview has the attack-by-execution matrix, whose cells filter Anomalies, and the telemetry completeness; execution never changes a score or verdict |
 | **Settings** | the capability table and compute ladder with benchmark times, rung override, storage, memory ledger, the Edge JIT probe, and the engine configuration |
 
+![Graph: the Likely malicious preset with Dim, "Highlighting 293 of 1,027 nodes"](app/screenshot-graph-filters.png)
+
+![Graph: the Table view of the filtered nodes](app/screenshot-graph-table.png)
+
+
 ### Assets
 
 **Assets** answers "which risky addresses reached which Azure resource, and how far did they
@@ -279,6 +284,12 @@ ASN appear only when a MaxMind database is configured.
 ![Threat IPs on the full run of the docker estate](app/screenshot-threat-ips.png)
 
 ![The Metrics card of 203.0.113.150 in Investigate](app/screenshot-ip-metrics.png)
+
+![The time lapse drawer of 203.0.113.150 over Threat IPs](app/screenshot-threat-ips-timelapse.png)
+
+![The time lapse card of 203.0.113.150 in Investigate](app/screenshot-ip-timelapse.png)
+
+![The time lapse card in its Table view](app/screenshot-ip-timelapse-table.png)
 
 ### CISA ARTEX indicators
 

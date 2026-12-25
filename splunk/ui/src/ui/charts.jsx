@@ -588,7 +588,8 @@ export function ipTimelapseOption({ v, mode = "highlight", lanes = 4, cursor = n
   const thin = v.thin?.shown_in_buckets ? v.thin.buckets : null;
   const resLanes = (v.resources?.lanes || []).slice(0, Math.max(0, lanes));
   // layout (px): legend, A, B, C, D, E, axis labels
-  const L = 56, R = 16;
+  // the left gutter widens when resource lanes are drawn, so their names (up to 18 code points) fit
+  const L = resLanes.length ? 112 : 56, R = 16;
   let y = 28;
   const gA = { top: y, height: 84 }; y += 84 + 12;
   const gB = { top: y, height: 34 }; y += 34 + 12;
@@ -616,7 +617,7 @@ export function ipTimelapseOption({ v, mode = "highlight", lanes = 4, cursor = n
     { type: "value", gridIndex: 1, name: "WAF", nameLocation: "middle", nameGap: 40, nameTextStyle: { color: t.text2, fontSize: 10 }, splitNumber: 1, minInterval: 1, ...ax, axisLabel: { color: t.text2, fontSize: 10 } },
     { type: "category", gridIndex: 2, data: [...TL_LANES].reverse().map((k) => TL_LANE_WORD[k]), axisLabel: { color: t.text2, fontSize: 10, interval: 0 }, axisTick: { show: false }, axisLine: ax.axisLine, splitLine: { show: true, lineStyle: { color: t.grid } } },
     { type: "category", gridIndex: 3, data: [...TL_EVENT_ROWS].reverse(), axisLabel: { color: t.text2, fontSize: 10, interval: 0 }, axisTick: { show: false }, axisLine: ax.axisLine, splitLine: { show: true, lineStyle: { color: t.grid } } },
-    ...(gE ? [{ type: "category", gridIndex: 4, data: resLanes.map((x) => plainText(x.name, 12)).reverse(), axisLabel: { color: t.text2, fontSize: 10, width: L - 6, overflow: "truncate", interval: 0 }, axisTick: { show: false }, axisLine: ax.axisLine }] : []),
+    ...(gE ? [{ type: "category", gridIndex: 4, data: resLanes.map((x) => plainText(x.name, 18)).reverse(), axisLabel: { color: t.text2, fontSize: 10, width: L - 6, overflow: "truncate", interval: 0 }, axisTick: { show: false }, axisLine: ax.axisLine }] : []),
     { type: "value", gridIndex: FRAME, min: 0, max: 1, show: false },
   ];
   const tipBucket = (i) => {

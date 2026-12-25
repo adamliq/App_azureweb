@@ -138,7 +138,7 @@ export function TimelapseBody({ ip, compact = false }) {
   const ge = v.lower_bound ? "\u2265" : "";
   const cols = TL_TABLE_COLS.filter(([, , d]) => d || more).map(([key, label]) => ({
     key, label: key === "requests" && v.lower_bound ? "Requests (\u2265)" : label,
-    width: key === "time" ? 168 : key === "class" ? 300 : key === "notes" ? 260 : key === "waf" ? 150 : key === "outcome" ? 96 : 86,
+    width: key === "time" ? 168 : key === "class" ? 300 : key === "notes" ? 260 : key === "waf" ? 150 : key === "outcome" ? 96 : key === "s2xx" ? 176 : ["active", "started", "new_resources"].includes(key) ? 140 : key === "s_none" ? 100 : 86,
     num: !["time", "class", "outcome", "notes", "waf"].includes(key), grow: key === "notes",
     render: key === "requests" ? (r) => r.requestsText : ["blocked", "s2xx", "s3xx", "s4xx", "s5xx", "s_none", "active", "started", "new_resources"].includes(key) ? (r) => fmtNum(r[key]) : undefined,
   }));

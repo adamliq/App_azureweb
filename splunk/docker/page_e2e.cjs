@@ -38,6 +38,12 @@
 // FIXTURE_REPORT (cisa_fixture.py's report on the extra fixture, Python = JS) the report is opened
 // through the Data view's file input and its indicator ids and counts must be shown.
 //
+// The per-IP time lapse and the graph filters (splunk/DESIGN.md 23.14, 13.5), on the first rung
+// after Threat IPs: the Investigate card of 203.0.113.150 (chart, then table: ip-timelapse,
+// ip-timelapse-table), the Threat IPs drawer (threat-ips-timelapse; its hash carries only the
+// address), the Graph with Likely malicious, the filter panel and Dim (graph-filters, "n of N" in
+// the status line) and the Graph Table view (graph-table).
+//
 // Environment: BASE (https://localhost:8000), SPLUNK_USER (admin), SPLUNK_PASSWORD
 // (Webprint-test-1), RUNGS, SHOTS, RESULTS, PLAYWRIGHT_MODULE, TARGET, REPORT_TARGET_PY, TARGET_IR,
 // SEARCH, FIXTURE_REPORT.
@@ -604,6 +610,103 @@ async function threatIpsFlow(page, report) {
     fullChain: await page.locator('[data-testid="ip-metrics-full-chain"]').count() > 0 };
 }
 
+/**
+ * The per-IP time lapse and the graph filters (splunk/DESIGN.md 23.14, 13.5) on the full run,
+ * from Investigate on 203.0.113.150 where threatIpsFlow leaves the page: the Investigate card
+ * (chart, then table), the Threat IPs drawer, the Graph filter bar (Likely malicious, Dim,
+ * "n of N" in the status line) and the Graph Table view; screenshots 35-39.
+ */
+async function timelapseFlow(page, report) {
+  const ip = "203.0.113.150";
+  const shots = [];
+  const quiet = async () => {
+    await page.evaluate(() => { document.activeElement?.blur?.(); document.querySelectorAll(".wp-toast").forEach((el) => el.click()); });
+    await page.waitForTimeout(400);
+    await dismissJobs(page);
+  };
+  const row = (report.ips?.rows || []).find((x) => x.ip === ip) || null;
+  const out = { timeline: !!row?.timeline, shots };
+  // the Investigate card: the chart, then the table with the cursor on a bucket
+  const tlCard = page.locator("#ip-timelapse");
+  await page.waitForSelector('#ip-timelapse [data-testid="tl-chart"]', { timeout: 60000 });
+  await page.waitForTimeout(1200);
+  out.cardSummary = (await page.textContent('#ip-timelapse [data-testid="tl-summary"]')).replace(/\s+/g, " ").trim();
+  await tlCard.scrollIntoViewIfNeeded();
+  await quiet();
+  shots.push(path.join(SHOTS, "screenshot-ip-timelapse.png"));
+  await tlCard.screenshot({ path: shots[shots.length - 1] });
+  await page.click('#ip-timelapse .wp-seg[aria-label="Time lapse view"] button:has-text("Table")');
+  await page.waitForSelector(`#ip-timelapse .wp-vt[aria-label="Time lapse buckets of ${ip}"] .wp-vt-row`, { timeout: 30000 });
+  for (let k = 0; k < 3; k++) await page.locator('#ip-timelapse button[aria-label="Step forward"]').click();
+  await page.waitForSelector('#ip-timelapse .wp-vt-row[aria-current="true"]', { timeout: 10000 });
+  out.tableRows = await page.locator(`#ip-timelapse .wp-vt[aria-label="Time lapse buckets of ${ip}"] .wp-vt-row`).count();
+  await tlCard.scrollIntoViewIfNeeded();
+  await quiet();
+  shots.push(path.join(SHOTS, "screenshot-ip-timelapse-table.png"));
+  await tlCard.screenshot({ path: shots[shots.length - 1] });
+  await page.click('#ip-timelapse .wp-seg[aria-label="Time lapse view"] button:has-text("Chart")');
+  // the Threat IPs drawer from the row's time lapse button
+  await page.click("#tab-ips");
+  await page.waitForSelector('[data-testid="ips-tiles"]', { timeout: 60000 });
+  await page.fill('[data-testid="ips-filter"]', "");
+  const vt = '.wp-vt[aria-label="Top IPs"]';
+  await page.waitForFunction((a) => [...document.querySelectorAll(`.wp-vt[aria-label="Top IPs"] .wp-vt-row`)].some((r) => r.textContent.includes(a)), ip, { timeout: 60000 });
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.locator(`${vt} .wp-vt-row`, { hasText: ip }).first().locator('[data-testid="ips-timelapse"]').click();
+  await page.waitForSelector('[data-testid="ip-drawer"] [data-testid="tl-chart"]', { timeout: 60000 });
+  out.drawerHash = await page.evaluate(() => location.hash);
+  out.drawerSummary = (await page.textContent('[data-testid="ip-drawer"] [data-testid="tl-summary"]')).replace(/\s+/g, " ").trim();
+  for (let k = 0; k < 4; k++) await page.locator('[data-testid="ip-drawer"] button[aria-label="Step forward"]').click();
+  await page.waitForTimeout(1200);
+  await page.evaluate(() => document.querySelectorAll(".wp-toast").forEach((el) => el.click()));
+  await dismissJobs(page);
+  shots.push(path.join(SHOTS, "screenshot-threat-ips-timelapse.png"));
+  await page.screenshot({ path: shots[shots.length - 1] });
+  await page.keyboard.press("Escape");
+  await page.waitForSelector('[data-testid="ip-drawer"]', { state: "detached", timeout: 10000 });
+  out.closedHash = await page.evaluate(() => location.hash);
+  // the Graph: Likely malicious, the filter panel open, Dim; the status line says "n of N"
+  const STATUS = '[data-testid="graph-status"]';
+  await page.click("#tab-graph");
+  await page.waitForSelector(".wp-graph canvas", { timeout: 120000 });
+  await page.waitForFunction((s) => /^Showing/.test(document.querySelector(s)?.textContent || ""), STATUS, { timeout: 120000 });
+  out.statusAll = (await page.textContent(STATUS)).trim();
+  await page.click('[data-testid="graph-preset-malicious"]');
+  await page.waitForFunction(([s, t]) => (document.querySelector(s)?.textContent || "").trim() !== t, [STATUS, out.statusAll], { timeout: 60000 });
+  await page.click('[data-testid="graph-filters-toggle"]');
+  await page.waitForSelector("#wp-graph-filters");
+  await page.click('#wp-graph-filters .wp-seg[aria-label="Filtered-out nodes"] button:has-text("Dim")');
+  await page.waitForFunction((s) => /^Highlighting/.test(document.querySelector(s)?.textContent || ""), STATUS, { timeout: 60000 });
+  out.statusDim = (await page.textContent(STATUS)).trim();
+  // the panel closed again: the filter bar, the status line and the dimmed graph in one view
+  await page.click('[data-testid="graph-filters-toggle"]');
+  await page.waitForSelector("#wp-graph-filters", { state: "detached", timeout: 10000 }).catch(() => {});
+  await page.waitForTimeout(3000);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await quiet();
+  shots.push(path.join(SHOTS, "screenshot-graph-filters.png"));
+  await page.screenshot({ path: shots[shots.length - 1] });
+  // the Table view of the filtered graph (Hide: the shown nodes only)
+  await page.click('[data-testid="graph-filters-toggle"]');
+  await page.waitForSelector("#wp-graph-filters");
+  await page.click('#wp-graph-filters .wp-seg[aria-label="Filtered-out nodes"] button:has-text("Hide")');
+  await page.waitForFunction((s) => /^Showing/.test(document.querySelector(s)?.textContent || ""), STATUS, { timeout: 60000 });
+  await page.click('[data-testid="graph-filters-toggle"]');
+  await page.click('.wp-seg[aria-label="Show as"] button:has-text("Table")');
+  await page.waitForSelector('[data-testid="graph-table"], main .wp-vt .wp-vt-row', { timeout: 60000 });
+  await page.waitForTimeout(1200);
+  out.statusTable = (await page.textContent(STATUS)).trim();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await quiet();
+  shots.push(path.join(SHOTS, "screenshot-graph-table.png"));
+  await page.screenshot({ path: shots[shots.length - 1] });
+  // back to the plain graph for the flows after this one
+  await page.click('.wp-seg[aria-label="Show as"] button:has-text("Graph")');
+  await page.click('[data-testid="graph-preset-malicious"]');
+  await page.waitForFunction(([s, t]) => (document.querySelector(s)?.textContent || "").trim() === t, [STATUS, out.statusAll], { timeout: 60000 }).catch(() => {});
+  return out;
+}
+
 /** CISA ARTEX indicators on the full run (design 5, 11.7): Threat IPs tile and badge, the
  * session panel's indicator list, the Settings rule card; screenshots of the three. */
 async function cisaFlow(page, report) {
@@ -840,6 +943,14 @@ async function promptParity(page) {
         ok &= check("Threat IPs: the Azure resources card lists the estate's resource ids", ti.want.length > 0 && ti.want.every((n) => ti.resText.includes(n)), `${ti.want.join(", ")} in "${ti.resText.slice(0, 160)}"`);
         ok &= check("Threat IPs: the row opens Investigate with the Metrics card (801 requests, FULL CHAIN, portal links)",
           /801 requests/.test(ti.metrics) && ti.fullChain && ti.links.length > 0 && ti.links.every((h) => h.startsWith("https://portal.azure.com/#resource/subscriptions/")), `${ti.links.length} links`);
+        // the per-IP time lapse and the graph filters (DESIGN.md 23.14, 13.5); screenshots 35-39
+        const tl = await timelapseFlow(page, JSON.parse(f.text));
+        result.timelapse = { card: tl.cardSummary, drawer: tl.drawerSummary, tableRows: tl.tableRows, graph: tl.statusDim, table: tl.statusTable };
+        result.screenshots.push(...tl.shots);
+        ok &= check("Time lapse: report.ips.rows[] of 203.0.113.150 carries a timeline; the Investigate card and the Threat IPs drawer say 801 requests in 1 session",
+          tl.timeline && /801 requests in 1 session/.test(tl.cardSummary) && /801 requests in 1 session/.test(tl.drawerSummary) && tl.tableRows > 0, `${tl.cardSummary} | ${tl.tableRows} table rows`);
+        ok &= check("Time lapse: the drawer's hash carries only the validated address; Esc drops it", tl.drawerHash === "#ips?tl=203.0.113.150" && tl.closedHash === "#ips", `${tl.drawerHash} -> ${tl.closedHash}`);
+        ok &= check("Graph filters: Likely malicious with Dim says Highlighting n of N; the Table view lists the shown nodes", /^Highlighting [\d,]+ of [\d,]+ nodes/.test(tl.statusDim) && /^Showing [\d,]+ of [\d,]+ nodes/.test(tl.statusTable), `${tl.statusDim} | ${tl.statusTable}`);
         // CISA ARTEX indicators (design 5, 11.7)
         const cx = await cisaFlow(page, JSON.parse(f.text));
         result.cisa = { tile: cx.tile, rows: cx.rows.length, badge: cx.badge, ids: cx.wantIds, anomalies: cx.anomWant, sha: cx.sha, status: cx.status };
@@ -984,6 +1095,7 @@ function markdown(r) {
       + ` report = Python: ${t.equal === undefined ? "not compared" : t.equal ? "**yes**" : "**no**"}.`);
   }
   if (r.threatIps) lines.push("", `Threat IPs on the full run: ${r.threatIps.row}; Azure resources ${r.threatIps.resources.join(", ")}; ${r.threatIps.links} portal links in the Metrics card.`);
+  if (r.timelapse) lines.push("", `Time lapse and graph filters on the full run: Investigate card "${r.timelapse.card}" (${r.timelapse.tableRows} table rows), Threat IPs drawer "${r.timelapse.drawer}"; Graph "${r.timelapse.graph}"; Table view "${r.timelapse.table}".`);
   if (r.cisa) lines.push("", `CISA ARTEX on the full run: tile ${r.cisa.tile}, ${r.cisa.rows} Threat IPs row(s) (badge ${r.cisa.badge}), ${r.cisa.anomalies} anomalies with a CISA block, ids ${r.cisa.ids.join(", ")}; Settings: ${r.cisa.status.split(".")[0]}.`);
   if (r.cisaFixture) lines.push("", `CISA fixture report through the file input: ${r.cisaFixture.anomalies} anomalies with a CISA block, ${r.cisaFixture.anomIds} indicator ids in their session panels, ${r.cisaFixture.ids} ids in report.cisa, Threat IPs tile ${r.cisaFixture.tile}.`);
   if (r.assets) lines.push("", `Asset engagement on the full run: ${r.assets.rows} rows (${r.assets.names.join(", ")}), ${r.assets.cols} columns in report.assets, ${r.assets.shown} shown (all columns; the anomalous-only toggle starts unchecked), ${r.assets.cells} table cells equal to the report; exact other ${r.assets.other.join(", ")}; caption "${r.assets.caption}"; pinned ${r.assets.detail}.`);
