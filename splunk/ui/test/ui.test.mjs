@@ -1322,8 +1322,20 @@ test("time lapse UI helpers: playback ticks, the focus trap, the chart option, t
   assert.equal(tlCursorArea(2, 10, "build", theme).data.length, 2, "build up veils the buckets still to come");
   assert.equal(tlCursorArea(9, 10, "build", theme).data.length, 1);
   // a lower bound says so in the legend
-  const lb = ipTimelapseOption({ v: { ...v, lower_bound: true }, theme }).option;
+  // (TL-1) "flagged sessions only" only when the report kept no detail results (as tlNotes says)
+  const lb = ipTimelapseOption({ v: { ...v, lower_bound: true, coverage: { ...v.coverage, sessions: "anomalies" } }, theme }).option;
   assert.ok(lb.legend.data.some((n) => n === "2xx (status-inferred) (\u2265, flagged sessions only)"));
+  assert.ok(lb.legend.data.some((n) => n === "Blocked (\u2265, flagged sessions only)"));
+  const lbAll = ipTimelapseOption({ v: { ...v, lower_bound: true, coverage: { ...v.coverage, sessions: "results" } }, theme }).option;
+  assert.ok(lbAll.legend.data.some((n) => n === "2xx (status-inferred) (\u2265)"));
+  assert.ok(!lbAll.legend.data.some((n) => /flagged sessions only/.test(String(n))));
+  // (TL-2) the Sessions lane tooltip words AI labels with their qualifier, never the enum
+  for (const [e, want] of [["ai_suspected", "AI tooling: suspected (not attribution)"], ["ai_confirmed", "AI tooling: confirmed (host telemetry)"], ["scripted", "Execution: Scripted"]]) {
+    const vx = { ...v, sessions: { ...v.sessions, exec: v.sessions.exec.map((x, i) => (i === 0 ? e : x)) } };
+    const tip = ipTimelapseOption({ v: vx, theme }).option.series.find((x) => x.name === "Sessions").tooltip.formatter({ value: [0, 1, 0, 0] });
+    assert.ok(tip.includes(want), tip);
+    assert.ok(!/ai_suspected|ai_confirmed|execution scripted/.test(tip), tip);
+  }
   assert.match(tlAriaLabel(v), /^Time lapse of 203\.0\.113\.150: \d+ buckets of 1 minute, [\d,]+ requests, [\d,]+ blocked; the table lists every bucket\.$/);
   assert.equal(tlUnavailableText({ reason: "invalid_ip" }), "Not a valid IP address.");
   assert.equal(tlUnavailableText({ reason: "absent" }), "No sessions of this address in the window.");

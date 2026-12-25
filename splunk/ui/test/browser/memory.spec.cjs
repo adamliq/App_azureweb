@@ -154,6 +154,9 @@ test("memory guard: refusal before the fetch with k > 1, the choices, Shorten, A
     assert.equal(await page.inputValue('[data-testid="live-latest"]'), iso(t1));
     assert.equal(await page.locator('[data-testid="mem-guard"]').count(), 0, "the dialog closed");
     const focused = () => page.evaluate(() => document.activeElement?.getAttribute("data-testid") || document.activeElement?.tagName);
+    // the panel gives focus back in its unmount effect, a render after it closes: wait for it
+    const focusBack = (id) => page.waitForFunction((x) => document.activeElement?.getAttribute("data-testid") === x, id, { timeout: 5000 }).catch(() => {});
+    await focusBack("live-analyse");
     assert.equal(await focused(), "live-analyse", "focus goes back to Analyse when the panel closes");
     // a non-modal panel: its heading has focus when it opens, Escape closes it, focus goes back
     await page.fill('[data-testid="live-earliest"]', iso(t0));
@@ -164,6 +167,7 @@ test("memory guard: refusal before the fetch with k > 1, the choices, Shorten, A
     assert.equal(await page.evaluate(() => document.activeElement?.id), "wp-memguard-h");
     await page.keyboard.press("Escape");
     assert.equal(await page.locator('[data-testid="mem-guard"]').count(), 0, "Escape closed it");
+    await focusBack("live-analyse");
     assert.equal(await focused(), "live-analyse");
     // Analyse one IP: that card gets the window
     await page.fill('[data-testid="live-earliest"]', iso(t0));

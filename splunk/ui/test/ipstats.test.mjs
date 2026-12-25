@@ -588,7 +588,7 @@ test("time lapse: the fold is order-free; append, bump, insert, grow and re-key 
     for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
     assert.deepEqual(fold(order), ref);
   }
-  // 1-minute sessions: the buffer grows past its first 4 keys, out-of-order starts insert
+  // 1-minute sessions: the buffer grows past its first 2 keys, out-of-order starts insert
   const p = new IPS.IpAcc("x");
   const mk = (s, e, n) => aggFromDict({ ...inp.aggs[4], start: s, end: e, requests: n });
   const starts = [0, 600, 120, 1200, 1800, 60, 2400, 120];
@@ -597,12 +597,12 @@ test("time lapse: the fold is order-free; append, bump, insert, grow and re-key 
   assert.equal(j.step, 60);
   assert.deepEqual(j.keys, [...new Set(starts)].sort((a, b) => a - b).map((s) => Math.floor((D0 + s) / 60)));
   assert.equal(j.vals[j.keys.indexOf(Math.floor((D0 + 120) / 60))][0], 4);    // bumped twice (2 x 2xx)
-  assert.ok(p.tlK.length >= 8 && p.tlN === 7);
+  assert.ok(p.tl.length >= 8 * 11 && p.tlN === 7);
   // a long session re-keys to 1 hour: one key left, back to the single-key form (no buffers)
   p.add(mk(D0 + 30, D0 + 5 * 86400, 1), null, false, W, false);
   assert.equal(p.tlg, 3600);
   assert.equal(p.tlN, 0);
-  assert.equal(p.tlK.length, 0);
+  assert.equal(p.tl.length, 0);
   assert.deepEqual(p.tlJson().vals, [[...p.status, ...p.waf]]);
 });
 

@@ -121,9 +121,12 @@ test("time lapse: drawer from Threat IPs, focus trap, hash, chart and table, pla
     assert.equal(await page.inputValue('[data-testid="ip-drawer"] [data-testid="tl-scrubber"]'), "1");
     // Play moves the cursor and Pause stops it
     await page.click('[data-testid="ip-drawer"] [data-testid="tl-play"]');
+    // (TL-3) a name that changes (Play / Pause), not a toggle: no aria-pressed
+    assert.equal(await page.textContent('[data-testid="ip-drawer"] [data-testid="tl-play"]'), "Pause");
+    assert.equal(await page.getAttribute('[data-testid="ip-drawer"] [data-testid="tl-play"]', "aria-pressed"), null);
     await page.waitForFunction(() => Number(document.querySelector('[data-testid="ip-drawer"] [data-testid="tl-scrubber"]')?.value) >= 3, null, { timeout: 20000 });
     await page.click('[data-testid="ip-drawer"] [data-testid="tl-play"]');
-    assert.equal(await page.getAttribute('[data-testid="ip-drawer"] [data-testid="tl-play"]', "aria-pressed"), "false");
+    assert.equal(await page.textContent('[data-testid="ip-drawer"] [data-testid="tl-play"]'), "Play");
     assert.match(await page.textContent('[data-testid="ip-drawer"] [data-testid="tl-live"]'), /^Paused at /);
     await page.screenshot({ path: path.join(OUT, "timelapse-light-1440-playing.png") });
     // the bucket size: a coarser step rebins

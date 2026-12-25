@@ -253,6 +253,14 @@ export function execNames(mask) {
 }
 /** "AI tooling: suspected (not attribution)" | "AI tooling: confirmed (host telemetry)" */
 export const TL_AI_TEXT = Object.freeze({ suspected: `AI tooling: ${AI_SHORT.suspected} (not attribution)`, confirmed: "AI tooling: confirmed (host telemetry)" });
+/** One session's execution label as text, AI labels with their qualifier (never the enum, never
+ * attribution): "Execution: Scripted" | "AI tooling: suspected (not attribution)" | ... */
+export function sessionExecText(e) {
+  if (e === "ai_suspected") return TL_AI_TEXT.suspected;
+  if (e === "ai_confirmed") return TL_AI_TEXT.confirmed;
+  const w = EXEC_SHORT[e];
+  return `Execution: ${w ? w.charAt(0).toUpperCase() + w.slice(1) : "Unknown"}`;
+}
 export const TIER_WORD = Object.freeze({ none: "None", low: "Low", medium: "Medium", high: "High" });
 
 /** "Attack tier (signals): High \u00b7 Execution: Scripted, Unknown \u00b7 AI tooling: suspected (not attribution)", or "" */

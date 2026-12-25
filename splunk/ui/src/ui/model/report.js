@@ -443,8 +443,11 @@ export class ReportModel {
       const e = this.bySid.get(x.sid);
       const edgesOf = [...((e.an || e.res)?.edges || [])].sort((a, b) => (b.requests || 0) - (a.requests || 0) || cmpStr(`${a.host} ${a.route}`, `${b.host} ${b.route}`));
       for (const ed of edgesOf.slice(0, routesPerSession)) {
-        const h = add(`h:${ed.host}`, ed.host, "host", null, 7);
-        const rt = add(`r:${ed.host} ${ed.method} ${ed.route}`, `${ed.method} ${ed.route}`, "route", null, 2.5);
+        // room for a new route and its new host together, or neither (no host without a link)
+        const hid = `h:${ed.host}`, rid = `r:${ed.host} ${ed.method} ${ed.route}`;
+        if (!idx.has(rid) && nodes.id.length + (idx.has(hid) ? 1 : 2) > maxNodes) { refused.route.add(rid); if (!idx.has(hid)) refused.host.add(hid); continue; }
+        const h = add(hid, ed.host, "host", null, 7);
+        const rt = add(rid, `${ed.method} ${ed.route}`, "route", null, 2.5);
         link(s, rt, "request"); link(rt, h, "on");
       }
       if (x.campaign) link(s, add(`k:${x.campaign}`, x.campaign, "campaign", null, 9), "campaign");
@@ -477,13 +480,17 @@ export class ReportModel {
       start: new Float64Array(N).fill(NaN), end: new Float64Array(N).fill(NaN), sig: new Uint32Array(N),
       patPtr: new Uint32Array(N + 1), patIdx: null, ipf: new Uint16Array(N), esf: new Uint16Array(N),
       resPtr: new Uint32Array(N + 1), resIdx: null, layer: new Uint16Array(N),
+      sigOPtr: new Uint32Array(N + 1), sigOIdx: null,
     };
     const pats = new Map(), camps = new Map(), clus = new Map(), kinds = new Map(), res = new Map(), sigCount = new Map();
     const slot = (m, v) => { let i = m.get(v); if (i === undefined) { i = m.size; m.set(v, i); } return i; };
     for (let i = 0; i < N; i++) if (nodes.kind[i] === "session") for (const g of new Set(rowOf[i].signals)) sigCount.set(g, (sigCount.get(g) || 0) + 1);
     const signals = [...sigCount.entries()].sort((a, b) => b[1] - a[1] || cmpStr(a[0], b[0])).slice(0, SIG_BITS).map(([g]) => g);
     const sigBit = new Map(signals.map((g, b) => [g, b]));
-    const patIdx = [], resIdx = [];
+    // the other signals share the SIG_OTHER bit; their exact lists are a CSR (sigOPtr / sigOIdx)
+    // into dict.signalsOther, so a filter on one of them matches exactly as rowPasses does
+    const sigOther = new Map();
+    const patIdx = [], resIdx = [], sigOIdx = [];
     for (let i = 0; i < N; i++) {
       const x = rowOf[i], kind = nodes.kind[i];
       if (kind === "session") {
@@ -510,7 +517,10 @@ export class ReportModel {
         attrs.ek[i] = slot(kinds, x.kind);
         attrs.start[i] = x.start; attrs.end[i] = x.end;
         let sg = 0;
-        for (const g of x.signals) { const b = sigBit.get(g); sg = (b === undefined ? sg | SIG_OTHER : sg | (1 << b)) >>> 0; }
+        for (const g of new Set(x.signals)) {
+          const b = sigBit.get(g);
+          if (b === undefined) { sg = (sg | SIG_OTHER) >>> 0; sigOIdx.push(slot(sigOther, g)); } else sg = (sg | (1 << b)) >>> 0;
+        }
         attrs.sig[i] = sg;
       } else if (kind === "client") {
         attrs.ek[i] = slot(kinds, x.kind);
@@ -522,11 +532,13 @@ export class ReportModel {
       }
       attrs.patPtr[i + 1] = patIdx.length;
       attrs.resPtr[i + 1] = resIdx.length;
+      attrs.sigOPtr[i + 1] = sigOIdx.length;
     }
     attrs.patIdx = Int32Array.from(patIdx);
     attrs.resIdx = Int32Array.from(resIdx);
+    attrs.sigOIdx = Int32Array.from(sigOIdx);
     const keys = (m) => [...m.keys()];
-    return { attrs, dict: { patterns: keys(pats), campaigns: keys(camps), clusters: keys(clus), signals, kinds: keys(kinds), resources: keys(res), layers } };
+    return { attrs, dict: { patterns: keys(pats), campaigns: keys(camps), clusters: keys(clus), signals, signalsOther: keys(sigOther), kinds: keys(kinds), resources: keys(res), layers } };
   }
 
   /**
@@ -686,7 +698,12 @@ export function rowPasses(x, f, text = String(f?.text || "").trim().toLowerCase(
 const CISA_ROLE_KEY = { attributed: "attributed", shared: "shared_egress", claimed: "claimed" };
 const G_BASELINE_OF = (ipf) => (ipf & IPF.new ? "new" : ipf & IPF.new_in_known_net ? "new_in_known_net" : ipf & IPF.returning ? "returning" : null);
 /** maxNodes of a graph: [100, VIEW_CAPS.graphNodes] (20 000), 5 000 when unusable. */
-export const clampNodes = (n) => Math.max(100, Math.min(VIEW_CAPS.graphNodes, Math.floor(Number(n)) || 5000));
+/** maxNodes clamped to 100..VIEW_CAPS.graphNodes; 5000 only when it is not a number (null, "",
+ * text): 0 or 0.5 are numbers below the minimum and give 100 */
+export const clampNodes = (n) => {
+  const v = n === null || n === undefined || (typeof n === "string" && n.trim() === "") ? NaN : Math.floor(Number(n));
+  return Number.isFinite(v) ? Math.max(100, Math.min(VIEW_CAPS.graphNodes, v)) : 5000;
+};
 
 /** The address of an "ip:<a>[|ua]" entity, else null. */
 function addrOf(entity) {

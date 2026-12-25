@@ -58,6 +58,7 @@ export const TL_COLS = Object.freeze(["i", "started", "active", "anomalous", "re
   "s4xx", "s5xx", "s_none", "waf_detect", "waf_challenge", "waf_log", "waf_allow", "max_sev", "tier_max", "exec_mask"]);
 export const TL_TIERS = Object.freeze(["none", "low", "medium", "high"]);
 const TL_N = 10;                           // sessionTally values per key
+const TL_W = TL_N + 1;                     // ints per key in the packed buffer (the key, its values)
 const TYPE_ORDER = ["OUTLIER", "CLUSTER", "PATTERN", "CAMPAIGN"];
 const VERDICT_RANK = { benign: 0, suspicious: 1, likely_malicious: 2 };
 const MAL_STAGES = ["probe", "exploit", "post"];
@@ -254,7 +255,7 @@ export function signinsCapped(signins, max = SIGNIN_IPS_MAX) {
 const EMPTY = Object.freeze(new Map());
 /** The shared empty name set (never written: IpAcc.put makes a set on first use) */
 const NONE = Object.freeze(new Set());
-/** The shared empty time lapse buffer (never written: tlPut makes buffers on first use) */
+/** The shared empty time lapse buffer (never written: tlAdd makes the buffer on the second key) */
 const TL_EMPTY = new Int32Array(0);
 
 /** One address's partial: sums, sets and stream state of 23.4 that come from aggregates */
@@ -282,10 +283,11 @@ export class IpAcc {
     this.cisa = null;                    // cisa.ipNew() tally of the sessions with hits
     this.cells = EMPTY;                  // asset engagement cells (assets.cellAdd), made on first use
     // the time lapse fold (ipstats.py IpAcc tlg/k1/tl): the step (0 = no session) and, while
-    // tlN is 0, the only key k1 (its tally is status + waf); else tlN sorted keys in tlK and 10
-    // values per key in tlV, growable buffers (doubling) made on the second key
+    // tlN is 0, the only key k1 (its tally is status + waf); else tlN sorted keys packed in one
+    // growable buffer tl (TL_W ints per key: the key, then its 10 values), made on the second key
+    // with room for 2 keys and doubled when full (one typed array per address: memmodel MEM.ipTl*)
     this.tlg = 0; this.k1 = 0;
-    this.tlK = TL_EMPTY; this.tlV = TL_EMPTY; this.tlN = 0;
+    this.tl = TL_EMPTY; this.tlN = 0;
   }
 
   /** One session's tally under the key of its start, after first/last took it in */
@@ -296,9 +298,9 @@ export class IpAcc {
     if (this.tlN === 0) {
       if (!had) { this.k1 = k; return; }
       if (k === this.k1) return;
-      this.tlK = new Int32Array(4); this.tlV = new Int32Array(4 * TL_N);
-      this.tlK[0] = this.k1;
-      for (let c = 0; c < 5; c++) { this.tlV[c] = this.status[c]; this.tlV[5 + c] = this.waf[c]; }
+      const B = this.tl = new Int32Array(2 * TL_W);
+      B[0] = this.k1;
+      for (let c = 0; c < 5; c++) { B[1 + c] = this.status[c]; B[6 + c] = this.waf[c]; }
       this.tlN = 1; this.k1 = 0;
     }
     this.tlPut(k, tal);
@@ -307,32 +309,33 @@ export class IpAcc {
   /** tal under key k: append, bump the last key, or (an earlier start) insert in place */
   tlPut(k, tal) {
     const n = this.tlN;
-    let K = this.tlK, V = this.tlV;
+    let B = this.tl;
     let i;
-    if (n && K[n - 1] === k) i = n - 1;
+    if (n && B[(n - 1) * TL_W] === k) i = n - 1;
     else {
-      if (n && k < K[n - 1]) {
+      if (n && k < B[(n - 1) * TL_W]) {
         let lo = 0, hi = n;
-        while (lo < hi) { const m = (lo + hi) >> 1; if (K[m] < k) lo = m + 1; else hi = m; }
-        if (K[lo] === k) i = lo;
+        while (lo < hi) { const m = (lo + hi) >> 1; if (B[m * TL_W] < k) lo = m + 1; else hi = m; }
+        if (B[lo * TL_W] === k) i = lo;
         else i = -1 - lo;
       } else i = -1 - n;
       if (i < 0) {
         const at = -1 - i;
-        if (n === K.length) {
-          const K2 = new Int32Array(K.length * 2), V2 = new Int32Array(K.length * 2 * TL_N);
-          K2.set(K); V2.set(V);
-          this.tlK = K = K2; this.tlV = V = V2;
+        if (n * TL_W === B.length) {
+          const B2 = new Int32Array(B.length * 2);
+          B2.set(B);
+          this.tl = B = B2;
         }
-        K.copyWithin(at + 1, at, n);
-        V.copyWithin((at + 1) * TL_N, at * TL_N, n * TL_N);
-        K[at] = k;
-        for (let c = 0; c < TL_N; c++) V[at * TL_N + c] = tal[c];
+        B.copyWithin((at + 1) * TL_W, at * TL_W, n * TL_W);
+        const o = at * TL_W;
+        B[o] = k;
+        for (let c = 0; c < TL_N; c++) B[o + 1 + c] = tal[c];
         this.tlN = n + 1;
         return;
       }
     }
-    for (let c = 0; c < TL_N; c++) V[i * TL_N + c] += tal[c];
+    const o = i * TL_W + 1;
+    for (let c = 0; c < TL_N; c++) B[o + c] += tal[c];
   }
 
   /** Every key to the larger step g (a multiple of tlg), equal neighbours merged; one key left
@@ -342,19 +345,19 @@ export class IpAcc {
     this.tlg = g;
     if (!old) return;
     if (this.tlN === 0) { this.k1 = Math.floor(this.k1 * old / g); return; }
-    const K = this.tlK, V = this.tlV;
+    const B = this.tl;
     let w = 0;
     for (let i = 0; i < this.tlN; i++) {
-      const k2 = Math.floor(K[i] * old / g);
-      if (w > 0 && K[w - 1] === k2) {
-        for (let c = 0; c < TL_N; c++) V[(w - 1) * TL_N + c] += V[i * TL_N + c];
+      const k2 = Math.floor(B[i * TL_W] * old / g);
+      if (w > 0 && B[(w - 1) * TL_W] === k2) {
+        for (let c = 1; c <= TL_N; c++) B[(w - 1) * TL_W + c] += B[i * TL_W + c];
       } else {
-        K[w] = k2;
-        if (w !== i) for (let c = 0; c < TL_N; c++) V[w * TL_N + c] = V[i * TL_N + c];
+        B[w * TL_W] = k2;
+        if (w !== i) for (let c = 1; c <= TL_N; c++) B[w * TL_W + c] = B[i * TL_W + c];
         w++;
       }
     }
-    if (w === 1) { this.k1 = K[0]; this.tlK = TL_EMPTY; this.tlV = TL_EMPTY; this.tlN = 0; }
+    if (w === 1) { this.k1 = B[0]; this.tl = TL_EMPTY; this.tlN = 0; }
     else this.tlN = w;
   }
 
@@ -363,8 +366,8 @@ export class IpAcc {
     if (this.tlN === 0) return [[this.k1], [[...this.status, ...this.waf]]];
     const keys = [], vals = [];
     for (let i = 0; i < this.tlN; i++) {
-      keys.push(this.tlK[i]);
-      vals.push(Array.from(this.tlV.subarray(i * TL_N, (i + 1) * TL_N)));
+      keys.push(this.tl[i * TL_W]);
+      vals.push(Array.from(this.tl.subarray(i * TL_W + 1, (i + 1) * TL_W)));
     }
     return [keys, vals];
   }

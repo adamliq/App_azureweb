@@ -26,8 +26,10 @@ export const MEM = Object.freeze({
   learnSession: 2_500,      // the state's growth per learned session
   rowsPerSession: 30,       // live rows per session when no sessions are counted yet
   poolWorker: 8 * MiB,      // one pool worker's own heap (kernels, scratch)
-  ipTlKey: 48,              // one time lapse key of the Threat IPs fold (IpAcc tlK/tlV, ~44 B amortised), held to the end of detect
-  ipTlShare: 0.5,           // sessions that open a time lapse key (conservative multi-bucket share; refit with the bench)
+  ipTlKey: 144,             // the Threat IPs time lapse fold per session (IpAcc tl: one packed Int32Array per address with
+                            // 2+ keys, its headers included), held to the end of detect; measured worst case 135 B a session
+                            // (2 sessions an address in 2 buckets), 107 B at 5, 79 B at 20, 58 B at 100 (PERFORMANCE.md)
+  ipTlShare: 1,             // the share of sessions charged: all of them (the worst case assumes every address opens keys)
   cage: 3.2 * GiB,          // what the engine may use of the ~4 GB cage (the page and pool keep the rest)
 });
 

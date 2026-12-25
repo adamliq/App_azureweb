@@ -26,7 +26,7 @@ export const CODE_KIND = Object.fromEntries(Object.entries(KIND_CODE).map(([k, v
 export const IPF = Object.freeze({ new: 1, new_in_known_net: 2, returning: 4, cisa: 8, sab: 16, direct: 32, row: 64 });
 /** attrs.cisa bits: strength rank in the low two bits (weak 1, medium 2, strong 3), then the role */
 export const CISA_BITS = Object.freeze({ weak: 1, medium: 2, strong: 3, attributed: 4, shared: 8, claimed: 16 });
-export const SIG_BITS = 31;            // signals with their own bit; bit 31 is "any other signal"
+export const SIG_BITS = 31;            // signals with their own bit; bit 31 is "some other signal" (exact list: attrs.sigOPtr / sigOIdx)
 export const SIG_OTHER = 0x80000000;
 export const RES_PER_IP = 16;
 
@@ -100,8 +100,17 @@ function sessionOk(A, D, i, f) {
   if (f.campaign && (A.camp[i] < 0 || D.campaigns[A.camp[i]] !== f.campaign)) return false;
   if (f.cluster && (A.clu[i] < 0 || D.clusters[A.clu[i]] !== f.cluster)) return false;
   if (f.signal) {
+    // a signal with its own bit; else the exact CSR of the other signals (a signal no drawn
+    // session has matches none: never the shared SIG_OTHER bit alone)
     const b = idxOf(D.signals, f.signal);
-    if (!(b >= 0 && b < SIG_BITS ? A.sig[i] & (1 << b) : A.sig[i] & SIG_OTHER)) return false;
+    if (b >= 0 && b < SIG_BITS) { if (!(A.sig[i] & (1 << b))) return false; }
+    else {
+      const o = D.signalsOther ? idxOf(D.signalsOther, f.signal) : -1;
+      if (o < 0 || !(A.sig[i] & SIG_OTHER) || !A.sigOPtr) return false;
+      let ok = false;
+      for (let j = A.sigOPtr[i]; j < A.sigOPtr[i + 1]; j++) if (A.sigOIdx[j] === o) { ok = true; break; }
+      if (!ok) return false;
+    }
   }
   if (f.kind && !anyCode(f.kind, A.ek[i], D.kinds)) return false;
   if (f.from !== undefined && !(A.end[i] >= f.from)) return false;
@@ -205,7 +214,9 @@ export function visible(index, data, f, view = {}, sel = null) {
       }
       frontier = next;
     }
-    for (let i = 0; i < N; i++) vis[i] = seen[i] && (vis[i] || i === sel) ? 1 : 0;
+    // the selection itself shows only when the filter and the kind toggles show it: a hidden
+    // node is never drawn again on its own (its shown neighbours still are)
+    for (let i = 0; i < N; i++) vis[i] = seen[i] && vis[i] ? 1 : 0;
   }
   if (view.isolated) {
     const keep = new Uint8Array(N);

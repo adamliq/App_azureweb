@@ -489,18 +489,24 @@ takes about 5x the text), it is refused with the CLI as the way to open it.
 ### The per-IP time lapse and graph filtering (December 2026)
 
 The time lapse (`report.ips.rows[].timeline`, `IPS_VERSION` 4, `DESIGN.md` 23.14) adds one term
-to the memory model: `MEM.ipTlKey` = 48 B, one key of the Threat IPs fold's status / WAF split by
-start bucket (`IpAcc` `tlK`/`tlV`, about 44 B amortised in growable `Int32Array` buffers), times
-`MEM.ipTlShare` = 0.5 of the sessions (a conservative share of sessions that open a second key of
-their address; a single-bucket address stores nothing). It is held until the end of detect and is
-part of the detect peak in `estimate()` (term `iptl`), so the preflight and the watchdog count it.
-At most 400 keys an address.
+to the memory model: `MEM.ipTlKey` = 144 B a session, times `MEM.ipTlShare` = 1 (every session
+charged). The Threat IPs fold keeps the status / WAF split by start bucket in `IpAcc.tl`, one
+packed `Int32Array` per address (11 ints a key: the key and its 10 values), made on the second key
+with room for 2 keys and doubled when full; a single-bucket address stores nothing. Measured in
+Node over 100 000 addresses (heap plus array buffers, with and without the buffer), every session
+in its own bucket: 2 sessions an address cost 270 B (135 B a session, the worst case: the typed
+array and its `ArrayBuffer` headers are most of it), 3 cost 119 B a session, 5 cost 107 B, 20 cost
+79 B, 100 cost 58 B. The first version kept keys and values in two buffers starting at 4 keys and
+charged 48 B x 0.5 = 24 B a session: 6-11x under what it used (278 B a session at 2 sessions an
+address). It is held until the end of detect and is part of the detect peak in `estimate()` (term
+`iptl`), so the preflight and the watchdog count it. At most 400 keys an address.
 
 There is deliberately **no live column**: the lives (`MEM.liveRow`, about 2 600 B) are kept for
 every session for the whole detect, so a per-session time lapse column would have cost every
 session 70-150 B whether or not its address is kept. Everything else per bucket comes from the
 live columns that already exist, only for kept addresses, in dense arrays of at most 400 buckets
-freed after each row. The worst case is about +44 B a session (+1.7 % of a live row).
+freed after each row. The worst case is about +135 B a session (charged 144 B), under 0.5 % of a
+session's live rows (`MEM.rowsPerSession` = 30 rows of `MEM.liveRow`).
 
 The report side is capped too: at most **40 000 stored points** (sparse bucket rows and thin
 triples) over all rows, about 2.4 MB of JSON and about 6 MB of retained arrays in the page at

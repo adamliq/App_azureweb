@@ -1445,7 +1445,14 @@ share. Two modes:
   same seeded layout. The footer says which layout is shown.
 
 The node cap checks for room for a session and its client together, so neither is drawn without
-the other; refused routes, hosts, campaigns and clusters are counted (`capped`). The status line
+the other, and for a new route and its new host together, so no host is drawn without a link
+(with no filter every drawn node shows); refused routes, hosts, campaigns and clusters are counted
+(`capped`). The 31 most frequent signals of the drawn sessions have a bit each in `attrs.sig`;
+the others share bit 31 and keep their exact lists in a CSR (`sigOPtr`/`sigOIdx` into
+`dict.signalsOther`), so a Signal filter matches the same sessions in both modes. The
+neighbourhood (depth 1-3) never draws a selection the filter or the kind toggles hide ("Show
+only its neighbours" is disabled for it). `clampNodes` gives 100 for numbers below 100 (0 and 0.5
+included) and 5 000 only for a value that is not a number. The status line
 (`role="status"`, polite) reads "Showing n of N nodes and e of E links · m of S drawn sessions
 match · d sessions in scope not drawn (node cap C)." The Table view (Nodes and Links tabs, shown
 or every drawn item, CSV through `csvCell`) is always available, is the default under forced
@@ -3008,7 +3015,7 @@ Every comparison of addresses and names is by code point (Python `str` order, JS
 | FPRINT (per partition, `_detect_part` / the JS part loop) | `IpPart.add(agg, att, known)` for each `ip:` session, after the block's patterns; `IpPart.close(thin, signins, known_nets, window)` writes every per-IP partial to a spill (`ips{p}.run`, marshal tuples, address order) and returns the partition's population sums (totals, series, compare sides, histograms, geo counters) | O(IPs in the partition): about 0.5-1.5 KB an IP in Python, at most 64 sessions' worth of sets |
 | parent, after `prun.finish` | rank anomalous IPs from `lives`; stream the spills (step 2 above); build rows from partial + lives + `prun` (`member_of`, `devices_of`, campaign kill chains); `report["ips"]` | O(`IPS_ANOMALOUS_MAX + IPS_TOP`) partials + the bucket arrays |
 | `analyse_all` tail | `ipstats.finish(report)` (idempotent) | O(rows) |
-| FPRINT `IpAcc.add` / `merge` (23.14) | the time lapse fold: the status / WAF tally of each session by start bucket, at the address's own step | 0 B for a single-bucket address; else about 88 B a key in a Python partial, about 44 B amortised in the JS fold; keys <= min(sessions, 400) |
+| FPRINT `IpAcc.add` / `merge` (23.14) | the time lapse fold: the status / WAF tally of each session by start bucket, at the address's own step | 0 B for a single-bucket address; else about 88 B a key in a Python partial, in the JS fold one packed `Int32Array` an address (11 ints a key, 2 keys at first, doubled), at most about 135 B a session with its headers (`MEM.ipTlKey` 144 B); keys <= min(sessions, 400) |
 | parent, `ipstats.build` (23.14) | the per-row timeline of each kept address from its lives (dense arrays of <= 400 buckets, freed after the row); the 40 000 points cap in build order | O(400) per row at a time; the stored points (<= 40 000, about 2.4 MB of JSON at worst) |
 
 **Cost at 1M+ records.** Folding a session costs about as much as one `waf_actions` pass and an

@@ -378,8 +378,8 @@ stores nothing (its tally is `status` + `waf`). The other columns (started, acti
 requests, max severity, attack tier (signals), execution bits) come from the kept addresses'
 lives in `build`; the points cap (40 000) applies in build order after `rows.sort`, and
 `finish` never touches a timeline. `IpAcc.to_json` and the `ipstats` partials are unchanged;
-the spill tuple appends `(tlg, k1, keys, vals)`, read by length. `MEM.ipTlKey` (48 B) x
-`MEM.ipTlShare` (0.5) per session is in the detect peak of `memmodel.estimate`.
+the spill tuple appends `(tlg, k1, keys, vals)`, read by length. `MEM.ipTlKey` (144 B) x
+`MEM.ipTlShare` (1) per session is in the detect peak of `memmodel.estimate`.
 
 Report shas changed on purpose (`ips.version` 3 -> 4 and the new fields): demo full
 `82d8a7fc...` -> `6bbae561...`, targeted `13d4185b...` -> `ad0b392b...`, cold targeted

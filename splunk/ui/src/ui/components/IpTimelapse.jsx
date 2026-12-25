@@ -157,12 +157,12 @@ export function TimelapseBody({ ip, compact = false }) {
             <option value="">{autoLabel}</option>
             {v.steps.filter((s) => s !== v.base_step).map((s) => <option key={s} value={String(s)}>{stepText(s)}</option>)}
           </select></label>
-        {view === "table" && <button class="wp-btn sm" type="button" aria-pressed={more ? "true" : "false"} onClick={() => setMore(!more)}>Columns{more ? ": all" : ""}</button>}
+        {view === "table" && <button class="wp-btn sm" type="button" aria-pressed={more ? "true" : "false"} onClick={() => setMore(!more)}>All columns</button>}
         <button class="wp-btn sm" type="button" data-testid="tl-csv" onClick={csv}>Download CSV</button>
       </div>
       <div class="wp-row wp-tl-play" role="group" aria-label="Playback">
         <button class="wp-btn sm" type="button" aria-label="Step back" title="Step back" onClick={() => stepTo((cursorRef.current ?? 1) - 1)}>{"\u25c0"}</button>
-        <button class="wp-btn sm primary" type="button" data-testid="tl-play" aria-pressed={playing ? "true" : "false"} onClick={togglePlay}>{playing ? "Pause" : "Play"}</button>
+        <button class="wp-btn sm primary" type="button" data-testid="tl-play" onClick={togglePlay}>{playing ? "Pause" : "Play"}</button>
         <button class="wp-btn sm" type="button" aria-label="Step forward" title="Step forward" onClick={() => stepTo(cursorRef.current === null ? 0 : cursorRef.current + 1)}>{"\u25b6"}</button>
         <input class="wp-tl-range" type="range" min="0" max={String(Math.max(0, nb - 1))} step="1" value={String(cursor ?? 0)} data-testid="tl-scrubber"
           aria-label="Time lapse position" aria-valuetext={cursor === null ? "No bucket selected" : cursorText(v, cursor)}

@@ -46,6 +46,9 @@ test("graph: the 100..20 000 node clamp, scope all, determinism and the attrs co
   assert.equal(clampNodes(3), 100);
   assert.equal(clampNodes(1e9), VIEW_CAPS.graphNodes);
   assert.equal(clampNodes("x"), 5000);
+  // (GF-4) numbers below the minimum give the minimum, not the default
+  for (const n of [0, "0", 0.5, "0.5", -3, 50, "50"]) assert.equal(clampNodes(n), 100, String(n));
+  for (const n of [null, undefined, "", " "]) assert.equal(clampNodes(n), 5000, String(n));
   const m = new ReportModel(tiny());
   const g = m.graph({});
   assert.equal(g.scope_total, 4, "flagged entities: every session of a flagged entity");
@@ -55,8 +58,8 @@ test("graph: the 100..20 000 node clamp, scope all, determinism and the attrs co
   assert.deepEqual(m.graph({}), g, "deterministic");
   const N = g.nodes.id.length;
   for (const [k, v] of Object.entries(g.attrs)) {
-    if (k === "patPtr" || k === "resPtr") assert.equal(v.length, N + 1, k);
-    else if (k !== "patIdx" && k !== "resIdx") assert.equal(v.length, N, k);
+    if (k === "patPtr" || k === "resPtr" || k === "sigOPtr") assert.equal(v.length, N + 1, k);
+    else if (k !== "patIdx" && k !== "resIdx" && k !== "sigOIdx") assert.equal(v.length, N, k);
   }
   const all = m.graph({ scope: "all" });
   assert.equal(all.scope_total, 4);
@@ -112,6 +115,36 @@ test("graph: the room check leaves no orphan client and no session without its c
   assert.equal(big.scope_total, D().rows.length);
 });
 
+test("graph: the node cap leaves no host without its route; unfiltered shows every drawn node (GF-2)", { skip: !HAVE_DEMO }, () => {
+  for (const scope of ["anomalies", "all"]) {
+    for (const maxNodes of [100, 101, 137, 250, 500, 1000]) {
+      const g = D().graph({ scope, maxNodes });
+      const N = g.nodes.id.length, deg = new Uint32Array(N);
+      for (let e = 0; e < g.edges.src.length; e++) { deg[g.edges.src[e]]++; deg[g.edges.dst[e]]++; }
+      for (let i = 0; i < N; i++) assert.ok(deg[i] > 0, `${scope} ${maxNodes}: ${g.nodes.id[i]} has a link`);
+      const v = visible(buildIndex(g), g, {});
+      assert.equal(v.counts.nodes, N, `${scope} ${maxNodes}: every drawn node shows with no filter`);
+      assert.equal(v.counts.edges, g.edges.src.length);
+    }
+  }
+});
+
+test("graphfilter: a signal without its own bit matches exactly, in both modes (GF-1)", { skip: !HAVE_DEMO }, () => {
+  for (const scope of ["anomalies", "all"]) {
+    const g = D().graph({ scope, maxNodes: 20000 });
+    const ix = buildIndex(g);
+    const sigs = D().graphFacets({ scope }).signals.map(([k]) => k);
+    assert.ok(sigs.length > g.dict.signals.length, "the demo has more signals than bits");
+    for (const s of sigs) {
+      const v = visible(ix, g, { signal: s });
+      const want = new Set(D().graph({ scope, maxNodes: 20000, filter: { signal: s } }).nodes.sid.filter(Boolean));
+      const got = new Set(g.nodes.sid.filter((x, i) => x && v.mask[i]));
+      assert.deepEqual([...got].sort(), [...want].sort(), `${scope} ${s}`);
+    }
+    assert.equal(visible(ix, g, { signal: "no_such_signal" }).counts.matched, 0);
+  }
+});
+
 test("graphfilter: the instant mask and the model's filter agree on the demo report", { skip: !HAVE_DEMO }, () => {
   const g = D().graph({});
   const ix = buildIndex(g);
@@ -157,6 +190,14 @@ test("graphfilter: propagation, kind toggles after it, neighbours, hide isolated
   const d2 = visible(ix, g, {}, { depth: 2 }, s1);
   assert.ok(d2.nodes[at("s:s2@a")] && d2.nodes[at("h:h1")] && d2.nodes[at("h:h2")] && !d2.nodes[at("s:s3@b")]);
   assert.equal(visible(ix, g, {}, { depth: 0 }, s1).counts.nodes, g.nodes.id.length, "depth off");
+  // (GF-3) a selection the filter or the kind toggles hide is not drawn again by the neighbourhood
+  const hid = visible(ix, g, { verdict: ["likely_malicious"] }, { depth: 1 }, at("s:s2@a"));
+  assert.equal(hid.nodes[at("s:s2@a")], 0, "filtered out: stays hidden");
+  assert.equal(hid.counts.sessionsShown, 0);
+  const off = visible(ix, g, {}, { depth: 1, kinds: G_KINDS.filter((x) => x !== "session") }, s1);
+  assert.equal(off.nodes[s1], 0, "Sessions toggled off: stays hidden");
+  const cl = visible(ix, g, { verdict: ["benign"] }, { depth: 1 }, at("c:ip:192.0.2.1"));
+  assert.equal(cl.counts.nodes, 0, "a client whose sessions are all filtered out is not shown alone");
   // search: case-folded, shown nodes only, node order, at most 20
   const hits = search(g, "GET /", v);
   assert.deepEqual(hits.map((h) => h.label), ["GET /c"]);

@@ -483,6 +483,8 @@ export function GraphView() {
   const selN = selIdx !== null && data && selIdx >= 0 && selIdx < data.nodes.id.length ? selIdx : null;
   const sel = selN !== null ? { label: data.nodes.label[selN], nid: data.nodes.id[selN], kind: data.nodes.kind[selN], type: data.nodes.type[selN] || "normal", sid: data.nodes.sid[selN] } : null;
   const selDeg = selN !== null && index ? index.ptr[selN + 1] - index.ptr[selN] : 0;
+  // a node the filter or the kind toggles hide is not drawn again through "Show only its neighbours"
+  const selShown = selN !== null && (!vis || !!vis.nodes[selN]);
   // the address of a client node, or of a session node's client (the table finds it through the index)
   const ipOfLabel = (l) => (typeof l === "string" && l.startsWith("ip:") ? strictIp(l.slice(3).split("|", 1)[0]) : null);
   const selIp = sel && openIpDrawer && api.can("ipTimeline") ? (g && showCanvas ? nodeAddress(g, selected)
@@ -507,7 +509,8 @@ export function GraphView() {
       <div class="wp-row" style={{ marginTop: "6px" }}>
         {sel.sid && <button class="wp-btn sm primary" type="button" onClick={() => openSession(sel.sid)}>Open session</button>}
         {selIp && <button class="wp-btn sm" type="button" data-testid="graph-timelapse" aria-label={`Time lapse of ${selIp}`} onClick={(e) => openIpDrawer(selIp, e.currentTarget)}>Time lapse</button>}
-        <button class="wp-btn sm" type="button" data-testid="graph-only-neighbours" onClick={() => setView((v) => ({ ...v, depth: v.depth || 1 }))}>Show only its neighbours</button>
+        <button class="wp-btn sm" type="button" data-testid="graph-only-neighbours" disabled={!selShown}
+          title={selShown ? undefined : "The filter or the node kinds hide this node"} onClick={() => setView((v) => ({ ...v, depth: v.depth || 1 }))}>Show only its neighbours</button>
         {sel.kind === "campaign" && <>
           <button class="wp-btn sm primary" type="button" onClick={() => openCampaign(sel.label)}>Open campaign</button>
           <button class="wp-btn sm" type="button" onClick={() => { setScope("campaign"); setArg(sel.label); draw("campaign", sel.label); }}>Graph this campaign</button></>}

@@ -10,7 +10,7 @@ import { fmtTime, fmtScore } from "./format.js";
 import { sigLabel, stageLabel, sourceLabel, VERDICT_LABEL } from "./labels.js";
 import { fnv32 } from "./model/report.js";
 import { campMarkLabel } from "./model/context.js";
-import { stepLabel, classText } from "./model/timeline.js";
+import { stepLabel, classText, sessionExecText } from "./model/timeline.js";
 
 echarts.use([BarChart, ScatterChart, HeatmapChart, CustomChart, GridComponent, TooltipComponent, LegendComponent,
   MarkLineComponent, MarkAreaComponent, DataZoomComponent, VisualMapComponent, BrushComponent, CanvasRenderer]);
@@ -583,7 +583,8 @@ export function ipTimelapseOption({ v, mode = "highlight", lanes = 4, cursor = n
   const t = theme || themeVars();
   const nb = v.nb, step = v.step, t0 = v.t0, b = v.buckets;
   const ge = v.lower_bound ? "\u2265" : "";
-  const lbTag = v.lower_bound ? " (\u2265, flagged sessions only)" : "";
+  // a lower bound; "flagged sessions only" only when the report kept no detail results (tlNotes)
+  const lbTag = !v.lower_bound ? "" : v.coverage?.sessions === "anomalies" ? " (\u2265, flagged sessions only)" : " (\u2265)";
   const labels = Array.from({ length: nb }, (_, i) => stepLabel(t0 + i * step, step));
   const thin = v.thin?.shown_in_buckets ? v.thin.buckets : null;
   const resLanes = (v.resources?.lanes || []).slice(0, Math.max(0, lanes));
@@ -678,7 +679,7 @@ export function ipTimelapseOption({ v, mode = "highlight", lanes = 4, cursor = n
     tooltip: { formatter: (p) => {
       const k = p.value[3];
       return `<b>${esc(s.sid[k])}</b><br/>${esc(fmtTime(s.start[k]))} \u2192 ${esc(fmtTime(s.end[k]))}<br/>${fmtN(s.requests[k])} requests${s.anomaly[k] ? ` \u00b7 ${esc(VERDICT_LABEL[s.verdict[k]] || "flagged")}${s.risk[k] !== null && s.risk[k] !== undefined ? `, risk ${fmtN(s.risk[k])}` : ""}` : " \u00b7 not flagged"}`
-        + `<br/>Attack tier (signals): ${esc(TL_LANE_WORD[s.tier[k]] || "not classified")}${s.exec[k] ? ` \u00b7 execution ${esc(s.exec[k])}` : ""}${s.outcome[k] ? ` \u00b7 outcome ${esc(s.outcome[k])}` : ""}`;
+        + `<br/>Attack tier (signals): ${esc(TL_LANE_WORD[s.tier[k]] || "not classified")}${s.exec[k] ? ` \u00b7 ${esc(sessionExecText(s.exec[k]))}` : ""}${s.outcome[k] ? ` \u00b7 outcome ${esc(s.outcome[k])}` : ""}`;
     } } });
   // D: events (address times, campaign kill chain, ES)
   const byRow = { Address: [], Campaign: [], ES: [] };
