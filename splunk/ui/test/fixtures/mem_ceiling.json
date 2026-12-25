@@ -1,17 +1,17 @@
 {
- "about": "T-MEM (test/memory.test.mjs, splunk/PERFORMANCE.md \"Memory guard\"): node --max-old-space-size=ceilMB bench/mem_fit.mjs on bench/gen_ir.sh 100000 --split must finish with this canonical sha. Node has no pointer compression, so the ceiling is Node-relative; ratchet it down after each memory fix. Measured minimum at 7342317 and after S5/O3: 464 MB (fails at 436); after O-EXP/O1 (export digested in the engine, streamed): 254 MB (fails at 236), the same as without the export; after O2 (flat, interned text cells): 170 MB (fails at 145).",
+ "about": "T-MEM (test/memory.test.mjs, splunk/PERFORMANCE.md \"Memory guard\"): node --max-old-space-size=ceilMB bench/mem_fit.mjs on bench/gen_ir.sh 100000 --split must finish with this canonical sha. Node has no pointer compression, so the ceiling is Node-relative; ratchet it down after each memory fix. Measured minimum at 7342317 and after S5/O3: 464 MB (fails at 436); after O-EXP/O1 (export digested in the engine, streamed): 254 MB (fails at 236), the same as without the export; after O2 (flat, interned text cells): 170 MB (fails at 145). sha256 regenerated for IPS 4 (rows[].timeline, the per-IP time lapse).",
  "records": 100000,
  "ceilMB": 224,
- "sha256": "c3e88c4cb1ca9099cfdf1941078239c33fb4538adb7f789cc3c360fea82ee676",
+ "sha256": "8e8fa45985d49c63ac72982261c82cddcb5e156d94cc382dc4fe3b874e24e4f4",
  "sessions": 2711,
  "detects": 3,
  "retainedGrowthMax": 0.1,
  "flood": {
-  "about": "bench/flood_ir.mjs DIR 3000 --max-anomalies 100: the demo IR plus 3 000 sessions that send the same novel requests (the emerging pass links every pair; 3 486 flagged, 100 kept). sha256 made before O5/O6' (a149c1a). Smallest old space: 947 MB before (fails at 919), 310 MB after (fails at 284).",
+  "about": "bench/flood_ir.mjs DIR 3000 --max-anomalies 100: the demo IR plus 3 000 sessions that send the same novel requests (the emerging pass links every pair; 3 486 flagged, 100 kept). sha256 made before O5/O6' (a149c1a), regenerated for IPS 4 (the per-IP time lapse). Smallest old space: 947 MB before (fails at 919), 310 MB after (fails at 284).",
   "sessions": 3000,
   "maxAnomalies": 100,
   "totalSessions": 4290,
   "ceilMB": 384,
-  "sha256": "69448a74f158cc994048f50edb8baab5ae1b1e6492c67774afd6391347f2f726"
+  "sha256": "704581ddeab5290cb079003cd3b7bee11a2c57c43aa11c175eb48ce5c70d0817"
  }
 }

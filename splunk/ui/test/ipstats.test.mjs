@@ -293,7 +293,7 @@ test("ipstats: per-IP formulas on hand-built aggregates", () => {
   const rep = scenario();
   const ips = rep.ips;
   const t = D0 + 1000;
-  assert.equal(ips.version, 3);
+  assert.equal(ips.version, 4);
   assert.deepEqual([ips.unit, ips.t0, ips.buckets], ["hour", D0, 13]);
   assert.deepEqual([ips.rows_total, ips.rows_kept], [4, 4]);
   const row = (ip) => ips.rows.find((r) => r.ip === ip);
@@ -396,7 +396,7 @@ test("ipstats: finish fills the verdict fields, re-sorts, and is idempotent", ()
 test("ipstats: caps cut rows into other and say so; targeted runs", () => {
   const rep = scenario({ top: 1, anomalousMax: 1 });
   const ips = rep.ips;
-  assert.deepEqual(ips.caps, { anomalous: 1, top: 1, cisa: 2000 });
+  assert.deepEqual(ips.caps, { anomalous: 1, top: 1, cisa: 2000, timeline: { buckets_per_row: 400, points: 40000 } });
   assert.deepEqual(ips.rows.map((r) => r.ip), ["10.0.0.1", "10.0.1.5"]);   // max severity 3 first, then the top IP
   assert.equal(ips.other.anomalous, 1);
   assert.equal(ips.other.ips, 3);
@@ -482,12 +482,13 @@ function runCase(inp) {
   report.parse_stats = new Map(Object.entries(inp.stats || {}));
   const fold = new IPS.IpFold(IPS.windowUnit(window));
   aggs.forEach((a, i) => fold.add(a, pats[i] ? [pats[i], 0.0, "high"] : null, prof.has(a.entity)));
-  const lives = aggs.map((a, i) => ({ kind: a.kind, entity: a.entity, start: a.start, requests: a.requests, maxsev: sevs[i],
-    pat: [null, pats[i] ? [pats[i], 0.0, "high"] : null] }));
+  const lives = aggs.map((a, i) => ({ kind: a.kind, entity: a.entity, start: a.start, end: a.end, cls: 0,
+    requests: a.requests, maxsev: sevs[i], pat: [null, pats[i] ? [pats[i], 0.0, "high"] : null] }));
   const caps = inp.caps ? { anomalousMax: inp.caps[0], top: inp.caps[1], ...(inp.caps.length > 2 ? { cisaMax: inp.caps[2] } : {}) } : {};
   const thin = new Map(Object.entries(inp.thin || {}).sort((x, y) => (x[0] < y[0] ? -1 : 1)));
   const ips = IPS.build({ fold, lives, types, prun: null, run: { thin, signins: new Map(Object.entries(inp.signins || {})) },
-    state, report, window, targeted: !!inp.targeted, defs: [...LIBRARY], ...caps, compared: inp.compared !== false });
+    state, report, window, targeted: !!inp.targeted, defs: [...LIBRARY], ...caps, compared: inp.compared !== false,
+    ...(inp.tl_points !== undefined && inp.tl_points !== null ? { tlPointsMax: inp.tl_points } : {}) });
   const built = JSON.parse(JSON.stringify(ips));
   report.ips = ips;
   IPS.finish(report);
@@ -531,5 +532,110 @@ test("ipstats without a baseline (compared: false, splunk/DESIGN.md 22.12): seen
     const strip = (r) => { const { baseline, ...rest } = r; return rest; };
     assert.equal(canonical(b.rows.map(strip)), canonical(ref.rows.map(strip)));
     assert.deepEqual(b.series.ips, ref.series.ips);
+  }
+});
+
+// ------------------------------------------------------------------ per-IP time lapse (IPS 4)
+
+const MCOLS = ["adaptive", "scripted", "interactive", "mixed", "unknown", "ai_suspected", "ai_confirmed"];
+const caseOf = (name) => {
+  const v = JSON.parse(readFileSync(VECTORS, "utf8")).ipstats || [];
+  const x = v.find(([inp]) => inp.name === name);
+  return x ? x[0] : null;
+};
+
+test("time lapse: timelineStep boundaries and power-of-two folds (T-PY-1)", () => {
+  for (const [span, step] of [[0, 60], [7200, 60], [7201, 300], [28800, 300], [28801, 900], [172800, 900],
+    [172801, 3600], [1209600, 3600], [1209601, 86400], [399 * 86400, 86400], [401 * 86400, 172800],
+    [800 * 86400, 345600], [1600 * 86400, 691200]]) {
+    const [s, t0, nb] = IPS.timelineStep(D0, D0 + span);
+    assert.equal(s, step, `span ${span}`);
+    assert.equal(t0, Math.floor(D0 / s) * s);
+    assert.ok(nb <= IPS.TL_BUCKETS_MAX);
+  }
+});
+
+test("vectors.json ipstats_timeline: steps and the IpAcc fold equal Python's (T-PY-7)", (t) => {
+  if (!existsSync(VECTORS)) return t.skip("no vectors.json");
+  const all = JSON.parse(readFileSync(VECTORS, "utf8"));
+  const v = all.ipstats_timeline;
+  if (!v) return t.skip("no ipstats_timeline vectors");
+  for (const [first, last, want] of v.steps) assert.deepEqual(IPS.timelineStep(first, last), want, `${first} ${last}`);
+  for (const [inp] of all.ipstats) {
+    const fold = new IPS.IpFold(IPS.windowUnit(inp.window ? [...inp.window] : null));
+    const prof = new Set(inp.profiles || []);
+    for (const d of inp.aggs || []) { const a = aggFromDict(d); fold.add(a, null, prof.has(a.entity)); }
+    const got = Object.fromEntries([...fold.accs.keys()].sort().map((k) => [k, fold.accs.get(k).tlJson()]));
+    assert.deepEqual(got, v.folds[inp.name], inp.name);
+  }
+});
+
+test("time lapse: the fold is order-free; append, bump, insert, grow and re-key the buffers", (t) => {
+  const inp = caseOf("timeline");
+  if (!inp) return t.skip("no timeline case");
+  const aggs = inp.aggs.map(aggFromDict);
+  const W = IPS.windowUnit([...inp.window]);
+  const fold = (order) => {
+    const f = new IPS.IpFold(W);
+    for (const i of order) f.add(aggs[i], null, false);
+    return Object.fromEntries([...f.accs].map(([k, p]) => [k, p.tlJson()]));
+  };
+  const ref = fold(aggs.map((_, i) => i));
+  let seed = 7;
+  const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  for (let n = 0; n < 30; n++) {
+    const order = aggs.map((_, i) => i);
+    for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
+    assert.deepEqual(fold(order), ref);
+  }
+  // 1-minute sessions: the buffer grows past its first 4 keys, out-of-order starts insert
+  const p = new IPS.IpAcc("x");
+  const mk = (s, e, n) => aggFromDict({ ...inp.aggs[4], start: s, end: e, requests: n });
+  const starts = [0, 600, 120, 1200, 1800, 60, 2400, 120];
+  for (const s of starts) p.add(mk(D0 + s, D0 + s + 5, 1), null, false, W, false);
+  const j = p.tlJson();
+  assert.equal(j.step, 60);
+  assert.deepEqual(j.keys, [...new Set(starts)].sort((a, b) => a - b).map((s) => Math.floor((D0 + s) / 60)));
+  assert.equal(j.vals[j.keys.indexOf(Math.floor((D0 + 120) / 60))][0], 4);    // bumped twice (2 x 2xx)
+  assert.ok(p.tlK.length >= 8 && p.tlN === 7);
+  // a long session re-keys to 1 hour: one key left, back to the single-key form (no buffers)
+  p.add(mk(D0 + 30, D0 + 5 * 86400, 1), null, false, W, false);
+  assert.equal(p.tlg, 3600);
+  assert.equal(p.tlN, 0);
+  assert.equal(p.tlK.length, 0);
+  assert.deepEqual(p.tlJson().vals, [[...p.status, ...p.waf]]);
+});
+
+test("time lapse: rows, sums, points cap in build order, finish leaves it (T-PY-2/3/4)", (t) => {
+  const inp = caseOf("timeline");
+  if (!inp) return t.skip("no timeline case");
+  const out = runCase(inp);
+  const b = out.ips;
+  assert.equal(b.version, 4);
+  assert.deepEqual(b.rows.map((r) => r.ip), ["203.0.113.160", "198.51.100.71", "198.51.100.70", "2001:db8:5::97"]);
+  assert.deepEqual(b.rows.filter((r) => r.timeline_omitted).map((r) => r.ip), ["198.51.100.71"]);
+  const tb = b.timeline;
+  assert.deepEqual([tb.rows_with, tb.rows_total, tb.points, tb.omitted_rows, tb.points_max], [3, 4, 9, 1, 12]);
+  assert.deepEqual(tb.exec_bits, MCOLS);
+  const unk = 1 << MCOLS.indexOf("unknown");
+  const a = b.rows[0].timeline;
+  assert.deepEqual([a.step, a.nb, a.tally_missing], [86400, 21, 0]);
+  assert.deepEqual(a.rows[0], [0, 1, 1, 1, 12, 5, 7, 0, 5, 0, 0, 1, 0, 2, 7, 3, 0, unk]);
+  const full = runCase({ ...inp, tl_points: null });
+  for (const r of full.ips.rows) {
+    const tl = r.timeline;
+    assert.equal(tl.tally_missing, 0);
+    const s = new Array(18).fill(0);
+    for (const x of tl.rows) x.forEach((v, c) => { s[c] += v; });
+    assert.deepEqual(s.slice(6, 11), [r.status["2xx"], r.status["3xx"], r.status["4xx"], r.status["5xx"], r.status.none]);
+    assert.deepEqual(s.slice(11, 15), [r.waf.detect, r.waf.challenge, r.waf.log, r.waf.allow]);
+    assert.equal(s[4] + tl.thin.reduce((x, y) => x + y[2], 0), r.requests);
+  }
+  const c = full.ips.rows.find((r) => r.ip === "198.51.100.71").timeline;
+  assert.deepEqual(c.rows.map((x) => x[2]), [1, 1, 2, ...new Array(28).fill(1)]);
+  for (const r of out.finished.rows) {
+    const r0 = b.rows.find((x) => x.ip === r.ip);
+    assert.deepEqual(r.timeline, r0.timeline);
+    assert.equal(r.timeline_omitted, r0.timeline_omitted);
   }
 });

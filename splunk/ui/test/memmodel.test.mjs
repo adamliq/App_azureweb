@@ -464,3 +464,11 @@ test("MemoryGuard helpers: Shorten from the census or the measured share; the CL
     if (x[1] - x[0] >= 86400 || new Date(x[1] * 1000).getUTCDate() !== new Date(x[0] * 1000).getUTCDate()) assert.match(t, /–\d\d-\d\d /, t);
   }
 });
+
+test("memmodel: the per-IP time lapse fold (MEM.ipTlKey) is in the detect peak, not retained", () => {
+  const e = estimate({ liveRows: 30_000, sessions: 1000 });
+  assert.equal(e.parts.iptl, Math.round(1000 * MEM.ipTlKey * MEM.ipTlShare));
+  const none = estimate({ liveRows: 30_000, sessions: 1000, m: { ...MEM, ipTlKey: 0 } });
+  assert.equal(e.peak - none.peak, e.parts.iptl);
+  assert.equal(e.retained, none.retained);
+});

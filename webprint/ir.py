@@ -1252,6 +1252,7 @@ def vectors() -> dict:
                        "kept": [i for i, r in enumerate(rows) if in_windows(row_time(r), [win])]},
             "target": target_vectors(),
             "ipstats": ipstats_vectors(),
+            "ipstats_timeline": ipstats_timeline_vectors(),
             "resource_ids": resource_id_vectors(),
             "cisa": cisa_vectors(),
             "assets": assets_vectors(),
@@ -1835,7 +1836,71 @@ def ipstats_cases() -> list[dict]:
                                                "risk_score": 6}}]},
     }
     return [day, midnight, three, caps, ipua, spray, detection, pre_change, empty, geo, week,
-            half, _ipstats_cisa_case(portal)]
+            half, _ipstats_cisa_case(portal), _ipstats_timeline_case(portal)]
+
+
+def _ipstats_timeline_case(portal: str) -> dict:
+    """rows[].timeline (IPS 4): a 20-day address (1 d step) with an out-of-order start, a
+    450-day one (the 2-day fold), a 1-minute one with a session active over 31 buckets, a
+    single-session one, a thin tally and the points cap set low (one row omitted in build
+    order, a later smaller one still kept)."""
+    T0 = _T0
+    A, B, C, D = "203.0.113.160", "198.51.100.70", "198.51.100.71", "2001:db8:5::97"
+    D1 = 86400
+
+    def blk(n, ok=0, s5=0):
+        return [{"host": portal, "category": "afd", "requests": n + ok + s5, "ok": ok,
+                 "s2xx": ok, "s4xx": n, "s5xx": s5, "waf_blocked": n}]
+
+    aggs = [
+        _ipagg("ip:" + B, T0 - 450 * D1, T0 - 450 * D1 + 50, 4, [_ok_edge(portal, 4)],
+               hosts={portal: 4}),
+        _ipagg("ip:" + A, T0 + 100, T0 + 400, 12, blk(5, ok=7), waf_actions={"block": 6,
+               "log": 2, "allow": 7}, hosts={portal: 12}, first_block=T0 + 150),
+        _ipagg("ip:" + C, T0 + 200, T0 + 2000, 9, [_ok_edge(portal, 9)], hosts={portal: 9}),
+        _ipagg("ip:" + C, T0 + 300, T0 + 330, 3, blk(0, ok=1, s5=2), hosts={portal: 3}),
+        _ipagg("ip:" + D, T0 + 500, T0 + 560, 2, [_ok_edge(portal, 2)], hosts={portal: 2}),
+        _ipagg("ip:" + A, T0 + 5 * D1, T0 + 5 * D1 + 90, 8, blk(0, s5=8), hosts={portal: 8}),
+        _ipagg("ip:" + A, T0 + 2 * D1, T0 + 2 * D1 + 30, 4, [_ok_edge(portal, 4)],
+               waf_actions={"jschallenge": 4}, hosts={portal: 4}),
+        _ipagg("ip:" + B, T0 + 10, T0 + 20, 6, blk(6), waf_actions={"block": 6},
+               hosts={portal: 6}),
+        _ipagg("ip:" + A, T0 + 20 * D1, T0 + 20 * D1 + 3600, 30, [_ok_edge(portal, 30)],
+               hosts={portal: 30}),
+        _ipagg("ip:" + A, T0 + 5 * D1 + 600, T0 + 5 * D1 + 700, 1, [_ok_edge(portal, 1)],
+               hosts={portal: 1}),
+    ]
+    return {"name": "timeline", "window": [T0 - 451 * D1, T0 + 21 * D1],
+            "aggs": aggs, "maxsev": [0, 3, 1, 2, 0, 2, 0, 1, 0, 0],
+            "types": [[], ["OUTLIER"], [], ["PATTERN"], [], ["OUTLIER"], [], ["OUTLIER"], [], []],
+            "thin": {A: _thin(2, 5, T0 + 3 * D1, T0 + 3 * D1 + 20, 0, 0, 1, 0, 20.0),
+                     "192.0.2.99": _thin(1, 1, T0 + 9, T0 + 9, 0, 0, 0, 0, 0.0)},
+            "stats": {"waf": 20}, "tl_points": 12}
+
+
+def ipstats_timeline_vectors() -> dict:
+    """The IpAcc time lapse fold (vectors.json "ipstats_timeline"; IpAcc.to_json and the
+    "ipstats" partials stay as they were): timeline_step on the step boundaries and folds,
+    and each case's per-address fold after IpPart.add in the case's order."""
+    from .aggregate import SessionAgg
+    from .ipstats import IpPart, timeline_step
+    T0 = _T0
+    spans = [0, 59, 7200, 7201, 28800, 28801, 172800, 172801, 1209600, 1209601, 399 * 86400,
+             401 * 86400, 800 * 86400, 1600 * 86400]
+    steps = []
+    for first in (T0, T0 + 0.5, T0 - 43199.25):
+        for sp in spans:
+            steps.append([first, first + sp, list(timeline_step(first, first + sp))])
+    folds = {}
+    for c in ipstats_cases():
+        part = IpPart(tuple(c["window"]) if c.get("window") else None)
+        prof = set(c.get("profiles", ()))
+        for d in c.get("aggs", ()):
+            a = SessionAgg.from_dict(d)
+            if a.kind == "ip":
+                part.add(a, None, a.entity in prof, 0)
+        folds[c["name"]] = {k: part.accs[k].tl_json() for k in sorted(part.accs)}
+    return {"steps": steps, "folds": folds}
 
 
 def _cisa_summary(iocs, src: str, ts: float, authorized: bool = False) -> dict:

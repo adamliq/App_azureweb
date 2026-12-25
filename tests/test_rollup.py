@@ -54,7 +54,7 @@ def test_campaign_ids_membership_and_scores_unchanged(demo, head_demo):
 
 
 def test_every_campaign_and_listed_ip_has_a_rollup(demo):
-    assert demo["ips"]["version"] == 3
+    assert demo["ips"]["version"] == 4
     for c in demo["campaigns"]:
         cl = c["classification"]
         assert cl["version"] == RU.ROLLUP_VERSION

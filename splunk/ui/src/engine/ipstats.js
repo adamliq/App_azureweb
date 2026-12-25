@@ -24,9 +24,11 @@ import { KILL_CHAIN } from "./config.js";
 import { resourceEntry } from "./azres.js";
 import * as cisa from "./cisa.js";
 import * as assets from "./assets.js";
+import { RULES as CR, unpack } from "./classify.js";
 
-export const IPS_VERSION = 3;               // 2: rows[].cisa, totals.cisa, caps.cisa, other.cisa_ips, data.cisa
+export const IPS_VERSION = 4;               // 2: rows[].cisa, totals.cisa, caps.cisa, other.cisa_ips, data.cisa
                                             // 3: rows[].classify (two-axis rollup, DESIGN.md 13.14 F.5)
+                                            // 4: rows[].timeline, timeline, caps.timeline (per-IP time lapse)
 export const IPS_TOP = 500;                // non-anomalous IPs kept, by requests
 export const IPS_CISA_MAX = 2000;          // CISA-qualifying IPs kept, by (strength, requests, address)
 export const IPS_ANOMALOUS_MAX = 2000;     // anomalous IPs kept, by (max severity, anomalies, requests)
@@ -46,6 +48,16 @@ export const RES_TOTAL_CAP = 100;          // totals.resources.rows
 export const RES_SUB_CAP = 50;             // totals.resources.subscriptions
 export const RES_RG_CAP = 100;             // totals.resources.resource_groups
 export const BASELINE_CLASSES = Object.freeze(["returning", "new_in_known_net", "new"]);
+// per-IP time lapse (rows[].timeline, IPS_VERSION 4; ipstats.py TL_*): a session counts in the
+// bucket of its start; the step comes from the address's own span and every step divides every
+// larger one
+export const TL_STEPS = Object.freeze([60, 300, 900, 3600, 86400]);
+export const TL_BUCKETS_MAX = 400;         // buckets per row (a span over 400 days folds 1 d x 2^k)
+export const TL_POINTS_MAX = 40_000;       // stored points (sparse rows + thin triples) over all rows
+export const TL_COLS = Object.freeze(["i", "started", "active", "anomalous", "requests", "blocked", "s2xx", "s3xx",
+  "s4xx", "s5xx", "s_none", "waf_detect", "waf_challenge", "waf_log", "waf_allow", "max_sev", "tier_max", "exec_mask"]);
+export const TL_TIERS = Object.freeze(["none", "low", "medium", "high"]);
+const TL_N = 10;                           // sessionTally values per key
 const TYPE_ORDER = ["OUTLIER", "CLUSTER", "PATTERN", "CAMPAIGN"];
 const VERDICT_RANK = { benign: 0, suspicious: 1, likely_malicious: 2 };
 const MAL_STAGES = ["probe", "exploit", "post"];
@@ -72,6 +84,32 @@ export function addSmall(s, v, cap = LIST_CAP) {
 export function siteName(h) {
   if (h.endsWith(AZ_SITE) && h.length > AZ_SITE.length) return h.slice(0, -AZ_SITE.length).split(".", 1)[0];
   return h;
+}
+
+/** ipstats.session_tally: [s2xx, s3xx, s4xx, s5xx, s0, blocked, waf_detect, waf_challenge,
+ * waf_log, waf_allow] of one session, what IpAcc.add adds to status and waf (status + waf order) */
+export function sessionTally(a) {
+  let s2 = 0, s3 = 0, s4 = 0, s5 = 0, s0 = 0, blk = 0;
+  for (const e of a.edges) { s2 += e.s2xx; s3 += e.s3xx; s4 += e.s4xx; s5 += e.s5xx; s0 += e.s0; blk += e.waf_blocked; }
+  const wa = a.waf_actions;
+  return [s2, s3, s4, s5, s0, blk, Math.max(0, mget(wa, "block") - blk),
+    mget(wa, "jschallengeblock") + mget(wa, "jschallengeissued") + mget(wa, "jschallenge") + mget(wa, "redirect"),
+    mget(wa, "log") + mget(wa, "anomalyscoring"),
+    mget(wa, "allow") + mget(wa, "jschallengepass") + mget(wa, "jschallengevalid")];
+}
+
+/** ipstats.timeline_step: [step, t0, nb] of an address's time lapse over [first, last]: 1 m /
+ * 5 m / 15 m / 1 h / 1 d by span, then 1 d x 2^k so that there are at most TL_BUCKETS_MAX
+ * buckets. Monotone in the span; every step divides every larger one. */
+export function timelineStep(first, last) {
+  const span = last - first;
+  let step = span <= 7200 ? 60 : span <= 28800 ? 300 : span <= 172800 ? 900 : span <= 1209600 ? 3600 : 86400;
+  let f = Math.floor(first / step), g = Math.floor(last / step);
+  while (g - f + 1 > TL_BUCKETS_MAX) {
+    step *= 2;
+    f = Math.floor(first / step); g = Math.floor(last / step);
+  }
+  return [step, f * step, g - f + 1];
 }
 
 /** bisect.bisect_right */
@@ -216,6 +254,8 @@ export function signinsCapped(signins, max = SIGNIN_IPS_MAX) {
 const EMPTY = Object.freeze(new Map());
 /** The shared empty name set (never written: IpAcc.put makes a set on first use) */
 const NONE = Object.freeze(new Set());
+/** The shared empty time lapse buffer (never written: tlPut makes buffers on first use) */
+const TL_EMPTY = new Int32Array(0);
 
 /** One address's partial: sums, sets and stream state of 23.4 that come from aggregates */
 export class IpAcc {
@@ -241,6 +281,99 @@ export class IpAcc {
     this.rids = EMPTY;                   // "<cat>|<resourceId>" -> [requests, blocked]
     this.cisa = null;                    // cisa.ipNew() tally of the sessions with hits
     this.cells = EMPTY;                  // asset engagement cells (assets.cellAdd), made on first use
+    // the time lapse fold (ipstats.py IpAcc tlg/k1/tl): the step (0 = no session) and, while
+    // tlN is 0, the only key k1 (its tally is status + waf); else tlN sorted keys in tlK and 10
+    // values per key in tlV, growable buffers (doubling) made on the second key
+    this.tlg = 0; this.k1 = 0;
+    this.tlK = TL_EMPTY; this.tlV = TL_EMPTY; this.tlN = 0;
+  }
+
+  /** One session's tally under the key of its start, after first/last took it in */
+  tlAdd(s, tal, had) {
+    const g = timelineStep(this.first, this.last)[0];
+    if (g > this.tlg) this.tlRekey(g);
+    const k = Math.floor(s / g);
+    if (this.tlN === 0) {
+      if (!had) { this.k1 = k; return; }
+      if (k === this.k1) return;
+      this.tlK = new Int32Array(4); this.tlV = new Int32Array(4 * TL_N);
+      this.tlK[0] = this.k1;
+      for (let c = 0; c < 5; c++) { this.tlV[c] = this.status[c]; this.tlV[5 + c] = this.waf[c]; }
+      this.tlN = 1; this.k1 = 0;
+    }
+    this.tlPut(k, tal);
+  }
+
+  /** tal under key k: append, bump the last key, or (an earlier start) insert in place */
+  tlPut(k, tal) {
+    const n = this.tlN;
+    let K = this.tlK, V = this.tlV;
+    let i;
+    if (n && K[n - 1] === k) i = n - 1;
+    else {
+      if (n && k < K[n - 1]) {
+        let lo = 0, hi = n;
+        while (lo < hi) { const m = (lo + hi) >> 1; if (K[m] < k) lo = m + 1; else hi = m; }
+        if (K[lo] === k) i = lo;
+        else i = -1 - lo;
+      } else i = -1 - n;
+      if (i < 0) {
+        const at = -1 - i;
+        if (n === K.length) {
+          const K2 = new Int32Array(K.length * 2), V2 = new Int32Array(K.length * 2 * TL_N);
+          K2.set(K); V2.set(V);
+          this.tlK = K = K2; this.tlV = V = V2;
+        }
+        K.copyWithin(at + 1, at, n);
+        V.copyWithin((at + 1) * TL_N, at * TL_N, n * TL_N);
+        K[at] = k;
+        for (let c = 0; c < TL_N; c++) V[at * TL_N + c] = tal[c];
+        this.tlN = n + 1;
+        return;
+      }
+    }
+    for (let c = 0; c < TL_N; c++) V[i * TL_N + c] += tal[c];
+  }
+
+  /** Every key to the larger step g (a multiple of tlg), equal neighbours merged; one key left
+   * goes back to the single-key form */
+  tlRekey(g) {
+    const old = this.tlg;
+    this.tlg = g;
+    if (!old) return;
+    if (this.tlN === 0) { this.k1 = Math.floor(this.k1 * old / g); return; }
+    const K = this.tlK, V = this.tlV;
+    let w = 0;
+    for (let i = 0; i < this.tlN; i++) {
+      const k2 = Math.floor(K[i] * old / g);
+      if (w > 0 && K[w - 1] === k2) {
+        for (let c = 0; c < TL_N; c++) V[(w - 1) * TL_N + c] += V[i * TL_N + c];
+      } else {
+        K[w] = k2;
+        if (w !== i) for (let c = 0; c < TL_N; c++) V[w * TL_N + c] = V[i * TL_N + c];
+        w++;
+      }
+    }
+    if (w === 1) { this.k1 = K[0]; this.tlK = TL_EMPTY; this.tlV = TL_EMPTY; this.tlN = 0; }
+    else this.tlN = w;
+  }
+
+  /** [keys, vals] at the fold's own step (the single-key form as one key with status + waf) */
+  tlPairs() {
+    if (this.tlN === 0) return [[this.k1], [[...this.status, ...this.waf]]];
+    const keys = [], vals = [];
+    for (let i = 0; i < this.tlN; i++) {
+      keys.push(this.tlK[i]);
+      vals.push(Array.from(this.tlV.subarray(i * TL_N, (i + 1) * TL_N)));
+    }
+    return [keys, vals];
+  }
+
+  /** ipstats.IpAcc.tl_json (the "ipstats_timeline" vectors) */
+  tlJson() {
+    if (!this.tlg) return { step: 0, keys: [], vals: [] };
+    const [keys, vals] = this.tlPairs();
+    return { step: this.tlg, keys, vals };
   }
 
   /** addSmall into the name set `k`, made on first use */
@@ -253,8 +386,11 @@ export class IpAcc {
    * `cells`: keep the asset engagement cells (Config.assets_enabled) */
   add(a, att, known, W, cells = true) {
     const fbs0 = this.sfb;
+    const had = this.sessions > 0;
     this.first = this.first === null ? a.start : Math.min(this.first, a.start);
     this.last = this.last === null ? a.end : Math.max(this.last, a.end);
+    const tal = sessionTally(a);
+    this.tlAdd(a.start, tal, had);
     this.active += a.end - a.start;
     for (let d = day(a.start); d <= day(a.end); d++) this.days.add(d);
     if (W.buckets) {
@@ -265,23 +401,17 @@ export class IpAcc {
     if (known) this.known = true;
     this.requests += a.requests; this.sessions += 1;
     this.bytes_in += a.bytes_in; this.bytes_out += a.bytes_out;
-    let blocked = 0, ok = 0;
-    const st = this.status;
+    const st = this.status, w = this.waf;
+    for (let c = 0; c < 5; c++) { st[c] += tal[c]; w[c] += tal[5 + c]; }
+    const blocked = tal[5];
+    let ok = 0;
     for (const e of a.edges) {
-      st[0] += e.s2xx; st[1] += e.s3xx; st[2] += e.s4xx; st[3] += e.s5xx; st[4] += e.s0;
-      blocked += e.waf_blocked;
       ok += e.ok;
       if (e.host === OTHER) continue;          // the capped edge: not a name (Python too)
       if ((e.category === "afd" || e.category === "waf") && e.ok > 0) this.put("afd", e.host);
       else if (e.category === "app" && e.ok > 0) this.put("apps", siteName(e.host));
       else if (e.category === "apim" && e.api) this.put("apis", e.api);
     }
-    const wa = a.waf_actions, w = this.waf;
-    w[0] += blocked;
-    w[1] += Math.max(0, mget(wa, "block") - blocked);
-    w[2] += mget(wa, "jschallengeblock") + mget(wa, "jschallengeissued") + mget(wa, "jschallenge") + mget(wa, "redirect");
-    w[3] += mget(wa, "log") + mget(wa, "anomalyscoring");
-    w[4] += mget(wa, "allow") + mget(wa, "jschallengepass") + mget(wa, "jschallengevalid");
     const fb = a.first_block || 0.0;
     if (this.sfb === 0.0) {
       if (fb > 0) { this.sfb = fb; this.sab += a.ok_after_block || 0; }
@@ -512,7 +642,7 @@ const topKey = (m) => {
  */
 export function build({ fold, lives, types, prun = null, run = null, state, report, window, targeted = false,
   top = IPS_TOP, anomalousMax = IPS_ANOMALOUS_MAX, cisaMax = IPS_CISA_MAX, defs = null, assetsCase = null, log = null,
-  compared = true }) {
+  compared = true, tlPointsMax = TL_POINTS_MAX }) {
   const cfg = state.cfg;
   const W = fold ? fold.W : windowUnit(window);
   const accs = fold ? fold.accs : new Map();
@@ -737,11 +867,14 @@ export function build({ fold, lives, types, prun = null, run = null, state, repo
         return { cls: x.cls ?? 0, start: x.start, end: x.end ?? x.start, requests: x.requests, entity: x.entity,
           seq: xr[0], post: xr[2], camp: prun ? (prun.memberOf.get(j) ?? null) : null, peers: x.peers || [] };
       }), cfg),
+      // no window: no time lapse (ips.timeline.rows_with = 0)
+      timeline: W.buckets ? rowTimeline(p, t, l.js, lives, types, W) : null,
     };
     if (enriched) { row.asn = topKey(p.asns); row.country = topKey(p.countries); }
     rows.push(row);
   }
   rows.sort((x, y) => (y.anomalies - x.anomalies) || (y.requests - x.requests) || cmpStr(x.ip, y.ip));
+  const tlBlock = timelineCap(rows, tlPointsMax);
 
   // ---- other, totals
   const other = { ips: T.ips - rows.length, sessions: T.sessions, requests: T.requests, bytes_in: T.bytes_in,
@@ -790,7 +923,7 @@ export function build({ fold, lives, types, prun = null, run = null, state, repo
   const out = {
     version: IPS_VERSION, unit: W.unit, t0: W.t0, buckets: W.buckets,
     data: { waf: dataWaf, signin: hasSignin, defender: nMde > 0, cisa: cisaOn },
-    caps: { anomalous: anomalousMax, top, cisa: cisaMax },
+    caps: { anomalous: anomalousMax, top, cisa: cisaMax, timeline: { buckets_per_row: TL_BUCKETS_MAX, points: tlPointsMax } },
     rows_total: nRegular, rows_kept: rows.length,
     totals,
     series: { ...series, new: compared ? series.new : null, malicious: null },
@@ -798,6 +931,7 @@ export function build({ fold, lives, types, prun = null, run = null, state, repo
     hist: { duration_edges_s: [...DUR_EDGES], duration: hist.duration, requests_edges: [...REQ_EDGES], requests: hist.requests },
     other,
     attack_types: null, assets: null, mitre: mitreNames(names),
+    timeline: tlBlock,
     rows,
   };
   if (enriched) {
@@ -807,6 +941,88 @@ export function build({ fold, lives, types, prun = null, run = null, state, repo
   report.assets = apop === null ? null : buildAssets({ apop, accs, thin, L, keep, prun, lives, defs, W, dataWaf,
     cisaOn, targeted, cutAnom, nIps: T.ips, assetsCase, log });
   return out;
+}
+
+const MATRIX_COLS = CR.matrix_cols;
+
+/** ipstats._row_timeline: rows[].timeline of a kept address. The sparse buckets of its ip:
+ * sessions (`js`, lives order) at the step of its own span, by the bucket each session started
+ * in; `active` counts the sessions running in a bucket; status and WAF from the IpAcc fold; the
+ * thin sessions as [start, unit, requests] triples. Dense arrays of nb <= 400, per row only. */
+function rowTimeline(p, t, js, lives, types, W) {
+  const [step, t0, nb] = timelineStep(p.first, p.last);
+  const b0 = Math.floor(p.first / step), hi = nb - 1;
+  const clamp = (i) => (i < 0 ? 0 : i > hi ? hi : i);
+  const started = new Array(nb).fill(0), anom = new Array(nb).fill(0), req = new Array(nb).fill(0);
+  const msev = new Array(nb).fill(0), tier = new Array(nb).fill(-1), exm = new Array(nb).fill(0);
+  const diff = new Array(nb + 1).fill(0);
+  for (const j of js) {
+    const x = lives[j];
+    const i = clamp(Math.floor(x.start / step) - b0), ie = clamp(Math.floor((x.end ?? x.start) / step) - b0);
+    started[i]++;
+    req[i] += x.requests;
+    if (types[j].length) anom[i]++;
+    if (x.maxsev > msev[i]) msev[i] = x.maxsev;
+    const c = unpack(x.cls ?? 0);
+    const tr = TL_TIERS.indexOf(c.a);
+    if (tr > tier[i]) tier[i] = tr;
+    exm[i] |= 1 << MATRIX_COLS.indexOf(c.p);
+    diff[i]++;
+    diff[ie + 1]--;
+  }
+  const [keys, vals] = p.tlPairs();
+  const tal = new Map();
+  let missing = js.length !== p.sessions;
+  keys.forEach((k, n) => {
+    let i = k - b0;
+    if (!(i >= 0 && i < nb)) { missing = true; i = clamp(i); }
+    const w = tal.get(i);
+    tal.set(i, w === undefined ? [...vals[n]] : w.map((v, c) => v + vals[n][c]));
+  });
+  const out = [];
+  const zero = new Array(TL_N).fill(0);
+  let act = 0;
+  for (let i = 0; i < nb; i++) {
+    act += diff[i];
+    let v = tal.get(i);
+    if (started[i] || act > 0 || req[i] || v !== undefined) {
+      v = v || zero;
+      out.push([i, started[i], act, anom[i], req[i], v[5], v[0], v[1], v[2], v[3], v[4], v[6], v[7], v[8], v[9],
+        msev[i], tier[i], exm[i]]);
+    }
+  }
+  return { step, t0, nb, rows: out, thin: rowThin(t, W), tally_missing: missing ? 1 : 0 };
+}
+
+/** ipstats._row_thin: [start_s, unit_s, requests] of a thin tally in the window's unit, the
+ * requests of keys past the cap on the last kept key */
+function rowThin(t, W) {
+  if (!t) return [];
+  const [pairs, ku] = thinKeys(t, W);
+  const d = new Map();
+  let rest = t[1];
+  for (const [k, n] of pairs) if (n) { d.set(k, (d.get(k) || 0) + n); rest -= n; }
+  if (rest > 0) {
+    const last = pairs.length ? pairs[pairs.length - 1][0] : Math.floor(t[2] / ku);
+    d.set(last, (d.get(last) || 0) + rest);
+  }
+  return [...d.keys()].sort((x, y) => x - y).map((k) => [k * ku, ku, d.get(k)]);
+}
+
+/** ipstats._timeline_cap: the points cap in build order (finish never touches a timeline); the
+ * ips.timeline block */
+function timelineCap(rows, max) {
+  let pts = 0, withTl = 0, omitted = 0;
+  for (const r of rows) {
+    const tl = r.timeline;
+    if (tl === null) continue;
+    const n = tl.rows.length + tl.thin.length;
+    if (pts + n > max) { r.timeline = null; r.timeline_omitted = true; omitted++; }
+    else { pts += n; withTl++; }
+  }
+  return { version: 1, basis: "session_start", steps: [...TL_STEPS], cols: [...TL_COLS], exec_bits: [...MATRIX_COLS],
+    tiers: [...TL_TIERS], tier_basis: "signals", buckets_max: TL_BUCKETS_MAX, points_max: max, rows_with: withTl,
+    rows_total: rows.length, points: pts, omitted_rows: omitted };
 }
 
 /** report.assets (DESIGN.md 27): the asset population over every address in code point order

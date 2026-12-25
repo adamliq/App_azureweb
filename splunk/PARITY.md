@@ -27,8 +27,8 @@ without it the parity tests skip. On the demo, the JS flow takes about 11 s and 
 about 23 s.
 
 The canonical report sha256 of the demo is
-`abcefbe05786e4878bd49c5324ff413c4e0ce8beb7d14e749617140e20c64de9`, the value in the demo
-manifest (regenerated 2026-12-19 for `report.assets` and the `DESIGN.md` 25.5 correction).
+`6bbae5619e19fd31a237a8029ddc53cc11e74fcdf8ffd3e4f63c4d3795d369e8`, the value in the demo
+manifest (regenerated 2026-12-25 for `report.ips` version 4, the per-IP time lapse).
 
 ## In Splunk, on every compute rung (integration, 2026-12-17)
 
@@ -364,6 +364,35 @@ the demo the only changed existing field is `ips.version` (2 -> 3).
 | 16 campaign cases (every primary, rotation inside / at / past the window and on another host, sequence repeats, overlap, conflicting, tooling high / file-only / weak join, suspected members with claims), 7 address cases, the series with an analyse_all move, the tooling union and tooling events | `classify.test.mjs` against `generated/classify_vectors.json` (`rollups`) | pass |
 | Demo report and targeted report byte-identical with the rollups | `test_demo_report_identical`, `test_targeted_identical`, `engine.test.mjs` | pass |
 | Campaign ids, membership and scores unchanged against the committed demo; series sums equal the session matrix; claims never create an AI tier; removing tooling never confirms (property loops) | `tests/test_rollup.py` | pass |
+
+## Per-IP time lapse: `ips.rows[].timeline`, `ips.timeline`, `caps.timeline` (IPS v4, 2026-12-25)
+
+`webprint/ipstats.py` (`session_tally`, `timeline_step`, the `IpAcc` slots `tlg` / `k1` / `tl`,
+`_row_timeline`, `_timeline_cap`) and its twin in `src/engine/ipstats.js` (`sessionTally`,
+`timelineStep`, `IpAcc.tlAdd` / `tlPut` / `tlRekey` on growable `Int32Array` buffers that start as
+the shared empty one, `rowTimeline`, `timelineCap`). The status / WAF split by start bucket is
+folded in `IpAcc` at a step derived from the address's own span (1 m / 5 m / 15 m / 1 h / 1 d,
+then 1 d x 2^k for at most 400 buckets); every step divides every larger one, so re-keying is
+exact and the fold does not depend on the order of `add` / `merge`. An address with one bucket
+stores nothing (its tally is `status` + `waf`). The other columns (started, active, anomalous,
+requests, max severity, attack tier (signals), execution bits) come from the kept addresses'
+lives in `build`; the points cap (40 000) applies in build order after `rows.sort`, and
+`finish` never touches a timeline. `IpAcc.to_json` and the `ipstats` partials are unchanged;
+the spill tuple appends `(tlg, k1, keys, vals)`, read by length. `MEM.ipTlKey` (48 B) x
+`MEM.ipTlShare` (0.5) per session is in the detect peak of `memmodel.estimate`.
+
+Report shas changed on purpose (`ips.version` 3 -> 4 and the new fields): demo full
+`82d8a7fc...` -> `6bbae561...`, targeted `13d4185b...` -> `ad0b392b...`, cold targeted
+`a49ba05e...` -> `59553fa0...`; the demo with `report_max_anomalies = 7`
+(`engine.test.mjs`) `7f97b9fa...` -> `54022b89...`; T-MEM 100k `c3e88c4c...` -> `8e8fa459...`,
+flood `69448a74...` -> `704581dd...`.
+
+| Check | Where | Result |
+|---|---|---|
+| `timeline_step` on the step boundaries and the 2 / 4 / 8-day folds; each `ipstats` case's per-address fold (`tl_json` / `tlJson`) after `add` in the case's order | `vectors.json` `ipstats_timeline`, `ipstats.test.mjs` | pass |
+| `vectors.json` `ipstats` (detect and finished blocks, now with timelines; the `timeline` case: a 20-day, a 450-day, a 1-minute and a one-session address, thin triples and a points cap of 12 that omits one row and keeps a later smaller one) | `test_ipstats.py::test_vectors_are_current`, `ipstats.test.mjs` | pass |
+| T-PY-1 to T-PY-8: steps, exact sparse rows, column sums equal the row's status / WAF / non-thin requests, the cap in build order, targeted and not-compared runs, `net:` copies excluded, `IpAcc` totals and partials unchanged, order-freedom over shuffled partitions, merges and spill tuples (old tuples load), `tally_missing == 0` on the demo | `tests/test_ip_timeline.py` | pass |
+| Demo report, targeted and cold targeted reports byte-identical with the timelines | `tests/test_js_parity.py`, `tests/test_end_to_end.py` | pass |
 
 ## Classification in the views and the end-to-end check (2026-12-24)
 

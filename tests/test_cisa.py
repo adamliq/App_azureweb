@@ -304,7 +304,7 @@ def test_engine_strong_ua_is_likely_malicious(tmp_path):
     rc = rep["cisa"]
     assert rc["status"] == "on" and rc["hits"]["by_strength"]["strong"] >= 1
     assert [i["id"] for i in rc["indicators"]] == ["c261455:315", "c261455:320"]
-    assert rep["ips"]["version"] == 3 and rep["ips"]["totals"]["cisa"]["ips_strong"] == 1
+    assert rep["ips"]["version"] == 4 and rep["ips"]["totals"]["cisa"]["ips_strong"] == 1
     row = [r for r in rep["ips"]["rows"] if r["ip"] == "192.0.2.77"][0]
     assert row["cisa"]["strength"] == "strong"
     assert not any(k.startswith(cisa.HIT_PREFIX) for k in rep["parse_stats"])

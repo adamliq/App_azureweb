@@ -353,7 +353,8 @@ def test_three_day_window_is_daily():
 def test_caps_and_other():
     out = case("caps")
     b = out["finished"]
-    assert b["caps"] == {"anomalous": 1, "top": 1, "cisa": 2000}
+    assert b["caps"] == {"anomalous": 1, "top": 1, "cisa": 2000,
+                         "timeline": {"buckets_per_row": 400, "points": 40000}}
     assert b["rows_total"] == 6 and b["rows_kept"] == 2
     # the anomalous IP with the highest severity, and the busiest other IP
     assert sorted(r["ip"] for r in b["rows"]) == ["192.0.2.1", "198.51.100.1"]

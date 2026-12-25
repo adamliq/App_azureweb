@@ -23,19 +23,23 @@ from __future__ import annotations
 
 import heapq
 import math
-from bisect import bisect_right
+from array import array
+from bisect import bisect_left, bisect_right
 from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
 
 from . import assets as _assets
 from . import cisa
+from . import classify as _classify
 from . import rollup
+from .classify_rules import MATRIX_COLS
 from .config import KILL_CHAIN, subnet_of
 from .parallel import read_run, write_run
 from .parser import parse_resource_id
 
-IPS_VERSION = 3                # 2: rows[].cisa, totals.cisa, caps.cisa, other.cisa_ips, data.cisa
+IPS_VERSION = 4                # 2: rows[].cisa, totals.cisa, caps.cisa, other.cisa_ips, data.cisa
                                # 3: rows[].classify (two-axis rollup, DESIGN.md 13.14 F.5)
+                               # 4: rows[].timeline, timeline, caps.timeline (per-IP time lapse)
 IPS_TOP = 500                 # non-anomalous IPs kept, by requests
 IPS_ANOMALOUS_MAX = 2000      # anomalous IPs kept, by (max severity, anomalies, requests)
 IPS_CISA_MAX = 2000           # CISA-qualifying IPs kept, by (strength, requests, address)
@@ -58,6 +62,16 @@ _RES_CAT = {"afd": "frontdoor", "waf": "frontdoor", "apim": "apim", "app": "apps
 DUR_EDGES = (60, 600, 3600, 14400, 86400)
 REQ_EDGES = (10, 100, 1000, 10000)
 SPRAY_MIN_PATHS, SPRAY_MIN_PPM, SPRAY_MIN_HOSTS = 50, 10.0, 3
+# per-IP time lapse (rows[].timeline, IPS_VERSION 4): a session counts in the bucket of its
+# start; the step comes from the address's own span and every step divides every larger one
+TL_STEPS = (60, 300, 900, 3600, 86400)
+TL_BUCKETS_MAX = 400          # buckets per row (a span over 400 days folds 1 d x 2^k)
+TL_POINTS_MAX = 40_000        # stored points (sparse rows + thin triples) over all rows
+TL_COLS = ("i", "started", "active", "anomalous", "requests", "blocked", "s2xx", "s3xx", "s4xx",
+           "s5xx", "s_none", "waf_detect", "waf_challenge", "waf_log", "waf_allow", "max_sev",
+           "tier_max", "exec_mask")
+TL_TIERS = ("none", "low", "medium", "high")
+_TL_N = 10                    # session_tally values per key
 
 OTHER = "(other)"
 TYPES = ("OUTLIER", "CLUSTER", "PATTERN", "CAMPAIGN")
@@ -183,6 +197,37 @@ def site_name(host: str) -> str:
     return host
 
 
+def session_tally(a) -> tuple:
+    """(s2xx, s3xx, s4xx, s5xx, s0, blocked, waf_detect, waf_challenge, waf_log, waf_allow) of
+    one session: what IpAcc.add adds to st and waf (the same order as st + waf)."""
+    s2 = s3 = s4 = s5 = s0 = blk = 0
+    for ed in a.edges:
+        s2 += ed.s2xx
+        s3 += ed.s3xx
+        s4 += ed.s4xx
+        s5 += ed.s5xx
+        s0 += ed.s0
+        blk += ed.waf_blocked
+    wa = a.waf_actions or {}
+    return (s2, s3, s4, s5, s0, blk, max(0, wa.get("block", 0) - blk),
+            sum(wa.get(k, 0) for k in _CHALLENGE), sum(wa.get(k, 0) for k in _LOG),
+            sum(wa.get(k, 0) for k in _ALLOW))
+
+
+def timeline_step(first: float, last: float) -> tuple[int, int, int]:
+    """(step, t0, nb) of an address's time lapse over [first, last]: 1 m / 5 m / 15 m / 1 h / 1 d
+    by span, then 1 d x 2^k so that there are at most TL_BUCKETS_MAX buckets. Monotone in the
+    span, and every step divides every larger one, so partials re-key exactly."""
+    span = last - first
+    step = (60 if span <= 7200 else 300 if span <= 28800 else 900 if span <= 172800
+            else 3600 if span <= 1209600 else 86400)
+    f, g = math.floor(first / step), math.floor(last / step)
+    while g - f + 1 > TL_BUCKETS_MAX:
+        step *= 2
+        f, g = math.floor(first / step), math.floor(last / step)
+    return step, f * step, g - f + 1
+
+
 # ------------------------------------------------------------------------------ thin tallies
 
 def _cap_put(d: dict, k: int, n: int, cap: int) -> bool:
@@ -267,7 +312,7 @@ class IpAcc:
     __slots__ = ("first", "last", "act", "days", "bks", "breq", "req", "ses", "bin", "bout",
                  "st", "waf", "sab", "fbs", "mot", "maxsev", "att", "hosts", "nh", "afd", "apis",
                  "apps", "origins", "direct", "paths", "fwd", "spoof", "known", "asns", "ctry",
-                 "rids", "thin", "cisa", "cells")
+                 "rids", "thin", "cisa", "cells", "tlg", "k1", "tl")
 
     def __init__(self) -> None:
         self.first = self.last = 0.0
@@ -299,18 +344,26 @@ class IpAcc:
         self.thin = None
         self.cisa = None                    # cisa.ip_new() tally of the sessions with hits
         self.cells: dict = {}               # rid key -> asset cell (assets.cell_add, DESIGN.md 27.5)
+        # the time lapse fold: step (0 = no session), the only key while tl is None (its tally
+        # is st + waf), else (keys, 10 values per key) sorted by key
+        self.tlg = 0
+        self.k1 = 0
+        self.tl = None
 
     def add(self, a, att: str | None, known: bool, maxsev: int, u: int, b0: int, nb: int,
             geo: bool = False, assets: bool = True) -> None:
         fbs0 = self.fbs         # the success-after-block stream before this session (cells)
         s, e = a.start, a.end
-        if self.ses == 0:
+        had = self.ses > 0
+        if not had:
             self.first, self.last = s, e
         else:
             if s < self.first:
                 self.first = s
             if e > self.last:
                 self.last = e
+        tal = session_tally(a)
+        self._tl_add(s, tal, had)
         self.ses += 1
         self.act += e - s
         self.days.update(range(math.floor(s / 86400), math.floor(e / 86400) + 1))
@@ -322,15 +375,13 @@ class IpAcc:
         self.req += a.requests
         self.bin += a.bytes_in
         self.bout += a.bytes_out
-        st = self.st
-        blk = ok = 0
+        st, w = self.st, self.waf
+        for i in range(5):
+            st[i] += tal[i]
+            w[i] += tal[5 + i]
+        blk = tal[5]
+        ok = 0
         for ed in a.edges:
-            st[0] += ed.s2xx
-            st[1] += ed.s3xx
-            st[2] += ed.s4xx
-            st[3] += ed.s5xx
-            st[4] += ed.s0
-            blk += ed.waf_blocked
             ok += ed.ok
             h = ed.host
             if h == OTHER:
@@ -345,13 +396,6 @@ class IpAcc:
             elif cat == "apim":
                 if ed.api:
                     _add_small(self.apis, ed.api)
-        wa = a.waf_actions or {}
-        w = self.waf
-        w[0] += blk
-        w[1] += max(0, wa.get("block", 0) - blk)
-        w[2] += sum(wa.get(k, 0) for k in _CHALLENGE)
-        w[3] += sum(wa.get(k, 0) for k in _LOG)
-        w[4] += sum(wa.get(k, 0) for k in _ALLOW)
         # success after the address's first block, streamed (splunk/DESIGN.md 23.4)
         fb = a.first_block
         if self.fbs == 0.0:
@@ -427,14 +471,96 @@ class IpAcc:
             _assets.cell_add(self.cells, a, att, fbs0,
                              min(max(math.floor(s / u) - b0, 0), nb - 1) if nb > 0 else -1)
 
+    # -- the time lapse fold (rows[].timeline): order-free under add and merge
+    def _tl_add(self, s: float, tal: tuple, had: bool) -> None:
+        """One session's tally under the key of its start, after first/last took it in."""
+        g = timeline_step(self.first, self.last)[0]
+        if g > self.tlg:
+            self._tl_rekey(g)
+        k = math.floor(s / g)
+        if self.tl is None:
+            if not had:
+                self.k1 = k
+                return
+            if k == self.k1:
+                return
+            self.tl = (array("q", [self.k1]), array("q", self.st + self.waf))
+            self.k1 = 0
+        _tl_put(self.tl, k, tal)
+
+    def _tl_rekey(self, g: int) -> None:
+        """Every key to the larger step g (a multiple of tlg): k -> floor(k * tlg / g), equal
+        neighbours merged; one key left goes back to the single-key form."""
+        old, self.tlg = self.tlg, g
+        if not old:
+            return
+        if self.tl is None:
+            self.k1 = self.k1 * old // g
+            return
+        keys, vals = _tl_rekeyed(self.tl, old, g)
+        if len(keys) == 1:
+            self.tl, self.k1 = None, keys[0]
+        else:
+            self.tl = (keys, vals)
+
+    def _tl_pairs(self, g: int) -> tuple:
+        """(keys, vals) at step g (>= tlg) without changing self."""
+        if self.tl is None:
+            return (array("q", [self.k1 * self.tlg // g]), array("q", self.st + self.waf))
+        if g == self.tlg:
+            return self.tl
+        return _tl_rekeyed(self.tl, self.tlg, g)
+
+    def _tl_merge(self, o: "IpAcc", first: float, last: float) -> None:
+        """o's time lapse into self's (both with sessions), at the step of the union span;
+        before st and waf are summed."""
+        g = timeline_step(first, last)[0]
+        ak, av = self._tl_pairs(g)
+        bk, bv = o._tl_pairs(g)
+        keys, vals = array("q"), array("q")
+        i = j = 0
+        n = _TL_N
+        while i < len(ak) or j < len(bk):
+            if j >= len(bk) or (i < len(ak) and ak[i] < bk[j]):
+                keys.append(ak[i])
+                vals.extend(av[i * n:(i + 1) * n])
+                i += 1
+            elif i >= len(ak) or bk[j] < ak[i]:
+                keys.append(bk[j])
+                vals.extend(bv[j * n:(j + 1) * n])
+                j += 1
+            else:
+                keys.append(ak[i])
+                vals.extend(x + y for x, y in zip(av[i * n:(i + 1) * n], bv[j * n:(j + 1) * n]))
+                i += 1
+                j += 1
+        self.tlg = g
+        if len(keys) == 1:
+            self.tl, self.k1 = None, keys[0]
+        else:
+            self.tl, self.k1 = (keys, vals), 0
+
+    def tl_json(self) -> dict:
+        """The time lapse fold as plain JSON (the "ipstats_timeline" vectors): the step, the
+        sorted keys and each key's 10 values (the single-key form as one key with st + waf)."""
+        if not self.tlg:
+            return {"step": 0, "keys": [], "vals": []}
+        keys, vals = self._tl_pairs(self.tlg)
+        return {"step": self.tlg, "keys": list(keys),
+                "vals": [list(vals[i * _TL_N:(i + 1) * _TL_N]) for i in range(len(keys))]}
+
     def merge(self, o: "IpAcc") -> None:
         """Another partial of the same address (only mixed log + aggregate-file input can split
         an address over two parts): sums, unions; the success-after-block streams are summed."""
         if o.ses:
             if self.ses == 0:
                 self.first, self.last = o.first, o.last
+                self.tlg, self.k1 = o.tlg, o.k1
+                self.tl = None if o.tl is None else (array("q", o.tl[0]), array("q", o.tl[1]))
             else:
-                self.first, self.last = min(self.first, o.first), max(self.last, o.last)
+                first, last = min(self.first, o.first), max(self.last, o.last)
+                self._tl_merge(o, first, last)
+                self.first, self.last = first, last
         self.ses += o.ses
         self.act += o.act
         self.days |= o.days
@@ -511,7 +637,10 @@ class IpAcc:
                 self.ses, self.bin, self.bout, self.st, self.waf, self.sab, self.fbs, self.mot,
                 self.maxsev, self.att, self.hosts, self.nh, self.afd, self.apis, self.apps,
                 self.origins, self.direct, self.paths, self.fwd, self.spoof, self.known,
-                self.asns, self.ctry, self.rids, self.cisa, self.cells)
+                self.asns, self.ctry, self.rids, self.cisa, self.cells,
+                # appended (read by length): the time lapse fold
+                (self.tlg, self.k1, self.tl[0].tobytes() if self.tl is not None else b"",
+                 self.tl[1].tobytes() if self.tl is not None else b""))
 
     def to_json(self) -> dict:
         """The partial as plain JSON (sets sorted, the bucket map as [bucket, requests] pairs):
@@ -539,9 +668,17 @@ class IpAcc:
         (x.first, x.last, x.act, x.days, x.bks, x.breq, x.req, x.ses, x.bin, x.bout, x.st,
          x.waf, x.sab, x.fbs, x.mot, x.maxsev, x.att, x.hosts, x.nh, x.afd, x.apis, x.apps,
          x.origins, x.direct, x.paths, x.fwd, x.spoof, x.known, x.asns, x.ctry, x.rids,
-         x.cisa, x.cells) = t if len(t) > 32 else (*t, {})     # spills before cells: {}
+         x.cisa, x.cells) = t[:33] if len(t) > 32 else (*t, {})     # spills before cells: {}
         x.st, x.waf = list(x.st), list(x.waf)
         x.thin = None
+        x.tlg, x.k1, x.tl = 0, 0, None              # spills before the time lapse: none
+        if len(t) > 33:
+            x.tlg, x.k1, kb, vb = t[33]
+            if kb:
+                keys, vals = array("q"), array("q")
+                keys.frombytes(kb)
+                vals.frombytes(vb)
+                x.tl = (keys, vals)
         return x
 
 
@@ -552,6 +689,45 @@ def _cisa_json(x: dict | None):
     return {"sum": x["sum"], "ses": list(x["ses"]), "auth": x["auth"],
             "cats": dict(sorted(x["cats"].items())),
             "ids": [[k, list(x["ids"][k])] for k in sorted(x["ids"], key=cisa.idnum)]}
+
+
+def _tl_put(tl: tuple, k: int, tal: Sequence[int]) -> None:
+    """tal added under key k of a sorted (keys, vals) fold: sessions come in start order, so
+    the common case appends or bumps the last key; an earlier start is inserted in place."""
+    keys, vals = tl
+    n = _TL_N
+    m = len(keys)
+    if m and keys[m - 1] == k:
+        i = m - 1
+    elif not m or k > keys[m - 1]:
+        keys.append(k)
+        vals.extend(tal)
+        return
+    else:
+        i = bisect_left(keys, k)
+        if keys[i] != k:
+            keys.insert(i, k)
+            vals[i * n:i * n] = array("q", tal)
+            return
+    for c in range(n):
+        vals[i * n + c] += tal[c]
+
+
+def _tl_rekeyed(tl: tuple, old: int, g: int) -> tuple:
+    """(keys, vals) of a fold at step `old` re-keyed to step g (a multiple of old)."""
+    keys, vals = tl
+    n = _TL_N
+    nk, nv = array("q"), array("q")
+    for i, k in enumerate(keys):
+        k2 = k * old // g
+        if nk and nk[-1] == k2:
+            b = (len(nk) - 1) * n
+            for c in range(n):
+                nv[b + c] += vals[i * n + c]
+        else:
+            nk.append(k2)
+            nv.extend(vals[i * n:(i + 1) * n])
+    return nk, nv
 
 
 def ip_cisa(acc: IpAcc) -> dict | None:
@@ -872,7 +1048,9 @@ def build(*, lives, types, prun, spills: Sequence[Path], thins: Sequence[Path] =
                     s for s in (a.get("stages") or {}) if s in KILL_CHAIN)
 
     # -- the sessions of the kept addresses, for the two-axis rollup (13.14 F.5)
+    # ... and for the time lapse: (start, end, requests, maxsev, cls, flagged), lives order
     ses_of: dict[str, list] = {}
+    tl_of: dict[str, list] = {}
     member_of = prun.member_of if prun is not None else {}
     for j, x in enumerate(lives):
         if x.kind != "ip":
@@ -881,10 +1059,14 @@ def build(*, lives, types, prun, spills: Sequence[Path], thins: Sequence[Path] =
         if addr not in kept:
             continue
         xr = getattr(x, "xr", None) or (None, None, None, None)
+        cls, end = getattr(x, "cls", 0), getattr(x, "end", x.start)
         ses_of.setdefault(addr, []).append({
-            "cls": getattr(x, "cls", 0), "start": x.start, "end": getattr(x, "end", x.start),
+            "cls": cls, "start": x.start, "end": end,
             "requests": x.requests, "entity": x.entity, "seq": xr[0], "post": xr[2],
             "camp": member_of.get(j), "peers": getattr(x, "peers", ())})
+        if nb:
+            tl_of.setdefault(addr, []).append((x.start, end, x.requests, x.maxsev, cls,
+                                               bool(types[j])))
 
     # -- the rows
     names: dict[str, set] = {}
@@ -929,8 +1111,11 @@ def build(*, lives, types, prun, spills: Sequence[Path], thins: Sequence[Path] =
         row["full_chain_inferred"] = full_inf and not full_obs
         row["cisa"] = cisa.ip_row(ip_cisa(acc)) if ct is not None else None
         row["classify"] = rollup.address(ses_of.get(addr, []), cfg)
+        # no window: no time lapse (ips.timeline.rows_with = 0)
+        row["timeline"] = _row_timeline(acc, tl_of.get(addr, ()), u) if nb else None
         rows.append(row)
     rows.sort(key=lambda r: (-r["anomalies"], -r["requests"], r["ip"]))
+    tl_block = _timeline_cap(rows)
 
     # -- totals, other, series, compare, histograms
     lm_none = None
@@ -990,7 +1175,8 @@ def build(*, lives, types, prun, spills: Sequence[Path], thins: Sequence[Path] =
     out = {
         "version": IPS_VERSION, "unit": unit, "t0": t0, "buckets": nb,
         "data": {"waf": data_waf, "signin": sig_on, "defender": n_mde > 0, "cisa": data_cisa},
-        "caps": {"anomalous": IPS_ANOMALOUS_MAX, "top": IPS_TOP, "cisa": IPS_CISA_MAX},
+        "caps": {"anomalous": IPS_ANOMALOUS_MAX, "top": IPS_TOP, "cisa": IPS_CISA_MAX,
+                 "timeline": {"buckets_per_row": TL_BUCKETS_MAX, "points": TL_POINTS_MAX}},
         "rows_total": T["rows_total"], "rows_kept": len(rows),
         "totals": totals,
         "series": {"ips": s_ips, "new": s_new if compared else None, "requests": s_req,
@@ -1001,6 +1187,7 @@ def build(*, lives, types, prun, spills: Sequence[Path], thins: Sequence[Path] =
         "other": other,
         "attack_types": None, "assets": None,
         "mitre": mitre_names,
+        "timeline": tl_block,
         "rows": rows,
     }
     if geo_on:
@@ -1018,6 +1205,98 @@ def build(*, lives, types, prun, spills: Sequence[Path], thins: Sequence[Path] =
             t0=t0, nb=nb, data_waf=data_waf, data_cisa=data_cisa, targeted=targeted,
             rows_not_kept=cut_an, n_addresses=T["ips"], cisa_of=ip_cisa)
     return out
+
+
+def _row_timeline(acc: IpAcc, lv: Sequence[tuple], u: int) -> dict:
+    """rows[].timeline of a kept address: the sparse buckets of its sessions at the step of its
+    own span (the step of acc.tlg), by the bucket each session started in; `active` counts the
+    sessions running in a bucket; status and WAF from the IpAcc fold; the thin sessions as
+    [start, unit, requests] triples (hours or days, never split by status)."""
+    step, t0, nb = timeline_step(acc.first, acc.last)
+    b0 = t0 // step
+    hi = nb - 1
+    started, anom, req, msev = [0] * nb, [0] * nb, [0] * nb, [0] * nb
+    tier, exm, diff = [-1] * nb, [0] * nb, [0] * (nb + 1)
+    for s, e, rq, ms, cls, flagged in lv:
+        i = min(max(math.floor(s / step) - b0, 0), hi)
+        ie = min(max(math.floor(e / step) - b0, 0), hi)
+        started[i] += 1
+        req[i] += rq
+        if flagged:
+            anom[i] += 1
+        if ms > msev[i]:
+            msev[i] = ms
+        c = _classify.unpack(cls)
+        tr = _classify._TIER[c["a"]]
+        if tr > tier[i]:
+            tier[i] = tr
+        exm[i] |= 1 << MATRIX_COLS.index(c["p"])
+        diff[i] += 1
+        diff[ie + 1] -= 1
+    keys, vals = acc._tl_pairs(step)
+    tal: dict = {}
+    missing = len(lv) != acc.ses
+    for n, k in enumerate(keys):
+        i = k - b0
+        if not 0 <= i < nb:
+            missing = True
+            i = min(max(i, 0), hi)
+        v = vals[n * _TL_N:(n + 1) * _TL_N]
+        w = tal.get(i)
+        tal[i] = list(v) if w is None else [x + y for x, y in zip(w, v)]
+    out = []
+    zero = (0,) * _TL_N
+    act = 0
+    for i in range(nb):
+        act += diff[i]
+        t = tal.get(i)
+        if started[i] or act > 0 or req[i] or t is not None:
+            t = t or zero
+            out.append([i, started[i], act, anom[i], req[i], t[5], t[0], t[1], t[2], t[3], t[4],
+                        t[6], t[7], t[8], t[9], msev[i], tier[i], exm[i]])
+    return {"step": step, "t0": t0, "nb": nb, "rows": out, "thin": _row_thin(acc.thin, u),
+            "tally_missing": 1 if missing else 0}
+
+
+def _row_thin(th, u: int) -> list:
+    """[start_s, unit_s, requests] of a thin tally in the window's unit (_thin_keys), the
+    requests of keys past the cap on the last kept key (as _thin_requests)."""
+    if not th:
+        return []
+    pairs, ku = _thin_keys(th, u)
+    d: dict = {}
+    rest = th[T_REQ]
+    for k, n in pairs:
+        if n:
+            d[k] = d.get(k, 0) + n
+            rest -= n
+    if rest > 0:
+        last = pairs[-1][0] if pairs else math.floor(th[T_FIRST] / ku)
+        d[last] = d.get(last, 0) + rest
+    return [[k * ku, ku, d[k]] for k in sorted(d)]
+
+
+def _timeline_cap(rows: list) -> dict:
+    """The points cap in build order (finish re-sorts later and never touches a timeline): a
+    row whose points would pass TL_POINTS_MAX gets timeline None and timeline_omitted; a later,
+    smaller row can still fit. The ips.timeline block."""
+    pts = with_ = omitted = 0
+    for r in rows:
+        tl = r["timeline"]
+        if tl is None:
+            continue
+        n = len(tl["rows"]) + len(tl["thin"])
+        if pts + n > TL_POINTS_MAX:
+            r["timeline"] = None
+            r["timeline_omitted"] = True
+            omitted += 1
+        else:
+            pts += n
+            with_ += 1
+    return {"version": 1, "basis": "session_start", "steps": list(TL_STEPS),
+            "cols": list(TL_COLS), "exec_bits": list(MATRIX_COLS), "tiers": list(TL_TIERS),
+            "tier_basis": "signals", "buckets_max": TL_BUCKETS_MAX, "points_max": TL_POINTS_MAX,
+            "rows_with": with_, "rows_total": len(rows), "points": pts, "omitted_rows": omitted}
 
 
 class _CisaTotals:
@@ -1440,7 +1719,9 @@ def finish(report: dict) -> None:
 __all__ = ["IPS_VERSION", "IPS_TOP", "IPS_ANOMALOUS_MAX", "LIST_CAP", "HOSTS_COUNT_CAP",
            "THIN_HOURS_CAP", "THIN_DAYS_CAP", "SIGNIN_IPS_MAX", "site_name", "DUR_EDGES", "REQ_EDGES", "address_of",
            "window_unit", "known_nets", "thin_add", "thin_records", "IpAcc", "IpPart", "build",
-           "finish", "median", "signins_from_episodes", "resource_entry", "RES_ROW_CAP"]
+           "finish", "median", "signins_from_episodes", "resource_entry", "RES_ROW_CAP",
+           "TL_STEPS", "TL_BUCKETS_MAX", "TL_POINTS_MAX", "TL_COLS", "timeline_step",
+           "session_tally"]
 
 
 # ------------------------------------------------------------------------------ test vectors
@@ -1458,7 +1739,7 @@ def run_case(inp: dict) -> dict:
       overrides); caps: [IPS_ANOMALOUS_MAX, IPS_TOP(, IPS_CISA_MAX)] overrides;
     * campaigns: {address: [campaign ids]}, merged: {campaign id: merged_into}, assets_caps:
       {"ASSETS_<CAP>": value} overrides (report.assets, DESIGN.md 27.11); compared: False for
-      a targeted run without a baseline (default True).
+      a targeted run without a baseline (default True); tl_points: a TL_POINTS_MAX override.
 
     Returns {"partials": {address: IpAcc.to_json()}, "ips": the detect block, "assets":
     report.assets, "finished": the block after finish}."""
@@ -1479,6 +1760,9 @@ def run_case(inp: dict) -> dict:
     for k, v in acaps.items():
         setattr(_assets, k, int(v))
     saved = (g["IPS_ANOMALOUS_MAX"], g["IPS_TOP"], g["IPS_CISA_MAX"])
+    tl_saved = g["TL_POINTS_MAX"]
+    if inp.get("tl_points") is not None:
+        g["TL_POINTS_MAX"] = int(inp["tl_points"])
     if inp.get("caps"):
         c = list(inp["caps"]) + list(saved[len(inp["caps"]):])
         g["IPS_ANOMALOUS_MAX"], g["IPS_TOP"], g["IPS_CISA_MAX"] = c[:3]
@@ -1506,8 +1790,9 @@ def run_case(inp: dict) -> dict:
             part.close(spill)
             thin = Path(td) / "t00000.run"
             write_run(thin, [(k, list(v)) for k, v in sorted((inp.get("thin") or {}).items())])
-            lives = [NS(kind=a.kind, entity=a.entity, start=a.start, requests=a.requests,
-                        maxsev=ms, pat=(None, (att, 0.0, "high") if att else None))
+            lives = [NS(kind=a.kind, entity=a.entity, start=a.start, end=a.end, cls=0,
+                        requests=a.requests, maxsev=ms,
+                        pat=(None, (att, 0.0, "high") if att else None))
                      for a, att, ms in zip(aggs, pats, sevs)]
             from .patterns import load_library
             ips = build(lives=lives, types=types, prun=None, spills=[spill], thins=[thin],
@@ -1525,5 +1810,6 @@ def run_case(inp: dict) -> dict:
                 "finished": json.loads(json.dumps(report["ips"]))}
     finally:
         g["IPS_ANOMALOUS_MAX"], g["IPS_TOP"], g["IPS_CISA_MAX"] = saved
+        g["TL_POINTS_MAX"] = tl_saved
         for k, v in asaved.items():
             setattr(_assets, k, v)

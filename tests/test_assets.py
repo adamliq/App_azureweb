@@ -429,7 +429,7 @@ def test_campaign_collapse_fixed_point():
 def test_spill_and_thin_padding():
     acc = ipstats.IpAcc()
     t = acc.to_tuple()
-    assert len(t) == 33 and t[32] == {}
+    assert len(t) == 34 and t[32] == {} and t[33] == (0, 0, b"", b"")     # + the time lapse fold
     old = ipstats.IpAcc.from_tuple(t[:32])
     assert old.cells == {}
     acc.add_thin([1, 2, 10.0, 11.0, 0, 0, 0, 0, 1.0, [], []])            # before T_CISA

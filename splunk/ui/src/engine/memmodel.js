@@ -26,6 +26,8 @@ export const MEM = Object.freeze({
   learnSession: 2_500,      // the state's growth per learned session
   rowsPerSession: 30,       // live rows per session when no sessions are counted yet
   poolWorker: 8 * MiB,      // one pool worker's own heap (kernels, scratch)
+  ipTlKey: 48,              // one time lapse key of the Threat IPs fold (IpAcc tlK/tlV, ~44 B amortised), held to the end of detect
+  ipTlShare: 0.5,           // sessions that open a time lapse key (conservative multi-bucket share; refit with the bench)
   cage: 3.2 * GiB,          // what the engine may use of the ~4 GB cage (the page and pool keep the rest)
 });
 
@@ -39,7 +41,7 @@ const num = (x, d = 0) => (Number.isFinite(Number(x)) && Number(x) >= 0 ? Number
  *   sessions: live sessions (default liveRows / rowsPerSession)
  *   baseSessions: sessions held by the baseline state (0 without one: cold)
  *   detail, learn, poolWorkers, retainedRunBytes (earlier runs kept), cold
- * → {bytes (= peak), peak, retained, parts: {fixed, fetch, map, join, report, baseline, runs, pool, learn}, sessions}
+ * → {bytes (= peak), peak, retained, parts: {fixed, fetch, map, join, report, baseline, runs, pool, learn, iptl}, sessions}
  */
 export function estimate({ liveRows = 0, fetchRows = null, bytesPerRow = null, sessions = null, baseSessions = 0,
   detail = true, learn = false, poolWorkers = 0, retainedRunBytes = 0, cold = false, m = MEM } = {}) {
@@ -58,9 +60,10 @@ export function estimate({ liveRows = 0, fetchRows = null, bytesPerRow = null, s
     runs: num(retainedRunBytes),
     pool: num(poolWorkers) * m.poolWorker,
     learn: learn && !cold ? sess * m.learnSession : 0,
+    iptl: sess * m.ipTlKey * m.ipTlShare,              // the per-IP time lapse fold (detect only, not kept)
   };
   const held = parts.fixed + parts.baseline + parts.runs + parts.pool;
-  const work = Math.max(parts.fetch + parts.map, parts.join + parts.report + parts.learn);
+  const work = Math.max(parts.fetch + parts.map, parts.join + parts.report + parts.learn + parts.iptl);
   const peak = Math.round(held + work);
   const retained = Math.round(held + parts.report);
   for (const k of Object.keys(parts)) parts[k] = Math.round(parts[k]);
