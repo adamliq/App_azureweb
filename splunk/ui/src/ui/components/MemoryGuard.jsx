@@ -6,19 +6,17 @@
 // (learn off; each run is kept in browser storage or downloaded), or sample whole time blocks
 // within a row budget (opt-in, disclosed in the report as report.sampling).
 import { useEffect, useRef, useState } from "preact/hooks";
-import { fmtNum } from "../format.js";
+import { fmtNum, fmtGB as gb, gbPair } from "../format.js";
 import { windowThatFits, splitWindows, planBlocks } from "../../ingest/plan.js";
 
-const GB = 2 ** 30;
-const gb = (b, d = 1) => (Number.isFinite(Number(b)) ? `${(Number(b) / GB).toFixed(d)} GB` : "?");
-/** The estimate and the budget, with as many decimals (up to 3) as it takes to tell them apart:
- *  never "about 0.2 GB, more than the 0.2 GB". */
-export const gbPair = (a, b) => {
-  let d = 1;
-  while (d < 3 && gb(a, d) === gb(b, d) && Number(a) !== Number(b)) d++;
-  return [gb(a, d), gb(b, d)];
-};
+export { gbPair };
 const iso = (t) => new Date(t * 1000).toISOString().slice(0, 16).replace("T", " ");
+/** A span [a, b) as "MM-DD HH:MM–HH:MM", with the end's date whenever it falls on another UTC
+ *  day (a part ending at the next midnight, a merged sample block of 24 h or more) */
+export const spanText = (a, b, sep = "–") => {
+  const x = iso(a), y = iso(b);
+  return `${x.slice(5)}${sep}${y.slice(0, 10) === x.slice(0, 10) ? y.slice(11) : y.slice(5)}`;
+};
 const hours = (w) => Math.max(1, Math.round((w[1] - w[0]) / 3600));
 export const CONFIRM = "run anyway";
 
@@ -98,7 +96,7 @@ export function samplingText(sm) {
   const l = sm?.live;
   if (!l || !Array.isArray(l.blocks)) return null;
   const n = l.blocks.length;
-  return `Sampled run: ${n} time block${n === 1 ? "" : "s"} of the window within ${fmtNum(l.budget_rows)} rows (${l.blocks.map(([a, b]) => `${iso(a).slice(5)} \u2013 ${iso(b).slice(11)}`).join(", ")} UTC). Sessions outside the blocks are not in this report, and sessions crossing a block edge are cut.`;
+  return `Sampled run: ${n} time block${n === 1 ? "" : "s"} of the window within ${fmtNum(l.budget_rows)} rows (${l.blocks.map(([a, b]) => spanText(a, b, " \u2013 ")).join(", ")} UTC). Sessions outside the blocks are not in this report, and sessions crossing a block edge are cut.`;
 }
 
 /**
@@ -106,12 +104,32 @@ export function samplingText(sm) {
  * the error's detail: est/estBytes, budget, verdict, overLimit, limitRows, liveRows/rows, fits),
  * plan, window, target (CIDRs, only for the CLI text)}
  */
-export function MemoryGuard({ g, onShorten, onTarget, onOverride, onClose, onSplit = null, onSample = null, onDetailOff = null }) {
+export function MemoryGuard({ g, onShorten, onTarget, onOverride, onClose, onSplit = null, onSample = null, onDetailOff = null, returnTo = null }) {
   const [typed, setTyped] = useState("");
   const [copied, setCopied] = useState(false);
   const [dl, setDl] = useState(false);
   const head = useRef(null);
-  useEffect(() => { head.current?.focus(); }, [g]);
+  // a non-modal panel in the page: focus moves to its heading when it opens, Escape closes it,
+  // and focus goes back to what opened it (Analyse, Estimate) when it closes
+  // (returnTo: a selector for when nothing outside the panel had focus, e.g. a button disabled
+  // while the window was planned)
+  const opener = useRef(null);
+  const root = useRef(null);
+  useEffect(() => {
+    if (!g) return;
+    if (!opener.current && typeof document !== "undefined") {
+      const a = document.activeElement;
+      opener.current = a && a !== document.body && !root.current?.contains(a) ? a : null;
+    }
+    head.current?.focus();
+  }, [g]);
+  useEffect(() => () => {
+    if (typeof document === "undefined") return;
+    const a = document.activeElement;
+    if (a && a !== document.body && a.isConnected && !root.current?.contains(a)) return;   // focus moved on elsewhere
+    const o = opener.current?.isConnected && !opener.current.disabled ? opener.current : returnTo ? document.querySelector(returnTo) : null;
+    o?.focus?.();
+  }, []);
   if (!g) return null;
   const m = g.mem || {};
   const est = m.est ?? m.estBytes, budget = m.budget;
@@ -131,7 +149,8 @@ export function MemoryGuard({ g, onShorten, onTarget, onOverride, onClose, onSpl
     try { await navigator.clipboard.writeText(cliText(g.window, { target: g.target, cold: g.kind === "cold" })); setCopied(true); } catch { setCopied(false); }
   };
   return (
-    <div class="wp-memguard" role="alertdialog" aria-labelledby="wp-memguard-h" aria-describedby="wp-memguard-why" data-testid="mem-guard">
+    <div class="wp-memguard" ref={root} role="region" aria-labelledby="wp-memguard-h" aria-describedby="wp-memguard-why" data-testid="mem-guard"
+      onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } }}>
       <h3 id="wp-memguard-h" tabIndex={-1} ref={head}>{g.stopped ? "Stopped before running out of memory" : "Too large for one Analyse in this tab"}</h3>
       <p id="wp-memguard-why" class="wp-small" data-testid="mem-guard-why">{why}</p>
       <ol class="wp-memguard-opts">
@@ -145,7 +164,7 @@ export function MemoryGuard({ g, onShorten, onTarget, onOverride, onClose, onSpl
         {onDetailOff && !g.stopped && !over && g.kind === "full" && m.verdict === "block" && m.detailOff && m.detailOff.verdict !== "block" && <li data-testid="mem-opt-detail">
           <b>Analyse without per-session detail</b> (about {gb(m.detailOff.est)}): the report keeps every anomaly, campaign and pattern, but no per-session results, and each session gets 3 neighbours instead of 5, so the scores differ slightly from a run with detail. The CLI gives the same report with <span class="wp-mono">--no-detail</span>.{" "}
           <button class="wp-btn sm" type="button" data-testid="mem-detail-off" onClick={onDetailOff}>Analyse without detail</button></li>}
-        {parts && <li data-testid="mem-opt-split"><b>Split into {parts.length} consecutive runs</b> ({parts.map((x) => `${iso(x[0]).slice(5)}–${iso(x[1]).slice(11)}`).join(", ")}),
+        {parts && <li data-testid="mem-opt-split"><b>Split into {parts.length} consecutive runs</b> ({parts.map((x) => spanText(x[0], x[1])).join(", ")}),
           one after another with learn off, so the baseline is the same for every run. {mustDl ? "This browser cannot keep earlier runs in its storage, so each report is downloaded as it finishes." : "Earlier runs are kept in this browser's storage and open from the Runs list."}{" "}
           Sessions that cross a boundary are cut in two. Each run is the CLI's <span class="wp-mono">--live-window a,b</span> run of its part.{" "}
           <label class="wp-check"><input type="checkbox" data-testid="mem-split-download" checked={mustDl || dl} disabled={mustDl} onChange={(e) => setDl(e.currentTarget.checked)} /> Download each report (JSON)</label>{" "}
@@ -156,7 +175,7 @@ export function MemoryGuard({ g, onShorten, onTarget, onOverride, onClose, onSpl
         <li data-testid="mem-opt-cli"><b>Run it in the CLI</b> on a machine with more memory (the same report, byte for byte):
           <pre class="wp-pre" data-testid="mem-cli">{cliText(g.window, { target: g.target, cold: g.kind === "cold" })}</pre>
           <button class="wp-btn sm" type="button" onClick={copy}>{copied ? "Copied" : "Copy"}</button></li>
-        <li data-testid="mem-opt-override"><b>Run anyway.</b> Earlier runs are released first and the watchdog still stops the run before the tab would crash.{" "}
+        <li data-testid="mem-opt-override"><b>Run anyway.</b> Earlier runs are released (moved to this browser's storage when it has room) and the watchdog still stops the run before the tab would crash.{" "}
           <label class="wp-field">Type "{CONFIRM}" to confirm<input value={typed} data-testid="mem-confirm" autocomplete="off" spellcheck={false} onInput={(e) => setTyped(e.currentTarget.value)} /></label>{" "}
           <button class="wp-btn sm" type="button" data-testid="mem-override" disabled={typed.trim().toLowerCase() !== CONFIRM} onClick={onOverride}>Run anyway</button></li>
       </ol>

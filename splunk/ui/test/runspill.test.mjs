@@ -73,6 +73,17 @@ test("run spill: gzip through a store, and a cut file is refused", async () => {
   await assert.rejects(loadRun(fs, "runs/none.wprun.gz"), /gone/);
 });
 
+test("run spill: none on the memory storage rung (a copy there would stay in this heap); OPFS/IDB get a tab folder", async () => {
+  const m = engineMethods();
+  const mem = { ufs: new SubFs(new MemoryFs(), "u-1") };
+  await m.runs({}, mem);
+  assert.equal(mem.wpEngine.spillFs, null);
+  const idb = new MemoryFs(); idb.kind = "idb";
+  const disk = { ufs: new SubFs(idb, "u-1") };
+  await m.runs({}, disk);
+  assert.ok(disk.wpEngine.spillFs, "a tab folder where storage persists");
+});
+
 test("run spill: a tab's folder; folders of tabs older than a day are removed", async () => {
   const fs = new MemoryFs(), u = new SubFs(fs, "u-1");
   const old = (Date.now() - 2 * 86400e3).toString(36), recent = (Date.now() - 3600e3).toString(36);
@@ -152,4 +163,18 @@ test("run spill: a released run reads back with the same report, exports and vie
   assert.ok(s.runs.has(r4.runId));
   await assert.rejects(m.openRun({ runId: r3.runId }, host), (e) => e.name === "RunReleased");
   assert.ok(!(await fs.list("u-1/runs/t1")).some((p) => p.includes(`${r3.runId}.`)), "no partial file is left");
+  // a run the watchdog stops: the run it moved to storage is read back, the runs and the open run are as before
+  const r5 = await s.detect({ files: man.live.map(file), learn: false, detail: true, keepRuns: 2 });
+  const kept = [...s.runs.keys()], open = s.current, stubs = [...s.released.keys()];
+  assert.deepEqual(kept, [r4.runId, r5.runId]);
+  s.memEnv = { budgetGB: 0.0005 };
+  const codes = [];
+  await assert.rejects(s.detect({ files: man.live.map(file), detail: true, keepRuns: 1 }, { step: (x) => x.warn && codes.push(x.warn.code) }),
+    (e) => e.name === "MemoryGuardError" && e.detail.code === "mem_watchdog");
+  s.memEnv = {};
+  assert.deepEqual([...s.runs.keys()], kept, "the moved runs are back, in their order");
+  assert.equal(s.current, open);
+  assert.deepEqual([...s.released.keys()], stubs);
+  assert.ok(!codes.includes("runs_released"), "nothing was released");
+  assert.equal(sha(s.exportRun({ runId: r4.runId, format: "canonical" }).text), sha(s.exportRun({ runId: r5.runId, format: "canonical" }).text));
 });

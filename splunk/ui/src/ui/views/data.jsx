@@ -6,7 +6,7 @@ import { Ctx } from "../app.jsx";
 import { Card, useAsync, ErrorNote } from "../components/basic.jsx";
 import { VirtualTable } from "../components/VirtualTable.jsx";
 import { Chart, binsOption } from "../charts.jsx";
-import { fmtNum, fmtBytes, fmtTime, fmtPct, fmtScore } from "../format.js";
+import { fmtNum, fmtBytes, fmtTime, fmtPct, fmtScore, gbPair } from "../format.js";
 import { download, readMaybeGzip, importTextSize, importRefusal } from "../download.js";
 import { runDemo, runDemoTarget, demoLiveWindow } from "../demo.js";
 import { checkTarget, targetEstimateText } from "../model/lookup.js";
@@ -28,8 +28,11 @@ export async function preflightWindow(api, runOp, req, { learn = false, baseline
 }
 
 /** "about 1.2 GB of the 2.8 GB this tab can use" */
-export const memLine = (m) => (m && Number.isFinite(m.est) && Number.isFinite(m.budget)
-  ? `about ${(m.est / 2 ** 30).toFixed(1)} GB of memory of the ${(m.budget / 2 ** 30).toFixed(1)} GB this tab can use` : "");
+export const memLine = (m) => {
+  if (!m || !Number.isFinite(m.est) || !Number.isFinite(m.budget)) return "";
+  const [e, b] = gbPair(m.est, m.budget);
+  return `about ${e} of memory of the ${b} this tab can use`;
+};
 
 const NEEDS_ENGINE = "Needs the browser engine, which this build does not include yet.";
 
@@ -196,7 +199,7 @@ function TargetCard({ loaded, saved, NO_BASELINE, refresh, openSummary }) {
           {!busy && why && why !== chk.message && <span class="wp-small wp-muted">{why}</span>}
         </div>
         {est && <p class="wp-small" data-testid="target-estimate">{targetEstimateText(est, { fmtNum, fmtBytes })}{est.mem ? ` In memory: ${memLine(est.mem)}${est.mem.verdict === "block" || est.mem.overLimit ? " (too large for this tab)" : ""}.` : ""}</p>}
-        {guard && <MemoryGuard g={guard} onClose={() => setGuard(null)}
+        {guard && <MemoryGuard g={guard} returnTo='[data-testid="target-analyse"]' onClose={() => setGuard(null)}
           onShorten={(w) => { setTwin({ earliest: fromEpoch(w[0]), latest: fromEpoch(w[1]) }); setEst(null); setGuard(null); toast("Window shortened: Analyse again", "info"); }}
           onTarget={() => setGuard(null)}
           onOverride={() => { const p = guard.plan; setGuard(null); analyse({ allow: "override", plan: p }); }} />}
@@ -415,10 +418,10 @@ export function DataView() {
         </div>
         {!hasBaseline && api.has("detect") && <p class="wp-small wp-muted" style={{ margin: "6px 0 0" }}>Build a baseline (or import a state archive) first; Analyse scores a window against it.</p>}
         {memWarn && <div class="wp-banner warn" role="alert" data-testid="mem-warn" style={{ marginTop: "8px" }}>
-          <span>This window needs {memLine(memWarn.mem)} ({fmtNum(memWarn.mem.liveRows)} rows). Earlier runs are released first; export the ones you want to keep.</span>
+          <span>This window needs {memLine(memWarn.mem)} ({fmtNum(memWarn.mem.liveRows)} rows). Earlier runs are released to make room (kept in this browser's storage when it has room); export the ones you want to keep.</span>
           <button class="wp-btn sm primary" type="button" data-testid="mem-warn-run" onClick={() => { const p = memWarn.plan; setMemWarn(null); runDetect(p, { keepRuns: 1 }); }}>Analyse</button>
           <button class="wp-btn sm" type="button" onClick={() => setMemWarn(null)}>Cancel</button></div>}
-        {guard && <MemoryGuard g={guard} onClose={() => setGuard(null)}
+        {guard && <MemoryGuard g={guard} returnTo='[data-testid="live-analyse"]' onClose={() => setGuard(null)}
           onShorten={(w) => { setLwin({ earliest: isoLocal(w[0] * 1000), latest: isoLocal(w[1] * 1000) }); setGuard(null); toast("Window shortened: Analyse again", "info"); }}
           onTarget={(w) => { setGuard(null); analyseTarget?.("", { earliest: w[0], latest: w[1] }); }}
           onOverride={() => { const p = guard.plan; setGuard(null); runDetect(p, { allow: "override", keepRuns: 1 }); }}

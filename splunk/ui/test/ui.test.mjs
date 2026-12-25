@@ -37,7 +37,7 @@ async function jsx() {
   writeFileSync(entry, [
     `export { classifyFile } from ${src("ui/views/data.jsx")};`,
     `export { ladderRows } from ${src("ui/views/settings.jsx")};`,
-    `export { bannerNotes } from ${src("ui/components/CapabilityBanner.jsx")};`,
+    `export { bannerNotes, closeKey } from ${src("ui/components/CapabilityBanner.jsx")};`,
     `export { rowsFromColumns, pagesFor } from ${src("ui/components/VirtualTable.jsx")};`,
     `export { fitView } from ${src("ui/components/ScatterMap.jsx")};`,
     `export { ipsNotes, ttbText, typesText, capText, ipColumns, DURATION_LABELS, compareUsable, ttbNote, hostsText, resourcesSub } from ${src("ui/views/ips.jsx")};`,
@@ -295,6 +295,12 @@ test("bannerNotes covers insecure pages, memory storage, CSP, resumable jobs and
   assert.match(resume.find((n) => n.id === "resume").text, /discarded/);
   assert.ok(ids({ caps: { secure: true }, storage: "opfs", readOnlyRun: true }).includes("readonly"));
   assert.ok(ids({ caps: { secure: true }, storage: "opfs", gpuLost: "reset" }).includes("gpulost"));
+  // the sampled-run disclosure: a dismissal closes it for that run only, never for the next sampled run
+  const { closeKey } = await jsx();
+  const smp = bannerNotes({ caps: { secure: true }, storage: "opfs", sampled: "Sampled run: ..." }).find((n) => n.id === "sampled");
+  assert.equal(smp.level, "warn");
+  assert.notEqual(closeKey(smp, "run-1"), closeKey(smp, "run-2"));
+  assert.equal(closeKey({ id: "gpulost" }, "run-1"), closeKey({ id: "gpulost" }, "run-2"), "other warnings stay closed for the page load");
 });
 
 test("virtual table helpers: rows from columns and the pages a window needs", async () => {

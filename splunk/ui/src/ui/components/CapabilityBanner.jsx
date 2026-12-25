@@ -1,6 +1,6 @@
 // Banners under the header (DESIGN.md 13): Edge enhanced security mode (JIT off), insecure page,
 // memory-only storage, no GPU adapter, a lost GPU device, a job to resume after a discarded tab.
-import { useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 import { capabilityNotes } from "../../app/esm.js";
 
 /** All notes for the current state; pure, so it is tested without a DOM. */
@@ -27,6 +27,9 @@ export function bannerNotes({ caps, storage, ladder, jobs = [], wasDiscarded = f
 // Dismissed info notes stay dismissed (per browser profile); warnings and errors come back each load.
 const STORE = "webprint:banners";
 const keyOf = (n, runKey) => (n.id === "readonly" ? `readonly:${runKey}` : n.id);
+// a dismissal for this page load: the sampled-run note is closed for that run only, and opens
+// again on the next run (another sampled run, or the same one opened again)
+export const closeKey = (n, runKey) => (n.id === "sampled" ? `sampled:${runKey}` : keyOf(n, runKey));
 function loadDismissed() {
   try { return new Set(JSON.parse(localStorage.getItem(STORE) || "[]")); } catch { return new Set(); }
 }
@@ -34,13 +37,17 @@ function loadDismissed() {
 export function CapabilityBanner({ notes, onAction, runKey = "", onDismiss = null }) {
   const [closed, setClosed] = useState(() => new Set());
   const [kept, setKept] = useState(loadDismissed);
-  const shown = notes.filter((n) => !closed.has(n.id) && !(n.level === "info" && kept.has(keyOf(n, runKey))));
+  useEffect(() => {
+    setClosed((c) => ([...c].some((k) => k.startsWith("sampled:") && k !== `sampled:${runKey}`)
+      ? new Set([...c].filter((k) => !k.startsWith("sampled:") || k === `sampled:${runKey}`)) : c));
+  }, [runKey]);
+  const shown = notes.filter((n) => !closed.has(closeKey(n, runKey)) && !(n.level === "info" && kept.has(keyOf(n, runKey))));
   if (!shown.length) return null;
   const info = shown.filter((n) => n.level === "info");
   const loud = shown.filter((n) => n.level !== "info");
   const dismissInfo = () => {
     // an unfinished-jobs note depends on the jobs, so it is only hidden for this page load
-    setClosed((c) => new Set([...c, ...info.map((n) => n.id)]));
+    setClosed((c) => new Set([...c, ...info.map((n) => closeKey(n, runKey))]));
     const next = new Set([...kept, ...info.filter((n) => n.id !== "resume").map((n) => keyOf(n, runKey))]);
     try { localStorage.setItem(STORE, JSON.stringify([...next].slice(-50))); } catch { /* storage blocked */ }
     setKept(next);
@@ -51,7 +58,7 @@ export function CapabilityBanner({ notes, onAction, runKey = "", onDismiss = nul
         <div key={n.id} class={`wp-banner ${n.level}`} role="alert" data-banner={n.id}>
           <span>{n.text}</span>
           {n.action && onAction && <button class="wp-btn sm" type="button" data-testid={`banner-${n.id}-action`} onClick={() => onAction(n.action.tab)}>{n.action.label}</button>}
-          <button class="wp-iconbtn x" type="button" aria-label="Dismiss" onClick={() => { setClosed((s) => new Set([...s, n.id])); onDismiss?.(n.id); }}>{"\u2715"}</button>
+          <button class="wp-iconbtn x" type="button" aria-label="Dismiss" onClick={() => { setClosed((s) => new Set([...s, closeKey(n, runKey)])); onDismiss?.(n.id); }}>{"\u2715"}</button>
         </div>))}
       {info.length > 0 && <div class="wp-banner info compact" role="status">
         <span class="msgs">{info.map((n) => <span key={n.id} data-banner={n.id}>{n.text}</span>)}</span>

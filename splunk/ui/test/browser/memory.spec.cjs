@@ -153,6 +153,18 @@ test("memory guard: refusal before the fetch with k > 1, the choices, Shorten, A
     assert.equal(await page.inputValue('[data-testid="live-earliest"]'), iso(t1 - 3 * H));
     assert.equal(await page.inputValue('[data-testid="live-latest"]'), iso(t1));
     assert.equal(await page.locator('[data-testid="mem-guard"]').count(), 0, "the dialog closed");
+    const focused = () => page.evaluate(() => document.activeElement?.getAttribute("data-testid") || document.activeElement?.tagName);
+    assert.equal(await focused(), "live-analyse", "focus goes back to Analyse when the panel closes");
+    // a non-modal panel: its heading has focus when it opens, Escape closes it, focus goes back
+    await page.fill('[data-testid="live-earliest"]', iso(t0));
+    await page.focus('[data-testid="live-analyse"]');
+    await page.keyboard.press("Enter");
+    await page.locator('[data-testid="mem-guard"]').first().waitFor({ timeout: 120000 });
+    assert.equal(await page.locator('[data-testid="mem-guard"][role="region"]').count(), 1);
+    assert.equal(await page.evaluate(() => document.activeElement?.id), "wp-memguard-h");
+    await page.keyboard.press("Escape");
+    assert.equal(await page.locator('[data-testid="mem-guard"]').count(), 0, "Escape closed it");
+    assert.equal(await focused(), "live-analyse");
     // Analyse one IP: that card gets the window
     await page.fill('[data-testid="live-earliest"]', iso(t0));
     await page.click('[data-testid="live-analyse"]');

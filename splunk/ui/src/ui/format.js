@@ -51,3 +51,14 @@ export function fmtDelta(cur, prev) {
   const n = Math.abs(d).toLocaleString("en-US", { maximumFractionDigits: 1 });
   return { dir, text: `${d > 0 ? "+" : d < 0 ? "\u2212" : "\u00b1"}${n}${pct}`, arrow: dir === "up" ? "\u25b2" : dir === "down" ? "\u25bc" : "\u25c6" };
 }
+
+const GiB = 2 ** 30;
+/** bytes as GB with d decimals ("?" when not a number) */
+export const fmtGB = (b, d = 1) => (Number.isFinite(Number(b)) ? `${(Number(b) / GiB).toFixed(d)} GB` : "?");
+/** The estimate and the budget, with as many decimals (up to 3) as it takes to tell them apart:
+ *  never "about 0.2 GB, more than the 0.2 GB". */
+export const gbPair = (a, b) => {
+  let d = 1;
+  while (d < 3 && fmtGB(a, d) === fmtGB(b, d) && Number(a) !== Number(b)) d++;
+  return [fmtGB(a, d), fmtGB(b, d)];
+};

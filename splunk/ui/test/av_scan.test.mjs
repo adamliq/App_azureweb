@@ -34,6 +34,21 @@ test("CISA plaintext fails; the encoded table passes", () => {
   assert.ok(checks("x.js", `"${v.slice(0, 3)}\\\n${v.slice(3)}"`).includes("CISA indicator plaintext"));
 });
 
+test("CISA plaintext in every encoding a packaged file can carry: UTF-8, string literals, \\u escapes, a trailing backslash", () => {
+  const all = TABLES.flatMap((t) => cisaStrings(t).needles);
+  const latin1 = (v) => Buffer.from(v, "utf8").toString("latin1");          // as readAppDir reads a file
+  const asc = (v) => v.replace(/[^\x00-\x7f]/g, (c) => `\\u${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}`);
+  const wide = all.filter((n) => /[^\x00-\x7f]/.test(n));
+  const slash = all.filter((n) => n.includes("\\"));
+  assert.ok(wide.length >= 5 && slash.length >= 3, `${wide.length} non-ASCII, ${slash.length} with a backslash`);
+  for (const n of [...wide, ...slash]) {
+    for (const [path, text] of [["README.md", `x ${n}\nnext`], ["default/app.conf", `# ${n}\n`], ["appserver/static/pages/x.js", `x=${JSON.stringify(n)};`],
+      ["appserver/static/pages/x.js", `x=${asc(JSON.stringify(n))};`], ["appserver/static/pages/x.js", `x='${n.replace(/\\/g, "\\\\")}';`]]) {
+      assert.ok(checks(path, latin1(text)).includes("CISA indicator plaintext"), `${path}: a needle of ${[...n].length} characters`);
+    }
+  }
+});
+
 test("macros.conf: allowed inside the CISA stanzas only", () => {
   const v = TABLES[0].indicators.find((i) => i.mode === "ipv4").value;
   const inside = `[webprint_cisa_web]\ndefinition = match(x, "${v}")\n\n[other]\ndefinition = 1\n`;

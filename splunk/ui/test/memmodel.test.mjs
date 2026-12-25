@@ -200,7 +200,15 @@ test("mock Splunk k > 1: the probe runs first, k reaches the estimate once, the 
   assert.equal(plan.liveEstRows, plan.estRows, "a full window's census already counts its extras");
   assert.ok(f.searches.includes(extrasCensusSearch()));
   assert.equal(SplunkSource.planSearches({ purpose: "live", extras: true }), 4);
-  assert.equal(SplunkSource.planSearches({ purpose: "baseline", extras: true }), 3);
+  assert.equal(SplunkSource.planSearches({ purpose: "baseline", extras: true }), 2, "a baseline plan runs no probe");
+  // the default baseline sample is not moved by the probe: no probe search, one row per event
+  // (as before the guard), also after a live plan measured k = 10
+  const n0 = f.searches.length;
+  const bp = await src.plan({ purpose: "baseline", earliest: T0, latest: T0 + 7200, extras: true });
+  assert.equal(f.searches.slice(n0).filter((q) => /streamstats count as wp_ev/.test(q)).length, 0);
+  assert.equal(bp.rowsPerEvent, 1);
+  assert.equal(bp.kProbe, undefined);
+  assert.equal(bp.id, (await new SplunkSource({ client: f.client, probeK: false }).plan({ purpose: "baseline", earliest: T0, latest: T0 + 7200, extras: true })).id);
   // the slices hold what the probe measured: the first slice's rows match its padded estimate
   const got = await collect(src, plan, { purpose: "live" });
   assert.equal(got.rows > 0, true);
@@ -324,13 +332,27 @@ test("engine: a tiny budget stops detect (state, cfg, runs, threat_ips unchanged
     assert.equal(st.store.size, rows);
     assert.equal(canonical(st.cfg.toDict()), cfgText);
     assert.equal(JSON.stringify(st.cfg.threat_ips || []), threat);
-    assert.deepEqual([...s.runs.keys()].filter((k) => runsBefore.includes(k)), [...s.runs.keys()]);
+    assert.deepEqual([...s.runs.keys()], runsBefore, "no run added, none released");
+    assert.equal(s.released.size, 0);
   }
   s.memEnv = {};
   const again = await s.detect({ files: man.live.map(file), detail: man.flow.detail, learn: man.flow.learn });
   assert.ok(s.runs.has(again.runId), "the next detect succeeds");
   // (watchdog on and off give the same bytes: T1 in progress.test.mjs runs the flows both ways)
   const off = await s.detect({ files: man.live.map(file), detail: man.flow.detail, learn: man.flow.learn });
+  // a stop or a refusal with two runs kept releases neither (no storage: released only after a run succeeds)
+  const two = [...s.runs.keys()], rel = [...s.released.keys()], cur = s.current;
+  assert.equal(two.length, 2);
+  s.memEnv = { budgetGB: 0.0005 };
+  await assert.rejects(s.detect({ files: man.live.map(file), detail: true }), (e) => e.detail.code === "mem_watchdog");
+  s.memEnv = {};
+  const big = mockSplunk({ events: 1000, k: 500 });
+  await assert.rejects(s.detect({ plan: { earliest: T0, latest: T0 + 7200 }, detail: true }, { source: new SplunkSource({ client: big.client }) }),
+    (e) => e.detail.code === "over_limit");
+  assert.equal(big.searches.filter((q) => /webprint_ir_(web|extras)/.test(q)).length, 0, "refused before any fetch");
+  assert.deepEqual([...s.runs.keys()], two);
+  assert.deepEqual([...s.released.keys()], rel);
+  assert.equal(s.current, cur);
   // S5: two runs kept; the older are stubs; RunReleased on open; the current never points at a released run
   const ids = [...s.runs.keys()];
   assert.ok(ids.length <= 2, `kept ${ids.length}`);
@@ -386,7 +408,7 @@ test("breadcrumb: counters only (no address, no query), parse drops unknown fiel
 test("MemoryGuard helpers: Shorten from the census or the measured share; the CLI text", async () => {
   const dir = mkdtempSync(join(tmpdir(), "wp-mg-"));
   const entry = join(dir, "e.mjs");
-  writeFileSync(entry, `export { shortenOptions, splitOptions, sampleOptions, samplingText, cliText, gbPair, CONFIRM } from ${JSON.stringify(join(UI, "src", "ui", "components", "MemoryGuard.jsx"))};\nexport { preflightWindow, memLine } from ${JSON.stringify(join(UI, "src", "ui", "views", "data.jsx"))};`);
+  writeFileSync(entry, `export { shortenOptions, splitOptions, sampleOptions, samplingText, cliText, gbPair, spanText, CONFIRM } from ${JSON.stringify(join(UI, "src", "ui", "components", "MemoryGuard.jsx"))};\nexport { preflightWindow, memLine } from ${JSON.stringify(join(UI, "src", "ui", "views", "data.jsx"))};`);
   const out = join(dir, "b.mjs");
   await build({ entryPoints: [entry], outfile: out, bundle: true, format: "esm", platform: "node", write: true, logLevel: "silent",
     jsx: "automatic", jsxImportSource: "preact", loader: { ".css": "text", ".json": "json" },
@@ -429,4 +451,16 @@ test("MemoryGuard helpers: Shorten from the census or the measured share; the CL
   assert.match(cli, /run --no-baseline .* --live-window 1765065600,1765080000/);
   assert.equal(M.CONFIRM, "run anyway");
   assert.match(M.memLine({ est: 1.5 * GiB, budget: 2.8 * GiB }), /about 1\.5 GB of memory of the 2\.8 GB/);
+  assert.match(M.memLine({ est: 0.23 * GiB, budget: 0.19 * GiB }), /about 0\.23 GB of memory of the 0\.19 GB/, "never 0.2 of 0.2");
+  // a span's end carries its date when it is on another day (next midnight, 24 h+ blocks)
+  const D = Date.UTC(2026, 11, 20) / 1000;
+  assert.equal(M.spanText(D, D + 3 * 3600), "12-20 00:00–03:00");
+  assert.equal(M.spanText(D, D + 86400), "12-20 00:00–12-21 00:00");
+  assert.equal(M.spanText(D, D + 36 * 3600, " \u2013 "), "12-20 00:00 \u2013 12-21 12:00");
+  assert.match(M.samplingText({ live: { blocks: [[D, D + 86400]], budget_rows: 54000 } }), /\(12-20 00:00 \u2013 12-21 00:00 UTC\)/);
+  const c72 = Array.from({ length: 72 }, (_, i) => [D + i * 3600, 1000]);
+  for (const x of M.splitOptions({ kind: "full", plan: { census: c72, rowsPerEvent: 1 }, window: [D, D + 72 * 3600], fits: 30000 })) {
+    const t = M.spanText(x[0], x[1]);
+    if (x[1] - x[0] >= 86400 || new Date(x[1] * 1000).getUTCDate() !== new Date(x[0] * 1000).getUTCDate()) assert.match(t, /–\d\d-\d\d /, t);
+  }
 });

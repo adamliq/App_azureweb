@@ -219,7 +219,7 @@ Splunk Web; see "Sizing guidance".
 An out-of-memory in a tab cannot be caught: the renderer dies and takes the page with it. So
 the guard works from estimates **before** the memory is used. It has three parts.
 
-* **Preflight and the live limit (S2/S3).** `SplunkSource.plan()` first runs a **k probe**
+* **Preflight and the live limit (S2/S3).** For a live or targeted window, `SplunkSource.plan()` first runs a **k probe**
   (`` `webprint_base` | head 2000 | streamstats count as wp_ev | `webprint_records` | stats count as records dc(wp_ev) as events ``).
   The census counts Event Hub *events*, but the IR search expands each event into its *records*,
   so k = records/event. Before this change k was never measured, and a "1M-row" plan could be
@@ -229,7 +229,9 @@ the guard works from estimates **before** the memory is used. It has three parts
   "over_budget" above the device budget). The Data view shows the choices: shorten the window
   (the newest or the first hours that fit, from the census), analyse one IP, the Python CLI
   command, or run anyway after typing "run anyway". A failed probe warns `k_probe` and plans
-  with k = 1, as before.
+  with k = 1, as before. A baseline plan runs no probe and plans with one row per census event
+  (or the k measured from an earlier fetch of the session), as before the guard, so the default
+  baseline sample, its plan id and blocks, are unchanged; a live plan's k does not carry over to it.
 * **Watchdog (S4).** During the run, `Watchdog` projects the peak from what has arrived (rows
   and bytes per fetch chunk, records while parsing, sessions after REDUCE, results before the
   build) and stops the job above 1.15x the budget (or 1.25x the live limit). It aborts the
@@ -240,9 +242,14 @@ the guard works from estimates **before** the memory is used. It has three parts
   during <stage>". A breadcrumb in localStorage (`webprint:lastJob`, no addresses: the op,
   stage, rows, sessions, window, estimate) is written at each stage and cleared when the job
   ends. If the tab dies, the next load shows "did not finish during <stage>".
-* **Release earlier runs (S5) and drop the parts (O3).** Before an Analyse, the session keeps
-  only the newest run (two after it), except context runs whose post-pass is still pending.
-  A released run is listed as a stub, and opening it says so (`RunReleased`). `api.js` keeps
+* **Release earlier runs (S5) and drop the parts (O3).** An Analyse keeps only the newest run
+  (two after it), except context runs whose post-pass is still pending. Nothing is released
+  before the preflight has passed, so a refused window changes no run. With browser storage, the
+  runs beyond that are moved there once the window is accepted (before the fetch or the file
+  read), and if the run is then stopped (the watchdog, a cancel, an error) they are read back, so
+  the runs and the open run are as they were. Without storage (the "memory" rung: private
+  browsing, blocked storage) a run is released only after the Analyse has succeeded, and the
+  guard counts the earlier runs as still in memory until then. A released run is listed as a stub, and opening it says so (`RunReleased`). `api.js` keeps
   its own reports as before. `run.parts` is dropped after fingerprinting when the run does not
   learn. Neither changes a report's bytes (the demo shas are unchanged).
 
@@ -441,7 +448,7 @@ The memory model was recalibrated after these fixes (`MEM` version 2, above).
 
 The memory dialog (Data view) offers more than shortening the window:
 
-* **Run store (O8).** Before an Analyse, the runs released to keep one (two after it) are no
+* **Run store (O8).** Once an Analyse's window is accepted, the runs released to keep one (two after it) are no
   longer dropped: each is written, gzip-compressed, to the origin-private file system
   (`src/engine/runspill.js`, one folder per tab, folders older than 24 h removed at boot) when
   at least 256 MB is free, and read back when it is opened, its exports unchanged (a tagged
@@ -450,7 +457,9 @@ The memory dialog (Data view) offers more than shortening the window:
   are the same). This keeps runs openable; it does not lower the peak or the retained heap
   (1M, three Analyses, `--gc`: retained 42, 318, 570, 571 MB, as before). Reading a run back
   releases another first, so the runs in memory stay at the same number. The Runs table marks
-  them "stored" (or "released" when nothing could be written).
+  them "stored" (or "released" when nothing could be written; such a run stays in memory until
+  the Analyse succeeds). The "memory" storage rung has no run store: a copy there would stay in
+  the worker's heap, so nothing would be freed.
 * **Split.** "Split into N consecutive runs" (`splitWindows`): consecutive whole-hour windows of
   at most 90% of what fits, run one after another with learn off (so every part sees the same
   baseline), each kept in the run store, or downloaded when this browser has no storage. Sessions

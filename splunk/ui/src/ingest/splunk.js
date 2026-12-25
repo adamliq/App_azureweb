@@ -32,7 +32,9 @@ export class SplunkSource {
     this.planOpts = { ...(o.sliceRows ? { sliceRows: o.sliceRows } : {}), blockHours: o.blockHours ?? DEFAULTS.blockHours,
                       idleGap: o.idleGap ?? DEFAULTS.idleGap, seed: o.seed ?? DEFAULTS.seed,
                       ...(o.limitRows ? { limitRows: o.limitRows } : {}) };
-    // the k probe before every plan (PERFORMANCE.md "Memory guard"); false keeps rowsPerEvent
+    // the k probe before every live and targeted plan (PERFORMANCE.md "Memory guard"); false
+    // skips it. A baseline plan never probes: its blocks stay those of one row per census event
+    // (or the k measured from an earlier fetch), so the default baseline sample is unchanged
     this.probeK = o.probeK !== false;
     this.rowsPerEvent = 1;
     this.log = o.log || (() => {});
@@ -76,19 +78,21 @@ export class SplunkSource {
 
   /**
    * Records per census event (the k probe): the newest KPROBE_EVENTS events of the window,
-   * counted as events and as IR records. → {events, records, k}; sets rowsPerEvent, which
-   * makePlan multiplies into every estimate (and the plan key, so k = 1 keeps the ids).
+   * counted as events and as IR records. → {events, records, k}. plan() passes k to makePlan
+   * as rowsPerEvent of that live or targeted plan, which multiplies it into every estimate (and
+   * the plan key, so k = 1 keeps the ids); later plans (a baseline) do not inherit it.
    */
   async kProbe(earliest, latest, signal) {
-    const p = parseKProbe(await this._small(kProbeSearch(this.macros), { earliest, latest, signal }));
-    if (p.events > 0) this.rowsPerEvent = p.k;
-    return p;
+    return parseKProbe(await this._small(kProbeSearch(this.macros), { earliest, latest, signal }));
   }
+
+  /** whether plan() runs the k probe for `req` (never for a baseline) */
+  static probes(req, probeK = true) { return !!probeK && req?.purpose !== "baseline"; }
 
   /** The searches plan() runs for `req` (the progress total) */
   static planSearches(req, { probeK = true } = {}) {
     const target = Array.isArray(req?.target) && req.target.length;
-    return 2 + (probeK ? 1 : 0) + (req?.extras !== false && (target || req?.purpose === "live") ? 1 : 0);
+    return 2 + (SplunkSource.probes(req, probeK) ? 1 : 0) + (req?.extras !== false && (target || req?.purpose === "live") ? 1 : 0);
   }
 
   /** req: {purpose, earliest, latest, budgetRows?, extras, target?: CIDRs}; a target runs the
@@ -98,7 +102,7 @@ export class SplunkSource {
     const target = Array.isArray(req.target) && req.target.length ? req.target : null;
     if (target && req.purpose === "baseline") throw new Error("a baseline takes no target");
     let kp = null;
-    if (this.probeK) {
+    if (SplunkSource.probes(req, this.probeK)) {
       try { kp = await this.kProbe(req.earliest, req.latest, signal); } catch (e) {
         if (e?.name === "AbortError") throw e;
         kp = { error: String(e?.message || e).slice(0, 120) };
@@ -114,7 +118,8 @@ export class SplunkSource {
     const skew = await this.skew(req.earliest, req.latest, signal);
     onSearch?.();
     const pad = this.padOverride ?? PAD_DEFAULT;
-    const plan = makePlan(req, { ...this.planOpts, census, pad, rowsPerEvent: this.rowsPerEvent, source: "splunk" });
+    const k = kp && !kp.error && kp.events > 0 ? kp.k : this.rowsPerEvent;
+    const plan = makePlan(req, { ...this.planOpts, census, pad, rowsPerEvent: k, source: "splunk" });
     plan.census = census;
     if (kp) plan.kProbe = kp;
     // a targeted plan fetches every extra-source event of the window (T4): count them, so the
@@ -124,7 +129,7 @@ export class SplunkSource {
       const a = Math.floor(req.earliest / 3600) * 3600, b = Math.ceil(req.latest / 3600) * 3600;
       const xc = parseCensus(await this._small(extrasCensusSearch(this.macros), { earliest: a, latest: b, signal }));
       plan.extrasEvents = xc.reduce((n, [, c]) => n + c, 0);
-      plan.extrasEstRows = Math.round(plan.extrasEvents * this.rowsPerEvent);
+      plan.extrasEstRows = Math.round(plan.extrasEvents * k);
       onSearch?.();
     }
     applyLimit(plan, this.planOpts);

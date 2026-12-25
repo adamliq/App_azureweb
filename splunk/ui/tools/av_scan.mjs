@@ -11,7 +11,9 @@
 //     description, an ipset or egress entry of a bundled table, in any packaged file. Allowed:
 //     default/macros.conf inside the webprint_cisa_core / _web / _extras stanzas (Splunk's
 //     match() needs the literal regex), the rule title in THIRD-PARTY-NOTICES.txt (attribution)
-//     and the reviewed ordinary words of REVIEWED_WORDS. The tables themselves ship wp-r18-v1
+//     and the reviewed ordinary words of REVIEWED_WORDS. Each string is looked for as written and
+//     as a string literal writes it (needleForms), in the text read as latin1 and as UTF-8, with
+//     and without the line continuations joined. The tables themselves ship wp-r18-v1
 //     encoded (src/engine/r18.js), so the bundles must carry none of it.
 //  2. curated triggers (PATTERNS): EICAR, AMSI/ETW bypass names, the mimikatz family,
 //     PowerShell download cradles and encoded command lines, certutil downloads, the Log4Shell
@@ -114,16 +116,36 @@ export function avScan(files, { tables = loadTables(), wasmSha256 = WASM_SHA256 
   const findings = [], info = [];
   const add = (path, check, detail) => findings.push({ path, check, detail });
   const sets = tables.map(cisaStrings);
+  const forms = new Map();
   for (const f of files) {
     const base = basename(f.path);
+    const macros = f.path === "default/macros.conf" || f.path.endsWith("/default/macros.conf");
     let text = joinContinuations(f.text);
-    if (f.path === "default/macros.conf" || f.path.endsWith("/default/macros.conf")) text = stripCisaStanzas(text);
-    // 1. CISA plaintext
+    if (macros) text = stripCisaStanzas(text);
+    // 1. CISA plaintext: each needle as written and as a JS/JSON string literal writes it, in the
+    // text with its line continuations joined and as stored (a needle can end in a backslash),
+    // each as read (latin1) and, for a file with non-ASCII bytes, decoded as UTF-8
+    const texts = [text];
+    const raw = macros ? stripCisaStanzas(f.text) : f.text;
+    if (raw !== text) texts.push(raw);
+    for (const t of texts.slice()) {
+      if (!/[\x80-\xff]/.test(t)) continue;
+      const u = Buffer.from(t, "latin1").toString("utf8");
+      if (u !== t) texts.push(u);
+    }
     for (const s of sets) {
       for (const n of s.needles) {
         if (n === s.title && base === "THIRD-PARTY-NOTICES.txt") continue;
-        const i = text.indexOf(n);
-        if (i >= 0) add(f.path, "CISA indicator plaintext", ctx(text, i, n.length));
+        let hit = null;
+        if (!forms.has(n)) forms.set(n, needleForms(n));
+        for (const form of forms.get(n)) {
+          for (const t of texts) {
+            const i = t.indexOf(form);
+            if (i >= 0) { hit = ctx(t, i, form.length); break; }
+          }
+          if (hit) break;
+        }
+        if (hit) add(f.path, "CISA indicator plaintext", hit);
       }
     }
     // 2. curated triggers
@@ -144,6 +166,23 @@ export function avScan(files, { tables = loadTables(), wasmSha256 = WASM_SHA256 
     if (/\.(m?js)$/.test(f.path)) info.push({ path: f.path, publicIpv4: [...text.matchAll(IPV4)].filter((m) => isPublic(m[0])).length });
   }
   return { findings, info };
+}
+
+/**
+ * The forms a needle takes in a packaged file: as written; inside a string literal (backslashes
+ * doubled, a quote escaped as each quote style needs, as JSON and esbuild write it); and with its
+ * non-ASCII characters as \uXXXX escapes (either hex case). Sorted, without repeats.
+ */
+export function needleForms(n) {
+  const out = new Set([n]);
+  const bs = n.replace(/\\/g, "\\\\");
+  const lit = [bs, bs.replace(/"/g, '\\"'), bs.replace(/'/g, "\\'"), bs.replace(/`/g, "\\`"), JSON.stringify(n).slice(1, -1)];
+  const uesc = (x, up) => x.replace(/[^\x00-\x7f]/g, (c) => {
+    const h = c.charCodeAt(0).toString(16).padStart(4, "0");
+    return `\\u${up ? h.toUpperCase() : h}`;
+  });
+  for (const x of lit) { out.add(x); out.add(uesc(x, false)); out.add(uesc(x, true)); }
+  return [...out].sort();
 }
 
 function isPublic(ip) {

@@ -137,7 +137,11 @@ below remove the most likely heuristic triggers anyway, and keep them out with a
   markers, base64 PE/ELF/gzip/zip headers); any base64 run of 1000+ characters and any base64
   WebAssembly module except the one inline kernel, pinned by the sha256 of its bytes
   (`WASM_SHA256`). It joins esbuild's line continuations first, so it checks what the minifier
-  wrote. Its own pattern list is stored wp-r18 encoded, so the scanner is not a trigger file
+  wrote, and the text as stored as well (a needle may end in a backslash). Each CISA string is
+  looked for as written and in the forms a string literal gives it (backslashes doubled, quotes
+  escaped, non-ASCII characters as `\uXXXX` in either hex case), in each file read byte for byte
+  and, when it holds non-ASCII bytes, decoded as UTF-8, so the non-ASCII console strings and the
+  Windows paths are caught in a README, a `.conf` and a bundle alike. Its own pattern list is stored wp-r18 encoded, so the scanner is not a trigger file
   itself. When `clamscan` is on PATH the CLI also runs ClamAV with `--heuristic-alerts
   --detect-pua` on the files and fails only on a detection.
 - **Justified as they are.** `default/macros.conf` keeps the CISA values in plaintext: Splunk's

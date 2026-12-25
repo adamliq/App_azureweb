@@ -5,7 +5,7 @@
 // new job starts. One polite live region speaks only stage changes and the end; ticks never shift
 // the layout (fixed line heights, tabular numbers, the panel grows upwards).
 import { useState } from "preact/hooks";
-import { fmtNum, fmtBytes } from "../format.js";
+import { fmtNum, fmtBytes, gbPair } from "../format.js";
 import { stageLabel } from "../../engine/progress.js";
 import { COUNT_LABEL, COMPUTE_STAGES, PHASE_LABEL, UNIT_LABEL, computeLine, countsLine, jobTitle, paramsLine, rateLine, splunkLine, stepOf } from "../jobs.js";
 
@@ -105,7 +105,7 @@ export function Progress({ job, others = [], now = Date.now(), onCancel, onDismi
         </ol>
         {sub && splunkLine(sub) && <div class="ln wp-small" data-testid="job-splunk" title={splunkLine(sub)}>{splunkLine(sub)}</div>}
         {sub?.mem && Number.isFinite(sub.mem.est) && Number.isFinite(sub.mem.budget) && <div class="ln wp-small" data-testid="job-mem">
-          Memory (estimated) {(sub.mem.est / 2 ** 30).toFixed(1)} of {(sub.mem.budget / 2 ** 30).toFixed(1)} GB</div>}
+          Memory (estimated) {gbPair(sub.mem.est, sub.mem.budget).join(" of ")}</div>}
         {(showCompute || (expanded && v?.compute)) && <div class="ln wp-small" data-testid="job-compute">{computeLine(v?.compute)}</div>}
         {warns.length > 0 && <ul class="warns" aria-label="Warnings">{warns.map((w, i) => <li key={`${w.code}-${i}`}>{"\u26a0"} {w.text || w.code}{w.n > 1 ? ` \u00d7${w.n}` : ""}</li>)}</ul>}
         {COUNT_LABEL.some(([k]) => counts[k] !== undefined) && <dl class="counts">{COUNT_LABEL.filter(([k]) => counts[k] !== undefined).flatMap(([k, lab]) => [

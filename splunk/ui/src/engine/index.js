@@ -234,9 +234,10 @@ export class EngineSession {
    * one kept). A run whose Splunk context post-pass is still pending is never released; the
    * current run moves to the newest kept one. → released run ids. listRuns keeps their stubs.
    * O8: with storage (spillFs), a released run's report is written there first (spilled: true)
-   * and openRun reads it back; a run that cannot be written is released as a stub only.
+   * and openRun reads it back; a run that cannot be written is released as a stub only, or with
+   * `spillOnly` stays in memory.
    */
-  async releaseRuns(keep = this.keepRuns) {
+  async releaseRuns(keep = this.keepRuns, { spillOnly = false } = {}) {
     const ids = [...this.runs.keys()];
     const out = [];
     const room = Math.max(0, keep - 1);
@@ -249,6 +250,7 @@ export class EngineSession {
       const stub = { runId: id, label: m.label, source: m.source, readOnly: false, sessions: s.sessions, anomalies: s.anomalies, window: s.window,
         target: t ? { query: t.query, cidrs: t.cidrs, baseline: t.baseline || "used" } : null, released: true };
       const path = await this.spillOne(id, m, cr);
+      if (!path && spillOnly) continue;
       if (path) Object.assign(stub, { spilled: true, path, gen: cr ? cr.gen + 1 : 0 });
       this.released.set(id, stub);
       if (cr) cr.gen++;
@@ -258,6 +260,40 @@ export class EngineSession {
     }
     if (this.current !== null && !this.runs.has(this.current)) this.current = [...this.runs.keys()].pop() ?? null;
     return out;
+  }
+
+  /**
+   * Undo the moves of an Analyse that did not finish (detect's moveOut): the runs it moved to
+   * storage are read back in their old order, and the open run is the one open before. A run that
+   * cannot be read back stays listed as stored (it opens from there).
+   */
+  async restoreRuns({ order, current, ids }) {
+    const back = new Map();
+    for (const id of ids) {
+      const stub = this.released.get(id);
+      if (!stub?.spilled || this.runs.has(id)) continue;
+      try {
+        const { report, meta } = await loadRun(this.spillFs, stub.path);
+        const model = new ReportModel(report, { runId: id, label: meta?.label ?? stub.label, source: meta?.source ?? "engine", readOnly: !!meta?.readOnly });
+        model.spillPath = stub.path;
+        const c = meta?.ctx;
+        back.set(id, { model, ctx: { gen: stub.gen || 0, pending: false, input: c?.input ?? null, feedSha: c?.feedSha ?? null, error: c?.error ?? null,
+          ...(c?.input ? { window: c.window, fetchWindow: c.fetchWindow, target: c.target } : {}) } });
+      } catch { /* stays stored */ }
+    }
+    if (!back.size) return;
+    const runs = new Map(), ctxRuns = new Map();
+    for (const id of order) {
+      const b = back.get(id);
+      if (b) { runs.set(id, b.model); ctxRuns.set(id, b.ctx); this.released.delete(id); }
+      else if (this.runs.has(id)) { runs.set(id, this.runs.get(id)); if (this.ctxRuns.has(id)) ctxRuns.set(id, this.ctxRuns.get(id)); }
+    }
+    for (const [id, m] of this.runs) if (!runs.has(id)) { runs.set(id, m); if (this.ctxRuns.has(id)) ctxRuns.set(id, this.ctxRuns.get(id)); }
+    for (const [id, c] of this.ctxRuns) if (!ctxRuns.has(id)) ctxRuns.set(id, c);
+    this.runs.clear(); this.ctxRuns.clear();
+    for (const [id, m] of runs) this.runs.set(id, m);
+    for (const [id, c] of ctxRuns) this.ctxRuns.set(id, c);
+    if (current !== null && runs.has(current)) this.current = current;
   }
 
   /** Write one run to spillFs (O8) → its path, or null (no storage, full, or a value it cannot keep). */
@@ -324,7 +360,8 @@ export class EngineSession {
    */
   memEstimate({ plan = null, learn = false, detail = true, baseline = true, files = null } = {}) {
     const cold = baseline === false;
-    const base = this.memBase({ learn, detail, cold, keep: this.keepRuns });
+    // the runs beyond keepRuns leave memory before the fetch only when they can be stored (detect)
+    const base = this.memBase({ learn, detail, cold, keep: this.spillFs ? this.keepRuns : null });
     const budget = this.memBudget();
     let live = 0, fetch = 0;
     if (plan) ({ live, fetch } = planRows(plan));
@@ -528,15 +565,21 @@ export class EngineSession {
       if (p?.purpose === "live" && p.sampled && allowed !== "sample") throw new Error("this live plan samples the window within a row budget: pass allow \"sample\" to run it (the report then says so)");
     };
     const keep = Number.isInteger(keepRuns) && keepRuns >= 1 ? Math.min(keepRuns, 8) : allowed ? 1 : this.keepRuns;
-    const released = await this.releaseRuns(keep);
-    if (released.length) {
-      const stored = released.filter((id) => this.released.get(id)?.spilled).length;
-      const n = (k) => `${k} earlier run${k === 1 ? "" : "s"}`;
-      const text = stored === released.length ? `moved ${n(stored)} to this browser's storage to free memory (opened again from there)`
-        : `released ${n(released.length - stored)} to free memory (export runs you want to keep)${stored ? `; moved ${n(stored)} to this browser's storage` : ""}`;
-      step({ warn: { code: "runs_released", text }, quiet: true });
-    }
-    const guard = this.memGuardFor({ learn, detail, cold, allow: allowed, kind: target !== null && target !== undefined ? (cold ? "cold" : "targeted") : "full", step, tr });
+    // earlier runs (S5, O8): nothing is released before the preflight passes, so a refusal changes
+    // no run. With storage, the runs beyond `keep` are moved there once the window is accepted
+    // (just before the fetch or the file read) and read back if the run then stops, so the runs
+    // are as they were; one that cannot be written, and every one when there is no storage, stays
+    // in memory (the guard counts it) and is released only after the run has succeeded.
+    const spill = !!this.spillFs;
+    const guard = this.memGuardFor({ learn, detail, cold, allow: allowed, kind: target !== null && target !== undefined ? (cold ? "cold" : "targeted") : "full", step, tr,
+      keep: spill ? keep : null });
+    let moved = null;
+    const moveOut = async () => {
+      if (moved || !spill) return;
+      moved = { order: [...this.runs.keys()], current: this.current, ids: await this.releaseRuns(keep, { spillOnly: true }) };
+      // a run that could not be written stays: the guard counts it from here on
+      if (guard) guard.base.retainedRunBytes = this.memBase({ learn, detail, cold }).retainedRunBytes;
+    };
     // without a baseline: a local State.cold, never assigned to this.state
     const st = cold ? State.cold(Config.fromDict(this.cfg.toDict())) : this.state;
     st.cfg = Config.fromDict(st.cfg.toDict());
@@ -560,11 +603,13 @@ export class EngineSession {
       st.cfg.threat_ips = list;
       feed = stats.fed ? stats.sha256 : null;
     }
-    const pb = new PlanBuilder(st.cfg, { purpose: "detect", target: tgt, progress: step });
+    let pb = new PlanBuilder(st.cfg, { purpose: "detect", target: tgt, progress: step });
     let report;
     try {
+      if (files) await moveOut();
       await this.ingest("detect", { files, plan }, pb, { source, step, signal, watchdog: guard?.wd || null,
-        preflight: (p) => { sampleCheck(p); return guard?.preflight ? guard.preflight(p) : undefined; } });
+        preflight: async (p) => { sampleCheck(p); if (guard?.preflight) guard.preflight(p); await moveOut(); } });
+      await moveOut();
       tr?.put("records", pb.records);
       const tick = new Ticker(16);
       const run = await pb.finishAsync(() => tick.maybe());
@@ -576,7 +621,20 @@ export class EngineSession {
       step({ stage: "analyst", total: report.anomalies.length, unit: "anomalies", done: 0, quiet: true });
       analyseAll(report, { campaignMinKeys: st.cfg.campaign_min_keys });
       step({ stage: "analyst", done: report.anomalies.length, quiet: true });
+    } catch (e) {
+      pb = null; report = null;          // the stopped run's rows go before the moved runs come back
+      if (moved) await this.restoreRuns(moved);
+      throw e;
     } finally { st.cfg.threat_ips = static0; }    // the feed is run-scoped: never saved
+    // the run has succeeded: the runs still beyond `keep` (no storage, or not written) are released
+    const released = [...(moved ? moved.ids : []), ...await this.releaseRuns(keep)];
+    if (released.length) {
+      const stored = released.filter((id) => this.released.get(id)?.spilled).length;
+      const n = (k) => `${k} earlier run${k === 1 ? "" : "s"}`;
+      const text = stored === released.length ? `moved ${n(stored)} to this browser's storage to free memory (opened again from there)`
+        : `released ${n(released.length - stored)} to free memory (export runs you want to keep)${stored ? `; moved ${n(stored)} to this browser's storage` : ""}`;
+      step({ warn: { code: "runs_released", text }, quiet: true });
+    }
     if (report.results_file) { report.results = report._results; delete report._results; delete report.results_file; }
     // report.sampling (additive; present only when sampled): the blocks analysed and the budget,
     // as `python -m webprint.ir run --live-window "a,b;c,d" --live-budget-rows N` writes it
@@ -611,10 +669,10 @@ export class EngineSession {
    * checks a live Splunk plan before any fetch; the watchdog's warnings and its estimate go to
    * the progress tracker (warn mem_estimate / mem_high, cur.sub.mem, counts.estBytes).
    */
-  memGuardFor({ learn, detail, cold, allow, kind, step, tr }) {
+  memGuardFor({ learn, detail, cold, allow, kind, step, tr, keep = null }) {
     if (!this.memGuard) return null;
     const budget = this.memBudget();
-    const base = this.memBase({ learn, detail, cold });
+    const base = this.memBase({ learn, detail, cold, keep });
     const warn = (code, text) => step({ warn: { code, text }, quiet: true });
     const wd = new Watchdog({ budget, base, allow, cage: MEM.cage, warn,
       sub: (m) => { tr?.set({ sub: { mem: m } }); tr?.put("estBytes", m.est); } });
@@ -774,8 +832,11 @@ export function engineMethods() {
   const sess = (host) => {
     if (!host.wpEngine) {
       host.wpEngine = new EngineSession();
-      // O8: this tab's spilled runs, under the user's folder; older tabs' folders are removed
-      if (host.ufs && typeof host.ufs.sub === "function") host.wpEngine.spillFs = spillDir(host.ufs);
+      // O8: this tab's spilled runs, under the user's folder; older tabs' folders are removed. Not
+      // on the "memory" storage rung (private browsing, blocked storage): a copy there stays in
+      // this worker's heap, so a run released there is not freed. No spill there: the runs stay
+      // in memory until an Analyse succeeds, then the oldest are released (stubs).
+      if (host.ufs && typeof host.ufs.sub === "function" && host.ufs.kind !== "memory") host.wpEngine.spillFs = spillDir(host.ufs);
     }
     return host.wpEngine;
   };
