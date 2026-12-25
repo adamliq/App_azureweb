@@ -58,6 +58,19 @@ export class Api {
 
   closeRun() { this.model = null; this.run = null; }
 
+  /**
+   * Export any run by id (the Runs list and the Source card), open or not: a page-side report
+   * answers from its model, an engine run from the worker (json/jsonl stream to a Blob there).
+   * A released run that was not kept in storage cannot be exported (the engine says so).
+   */
+  async exportRunById(runId, { format = "json", includeContext = false } = {}) {
+    const as = format === "csv" ? "text" : "blob";
+    const local = this.reports.find((r) => r.runId === runId);
+    if (local) return local.model.exportRun({ format, includeContext, as });
+    if (!this.has("exportRun")) throw new NotAvailable("exportRun", "the browser engine is not in this build");
+    return this.call("exportRun", { runId, format, includeContext, as });
+  }
+
   /** A view query on the open run (overview, anomalies, session, patterns, ...). */
   async q(method, args = {}) {
     if (!this.run) throw new NotAvailable(method, "no run is open");

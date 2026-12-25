@@ -143,6 +143,10 @@ and chooses a compute path (section 6). Then, in **Data**:
 4. Optional: drop the engine config JSON (the file `webprint --config` reads) on the Data view,
    or edit it in **Settings**, to set your allow-lists (Front Door backends, APIM VIPs, known
    scanners, trusted proxies), sensitive routes, threat-intel CIDRs and extra-source mappings.
+5. **Export and import.** The Source card exports the open run as *Report JSON*, *Results
+   JSONL* or *CSV*, and each row of **Runs** has an *Export* button (report JSON; a run released
+   to free memory and not kept in storage has none). Dropping an exported report on the same card
+   reopens it read-only. Baselines export from the Baseline card as a state archive.
 
 ### Large windows
 
@@ -180,7 +184,7 @@ Then read the results:
 | **Campaigns** | the campaign timeline across days, networks and extra-source events; for a selected campaign, the **kill chain** stage by stage with the evidence and how each event was joined |
 | **Threat IPs** | one row per client address of the run (below): tiles with changes against the previous half day or day, per-hour or per-day series, the top-IP table, attack types with MITRE ATT&CK ids, the outcome per attack type, targeted assets and Azure resources, engagement |
 | **Assets** | for each Azure resource on the request path (Front Door, the WAF on each profile, API Management, App Service), which risky addresses and campaigns engaged it and how far they got: Seen, Denied or Got through (below) |
-| **Graph** | clients, sessions, routes, hosts, campaigns and clusters as a WebGL network (ForceAtlas2 layout in a worker); scopes Flagged entities, All sessions, one entity, campaign or cluster; **filters** (verdict, min risk 0-10, type, attack tier, execution, outcome, AI, CISA, pattern, signal, campaign, cluster, seen before, Splunk context, Azure resource, layer, entity kind, a time range) with presets, that hide or dim the rest without moving it, or *Lay out filtered set*; a polite "Showing n of N nodes" status line; Find; a Table view (always available, the default under forced colours and without WebGL2) with CSV; the state in a validated `#graph?...` link |
+| **Graph** | clients, sessions, routes, hosts, campaigns and clusters as a WebGL network (ForceAtlas2 layout in a worker); scopes Flagged entities, All sessions, one entity, campaign or cluster; **filters** (verdict, min risk 0-10, type, attack tier, execution, outcome, AI, CISA, pattern, signal, campaign, cluster, seen before, Splunk context, Azure resource, layer, entity kind, a time range) with presets, that hide or dim the rest without moving it, or *Lay out filtered set*; a polite "Showing n of N nodes" status line; Find; a Table view (always available, the default under forced colours and without WebGL2) with CSV; **Save image (PNG)**: the graph as drawn (camera, filters, labels) at 2560 px, 3840 px (4K) or 7680 px (8K) on the longest side, capped by the GPU, with a caption line (run, "n of N", export time), saved locally; **Fit** resets the camera; the state in a validated `#graph?...` link |
 | **Investigate** | everything the open run knows about one IP, a range, an entity id or a text (below) |
 | *(every view)* | the two-axis classification: attack confidence (tier, basis, outcome) and execution (interactive, scripted, adaptive automation; AI tooling only from host telemetry; *unknown* with its reason). Overview has the attack-by-execution matrix, whose cells filter Anomalies, and the telemetry completeness; execution never changes a score or verdict |
 | **Settings** | the capability table and compute ladder with benchmark times, rung override, storage, memory ledger, the Edge JIT probe, and the engine configuration |

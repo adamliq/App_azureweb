@@ -225,6 +225,74 @@ function TimeFilter({ time, filter, onRange, theme }) {
   );
 }
 
+/** Export sizes: the longest side of the PNG, in pixels. */
+export const IMAGE_SIZES = [["2k", 2560, "2560 px"], ["4k", 3840, "3840 px (4K)"], ["8k", 7680, "7680 px (8K)"]];
+
+/** The pixel ratio for a long side, capped by what the GPU can draw (and never below 1). */
+export function imageScale(w, h, long, maxPx) {
+  const side = Math.max(1, w, h);
+  return Math.max(1, Math.min(long / side, Math.max(1, maxPx) / side));
+}
+
+/**
+ * The graph as drawn, at high resolution: a second sigma on a hidden container of the same size in
+ * CSS pixels, built with the same options and a larger pixel ratio (sigma reads devicePixelRatio when
+ * it is built and on resize), so nodes, links and labels keep their on-screen proportions with more
+ * pixels. The camera and every node and link state (hidden, dimmed, highlighted) are copied; the
+ * labels placed on screen are graph attributes and come along. The stage is read in the same task as
+ * its render (the WebGL buffer is not preserved), onto a 2D canvas with the theme background and a
+ * caption line. Nothing leaves the browser: the PNG is a local download.
+ */
+export async function graphImage(s, opts, { long = 3840, bg = "#ffffff", text = "#555555", caption = "" } = {}) {
+  const { width, height } = s.getDimensions();
+  if (!width || !height) throw new Error("the graph has no size");
+  const gl0 = s.getWebGLContext();
+  const dims = gl0.getParameter(gl0.MAX_VIEWPORT_DIMS);
+  const maxPx = Math.min(gl0.getParameter(gl0.MAX_RENDERBUFFER_SIZE) || 4096, dims ? Math.min(dims[0], dims[1]) : 4096, 16384);
+  const scale = imageScale(width, height, long, maxPx);
+  const host = document.createElement("div");
+  host.setAttribute("aria-hidden", "true");
+  Object.assign(host.style, { position: "fixed", left: "-100000px", top: "0", width: `${width}px`, height: `${height}px`, pointerEvents: "none", visibility: "hidden" });
+  document.body.appendChild(host);
+  const own = Object.getOwnPropertyDescriptor(window, "devicePixelRatio");
+  let s2 = null, out = null;
+  try {
+    // the larger ratio holds only while the copy is built and drawn (synchronous), not while the PNG encodes
+    Object.defineProperty(window, "devicePixelRatio", { configurable: true, get: () => scale });
+    s2 = new Sigma(s.getGraph(), host, { ...opts, settings: { ...(opts.settings || {}), hideEdgesOnMove: false } });
+    s2.resize(true);
+    s2.getCamera().setState(s.getCamera().getState());
+    const g = s.getGraph(), groups = (keys, get) => {
+      const by = new Map();
+      for (const k of keys) { const st = get(k), sig = `${st.isHidden ? 1 : 0}${st.isDimmed ? 1 : 0}${st.isHighlighted ? 1 : 0}`; (by.get(sig) || by.set(sig, []).get(sig)).push(k); }
+      return [...by].map(([sig, ks]) => [ks, { isHidden: sig[0] === "1", isDimmed: sig[1] === "1", isHighlighted: sig[2] === "1" }]);
+    };
+    for (const [ks, st] of groups(g.nodes(), (k) => s.getNodeState(k))) s2.setNodesState(ks, st);
+    for (const [ks, st] of groups(g.edges(), (k) => s.getEdgeState(k))) s2.setEdgesState(ks, st);
+    s2.refresh();
+    s2.render();
+    const stage = host.querySelector("canvas");
+    if (!stage || !stage.width) throw new Error("the image could not be drawn");
+    const W = stage.width, H = stage.height, pad = Math.round(10 * scale), fs = Math.round(11 * scale);
+    const band = caption ? fs + 2 * pad : 0;
+    out = document.createElement("canvas");
+    out.width = W; out.height = H + band;
+    const c = out.getContext("2d");
+    c.fillStyle = bg; c.fillRect(0, 0, out.width, out.height);
+    c.drawImage(stage, 0, 0, W, H);
+    if (caption) {
+      c.fillStyle = text; c.font = `${fs}px system-ui, -apple-system, "Segoe UI", sans-serif`; c.textBaseline = "middle";
+      c.fillText(caption, pad, H + band / 2, W - 2 * pad);
+    }
+  } finally {
+    if (own) Object.defineProperty(window, "devicePixelRatio", own); else delete window.devicePixelRatio;
+    try { s2?.kill(); } catch { /* already gone */ }
+    host.remove();
+  }
+  const blob = await new Promise((res, rej) => out.toBlob((b) => (b ? res(b) : rej(new Error("the browser could not encode the PNG"))), "image/png"));
+  return { blob, width: out.width, height: out.height, scale };
+}
+
 export function GraphView() {
   const { api, run, render, runOp, focus, setFocus, openSession, openCampaign, toast, setTab, theme, investigate, openIpDrawer = null } = useContext(Ctx);
   const init = useMemo(() => initialGraphState(graphPref(), run?.window), []);
@@ -246,6 +314,9 @@ export function GraphView() {
   const [glError, setGlError] = useState(() => (hasWebGL2() ? null : "This browser has no WebGL2 (often a virtual desktop without a GPU)."));
   const container = useRef(null);
   const sigma = useRef(null);
+  const optsRef = useRef(null);
+  const [imgSize, setImgSize] = useState("4k");
+  const [imgBusy, setImgBusy] = useState(false);
   const graphRef = useRef(null);
   const highlightRef = useRef(null);
   const applyRef = useRef(null);
@@ -321,7 +392,7 @@ export function GraphView() {
     let s;
     const off = (st) => st.isHidden || st.isDimmed;
     try {
-      s = new Sigma(g, container.current, {
+      s = new Sigma(g, container.current, optsRef.current = {
         primitives: { nodes: { shapes: [sdfCircle(), sdfSquare(), sdfDiamond(), sdfTriangle()] } },
         styles: {
           nodes: {
@@ -477,6 +548,20 @@ export function GraphView() {
     download(`${safe}.graph-${tableTab}.csv`, `${text}\r\n`, "text/csv");
   };
 
+  const png = async () => {
+    if (!sigma.current || !optsRef.current || imgBusy) return;
+    setImgBusy(true);
+    try {
+      const long = IMAGE_SIZES.find(([k]) => k === imgSize)?.[1] ?? 3840;
+      const t = themeVars();
+      const caption = `webprint \u00b7 ${run?.label || run?.runId || "run"} \u00b7 ${status} \u00b7 exported ${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC`;
+      const { blob, width, height } = await graphImage(sigma.current, optsRef.current, { long, bg: t.surface || (t.dark ? "#191919" : "#ffffff"), text: t.text2 || "#555", caption });
+      const safe = String(run?.runId || "run").replace(/[^A-Za-z0-9._-]/g, "") || "run";
+      download(`${safe}.graph-${width}x${height}.png`, blob, "image/png");
+      toast(`Graph image saved (${fmtNum(width)} \u00d7 ${fmtNum(height)} px)`);
+    } catch (e) { toast(`Graph image: ${e.message || e}`, "error"); } finally { setImgBusy(false); }
+  };
+
   if (!run) return <NoRun setTab={setTab} what="The graph" />;
   if (!api.can("graph")) return <Empty title="The graph is not available">The browser engine does not serve the graph for this run yet.</Empty>;
   const g = graphRef.current;
@@ -534,7 +619,13 @@ export function GraphView() {
           onClick={() => setPanel((x) => !x)}>Filters ({n} active)</button>
         <Seg value={table || glError ? "table" : "graph"} label="Show as" options={glError ? [["table", "Table"]] : [["graph", "Graph"], ["table", "Table"]]} onChange={(v) => setTable(v === "table")} />
         <button class="wp-btn sm" type="button" onClick={() => draw(scope, arg, { filtered: !!data?.layoutFiltered })}>Redraw</button>
-        <button class="wp-btn sm" type="button" disabled={!sigma.current || !showCanvas} onClick={() => sigma.current?.getCamera().animatedReset()}>Fit</button>
+        <button class="wp-btn sm" type="button" disabled={!sigma.current || !showCanvas} onClick={() => { const cam = sigma.current?.getCamera(); if (cam) cam.reset(reducedMotion() ? { duration: 0 } : { duration: 400 }); }}>Fit</button>
+        <span class="wp-row" style={{ gap: "4px", margin: 0 }}>
+          <select class="wp-input" aria-label="Image size (longest side)" data-testid="graph-png-size" value={imgSize} onChange={(e) => setImgSize(e.currentTarget.value)}>
+            {IMAGE_SIZES.map(([k, , label]) => <option key={k} value={k}>{label}</option>)}</select>
+          <button class="wp-btn sm" type="button" data-testid="graph-png" disabled={!data || !showCanvas || imgBusy}
+            title={showCanvas ? "Save the graph as drawn (camera, filters, labels) as a high-resolution PNG" : "Switch to Graph to save an image"} onClick={png}>{imgBusy ? "Saving\u2026" : "Save image (PNG)"}</button>
+        </span>
         <label class="wp-check">max nodes <input class="wp-input" type="number" min={MAX_NODES_MIN} max={VIEW_CAPS.graphNodes} step="100" value={maxNodes} style={{ width: "86px" }}
           data-testid="graph-max" onChange={(e) => setMaxNodes(clampNodes(e.currentTarget.value))} /></label>
       </div>

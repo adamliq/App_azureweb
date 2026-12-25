@@ -361,6 +361,12 @@ export function DataView() {
     return runDetect(pre.plan);
   };
   const doTune = (apply) => job("tune", async (signal) => setTune(await api.call("tune", { apply }, { signal })));
+  // the export side of the Source card's import: a report file opens again here (read-only)
+  const exportRunFile = (runId, format) => job("exportRun", async () => {
+    const r = await api.exportRunById(runId, { format });
+    download(r.name, r.blob ?? r.text ?? new Uint8Array(r.data), r.mime);
+    toast(`Exported ${r.name}`);
+  });
   const exportState = (b) => job("exportState", async (signal) => { const r = await api.call("exportState", { baseline: b }, { signal }); download(r.name, new Uint8Array(r.data), "application/gzip"); });
 
   return (
@@ -372,6 +378,12 @@ export function DataView() {
           onDrop={(e) => { e.preventDefault(); setOver(false); onFiles(e.dataTransfer.files); }}>
           Drop IR files (<span class="wp-mono">.wpir.csv.gz</span>), a report (<span class="wp-mono">.json</span>, <span class="wp-mono">.json.gz</span>, results <span class="wp-mono">.jsonl</span>), a state archive (<span class="wp-mono">.tar.gz</span>) or a config here, or{" "}
           <label class="wp-link" style={{ cursor: "pointer", position: "relative" }}>choose files<input type="file" multiple class="wp-sr-only" onChange={(e) => onFiles(e.target.files)} data-testid="file-input" /></label>.
+        </div>
+        <div class="wp-row" style={{ marginTop: "10px", alignItems: "center" }} data-testid="export-open">
+          <span class="wp-small">{run ? <>Export the open run, <b>{run.label || run.runId}</b>:</> : <span class="wp-muted">Export: open or run an analysis first. Baselines export from the Baseline card.</span>}</span>
+          <button class="wp-btn sm" type="button" disabled={!run} data-testid="export-report-json" title="The whole report; drop it here again to reopen it" onClick={() => exportRunFile(run.runId, "json")}>Report JSON</button>
+          <button class="wp-btn sm" type="button" disabled={!run} data-testid="export-report-jsonl" title="One result per line" onClick={() => exportRunFile(run.runId, "jsonl")}>Results JSONL</button>
+          <button class="wp-btn sm" type="button" disabled={!run} data-testid="export-report-csv" title="The anomalies table" onClick={() => exportRunFile(run.runId, "csv")}>CSV</button>
         </div>
         {env.source === "demo" && <div class="wp-row" style={{ marginTop: "10px" }}><button class="wp-btn primary" type="button" onClick={demo}>Run the demo again</button></div>}
       </Card>
@@ -447,12 +459,16 @@ export function DataView() {
           <pre class="wp-pre">{logs.current.slice(-60).map((l) => `${new Date(l.at).toISOString().slice(11, 19)} ${l.level || "info"} ${l.message}`).join("\n") || "\u2013"}</pre></details>
       </Card>
 
-      <Card title="Runs" sub="Analyses in this browser and reports opened in this tab.">
+      <Card title="Runs" sub="Analyses in this browser and reports opened in this tab. Click a run to open it; Export saves its report JSON, which opens again from the Source card.">
         <ErrorNote error={runs.error} />
         {runs.data?.length ? <VirtualTable rows={runs.data} rowKey={(r) => r.runId} height={Math.min(260, 30 * (runs.data.length + 1) + 2)} label="Runs"
           onRowClick={(r) => api.openRun(r.runId).then(openSummary, (e) => toast(e.message, "error"))} columns={[
             { key: "label", label: "Run", width: 200, render: (r) => `${r.label || r.runId}${r.released ? (r.spilled ? " (stored)" : " (released)") : ""}`,
               title: (r) => (r.released ? `${r.runId}: ${r.spilled ? "kept in this browser's storage to free memory; opened from there" : "released to free memory; run it again"}` : r.runId) }, { key: "source", label: "From", width: 80, render: (r) => r.source || "engine" },
+            { key: "export", label: "Export", width: 76, render: (r) => (r.released && !r.spilled
+              ? <span class="wp-small wp-muted" title="Released to free memory; run it again to export it">\u2013</span>
+              : <button class="wp-btn sm" type="button" data-testid="run-export" aria-label={`Export ${r.label || r.runId} as report JSON`}
+                  onClick={(e) => { e.stopPropagation(); exportRunFile(r.runId, "json"); }} onKeyDown={(e) => e.stopPropagation()}>JSON</button>) },
             { key: "sessions", label: "Sessions", width: 80, num: true, render: (r) => fmtNum(r.sessions) },
             { key: "anomalies", label: "Anomalies", width: 84, num: true, render: (r) => fmtNum(r.anomalies) },
             { key: "window", label: "Window (UTC)", width: 190, grow: true, render: (r) => (r.window ? `${shortTs(r.window.start)} \u2013 ${shortTs(r.window.end)}` : "\u2013"),

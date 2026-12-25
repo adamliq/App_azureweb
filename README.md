@@ -196,7 +196,8 @@ Two ways to run the same engine, with the same results:
    baseline afterwards.
 7. **Read the results.** Start in **Overview**, then open **Anomalies** (click a row for the
    session panel; **Open raw events in Search** jumps to the Splunk events). Use **Patterns**,
-   **Campaigns** (open a campaign for its kill chain) and **Graph** to see how sessions connect.
+   **Campaigns** (open a campaign for its kill chain) and **Graph** to see how sessions connect
+   (**Save image (PNG)** saves the graph as drawn at up to 8K).
    **Threat IPs** ranks the client addresses of the window (risk, requests, days, new or
    returning, assets, attack types with MITRE ATT&CK ids, time to block), with totals,
    per-day trends and the Azure resources targeted (filter by subscription and resource group);
@@ -206,6 +207,9 @@ Two ways to run the same engine, with the same results:
 8. **Configure** (optional): in **Settings**, or by dropping the config JSON on **Data**: your
    Front Door backends, APIM VIPs, trusted proxies, known scanners, sensitive routes and
    threat-intel ranges.
+9. **Export and import.** In **Data**, the Source card exports the open run (*Report JSON*,
+   *Results JSONL*, *CSV*) and the Runs list has an *Export* button on each run; drop an exported
+   report on the same card to reopen it (read-only). Baselines export from the Baseline card.
 
 While a job runs (Plan, Build, Analyse, Analyse one IP, Tune, the demo), the panel at the
 bottom right shows what it is doing: the stage ("Fetching from Splunk", "Building sessions",
