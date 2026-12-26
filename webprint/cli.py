@@ -80,6 +80,16 @@ def _exec_flags(p: argparse.ArgumentParser) -> None:
                    help="no progress lines, even when stderr is a terminal")
 
 
+def _allowlist_flag(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--allowlist", action="append", default=[], metavar="FILE",
+                   help="an IP allow-list (CSV, text or JSON; repeatable, merged in order; "
+                        "DESIGN.md section 29): allow-listed addresses are still analysed and "
+                        "shown, but their findings stay out of verdicts, the Threat IPs ranking "
+                        "and the exit code, unless they hit a CISA indicator, threat intel or a "
+                        "full kill chain (a conflict). Not --allow-file (allow_cidrs, never "
+                        "analysed)")
+
+
 def _config_flags(p: argparse.ArgumentParser, entity_alias: bool = True) -> None:
     g = p.add_argument_group("configuration")
     g.add_argument("--config", help="JSON object of Config fields")
@@ -91,8 +101,12 @@ def _config_flags(p: argparse.ArgumentParser, entity_alias: bool = True) -> None
     g.add_argument(*names, dest="entity_mode", choices=("ip", "ip+ua"))
     g.add_argument("--kinds")
     g.add_argument("--category")
-    g.add_argument("--allow-cidr", action="append", default=[])
-    g.add_argument("--allow-file")
+    g.add_argument("--allow-cidr", action="append", default=[],
+                   help="a monitor or probe range whose traffic is never analysed (allow_cidrs); "
+                        "to analyse an address but hide its findings, see --allowlist")
+    g.add_argument("--allow-file",
+                   help="allow_cidrs from a file, one per line (never analysed); not the IP "
+                        "allow-list: see --allowlist")
     g.add_argument("--trusted-proxy", action="append", default=[])
     g.add_argument("--afd-backend", action="append", default=[])
     g.add_argument("--afd-backend-file")
@@ -178,6 +192,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--min-risk", type=int, default=0)
     p.add_argument("--no-replay", action="store_true",
                    help="do not re-feed the sink's last idle_gap + lateness of records on start")
+    _allowlist_flag(p)
     _exec_flags(p)
     _config_flags(p)
     _pattern_flags(p)
@@ -221,6 +236,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-baseline", action="store_true",
                    help="analyse --target-ip from the window alone: no outlier score, "
                         "seen-before or novelty; config from --config; never with --state")
+    _allowlist_flag(p)
     _exec_flags(p)
     _config_flags(p)
     _pattern_flags(p)
@@ -258,6 +274,27 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--campaigns", action="store_true")
     p.add_argument("--campaign")
     p.add_argument("--motifs", action="store_true")
+
+    p = sub.add_parser("allowlist", help="check, convert, apply or compare IP allow-lists "
+                                         "(DESIGN.md section 29)")
+    p.add_argument("action", choices=("check", "export", "apply", "diff"))
+    p.add_argument("files", nargs="*", metavar="FILE",
+                   help="check/export: allow-list files (merged in order); diff: OLD NEW")
+    p.add_argument("--format", choices=("csv", "txt", "json"),
+                   help="the input format (default: from the extension, else the content)")
+    p.add_argument("--config", help="check: a config JSON, to warn about entries inside "
+                                    "allow_cidrs or known_scanners")
+    p.add_argument("--window-end", help="check: report the entries expired at this time "
+                                        "(YYYY-MM-DD or YYYY-MM-DDTHH:MM:SSZ)")
+    p.add_argument("--json", action="store_true", help="check/diff: JSON output")
+    p.add_argument("--to", choices=("csv", "txt", "json"), help="export: the output format")
+    p.add_argument("--out", help="export/apply: the output file (export: default stdout)")
+    p.add_argument("--mode", choices=("merge", "replace"), default="merge",
+                   help="export: merge the files, or keep only the last; diff: how NEW is "
+                        "imported into OLD")
+    p.add_argument("--report", help="apply: the report JSON to re-apply the list to")
+    p.add_argument("--allowlist", action="append", default=[], metavar="FILE",
+                   help="apply: the allow-list files (none: the marks are removed)")
 
     p = sub.add_parser("bench", help="measure the pipeline (section 2.8)")
     p.add_argument("--records", type=int, default=1_000_000)
@@ -451,6 +488,7 @@ def cmd_consume(args) -> int:
 def cmd_watch(args) -> int:
     from . import eventhub
     from .engine import LivePipeline
+    allow = allowlist_from_args(getattr(args, "allowlist", None))
     st = _load_state(args)
     pipe = LivePipeline(st, analyst=args.analyst, model=args.model, learn=args.learn,
                         workers=st.cfg.n_workers())
@@ -464,6 +502,9 @@ def cmd_watch(args) -> int:
         nonlocal found
         if not report:
             return
+        if allow:           # against this report's window end, before it is written or counted
+            from . import allowlist
+            allowlist.apply(report, allow, threat_ips=list(st.cfg.threat_ips))
         if rdir:
             name = datetime.now(timezone.utc).strftime("report-%Y%m%dT%H%M%SZ.json")
             jsonio.write_pretty(rdir / name, report, end="")   # streamed (section 11)
@@ -562,9 +603,27 @@ def target_from_args(values, learn: bool = False, window=None):
     return t
 
 
+def allowlist_from_args(paths, fmt=None) -> list:
+    """The merged entries of --allowlist files ([] when none); UsageError with one
+    FILE:LINE: code: message line per error. Warnings go to stderr."""
+    if not paths:
+        return []
+    from .allowlist import AllowlistError, load
+    try:
+        entries, warns = load(paths, fmt)
+    except AllowlistError as e:
+        raise UsageError("\n".join(getattr(e, "lines", None) or [str(e)])) from None
+    except OSError as e:
+        raise UsageError(f"--allowlist: {e}") from None
+    for w in warns:
+        print(f"warning: {terminal_safe(w)}", file=sys.stderr)
+    return entries
+
+
 def cmd_detect(args) -> int:
     from .analyst import analyse_all
     from .engine import State, aggs_from_paths, detect
+    allow = allowlist_from_args(getattr(args, "allowlist", None))
     target = target_from_args(getattr(args, "target_ip", None), args.learn)
     cold = bool(getattr(args, "no_baseline", False))
     if cold and target is None:
@@ -609,6 +668,7 @@ def cmd_detect(args) -> int:
         prog.step("analyst", total=len(report["anomalies"]), unit="anomalies")
     analyse_all(report, args.analyst, args.model,
                 campaign_min_keys=st.cfg.campaign_min_keys)
+    effective = list(st.cfg.threat_ips)       # static plus the feed: allow-list conflicts
     st.cfg.threat_ips = static                # the ip_intel feed is never saved in the state
     if ctx_in is not None:
         if prog:
@@ -618,6 +678,9 @@ def cmd_detect(args) -> int:
         except ValueError as e:
             print(f"--context-input: {e}", file=sys.stderr)
             return EXIT_USAGE
+    if allow:
+        from . import allowlist
+        allowlist.apply(report, allow, threat_ips=effective)
     if target is None and (args.learn or (st.patterns_changed and not args.pattern_readonly)):
         st.save(Path(args.state))
     if prog:
@@ -631,9 +694,15 @@ def cmd_detect(args) -> int:
     return _exit_for(report, args.min_risk)
 
 
+def _allow_hidden(a: dict) -> bool:
+    """An anomaly the IP allow-list hides (marked, no conflict)."""
+    m = a.get("allowlist")
+    return isinstance(m, dict) and not m.get("conflict")
+
+
 def _exit_for(report: dict, min_risk: int) -> int:
     for a in report.get("anomalies", ()):
-        if a.get("suppressed"):
+        if a.get("suppressed") or _allow_hidden(a):
             continue
         if a.get("analysis", {}).get("risk_score", 0) >= min_risk:
             return EXIT_FOUND
@@ -690,14 +759,19 @@ def _print_report(report: dict, min_risk: int = 0, out=None) -> None:
           f"{c.get('OUTLIER', 0)} outliers, {len(report.get('clusters', []))} clusters "
           f"({c.get('CLUSTER', 0)} sessions), {c.get('PATTERN', 0)} pattern and "
           f"{c.get('CAMPAIGN', 0)} campaign anomalies", file=out)
-    shown = [a for a in an if not a.get("suppressed")
+    shown = [a for a in an if not a.get("suppressed") and not _allow_hidden(a)
              and a.get("analysis", {}).get("risk_score", 0) >= min_risk]
     supp = [a for a in an if a.get("suppressed")]
+    allowed = [a for a in an if not a.get("suppressed") and _allow_hidden(a)]
     for a in shown:
         _print_anomaly(a, out)
     if supp:
         print("\nSuppressed:", file=out)
         for a in supp:
+            _print_anomaly(a, out)
+    if allowed:
+        print(f"\nAllow-listed ({len(allowed)}, hidden from verdicts):", file=out)
+        for a in allowed:
             _print_anomaly(a, out)
     for cl in report.get("campaigns", ()) or ():
         kc = cl.get("kill_chain")
@@ -780,7 +854,10 @@ def _print_threat_ips(ips, out, n: int = 10, context=None) -> None:
     if has_ctx:
         from .context import summary_line
         print("  " + summary_line({"context": context}), file=out)
-    for r in [r for r in rows if r.get("anomalies")][:n]:
+    hidden = [r for r in rows if r.get("anomalies") and _allow_mark(r) == "hidden"]
+    if hidden or "allowlisted" in t:
+        print(f"  {len(hidden)} allow-listed addresses hidden", file=out)
+    for r in [r for r in rows if r.get("anomalies") and _allow_mark(r) != "hidden"][:n]:
         att = r.get("attacks") or []
         what = ", ".join(a["id"] + (f" ({a['mitre'][0]})" if a.get("mitre") else "")
                          for a in att[:2]) or "+".join(r.get("types", ()))
@@ -797,8 +874,22 @@ def _print_threat_ips(ips, out, n: int = 10, context=None) -> None:
               f"detect +{_fmt_secs(r.get('time_to_detect_s'))}, "
               f"block {'never' if ttb is None else '+' + _fmt_secs(ttb)}"
               + (f"; campaigns {', '.join(r['campaigns'][:3])}" if r.get("campaigns") else "")
-              + (f"; ES {_es_cell(r.get('ctx'))}" if has_ctx else ""),
+              + (f"; ES {_es_cell(r.get('ctx'))}" if has_ctx else "")
+              + (f" [allow-listed: conflict {', '.join(r['allowlist']['conflict'])}]"
+                 if _allow_mark(r) == "conflict" else
+                 " [allow-listed]" if _allow_mark(r) == "marked" else ""),
               file=out)
+
+
+def _allow_mark(r: dict) -> str | None:
+    """A Threat IPs row's allow-list state: None, "hidden" (marked, with anomalies, no
+    conflict), "conflict", or "marked" (no anomalies: never hidden)."""
+    m = r.get("allowlist")
+    if not isinstance(m, dict):
+        return None
+    if m.get("conflict"):
+        return "conflict"
+    return "hidden" if r.get("anomalies") else "marked"
 
 
 def _full_chain_label(kc: dict) -> str:
@@ -865,6 +956,10 @@ def _print_anomaly(a: dict, out) -> None:
         line += f" campaign={cp['id']}({cp.get('days')}d/{cp.get('networks')} nets)"
     if an:
         line += f" risk={an.get('risk_score')}/10 {str(an.get('verdict', '')).upper()}"
+    am = a.get("allowlist")
+    if isinstance(am, dict):
+        line += (f" [allow-listed: conflict {', '.join(am['conflict'])}]" if am.get("conflict")
+                 else f" [allow-listed by {am.get('net')}]")
     print(line, file=out)
     for s in a.get("signals", [])[:5]:
         print(f"  - [{s['pillar']}/{s['severity']}] {s['text']}", file=out)
@@ -951,6 +1046,150 @@ def cmd_patterns(args) -> int:
     return int(handler(args) or 0)
 
 
+def cmd_allowlist(args) -> int:
+    """webprint allowlist check|export|apply|diff (DESIGN.md section 29)."""
+    from . import allowlist as AL
+    out = _SafeOut(sys.stdout)
+
+    def need(n_min: int, n_max: int | None, what: str) -> None:
+        n = len(args.files)
+        if n < n_min or (n_max is not None and n > n_max):
+            raise UsageError(f"allowlist {args.action}: {what}")
+
+    if args.action == "check":
+        need(1, None, "give one or more FILEs")
+        wend = None
+        if args.window_end is not None:
+            wend = AL.expires_epoch(args.window_end)
+            if wend is None:
+                raise UsageError(f"--window-end {args.window_end!r}: {AL.MESSAGES['expires']}")
+        cfg = make_config(args) if args.config else None
+        files, entries, n_err = [], [], 0
+        for f in args.files:
+            res = AL.parse_file(f, args.format)
+            n_err += len(res["errors"]) + res["errors_more"]
+            if not res["errors"]:
+                m = AL.merge(entries, res["entries"])
+                if m["errors"]:
+                    res["errors"] = m["errors"]
+                    n_err += 1
+                else:
+                    entries = m["entries"]
+            files.append({"file": f, **res})
+        extra = _check_warnings(entries, cfg, wend)
+        doc = {"files": [{"file": x["file"], "format": x["format"], "entries": len(x["entries"]),
+                          "errors": x["errors"], "errors_more": x["errors_more"],
+                          "warnings": x["warnings"], "warnings_more": x["warnings_more"]}
+                         for x in files],
+               "warnings": extra, "entries": len(entries), "digest": AL.digest(entries),
+               "ok": n_err == 0}
+        if args.json:
+            print(json.dumps(doc, indent=1, sort_keys=True, ensure_ascii=False), file=out)
+        else:
+            for x in doc["files"]:
+                print(f"{x['file']}: {x['format']}, {x['entries']} entries, "
+                      f"{len(x['errors']) + x['errors_more']} errors, "
+                      f"{len(x['warnings']) + x['warnings_more']} warnings", file=out)
+                for kind, lst in (("error", x["errors"]), ("warning", x["warnings"])):
+                    for e in lst:
+                        print(f"  {x['file']}:{e['line']}: {kind}: {e['code']}: {e['message']}"
+                              + (f" ({e['item']})" if e["item"] else ""), file=out)
+            for w in extra:
+                print(f"  warning: {w['code']}: {w['net']}: {w['message']}", file=out)
+            print(f"{len(entries)} entries" + (f", sha256 {doc['digest']}" if doc["digest"] else "")
+                  + ("" if doc["ok"] else f"; {n_err} errors"), file=out)
+        return EXIT_OK if doc["ok"] else EXIT_USAGE
+    if args.action == "export":
+        need(1, None, "give one or more FILEs")
+        if not args.to:
+            raise UsageError("allowlist export: --to csv|txt|json is required")
+        paths = args.files[-1:] if args.mode == "replace" else args.files
+        entries = allowlist_from_args(paths, args.format)
+        text = AL.export(entries, args.to)
+        if args.out:
+            with open(args.out, "w", encoding="utf-8", newline="") as fp:
+                fp.write(text)
+            print(f"{len(entries)} entries written to {args.out}", file=sys.stderr)
+        else:
+            sys.stdout.write(text)
+        return EXIT_OK
+    if args.action == "apply":
+        need(0, 0, "use --report, --allowlist and --out")
+        if not args.report or not args.out:
+            raise UsageError("allowlist apply: --report and --out are required")
+        entries = allowlist_from_args(args.allowlist, args.format)
+        report = json.loads(Path(args.report).read_text(encoding="utf-8"))
+        if not isinstance(report, dict) or not isinstance(report.get("anomalies"), list):
+            raise UsageError(f"--report {args.report}: not a webprint report")
+        AL.apply(report, entries)
+        jsonio.write_pretty(args.out, report, ensure_ascii=False)
+        al = report.get("allowlist")
+        if al:
+            print(f"{al['entries']} entries ({al['active']} active): "
+                  f"{al['suppressed']['anomalies']} anomalies and {al['suppressed']['ips']} "
+                  f"addresses hidden, {len(al['conflicts']) + al['conflicts_more']} conflicts; "
+                  f"report {args.out}", file=out)
+        else:
+            print(f"no allow-list: marks removed; report {args.out}", file=out)
+        return EXIT_OK
+    if args.action == "diff":
+        need(2, 2, "give OLD and NEW")
+        old = allowlist_from_args(args.files[:1], args.format)
+        new = allowlist_from_args(args.files[1:], args.format)
+        res = AL.merge(old, new, args.mode)
+        d = res["diff"]
+        if args.json:
+            print(json.dumps({"diff": d, "entries": len(res["entries"]),
+                              "digest": AL.digest(res["entries"]), "errors": res["errors"]},
+                             indent=1, sort_keys=True, ensure_ascii=False), file=out)
+        else:
+            print(f"added {len(d['added'])}, changed {len(d['changed'])}, removed "
+                  f"{len(d['removed'])}, unchanged {len(d['unchanged'])}", file=out)
+            for e in d["added"]:
+                print(f"+ {AL.display(e['net'])}" + (f"  # {e['reason']}" if e["reason"] else ""),
+                      file=out)
+            for c in d["changed"]:
+                print(f"~ {AL.display(c['net'])}: {c['before']} -> {c['after']}", file=out)
+            for e in d["removed"]:
+                print(f"- {AL.display(e['net'])}", file=out)
+        return EXIT_USAGE if res["errors"] else EXIT_OK
+    raise UsageError(f"allowlist: unknown action {args.action}")
+
+
+def _check_warnings(entries: list, cfg, wend) -> list:
+    """`allowlist check` warnings: entries inside allow_cidrs (no effect: never analysed),
+    overlapping known_scanners, or expired at --window-end."""
+    import ipaddress
+    from . import allowlist as AL
+    out = []
+
+    def nets(lst):
+        res = []
+        for x in lst or ():
+            try:
+                res.append(ipaddress.ip_network(str(x).strip(), strict=False))
+            except ValueError:
+                continue
+        return res
+
+    allow = nets(cfg.allow_cidrs) if cfg is not None else []
+    scan = nets(cfg.known_scanners) if cfg is not None else []
+    for e in entries:
+        n = ipaddress.ip_network(e["net"])
+        if any(n.version == a.version and n.subnet_of(a) for a in allow):
+            out.append({"net": e["net"], "code": "in_allow_cidrs",
+                        "message": "inside allow_cidrs: these addresses are never analysed, so "
+                                   "the entry has no effect"})
+        if any(n.version == a.version and n.overlaps(a) for a in scan):
+            out.append({"net": e["net"], "code": "known_scanner_overlap",
+                        "message": "overlaps known_scanners: those findings are already "
+                                   "suppressed (score capped)"})
+        if wend is not None and e["expires"] and AL.expires_epoch(e["expires"]) < wend:
+            out.append({"net": e["net"], "code": "expired_now",
+                        "message": AL.MESSAGES["expired_now"]})
+    return out
+
+
 def cmd_bench(args) -> int:
     from .bench import run_bench
     try:
@@ -966,7 +1205,7 @@ def cmd_bench(args) -> int:
 COMMANDS = {"synth": cmd_synth, "consume": cmd_consume, "watch": cmd_watch,
             "baseline": cmd_baseline, "tune": cmd_tune, "detect": cmd_detect, "show": cmd_show,
             "export": cmd_export, "graph": cmd_graph, "catalogue": cmd_catalogue,
-            "patterns": cmd_patterns, "bench": cmd_bench}
+            "patterns": cmd_patterns, "bench": cmd_bench, "allowlist": cmd_allowlist}
 
 
 def main(argv: list[str] | None = None) -> int:

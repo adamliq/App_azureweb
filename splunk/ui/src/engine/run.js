@@ -10,6 +10,7 @@ import { analyseAll } from "./analyst.js";
 import { cmpStr } from "./pystr.js";
 import { asTarget } from "./target.js";
 import * as CTX from "./context.js";
+import * as AL from "./allowlist.js";
 import "./extras.js";          // registers the extra-source parser with parser.js
 
 const sortedObj = (o) => Object.fromEntries(Object.entries(o).sort((a, b) => cmpStr(a[0], b[0])));
@@ -26,10 +27,12 @@ const sortedObj = (o) => Object.fromEntries(Object.entries(o).sort((a, b) => cmp
  * useBaseline false (ir.run(use_baseline=False), splunk/DESIGN.md 22.12): needs a target and no
  * baseline input; nothing is built or tuned, and the live input is analysed from the window alone
  * on State.cold(cfg) ("tune": null).
+ * allowlist: IP allow-list entries (ir.run(allowlist=...), DESIGN.md 29): applied after the analyst
+ * and the context attach, with the detect run's effective threat list as conflicts.
  */
 export async function runIr({ cfg, baseline, live, baselineWindow = null, liveWindow = null, tuneApply = true,
   learn = false, detail = true, runtime = null, progress = null, target = null, contextInput = null, contextAttach = true,
-  useBaseline = true } = {}) {
+  useBaseline = true, allowlist = null } = {}) {
   const tgt = target === null || target === undefined ? null : asTarget(target, liveWindow);
   if (tgt !== null && learn) throw new Error("a targeted run never learns");
   if (!useBaseline) {
@@ -46,7 +49,7 @@ export async function runIr({ cfg, baseline, live, baselineWindow = null, liveWi
     step("detect");
     const st = State.cold(Config.fromDict(base.toDict()));
     return runDetect(st, lrecs, tgt, { learn: false, detail: true, runtime, contextInput, contextAttach, baseline: false,
-      tres: null, irstats, lstats });
+      tres: null, irstats, lstats, allowlist });
   }
   step("baseline");
   const brecs = [...recordsOf(baseline, { windows: baselineWindow, stats: irstats, slices: true })];
@@ -65,19 +68,23 @@ export async function runIr({ cfg, baseline, live, baselineWindow = null, liveWi
   }
   step("detect");
   st.cfg = Config.fromDict(st.cfg.toDict());
-  return runDetect(st, lrecs, tgt, { learn, detail, runtime, contextInput, contextAttach, baseline: true, tres, irstats, lstats });
+  return runDetect(st, lrecs, tgt, { learn, detail, runtime, contextInput, contextAttach, baseline: true, tres, irstats,
+    lstats, allowlist });
 }
 
 /** runIr's detect step and the analyst on the live records (ir._run_detect) */
-async function runDetect(st, lrecs, tgt, { learn, detail, runtime, contextInput, contextAttach, baseline, tres, irstats, lstats }) {
+async function runDetect(st, lrecs, tgt, { learn, detail, runtime, contextInput, contextAttach, baseline, tres, irstats, lstats,
+  allowlist = null }) {
   const static0 = [...(st.cfg.threat_ips || [])];
   if (contextInput) st.cfg.threat_ips = CTX.threatList(contextInput, static0).list;
   const lrun = runPlan(lrecs, st.cfg, { purpose: "detect", target: tgt });
   lrecs.length = 0;
   const report = await detect(lrun, st, { learn, detail, runtime, baseline });
   analyseAll(report, { campaignMinKeys: st.cfg.campaign_min_keys });
+  const effective = [...(st.cfg.threat_ips || [])];  // static plus the feed: allow-list conflicts
   st.cfg.threat_ips = static0;                   // the feed is run-scoped: never saved
   if (contextInput && contextAttach) CTX.attach(report, contextInput, st.cfg.toDict());
+  if (allowlist && allowlist.length) AL.apply(report, allowlist, effective);
   let results = null;
   if (report.results_file) { results = report._results; delete report._results; }
   return { report, tune: tres, results, state: st,

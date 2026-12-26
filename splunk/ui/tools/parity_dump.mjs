@@ -5,7 +5,7 @@
 //   node tools/parity_dump.mjs --dir DATA --out OUT [--config FILE] [--baseline a,b]
 //        [--live a,b] [--set key=JSON ...] [--learn] [--no-detail] [--no-tune-apply] [--stages]
 //        [--target-ip X ...] [--live-window a,b] [--ir-rewrite FROM=TO ...]
-//        [--context-input FILE] [--no-baseline]
+//        [--context-input FILE] [--no-baseline] [--allowlist FILE ...]
 //
 // --target-ip (repeatable, commas allowed) runs a targeted detect (splunk/DESIGN.md 22), as
 // `python -m webprint.ir run --target-ip`; --live-window (epoch seconds) is ir.run's live_window.
@@ -14,6 +14,8 @@
 // --ir-rewrite replaces a literal text in every IR file before the run (the IPv6 parity case).
 // --context-input is `ir run --context-input`: a Splunk context input v1 (DESIGN.md 28) feeds
 // its guarded ip_intel entries to the detect run and attaches report.context.
+// --allowlist (repeatable, merged in order) is `ir run --allowlist`: the IP allow-list (DESIGN.md
+// 29) applied after the analyst.
 //
 // DATA may hold a demo manifest.json (file lists and config are read from it). OUT receives:
 //   report.json   canonical report (ir.canonical)      tune.json  canonical tune output
@@ -35,7 +37,7 @@ const imp = (m) => import(path.join(E, m));
 
 function args(argv) {
   const o = { set: [], detail: true, tuneApply: true, learn: false, stages: false, target: [],
-    liveWindow: null, rewrite: [], contextInput: null, useBaseline: true };
+    liveWindow: null, rewrite: [], contextInput: null, useBaseline: true, allowlist: [] };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const val = () => argv[++i];
@@ -53,6 +55,7 @@ function args(argv) {
     else if (a === "--target-ip") o.target.push(val());
     else if (a === "--live-window") o.liveWindow = val().split(",").map(Number);
     else if (a === "--context-input") o.contextInput = val();
+    else if (a === "--allowlist") o.allowlist.push(val());
     else if (a === "--ir-rewrite") { const v = val(), i = v.indexOf("="); o.rewrite.push([v.slice(0, i), v.slice(i + 1)]); }
     else throw new Error(`unknown argument ${a}`);
   }
@@ -92,8 +95,13 @@ async function main() {
     const v = loadInputText(fs.readFileSync(o.contextInput, "utf8"));
     contextInput = v.input;
   }
+  let allowlist = null;
+  if (o.allowlist.length) {
+    const { loadAll } = await imp("allowlist.js");
+    allowlist = loadAll(o.allowlist.map((p) => ({ name: path.basename(p), data: fs.readFileSync(p) }))).entries;
+  }
   const t0 = Date.now();
-  const res = await runIr({ contextInput, cfg, baseline: rd(baseline), live: rd(live), tuneApply: o.tuneApply,
+  const res = await runIr({ allowlist, contextInput, cfg, baseline: rd(baseline), live: rd(live), tuneApply: o.tuneApply,
     learn: o.learn, detail: o.detail, liveWindow: o.liveWindow,
     target: o.target.length ? o.target.join(",") : null, useBaseline: o.useBaseline });
   const ms = Date.now() - t0;

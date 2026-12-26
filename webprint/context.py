@@ -1116,19 +1116,23 @@ def _jsonable(o):
 
 def attach(report: dict, ctx_input: Mapping | None, cfg) -> dict:
     """Put report.context and the rows' ctx keys on `report` in place (an earlier context is
-    replaced; without an input both are removed). Returns the report."""
+    replaced; without an input both are removed). Returns the report. A report with an IP
+    allow-list applied is finalized again (DESIGN.md 29.6): its Splunk TI conflicts follow the
+    new context."""
     res = build(report, ctx_input, cfg)
     report.pop("context", None)
     rows = (report.get("ips") or {}).get("rows") or []
     for r in rows:
         r.pop("ctx", None)
-    if res is None:
-        return report
-    ctx, row_ctx = res
-    report["context"] = ctx
-    for r in rows:
-        if r.get("ip") in row_ctx:
-            r["ctx"] = row_ctx[r["ip"]]
+    if res is not None:
+        ctx, row_ctx = res
+        report["context"] = ctx
+        for r in rows:
+            if r.get("ip") in row_ctx:
+                r["ctx"] = row_ctx[r["ip"]]
+    if "allowlist" in report:
+        from . import allowlist
+        allowlist.finalize(report)
     return report
 
 

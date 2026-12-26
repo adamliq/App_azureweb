@@ -375,3 +375,24 @@ if __name__ == "__main__":
     lm_, fl_, n_ = false_positives(Report(rpt), exp)
     print(f"ordinary sessions {n_}: flagged {len(fl_)}, likely malicious {len(lm_)}")
     sys.exit(1 if problems else 0)
+
+
+def test_allowlist_detect(run, tmp_path):
+    """webprint detect --allowlist (DESIGN.md 29): the same scores and verdicts, the allow-listed
+    scanners left out of the alerts and verdict totals, the ARTEX attacker kept as a conflict."""
+    from webprint.cli import main
+    d = run["dir"]
+    fix = Path(__file__).resolve().parent / "fixtures" / "allowlist" / "demo.csv"
+    out = tmp_path / "al.report.json"
+    rc = main(["detect", str(d / "live.jsonl"), str(d / "live_extras.jsonl"), "--state", run["state"],
+               "--report", str(out), "--detail", "--pattern-readonly", "--allowlist", str(fix)])
+    assert rc == 2                       # the conflict and the other findings still alert
+    rep = json.loads(out.read_text())
+    al = rep["allowlist"]
+    assert al["suppressed"]["ips"] >= 1
+    assert any(c["ip"] == "203.0.113.150" and "cisa" in c["why"] for c in al["conflicts"])
+    artex = [a for a in rep["anomalies"] if a["entity"] == "ip:203.0.113.150"]
+    assert artex and artex[0]["analysis"]["risk_score"] == 10 and artex[0]["allowlist"]["conflict"]
+    rows = {r["ip"]: r for r in rep["ips"]["rows"]}
+    assert rows["198.51.100.23"]["allowlist"]["conflict"] == []
+    assert rep["ips"]["totals"]["likely_malicious"] < run["report"]["ips"]["totals"]["likely_malicious"]

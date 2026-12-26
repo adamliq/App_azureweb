@@ -6295,3 +6295,153 @@ cell clips its text from 1,100 to 1,920 px. Report output is unchanged.
 The live ES checks of design 14.4 (the real `notable` and `get_notable_index` definitions, the
 real `ip_intel` attributes, TI-derived rule names, the ES 8 `event_id` parameter, Splunk Cloud
 quotas) need an ES 7 and an ES 8 site and are **not done**.
+
+## 29. IP allow-list (`allowlist.py`)
+
+Addresses the user trusts (a contracted scanner, a partner NAT, a monitoring service), as exact
+IPs or CIDRs, IPv4 and IPv6, each with a reason and an optional expiry. In the UI the feature is
+the **IP allow-list**; "whitelist" is only an import alias and a search word. An allow-listed
+address is **still analysed and shown**, marked "Allow-listed". Its findings are left out of
+the verdict totals, the Threat IPs ranking and the alerts (the CLI exit code). An allow-listed
+address that hits a CISA indicator, threat intelligence or a full kill chain is **never hidden**:
+it is a conflict.
+
+### 29.1 Three levels
+
+| Mechanism | Effect |
+|---|---|
+| `allow_cidrs` (`--allow-cidr`, `--allow-file`) | **not analysed**: the requests never form an `ip:`/`net:` entity (monitors, probes) |
+| `known_scanners` (`--known-scanner`) | analysed, the **score is capped** at 2 during analysis (`suppressed: "known scanner"`) |
+| IP allow-list (`--allowlist`) | analysed, **scores and verdicts kept**, findings hidden from verdicts, rankings and alerts, with a reason and an expiry; conflicts always shown |
+
+The three are independent; none changes another. `webprint allowlist check --config` warns when
+an entry lies inside `allow_cidrs` (`in_allow_cidrs`: it has no effect) or overlaps
+`known_scanners` (`known_scanner_overlap`).
+
+### 29.2 Decisions
+
+* **Not a `Config` field.** `Config.to_dict()`, state.json, the aggs header, baselines and every
+  default byte are unchanged.
+* **A post-analysis report pass**, `apply(report, entries, threat_ips)`, after `analyse_all` and
+  after `context.attach`, in Python and JS (`engine/allowlist.js`). It is pure, deterministic and
+  idempotent, never touches MAP, IR, SPL or baselines, and can be re-applied to an open run.
+* **Opt-in.** With no list or an empty one, `apply` removes every mark and `report.allowlist`,
+  and `ipstats.finish` runs exactly as before: the demo canonical sha256s are unchanged.
+* **Scores and verdicts are kept.** Suppression only excludes items from aggregates, rankings,
+  alerts and default lists; nothing enters an analyst prompt.
+* **Conflict wins** (29.5).
+* **Expiry against the run window end** (`report.window.end`), never the clock: re-opening an old
+  report gives the same result. An entry is active when `expires >= window end` (a date means
+  23:59:59 UTC that day). With no window every entry is active.
+* **Address provenance.** Rows and anomalies are keyed by `best_ip` (parser.py): the socket IP,
+  else a trusted forwarded address, never an `xff_spoof` one. A forged X-Forwarded-For cannot
+  claim an allow-listed address, so matching must never be "fixed" to use the raw header.
+
+### 29.3 Entries, formats and limits
+
+An entry is `{net, reason, expires, added}`: `net` canonical with no host bits (a bare IP is
+/32 or /128; `display` drops that suffix), `reason` cleaned (`context.clean`, at most 200 code
+points), `expires` `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM:SSZ` (years 2000-2999, strict regex and
+days-from-civil in both engines), `added` informational. Items use the targeting grammar
+(`target._parse_one`) with `MIN_PREFIX` /16 and /48 as the hard limit (`too_broad`), a `broad`
+warning below /24 and /64, `mapped` for IPv4-mapped IPv6 and `host_bits` ("did you mean …?").
+The canonical list is sorted by (version, address, prefix), one entry per net. The digest is the
+sha256 of `net TAB expires TAB reason` lines (`added` left out).
+
+| Format | Grammar | Export |
+|---|---|---|
+| CSV (`.csv`) | a header with `ip`/`cidr`/`address`/`net` (ASCII case-insensitive, any order), optional `reason`, `expires`, `added`; RFC 4180 quotes on one line; one `'` before `= + - @ TAB CR` stripped | `ip,reason,expires`, CRLF, every cell through `csv_cell` (the twin of `report.js` `csvCell`) |
+| Text (`.txt`, or anything else) | `ITEM [expires=DATE] [# reason]`; `#` at the start of a line is a comment; ASCII whitespace separates | a `# webprint IP allow-list v1 — N entries — sha256 …` header, LF |
+| JSON (`.json`, or text starting with `{`) | `{"version": 1, "entries": [{"ip", "reason", "expires", "added"}]}`; `generator` and `digest` ignored (a digest mismatch warns) | `json.dumps(indent=1, sort_keys=True, ensure_ascii=False)` + LF |
+
+A `.txt` file whose first line is a CSV header is read as CSV. The round trip is exact except for
+a reason that itself starts with an apostrophe and a formula character (`'=x` re-imports as
+`=x`).
+
+Limits (both engines; whole-file errors leave no entries): 1 MiB (`too_large`), strict UTF-8
+with one BOM removed (`encoding`), 20,000 lines (`too_many_lines`), 1,024 bytes per line
+(`too_long`, that line), 10,000 entries after a merge (`too_many`), 200 errors and 200 warnings
+listed (`errors_more`, `warnings_more`). Lines split on LF only, one trailing CR stripped. JSON
+is checked for nesting deeper than 3 levels before parsing (`json`), `NaN`/`Infinity` are
+refused, `version` must be the number 1 (not `true`), duplicate keys keep the last value (as
+`JSON.parse`), and `__proto__`, `constructor` or `prototype` refuse the file (top level) or the
+entry (`forbidden_key`). The JS engine reads parsed JSON with own-property checks only and builds
+fresh objects. Error records are `{line, item, code, message}` (JSON entries add `where`); `item`
+is the input cleaned to 64 code points and is shown only in the import preview or the CLI.
+
+`merge(current, incoming, "merge"|"replace")` returns the list and its diff (`added`, `changed`
+with before and after, `removed`, `unchanged`); the incoming reason and expiry win, and `added`
+keeps the current date unless the incoming one is set.
+
+### 29.4 What is marked
+
+Longest-prefix match over the active entries: `ips.rows[]` by address, `anomalies[]` of kind
+`ip` by address (`ip:a|ua` included), of kind `net` when an entry covers the whole net. Key,
+user and origin anomalies are never marked. Detail results are not marked (the UI derives a
+detail row's mark from its address). Marks are small: `{"net", "conflict": [...]}` on rows and
+anomalies; campaigns get `{"ips": n, "conflict": bool}` and are **never hidden** (their
+anomaly and member lists are samples, so "every member allow-listed" cannot be known).
+
+### 29.5 Conflicts
+
+For a marked address, `conflict` is the sorted list of: `cisa` (the row's `cisa`, or a
+`cisa` on one of its anomalies, authorized hits included; `report.cisa` is never filtered),
+`kill_chain` (`row.full_chain`), `splunk_ti` (`row.ctx.ti.hit`, `row.ctx.tm > 0`, or
+`report.context.ips[addr]` with `ti` or `activity`) and `threat_intel` (a WEB-031
+`threat_intel_ip` signal, or the address in the run's **effective** threat list: static
+`threat_ips` plus the Splunk feed, passed as `apply(..., threat_ips=…)` and recorded as
+`report.allowlist.ti_list_digest`). Re-applying without a threat list (an imported report)
+keeps the `threat_intel` conflicts already on the marks. A net anomaly also takes the conflicts
+of the rows inside its net.
+
+**Suppressed** is a marked row with anomalies and no conflict, or a marked anomaly with no
+conflict. A marked row without anomalies keeps its badge and is never moved or hidden.
+
+| Surface | Suppressed | Conflict |
+|---|---|---|
+| `analysis` (risk, verdict, factors), `rows[].verdict`, `max_risk` | unchanged | unchanged |
+| CLI exit code (`_exit_for`) | skipped, like `suppressed` | counts |
+| CLI printout | an "Allow-listed (N, hidden from verdicts):" section after "Suppressed:" (an anomaly both suppressed and allow-listed prints once, in "Suppressed:") | printed with the anomalies, tagged `[allow-listed: conflict …]` |
+| `ips.rows` order | after every unsuppressed row | ranked as before |
+| `ips.totals` verdict counts, `new_malicious`, `malicious_blocked`, medians, `series.malicious`, `compare.*.malicious`, `geo`, `resources.*.malicious_ips` | excluded | included |
+| `ips.attack_types`, `ips.assets` | the row left out | included |
+| `ips.totals` traffic counts, `report.assets`, `report.classify`, `report.cisa`, `report.context` | unchanged | unchanged |
+
+### 29.6 Report keys (additive; none exists without a list)
+
+`report.allowlist` = `{version, digest, entries, active, expired, evaluated_at, expired_hits,
+matched: {ips, anomalies, campaigns}, suppressed: {ips, anomalies}, hits: [{net, reason,
+expires, ips, anomalies}], conflicts: [{ip, net, reason, why}] (address order, at most 500),
+conflicts_more, ti_list_digest}`, plus `ips.rows[].allowlist`, `anomalies[].allowlist`,
+`campaigns[].allowlist` and `ips.totals.allowlisted`. `IPS_VERSION` is not bumped: the presence
+of `report.allowlist` gates the new keys, and `ipstats.finish` computes its suppressed set only
+when it is there (empty set: the code path and the output are the same as before).
+
+`finalize(report, threat_ips=None)` recomputes conflicts, suppression, the campaign marks, the
+counts and `ipstats.finish` from the marks already on the report; it is called by `apply` and
+after any later context attach. Run order: `analyse_all`, `context.attach`, `allowlist.apply`.
+
+### 29.7 Command line
+
+* `webprint detect … --allowlist FILE` (repeatable, merged in order; any error exits 64 with
+  `FILE:LINE: code: message` lines) and `webprint watch --allowlist FILE` (applied to each report
+  against its own window end, before it is written or counted). `--help` of `--allowlist`,
+  `--allow-cidr` and `--allow-file` names the other.
+* `python -m webprint.ir run --allowlist FILE` and `ir.run(allowlist=entries)`, the parity entry
+  point (`parity_dump.mjs --allowlist`, `runIr({allowlist})`).
+* `webprint allowlist check FILE… [--format] [--config CONFIG.json] [--window-end ISO] [--json]`,
+  `export FILE… --to csv|txt|json [--out] [--mode merge|replace]`, `apply --report IN.json
+  --allowlist FILE… --out OUT.json` (no list strips the marks), `diff OLD NEW [--mode] [--json]`.
+  Exit 0, or 64 on errors.
+
+### 29.8 Tests and parity
+
+`tests/test_allowlist.py` (formats, every error code, limits, expiry grammar, formula round trip,
+merge, apply/finalize semantics on a hand-built report, the demo report's default bytes, the CLI).
+`ir.vectors()["allowlist"]` (parse cases, CSV cells, expiry epochs, export bytes, merge diffs,
+apply and finalize of hand-built reports) is checked by `splunk/ui/test/allowlist.test.mjs`,
+which also checks the prototype-pollution cases and the limits. `test_js_parity.py`
+`test_demo_allowlist_identical` and `test_targeted_allowlist_identical` run the demo with
+`tests/fixtures/allowlist/demo.csv` (the pentest known scanner and the synthetic scanner
+suppressed, the ARTEX attacker a conflict, `MONITOR_NET` matching nothing, one entry expired the
+day before the window end) through both engines, byte-identical.

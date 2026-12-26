@@ -1617,13 +1617,22 @@ def finish(report: dict) -> None:
     for row in rows:
         b = best.get(row["ip"])
         row["verdict"], row["max_risk"] = (b[0], b[1]) if b else (None, None)
-    rows.sort(key=lambda r: (-(r["max_risk"] if r["max_risk"] is not None else -1),
+    # the IP allow-list (DESIGN.md 29): suppressed rows (marked, with anomalies, no conflict)
+    # keep their verdict and risk but leave the totals and rankings and sort last. Without
+    # report.allowlist the set is empty and everything below is exactly as before.
+    allow = "allowlist" in report
+    sup = ({r["ip"] for r in rows if isinstance(r.get("allowlist"), dict)
+            and not r["allowlist"].get("conflict") and r["anomalies"] > 0} if allow else set())
+    rows.sort(key=lambda r: (r["ip"] in sup, -(r["max_risk"] if r["max_risk"] is not None else -1),
                              -r["anomalies"], -r["requests"], r["ip"]))
-    lm = [r for r in rows if r["verdict"] == "likely_malicious"]
+    kept = [r for r in rows if r["ip"] not in sup] if sup else rows
+    lm = [r for r in kept if r["verdict"] == "likely_malicious"]
     t = ips["totals"]
     t["likely_malicious"] = len(lm)
-    t["suspicious"] = sum(1 for r in rows if r["verdict"] == "suspicious")
-    t["benign_anomalous"] = sum(1 for r in rows if r["verdict"] == "benign")
+    t["suspicious"] = sum(1 for r in kept if r["verdict"] == "suspicious")
+    t["benign_anomalous"] = sum(1 for r in kept if r["verdict"] == "benign")
+    if allow:
+        t["allowlisted"] = len(sup)
     # None when seen-before was not compared (a targeted run without a baseline)
     t["new_malicious"] = (None if t.get("baseline") is None
                           else sum(1 for r in lm if r["baseline"] == "new"))
@@ -1647,7 +1656,7 @@ def finish(report: dict) -> None:
                                  if any(s["from"] <= b < s["to"] for b in r["buckets"]))
     # attack types
     at: dict[str, dict] = {}
-    for r in rows:
+    for r in kept:
         mal_r = r["verdict"] == "likely_malicious"
         for a in r["attacks"]:
             d = at.get(a["id"])
@@ -1668,7 +1677,7 @@ def finish(report: dict) -> None:
     ips["attack_types"] = ats
     # targeted assets, over anomalous rows
     assets: dict[tuple, list] = {}
-    for r in rows:
+    for r in kept:
         if not r["anomalies"]:
             continue
         mal_r = r["verdict"] == "likely_malicious"

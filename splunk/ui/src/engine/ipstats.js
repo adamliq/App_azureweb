@@ -1198,11 +1198,24 @@ export function finish(report) {
     r.verdict = v ? v.verdict : null;
     r.max_risk = v ? v.risk : null;
   }
-  const LM = ips.rows.filter((r) => r.verdict === "likely_malicious");
+  // the IP allow-list (DESIGN.md 29): suppressed rows (marked, with anomalies, no conflict) keep
+  // their verdict and risk but leave the totals and rankings and sort last. Without
+  // report.allowlist the set is empty and everything below is exactly as before.
+  const allow = Object.prototype.hasOwnProperty.call(report, "allowlist");
+  const sup = new Set();
+  if (allow) {
+    for (const r of ips.rows) {
+      const m = r.allowlist;
+      if (m && typeof m === "object" && !Array.isArray(m) && !(m.conflict && m.conflict.length) && r.anomalies > 0) sup.add(r.ip);
+    }
+  }
+  const kept = sup.size ? ips.rows.filter((r) => !sup.has(r.ip)) : ips.rows;
+  const LM = kept.filter((r) => r.verdict === "likely_malicious");
   const t = ips.totals;
   t.likely_malicious = LM.length;
-  t.suspicious = ips.rows.filter((r) => r.verdict === "suspicious").length;
-  t.benign_anomalous = ips.rows.filter((r) => r.verdict === "benign").length;
+  t.suspicious = kept.filter((r) => r.verdict === "suspicious").length;
+  t.benign_anomalous = kept.filter((r) => r.verdict === "benign").length;
+  if (allow) t.allowlisted = sup.size;
   // null when seen-before was not compared (a targeted run without a baseline)
   t.new_malicious = t.baseline === null || t.baseline === undefined ? null : LM.filter((r) => r.baseline === "new").length;
   const blocked = LM.filter((r) => r.time_to_block_s !== null);
@@ -1220,7 +1233,7 @@ export function finish(report) {
   }
   // attack types
   const at = new Map();
-  for (const r of ips.rows) {
+  for (const r of kept) {
     for (const a of r.attacks) {
       let c = at.get(a.id);
       if (c === undefined) at.set(a.id, c = { id: a.id, ips: 0, likely_malicious: 0, sessions: 0, requests: 0, blocked: 0,
@@ -1244,7 +1257,7 @@ export function finish(report) {
     c.ips++;
     if (r.verdict === "likely_malicious") c.likely_malicious++;
   };
-  for (const r of ips.rows) {
+  for (const r of kept) {
     if (!(r.anomalies > 0)) continue;
     for (const n of r.assets.hosts) put("host", n, r);
     for (const n of r.assets.apim_apis) put("api", n, r);
@@ -1277,7 +1290,7 @@ export function finish(report) {
       for (const e of ips.geo[list]) e[2] = LM.filter((r) => r[k] === e[0]).length;
     }
   }
-  ips.rows.sort((x, y) => ((y.max_risk ?? -1) - (x.max_risk ?? -1)) || (y.anomalies - x.anomalies) ||
+  ips.rows.sort((x, y) => (sup.has(x.ip) - sup.has(y.ip)) || ((y.max_risk ?? -1) - (x.max_risk ?? -1)) || (y.anomalies - x.anomalies) ||
     (y.requests - x.requests) || cmpStr(x.ip, y.ip));
   return report;
 }

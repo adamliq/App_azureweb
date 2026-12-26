@@ -913,3 +913,71 @@ def test_live_window_blocks_and_budget_cli(tmp_path):
 
 if __name__ == "__main__":  # pragma: no cover
     sys.exit(pytest.main([__file__, "-q"]))
+
+
+# ------------------------------------------------------------------- IP allow-list (DESIGN.md 29)
+
+ALLOWLIST = ROOT / "tests" / "fixtures" / "allowlist" / "demo.csv"
+
+
+def _check_demo_allowlist(rep: dict, targeted: bool = False) -> None:
+    from webprint import allowlist as AL
+    al = rep["allowlist"]
+    assert (al["entries"], al["active"], al["expired"]) == (5, 4, 1)
+    assert al["evaluated_at"] == rep["window"]["end"]
+    conflicts = {c["ip"]: c["why"] for c in al["conflicts"]}
+    assert "cisa" in conflicts["203.0.113.150"] and "kill_chain" in conflicts["203.0.113.150"]
+    rows = {r["ip"]: r for r in rep["ips"]["rows"]}
+    assert rows["203.0.113.150"]["allowlist"]["conflict"] and not AL.suppressed_row(rows["203.0.113.150"])
+    if not targeted:
+        assert al["suppressed"]["ips"] == 2 and al["expired_hits"] == 1
+        assert AL.suppressed_row(rows["198.51.100.23"]) and AL.suppressed_row(rows["192.0.2.10"])
+        assert rep["ips"]["totals"]["allowlisted"] == 2
+    # removing the list restores the default report bytes
+    r = json.loads(json.dumps(rep))
+    AL.apply(r, [])
+    assert "allowlist" not in r
+
+
+@needs_node
+def test_demo_allowlist_identical(tmp_path):
+    """The demo run with the allow-list fixture through both engines: byte-identical, with the
+    known scanner and the synthetic scanner suppressed, the ARTEX attacker a conflict (CISA and
+    a full kill chain), the expired entry counted, and the default bytes back without it."""
+    from webprint import allowlist as AL, ir
+    cfg = json.loads((DEMO / "config.json").read_text(encoding="utf-8"))
+    entries, _ = AL.load([ALLOWLIST])
+    p = run_node(DEMO, tmp_path / "js", "--allowlist", str(ALLOWLIST), cfg=DEMO / "config.json")
+    try:
+        res = ir.run(cfg=cfg, baseline=[DEMO / f for f in FILES[:2]],
+                     live=[DEMO / f for f in FILES[2:]], allowlist=entries)
+    finally:
+        wait_node(p)
+    py = ir.canonical(res["report"])
+    assert_same(py, (tmp_path / "js" / "report.json").read_text(encoding="utf-8"), "allow-listed report")
+    rep = json.loads(py)
+    _check_demo_allowlist(rep)
+    r = json.loads(py)
+    AL.apply(r, [])
+    man = json.loads((DEMO / "manifest.json").read_text(encoding="utf-8"))
+    assert hashlib.sha256(ir.canonical(r).encode("utf-8")).hexdigest() == man["report"]["canonical_sha256"]
+
+
+@needs_node
+@needs_target
+def test_targeted_allowlist_identical(tmp_path):
+    """The targeted demo run on the ARTEX attacker with the allow-list: the conflict case."""
+    from webprint import allowlist as AL, ir
+    cfg = json.loads((DEMO / "config.json").read_text(encoding="utf-8"))
+    entries, _ = AL.load([ALLOWLIST])
+    p = run_node(DEMO, tmp_path / "js", "--target-ip", "203.0.113.150", "--allowlist", str(ALLOWLIST),
+                 cfg=DEMO / "config.json")
+    try:
+        res = ir.run(cfg=cfg, baseline=[DEMO / f for f in FILES[:2]],
+                     live=[DEMO / f for f in FILES[2:]], target=["203.0.113.150"], allowlist=entries)
+    finally:
+        wait_node(p)
+    py = ir.canonical(res["report"])
+    assert_same(py, (tmp_path / "js" / "report.json").read_text(encoding="utf-8"),
+                "allow-listed targeted report")
+    _check_demo_allowlist(json.loads(py), targeted=True)

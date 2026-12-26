@@ -394,6 +394,33 @@ flood `69448a74...` -> `704581dd...`.
 | T-PY-1 to T-PY-8: steps, exact sparse rows, column sums equal the row's status / WAF / non-thin requests, the cap in build order, targeted and not-compared runs, `net:` copies excluded, `IpAcc` totals and partials unchanged, order-freedom over shuffled partitions, merges and spill tuples (old tuples load), `tally_missing == 0` on the demo | `tests/test_ip_timeline.py` | pass |
 | Demo report, targeted and cold targeted reports byte-identical with the timelines | `tests/test_js_parity.py`, `tests/test_end_to_end.py` | pass |
 
+## IP allow-list: `report.allowlist` and its marks (2026-12-26)
+
+`webprint/allowlist.py` and its twin `src/engine/allowlist.js` (DESIGN.md section 29): the
+parsers of the three file formats (CSV, text, JSON) with the same limits, error codes and
+messages, the canonical list, digest, merge diff and export bytes, and the post-analysis pass
+`apply` / `finalize` (marks, conflicts, `report.allowlist`). `ipstats.finish` in both engines
+leaves suppressed rows out of the verdict totals and rankings only when `report.allowlist` is
+present; without it the code path and the bytes are unchanged (demo full `6bbae561...`,
+targeted `ad0b392b...`, cold `59553fa0...`). `run.js` takes `allowlist` (as `ir.run(allowlist=)`)
+and `tools/parity_dump.mjs` `--allowlist FILE` (as `ir run --allowlist`).
+
+Parity traps handled in both engines: bytes decoded strictly with one BOM removed (the JS
+decoder keeps the BOM, `ignoreBOM: true`, so a second BOM behaves the same); lines split on LF
+only; ASCII-only case folding and trimming; JSON nesting checked by a scan before parsing (no
+`RecursionError` / stack difference), `NaN` refused, `version` the number 1 (not `true`),
+duplicate keys keep the last value, keys sorted by code point before they are reported, and
+forbidden keys (`__proto__`, `constructor`, `prototype`) refused in Python too; the JSON export
+is `JSON.stringify(sortedKeys, null, 1)`, equal to `json.dumps(indent=1, sort_keys=True,
+ensure_ascii=False)` for cleaned text.
+
+| Check | Where | Result |
+|---|---|---|
+| `vectors.json` `allowlist`: 38 parse cases (every error and warning code, bytes, BOMs, bad UTF-8, a lone surrogate), CSV cells, expiry epochs, canonical / digest / export bytes (non-ASCII, U+2028, empty list), merge and replace diffs, `apply` / `finalize` on a hand-built report (threat list, none, empty, a context change then `finalize`, a re-apply without the list, clear, empty list, no window) | `tests/test_allowlist.py::test_vectors_current`, `test/allowlist.test.mjs` | pass |
+| Prototype pollution refused, `Object.prototype` untouched; size, line and entry limits | `test/allowlist.test.mjs` | pass |
+| The demo with `tests/fixtures/allowlist/demo.csv` (2 rows suppressed, the ARTEX attacker a CISA and kill-chain conflict, 1 expired entry), full and targeted, byte-identical; removing the list gives the manifest sha again | `tests/test_js_parity.py::test_demo_allowlist_identical`, `::test_targeted_allowlist_identical` | pass |
+| `webprint detect --allowlist` on the synthetic estate | `tests/test_end_to_end.py::test_allowlist_detect` | pass |
+
 ## Classification in the views and the end-to-end check (2026-12-24)
 
 Classification stage 6 adds no engine code: the views read the classification the two engines

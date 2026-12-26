@@ -1256,7 +1256,15 @@ def vectors() -> dict:
             "resource_ids": resource_id_vectors(),
             "cisa": cisa_vectors(),
             "assets": assets_vectors(),
-            "context": context_vectors()}
+            "context": context_vectors(),
+            "allowlist": allowlist_vectors()}
+
+
+def allowlist_vectors() -> dict:
+    """IP allow-list vectors (DESIGN.md 29): engine/allowlist.js must equal webprint/allowlist.py
+    on parsing, export bytes, merge diffs and apply/finalize of hand-built reports."""
+    from . import allowlist
+    return allowlist.vectors()
 
 
 def context_vectors() -> dict:
@@ -1995,7 +2003,7 @@ def run(*, cfg, baseline: Sequence[str | Path], live: Sequence[str | Path],
         learn: bool = False, detail: bool = True, state_dir: str | Path | None = None,
         workers: int = 1, results_out: str | Path | None = None, prog=None,
         target=None, context_input: dict | None = None, use_baseline: bool = True,
-        live_budget_rows: int | None = None) -> dict:
+        live_budget_rows: int | None = None, allowlist: Sequence[dict] | None = None) -> dict:
     """The browser's default flow in Python, exactly as the CLI runs it: `webprint baseline`
     on the baseline IR, `webprint tune --apply` (or tune only), `webprint detect --detail`
     with the heuristic analyst on the live IR. Returns {"report", "tune", "ir": counters}.
@@ -2017,7 +2025,11 @@ def run(*, cfg, baseline: Sequence[str | Path], live: Sequence[str | Path],
     `live_budget_rows` (a sampled live window, splunk/PERFORMANCE.md "Memory guard"): the blocks
     are those the browser's plan chose within that row budget; the report then carries
     report.sampling = {"live": {"blocks": [[a, b], ...], "budget_rows": N}}, as the browser's
-    does. It needs live_window and no target."""
+    does. It needs live_window and no target.
+
+    `allowlist` (IP allow-list entries, DESIGN.md section 29): applied after the analyst and the
+    context attach, with the detect run's effective threat list (static plus the feed) as
+    conflicts, as `webprint detect --allowlist` does. None or [] leaves the report unchanged."""
     from .config import Config
     from .engine import State, aggs_from_paths, build_baseline, tune
     from .target import Target
@@ -2065,7 +2077,8 @@ def run(*, cfg, baseline: Sequence[str | Path], live: Sequence[str | Path],
             st.cfg.workers = workers
             st.store.block_cells = st.cfg.score_block_cells
             return _sampled(_run_detect(st, lfile, tmp, results_out, prog, target, context_input,
-                                        False, True, None, irstats, lstats, None, baseline=False),
+                                        False, True, None, irstats, lstats, None, baseline=False,
+                                        allowlist=allowlist),
                             blocks, live_budget_rows)
         # webprint baseline --config C (execution flags only change speed)
         bcfg = Config.from_dict(cfg.to_dict())
@@ -2089,7 +2102,8 @@ def run(*, cfg, baseline: Sequence[str | Path], live: Sequence[str | Path],
         st.cfg.workers = workers
         st.store.block_cells = st.cfg.score_block_cells
         return _sampled(_run_detect(st, lfile, tmp, results_out, prog, target, context_input,
-                                    learn, detail, tres, irstats, lstats, sdir),
+                                    learn, detail, tres, irstats, lstats, sdir,
+                                    allowlist=allowlist),
                         blocks, live_budget_rows)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -2104,7 +2118,7 @@ def _sampled(res: dict, blocks, budget_rows: int | None) -> dict:
 
 
 def _run_detect(st, lfile, tmp, results_out, prog, target, context_input, learn, detail, tres,
-                irstats, lstats, sdir, baseline: bool = True) -> dict:
+                irstats, lstats, sdir, baseline: bool = True, allowlist=None) -> dict:
     """run(): the detect step and the analyst on the live records."""
     from .analyst import analyse_all
     from .engine import aggs_from_paths, detect
@@ -2117,9 +2131,13 @@ def _run_detect(st, lfile, tmp, results_out, prog, target, context_input, learn,
         report = detect(r, st, learn=learn, detail=detail, detail_out=dout, prog=prog,
                         baseline=baseline)
     analyse_all(report, "heuristic", None, campaign_min_keys=st.cfg.campaign_min_keys)
+    effective = list(st.cfg.threat_ips)       # static plus the feed: allow-list conflicts
     st.cfg.threat_ips = static                # the feed is run-scoped: never saved
     if context_input is not None:
         context.attach(report, context_input, st.cfg.to_dict())
+    if allowlist:
+        from . import allowlist as AL
+        AL.apply(report, allowlist, threat_ips=effective)
     if baseline and target is None and (learn or st.patterns_changed):
         st.save(sdir)
     results = None
@@ -2410,6 +2428,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                         "--tune-out, --state or --learn)")
     p.add_argument("--progress", action="store_true",
                    help="WEBPRINT_PROGRESS lines on stderr (stdout and the report unchanged)")
+    p.add_argument("--allowlist", action="append", default=[], metavar="FILE",
+                   help="an IP allow-list (CSV, text or JSON; repeatable, merged in order): "
+                        "applied after the analyst, as webprint detect --allowlist")
     p = sub.add_parser("canonical", help="a report (or any JSON) in canonical form")
     p.add_argument("file")
     sub.add_parser("macros", help="the text of default/macros.conf")
@@ -2474,6 +2495,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             print("--baseline is required unless --no-baseline", file=sys.stderr)
             return 2
         cfg = json.loads(Path(a.config).read_text(encoding="utf-8")) if a.config else {}
+        allow = None
+        if a.allowlist:
+            from . import allowlist as AL
+            try:
+                allow, awarn = AL.load(a.allowlist)
+            except AL.AllowlistError as e:
+                print("\n".join(getattr(e, "lines", None) or [str(e)]), file=sys.stderr)
+                return 2
+            for w in awarn:
+                print(f"warning: {w}", file=sys.stderr)
         ctx_in = None
         if a.context_input:
             from . import context
@@ -2501,7 +2532,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                       tune_apply=not a.no_tune, learn=a.learn, state_dir=a.state,
                       detail=not a.no_detail,
                       workers=a.workers, results_out=a.results, target=tgt,
-                      use_baseline=not a.no_baseline)
+                      use_baseline=not a.no_baseline, allowlist=allow)
         except ValueError as e:
             if ctx_in is None:
                 raise

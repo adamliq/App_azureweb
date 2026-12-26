@@ -91,7 +91,7 @@ Results are deterministic and do not depend on `--workers`.
   [from the command line](#b-from-the-command-line), [live from Event Hub](#c-live-from-event-hub),
   [investigate one IP](#d-investigate-one-ip), [Threat IPs](#e-threat-ips),
   [Asset engagement](#f-asset-engagement), [CISA ARTEX indicators](#g-cisa-artex-indicators),
-  [Splunk context](#h-splunk-context-enterprise-security)
+  [Splunk context](#h-splunk-context-enterprise-security), [IP allow-list](#i-ip-allow-list)
 * [Command-line quick start](#quick-start), [Connecting to Event Hub](#connecting-to-event-hub),
   [Splunk Cloud app](#splunk-cloud-app), [Command line](#command-line), [Tests](#tests),
   [Known gaps](#known-gaps)
@@ -603,6 +603,36 @@ in the docker end-to-end test, not against a live Enterprise Security site.
 
 [![Splunk context in Threat IPs](screenshots/22-context-threat-ips.png)](screenshots/22-context-threat-ips.png)
 
+### I. IP allow-list
+
+The IP allow-list holds addresses you trust (a contracted scanner, a partner NAT range, a
+monitoring service), each with a reason and an optional expiry. Allow-listed addresses are
+**still analysed and shown**, marked *Allow-listed*, with their true scores. Their findings
+stay out of the verdict totals, the Threat IPs ranking and the alerts (the exit code of
+`webprint detect`). An allow-listed address that hits a CISA indicator, threat intelligence or a
+full kill chain is **never hidden**: it is reported as a conflict.
+
+1. **Formats.** One file works everywhere: CSV with a header (`ip,reason,expires`; `cidr`,
+   `address` or `net` also name the address column), plain text (`203.0.113.7 expires=2027-01-31
+   # reason`, one per line, `#` comments) or JSON (`{"version": 1, "entries": [{"ip": ...,
+   "reason": ..., "expires": ...}]}`). Entries are exact IPv4/IPv6 addresses or ranges of at
+   least /16 (IPv4) or /48 (IPv6), with no host bits; ranges wider than /24 or /64 get a
+   warning. Expiry is a UTC date (the end of that day) or `YYYY-MM-DDTHH:MM:SSZ`.
+2. **Expiry is checked against the run's window end**, never the clock, so an old report
+   re-opened later gives the same result.
+3. **From the command line.** `webprint detect ... --allowlist allow.csv` (repeatable).
+   `webprint allowlist check FILE` validates a file (errors per line, the entry count and its
+   sha256; `--config` warns about entries that `allow_cidrs` makes useless), `webprint
+   allowlist export FILE --to csv|txt|json` writes the canonical file (CSV cells are
+   formula-escaped), `webprint allowlist apply --report IN --allowlist FILE --out OUT`
+   re-applies a list to an existing report (no list removes the marks), and `webprint allowlist
+   diff OLD NEW` shows what an import would add, change or remove.
+4. **Not `--allow-file`.** `--allow-cidr` / `--allow-file` (`allow_cidrs`) mean *never analyse*
+   (monitors and probes), and `--known-scanner` caps the score during analysis. The IP
+   allow-list keeps the analysis and the score and hides only the findings, with a reason.
+
+DESIGN.md section 29 has the design.
+
 ## Quick start
 
 ```bash
@@ -878,6 +908,9 @@ webprint patterns  list | show | explain | refit | export     the pattern librar
 webprint bench     [--records N] [--workers 1,2,4,8]          measure the pipeline
 webprint rules     compile | check | list [--json] | show ID | vectors [--write] | test FILE...
                                                               the vendored CISA rule (ARTEX)
+webprint allowlist check FILE... [--config C] [--window-end T] | export FILE... --to csv|txt|json
+                   | apply --report IN --allowlist FILE... --out OUT | diff OLD NEW
+                                                              the IP allow-list (section I)
 ```
 
 Commands that read logs also take:
@@ -894,6 +927,9 @@ Commands that read logs also take:
   `--agent-ua` (more agent user agents), `--extra-category` (`none` for web only),
   `--killchain-window`, `--device-map FILE` (Defender device name → site) and
   `--site-identity SITE=oid:...|app:...` (the managed identity behind a site);
+* **IP allow-list** (`detect`, `watch`): `--allowlist FILE` (repeatable; CSV, text or JSON)
+  hides the findings of trusted addresses from verdicts, rankings and the exit code, except
+  conflicts (CISA, threat intel, a full kill chain);
 * **CISA indicators**: `--no-cisa` turns off matching of the vendored CISA rule 261455 (ARTEX,
   TLP:CLEAR); the config fields `cisa_authorized` (`[{"cidr": ..., "identity": ..., "ua": ...,
   "until": ...}]`, a cidr or identity is required) and `cisa_suppress` (`[{"id":
