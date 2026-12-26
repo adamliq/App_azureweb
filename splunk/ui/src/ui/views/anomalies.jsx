@@ -11,14 +11,14 @@ import { TYPES, VERDICTS, VERDICT_LABEL, KIND_LABEL, CISA_FILTERS, sigLabel, pat
 import { CisaBadge, cisaTitle } from "../components/CisaBadge.jsx";
 import { download } from "../download.js";
 import { investigateQuery } from "../model/lookup.js";
-import { AllowlistBadge, AllowlistToggle, AllowlistBanners } from "../components/Allowlist.jsx";
+import { AllowlistBadge, AllowlistToggle, AllowlistBanners, AL_BADGE_W } from "../components/Allowlist.jsx";
 
 // Identity first (risk, entity, verdict, what), then the context columns; Risk and Entity stay in
 // view when the table scrolls sideways, and What takes the width the card has left.
-export const anomalyTable = (onInvestigate, withCisa = true) => [
+export const anomalyTable = (onInvestigate, withCisa = true, listed = false) => [
   { key: "risk", label: "Risk", width: 80, num: true, render: (r) => <Risk score={r.risk} /> },
   { key: "entity", label: "Entity", width: 200, render: (r) => <EntityCell entity={r.entity} onInvestigate={onInvestigate} /> },
-  { key: "verdict", label: "Verdict", width: 132, render: (r) => <span>{<Verdict verdict={r.verdict} />}{r.allowlist && <AllowlistBadge mark={r.allowlist} />}</span>,
+  { key: "verdict", label: "Verdict", width: 132 + (listed ? AL_BADGE_W : 0), render: (r) => <span>{<Verdict verdict={r.verdict} />}{r.allowlist && <AllowlistBadge mark={r.allowlist} />}</span>,
     title: (r) => `${VERDICT_LABEL[r.verdict] || r.verdict || ""}${r.allowlist ? ` \u00b7 ${r.allowlist === "conflict" ? "Allow-listed, conflict (shown)" : "Allow-listed"}` : ""}` },
   { key: "attack", label: "Attack", width: 132, render: (r) => <AttackCell a={r.attack} />, title: (r) => attackTitle(r.attack) },
   { key: "exec", label: "Execution", width: 132, render: (r) => (r.exec ? <span>{r.exec}</span> : <span class="wp-muted">{"\u2013"}</span>),
@@ -55,7 +55,8 @@ export function AnomaliesView() {
   const alInfo = run?.allowlist || null;
   const onInvestigate = useCallback((e) => investigate(investigateQuery(e)), [investigate]);
   const withCisa = !!run?.cisa?.hits?.sessions;
-  const columns = useMemo(() => anomalyTable(onInvestigate, withCisa), [onInvestigate, withCisa]);
+  const listed = !!alInfo;
+  const columns = useMemo(() => anomalyTable(onInvestigate, withCisa, listed), [onInvestigate, withCisa, listed]);
   const init = focus.filter || {};
   const [scope, setScope] = useState(init.scope || "anomalies");
   const [exec, setExec] = useState(init.exec || "");

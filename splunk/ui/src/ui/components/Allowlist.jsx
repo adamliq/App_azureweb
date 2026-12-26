@@ -21,6 +21,9 @@ export const AL_TEXT = {
   readOnly: "Imported reports are read-only: the list is not applied to them.",
 };
 
+/** Extra width of a table's Verdict column when the run has an applied list (the widest badge, "Allow-listed \u00b7 conflict") */
+export const AL_BADGE_W = 176;
+
 /** Text of an error or warning code (the engine's fixed messages) */
 export const codeText = (code) => MESSAGES[code] || code;
 /** YYYY-MM-DD of today plus n days (UTC), from the clock: data entry only, never a result */
@@ -447,7 +450,7 @@ export function AllowlistCard() {
             return <tr key={e.net} data-net={e.net}>
               <td class="wp-mono">{display(e.net)}</td><td class="wp-wrap">{e.reason || <span class="wp-muted">no reason</span>}</td><td>{e.expires || "never"}</td>
               <td class={st.expired ? "wp-warntext" : ""}>{st.text}</td>
-              <td>{run && !run.readOnly ? (h ? <>{fmtNum(h.ips)} addr {"\u00b7"} {fmtNum(h.anomalies)} anomalies{nc ? <span class="wp-al-conf"> {"\u00b7"} {fmtNum(nc)} conflict</span> : null}</> : <span class="wp-muted">none</span>) : <span class="wp-muted">{DASH}</span>}</td>
+              <td>{run && !run.readOnly ? (h ? <>{fmtNum(h.ips)} addr {"\u00b7"} {fmtNum(h.anomalies)} {h.anomalies === 1 ? "anomaly" : "anomalies"}{nc ? <span class="wp-al-conf"> {"\u00b7"} {fmtNum(nc)} conflict</span> : null}</> : <span class="wp-muted">none</span>) : <span class="wp-muted">{DASH}</span>}</td>
               <td><span class="wp-row" style={{ gap: "4px", flexWrap: "nowrap" }}>
                 <button class="wp-btn sm" type="button" aria-label={`Edit ${display(e.net)}`} onClick={() => setEdit(e)}>Edit</button>
                 <button class="wp-btn sm danger" type="button" aria-label={`Remove ${display(e.net)}`} data-testid="al-row-remove" onClick={() => setRm(e)}>Remove</button></span></td>

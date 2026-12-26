@@ -16,7 +16,7 @@ import { cisaPartial } from "../model/cisa.js";
 import { portalUrl } from "../../engine/azres.js";
 import { ctxCell, tiTag, asOf, ctxFilterOptions, chipParts } from "../model/context.js";
 import { download, copyText } from "../download.js";
-import { AllowlistBadge, AllowlistAction, AllowlistToggle, AllowlistBanners } from "../components/Allowlist.jsx";
+import { AllowlistBadge, AllowlistAction, AllowlistToggle, AllowlistBanners, AL_BADGE_W } from "../components/Allowlist.jsx";
 import { markOf } from "../model/allowlist.js";
 
 export const DURATION_LABELS = ["<1 m", "1\u201310 m", "10 m\u20131 h", "1\u20134 h", "4\u201324 h", "\u22651 d"];
@@ -118,13 +118,15 @@ export function hostsText(as) {
 export const ES_UNAVAILABLE = { parts: [{ t: "\u2013", kind: "none" }], empty: true,
   title: `ES context: not available here. ${ctxReason("not_splunk")} It is never shown as 0.` };
 
-export function ipColumns(onInvestigate, data, context = null, now = null, { unavailable = false, onTimelapse = null, allow = false } = {}) {
+export function ipColumns(onInvestigate, data, context = null, now = null, { unavailable = false, onTimelapse = null, allow = false, listed = false } = {}) {
+  // a run with an applied allow-list: the Verdict cell also holds the Allow-listed badge
+  const alW = listed ? AL_BADGE_W : 0;
   const cols = [
     { key: "risk", label: "Risk", width: 80, num: true, render: (r) => <Risk score={r.max_risk} />, title: (r) => (r.max_risk === null ? "no anomaly" : `max risk ${r.max_risk}`) },
     { key: "ip", label: "IP", width: 170, render: (r) => <EntityCell entity={r.ip} onInvestigate={onInvestigate} />, title: (r) => `${r.ip} (${r.net})` },
     ...(onTimelapse ? [{ key: "tl", label: "Time lapse", width: 84, sortable: false, headTitle: "Open the address's time lapse (requests, blocks and sessions by time)",
       render: (r) => <TimelapseButton ip={r.ip} onOpen={onTimelapse} />, title: (r) => `Time lapse of ${r.ip}` }] : []),
-    { key: "verdict", label: "Verdict", width: context ? 156 : 132, render: (r) => { const tg = tiTag(r, context); const al = markOf(r, { row: true }); return <span class="wp-ctx-verdict">{r.verdict ? <Verdict verdict={r.verdict} /> : <span class="wp-muted">{r.anomalies ? "not triaged" : "normal"}</span>}{tg && <span class="wp-ti-tag" data-testid="ctx-ti-tag" title={tg.title}>{tg.text}</span>}{al && <AllowlistBadge mark={al} why={r.allowlist.conflict} />}</span>; },
+    { key: "verdict", label: "Verdict", width: (context ? 156 : 132) + alW, render: (r) => { const tg = tiTag(r, context); const al = markOf(r, { row: true }); return <span class="wp-ctx-verdict">{r.verdict ? <Verdict verdict={r.verdict} /> : <span class="wp-muted">{r.anomalies ? "not triaged" : "normal"}</span>}{tg && <span class="wp-ti-tag" data-testid="ctx-ti-tag" title={tg.title}>{tg.text}</span>}{al && <AllowlistBadge mark={al} why={r.allowlist.conflict} />}</span>; },
       title: (r) => { const tg = tiTag(r, context); const al = markOf(r, { row: true }); return `${VERDICT_LABEL[r.verdict] || (r.anomalies ? "anomalous" : "no anomaly")}${tg ? ` \u00b7 ${tg.title}` : ""}${al ? ` \u00b7 ${al === "conflict" ? "Allow-listed, conflict" : "Allow-listed"}` : ""}`; } },
     ...(data?.cisa ? [{ key: "cisa", label: "CISA", width: 108, render: (r) => (r.cisa ? <CisaBadge c={r.cisa} compact /> : ""),
       title: (r) => (r.cisa ? cisaTitle(r.cisa) : "no CISA rule indicator") }] : []),
@@ -494,7 +496,7 @@ export function IpsView() {
   const esOffline = !!cst.data && !cst.data.inSplunk;
   const canTl = !!run && api.can("ipTimeline") && !!openIpDrawer;
   const canAl = api.has("allowlistSet");
-  const columns = useMemo(() => ipColumns(onInvestigate, s?.data, s?.context || null, nowS, { unavailable: esOffline, onTimelapse: canTl ? openIpDrawer : null, allow: canAl }), [onInvestigate, s, esOffline, canTl, canAl]);
+  const columns = useMemo(() => ipColumns(onInvestigate, s?.data, s?.context || null, nowS, { unavailable: esOffline, onTimelapse: canTl ? openIpDrawer : null, allow: canAl, listed: !!s?.allowlist }), [onInvestigate, s, esOffline, canTl, canAl]);
   const esOn = !!s?.context && esF !== "any";
   const args = { filter, q: q.trim(), attack, subscription: sub || null, resource_group: rg || null, sort, ...(esOn ? { es: esF, es_src: esSrc } : {}),
     ...(resF ? { resource: resF.resource, resource_blocked: resF.blocked, resource_row: resF.row } : {}), ...(ipF ? { ip: ipF } : {}), ...(filter === "cisa" && cisaF !== "any" ? { cisa: cisaF } : {}),

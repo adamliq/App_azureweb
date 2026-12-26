@@ -439,6 +439,17 @@ in Threat IPs, Anomalies and Overview, with a note ("N allow-listed addresses no
   analysis and the score and hides only the findings, with a reason. DESIGN.md section 27 has
   the design; the top-level README section I the command line.
 
+These four come from the demo run in the browser harness (`node build.mjs --harness`, then
+`node test/browser/shots_allowlist.cjs`; 1400x1000 at device scale 2), not the docker run:
+
+![Settings: the IP allow-list card with four entries and the conflict of the open run](app/screenshot-allowlist-settings.png)
+
+![The import preview of whitelist.csv: counts, the broad warning, Merge or Replace](app/screenshot-allowlist-import.png)
+
+![Threat IPs with Show allow-listed on: 198.51.100.23 greyed and marked Allow-listed](app/screenshot-allowlist-threat-ips.png)
+
+![Overview: the conflict banner of the allow-listed CISA address 203.0.113.150](app/screenshot-allowlist-conflict.png)
+
 ### Splunk context (Enterprise Security)
 
 Inside Splunk Web the app can add what Enterprise Security already knows about the addresses a
@@ -608,7 +619,7 @@ OffscreenCanvas / WebGL2 in a render worker.
 | Path | What |
 |---|---|
 | `app/webprint/` | The Splunk app tree, packaged as is plus the generated bundles in `appserver/static/pages/`. |
-| `app/screenshot-*.png` | Screenshots of every view from the last docker run (not packaged). |
+| `app/screenshot-*.png` | Screenshots of every view from the last docker run, and the allow-list ones from the demo harness (not packaged). |
 | `ui/src/` | Engine (`engine/`), runtime (`compute/`, `vdb/`, `gpu/`, `wasm/`, `worker/`, `app/`), ingest (`ingest/`), UI (`ui/`), render worker (`render/`). |
 | `ui/build.mjs` | Bundles the page script and the worker with esbuild; `--demo` writes the GitHub Pages demo, `--harness` the browser-test page. |
 | `ui/package.mjs` | Writes a reproducible `dist/webprint-<version>.spl` and its `.sha256`. |

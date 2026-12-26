@@ -145,6 +145,10 @@ engine's byte for byte. Click an image for full size. To try it yourself, open t
 | [![Time lapse table](screenshots/36-ip-timelapse-table.png)](screenshots/36-ip-timelapse-table.png) | [![Time lapse drawer](screenshots/37-threat-ips-timelapse.png)](screenshots/37-threat-ips-timelapse.png) |
 | **Graph filters**: the *Likely malicious* preset with *Dim*: the other nodes stay in place, greyed; the status line says "Highlighting 293 of 1,027 nodes and 559 of 1,956 links · 114 of 470 drawn sessions match"; *Filters (1 active)* opens the panel of every filter with its counts | **Graph Table view**: the same filter as a table of the shown nodes (kind, label, type, verdict, risk, start, links), "Showing 293 of 1,027 nodes"; Nodes or Links, every drawn node on request, and CSV. It is always available, and the default under forced colours or without WebGL2 |
 | [![Graph filters](screenshots/38-graph-filters.png)](screenshots/38-graph-filters.png) | [![Graph table](screenshots/39-graph-table.png)](screenshots/39-graph-table.png) |
+| **IP allow-list in Settings** (the demo run, section I): four entries with their reason, expiry, status and hits in the open run (`203.0.113.150`: 1 conflict); *Import...*, *Paste...*, *Export* as CSV, text or JSON, *Add* with a required reason, and the conflicts of the open run | **Import preview**: `whitelist.csv` before anything is applied: 4 entries ready, the Added/Changed/Unchanged counts, what the file covers, a *broad* warning on the IPv6 /48 (Apply stays disabled until *I checked them* is ticked), **Merge** or **Replace**, "Applies to 1 open run" |
+| [![IP allow-list in Settings](screenshots/40-allowlist-settings.png)](screenshots/40-allowlist-settings.png) | [![Allow-list import preview](screenshots/41-allowlist-import.png)](screenshots/41-allowlist-import.png) |
+| **Allow-listed in Threat IPs**: *Show allow-listed (2)* on: `198.51.100.23` stays in the table, greyed at the end, its verdict kept and marked *Allow-listed* (action *Remove...*); the note counts what is hidden by default and the conflict banner names `203.0.113.150` | **CISA conflict banner** (Overview): the ARTEX address is allow-listed but hits a CISA indicator and a full kill chain, so it is never hidden: the red banner names it (a link to Investigate) and the Likely malicious tile says "2 allow-listed hidden" |
+| [![Allow-listed in Threat IPs](screenshots/42-allowlist-threat-ips.png)](screenshots/42-allowlist-threat-ips.png) | [![Allow-list conflict banner](screenshots/43-allowlist-conflict.png)](screenshots/43-allowlist-conflict.png) |
 
 ## Overview
 
@@ -640,7 +644,9 @@ full kill chain is **never hidden**: it is reported as a conflict.
    Conflicts are listed in a banner. The list is kept with the engine's own storage in the
    browser (never `localStorage`) and is applied to the runs open in the tab; imported reports
    keep the marks they were saved with. Removing every entry gives back the exact report of a
-   run without a list.
+   run without a list. Screenshots 40 to 43 above show the card, the import preview, an
+   allow-listed row in Threat IPs and the conflict banner on the demo run (made with
+   `node test/browser/shots_allowlist.cjs` in `splunk/ui`).
 5. **Not `--allow-file`.** `--allow-cidr` / `--allow-file` (`allow_cidrs`) mean *never analyse*
    (monitors and probes), and `--known-scanner` caps the score during analysis. The IP
    allow-list keeps the analysis and the score and hides only the findings, with a reason.
