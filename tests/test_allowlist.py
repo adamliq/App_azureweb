@@ -187,7 +187,29 @@ def test_formula_round_trip():
         assert A.parse_text(A.export(e, f), name=f"a.{f}")["entries"] == e
 
 
+@pytest.mark.parametrize("reason", ["'=SUM(A1)", "''=x", "'-1", "'@a", "'", "''", "'a", "-1"])
+def test_apostrophe_formula_round_trip(reason):
+    """A reason that already starts with "'"s before a formula character comes back unchanged
+    (csv_cell adds one more "'", the reader strips one)."""
+    e = [{"net": "203.0.113.7/32", "reason": reason, "expires": None, "added": None}]
+    got = A.parse_text(A.export(e, "csv"), name="a.csv")
+    assert got["entries"] == e and A.digest(got["entries"]) == A.digest(e)
+    assert A.merge(e, got["entries"], "merge")["diff"]["changed"] == []
+
+
+@pytest.mark.parametrize("text", [
+    '{"version":1,"entries":[{"ip":"1.2.3.4","reason":"r"}],"x":' + "1" * 5000 + "}",
+    '{"version": 1, "entries": [], "x": ' + "1" * 5000 + "}"])
+def test_json_long_number_parity(text):
+    """A number past Python's 4,300-digit int limit is a number, as JSON.parse reads it: an
+    unknown key warning, not a whole-file json error."""
+    r = A.parse_text(text.encode(), None, "big.json")
+    assert r["errors"] == [] and [w["code"] for w in r["warnings"]] == ["unknown_key"]
+    assert len(r["entries"]) == text.count('"ip"')
+
+
 @pytest.mark.parametrize("cell,want", [("=1", "'=1"), ("-1", "-1"), ("-x", "'-x"), ("@a", "'@a"),
+                                       ("'=1", "''=1"), ("'a", "'a"), ("'-1", "''-1"),
                                        ("a,b", '"a,b"'), ("1e5", "1e5"), ("", "")])
 def test_csv_cell(cell, want):
     assert A.csv_cell(cell) == want

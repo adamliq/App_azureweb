@@ -639,8 +639,9 @@ full kill chain is **never hidden**: it is reported as a conflict.
    **Merge** or **Replace**. **Export** writes CSV, text or JSON, the same bytes as `webprint
    allowlist export`. On **Threat IPs** and in **Investigate**, *Allow-list this IP* asks for a
    reason and an expiry (the exact address, or its /24 or /64) and says how many findings it
-   would hide, or that it would be a conflict. Threat IPs, Anomalies and Overview hide the
-   allow-listed findings by default; *Show allow-listed* brings them back, greyed and marked.
+   would hide, or that it would be a conflict. Threat IPs, Anomalies, Overview and Graph hide the
+   allow-listed findings by default; *Show allow-listed* (on each of them) brings them back,
+   greyed and marked.
    Conflicts are listed in a banner. The list is kept with the engine's own storage in the
    browser (never `localStorage`) and is applied to the runs open in the tab; imported reports
    keep the marks they were saved with. Removing every entry gives back the exact report of a

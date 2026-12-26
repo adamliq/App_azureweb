@@ -659,7 +659,11 @@ abbr.wp-basis { text-decoration: none; font-size: 10px; font-weight: 700; border
 .wp-vt-row.wp-al-dim { opacity: .6; }
 .wp-vt-row.wp-al-dim:focus, .wp-vt-row.wp-al-dim:hover { opacity: .85; }
 .wp-btn.sm.wp-al-act { padding: 0 6px; font-size: 11px; }
-.wp-btn.on { background: var(--accent-wash); border-color: var(--accent); }
+.wp-btn.on { background: var(--accent-wash); border-color: var(--accent); font-weight: 600; }
+.wp-btn.on::before { content: "\2713\00a0"; }       /* not colour alone: a check mark and bold text when on */
+@media (forced-colors: active) {
+  .wp-btn.on { outline: 2px solid Highlight; outline-offset: 1px; }
+}
 .wp-al-conf { color: var(--critical); font-weight: 600; }
 .wp-al-banner { align-items: center; gap: 10px; margin-bottom: 0; }
 .wp-modal-wrap { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; }

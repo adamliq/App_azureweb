@@ -138,7 +138,8 @@ export function expiresEpoch(text) {
 /** report.js csvCell (allowlist.csv_cell): quoted when needed and formula-escaped */
 export function csvCell(v) {
   let s = v === null || v === undefined ? "" : String(v);
-  if (s !== "" && FORMULA.includes(s[0]) && !NUMERIC.test(s)) s = `'${s}`;
+  const t = s.replace(/^'+/, "");
+  if (t !== "" && FORMULA.includes(t[0]) && !NUMERIC.test(s)) s = `'${s}`;
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
@@ -306,7 +307,10 @@ function csvCells(line) {
       i = j;
     }
     cell = trim(cell);
-    if (cell.length > 1 && cell[0] === "'" && FORMULA.includes(cell[1])) cell = cell.slice(1);
+    if (cell[0] === "'") {
+      const t = cell.replace(/^'+/, "");
+      if (t !== "" && FORMULA.includes(t[0])) cell = cell.slice(1);
+    }
     cells.push(cell);
     if (i >= n) return cells;
     i++;

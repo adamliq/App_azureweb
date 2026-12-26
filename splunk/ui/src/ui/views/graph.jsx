@@ -17,9 +17,10 @@ import { download } from "../download.js";
 import { investigateQuery } from "../model/lookup.js";
 import { VIEW_CAPS, csvCell, clampNodes } from "../model/report.js";
 import { strictIp } from "../model/timeline.js";
+import { AllowlistToggle, AllowlistBadge } from "../components/Allowlist.jsx";
 import { buildIndex, visible, search, statusText, normFilter, activeCount, shownDegree, nodeRows, linkRows, NODE_COLS, LINK_COLS,
   canvasLabel, clampTime, validScopeId, PRESETS, G_KINDS, G_VERDICTS, G_TYPES, G_TIERS, G_EXEC, G_OUTCOMES, G_AI, G_CISA,
-  G_BASELINE, MAX_NODES_MIN, RISK_MAX } from "../model/graphfilter.js";
+  G_BASELINE, MAX_NODES_MIN, RISK_MAX, IPF } from "../model/graphfilter.js";
 import { VERDICT_LABEL, TYPE_LABEL, TIER_LABEL, EXEC_SHORT, OUTCOME_LABEL, AI_LABEL, CISA_STRENGTH_LABEL, BASELINE_LABEL,
   KIND_LABEL, sigLabel, humanize, patternInfo } from "../labels.js";
 
@@ -294,7 +295,7 @@ export async function graphImage(s, opts, { long = 3840, bg = "#ffffff", text = 
 }
 
 export function GraphView() {
-  const { api, run, render, runOp, focus, setFocus, openSession, openCampaign, toast, setTab, theme, investigate, openIpDrawer = null } = useContext(Ctx);
+  const { api, run, render, runOp, focus, setFocus, openSession, openCampaign, toast, setTab, theme, investigate, openIpDrawer = null, showAl = false } = useContext(Ctx);
   const init = useMemo(() => initialGraphState(graphPref(), run?.window), []);
   const [scope, setScope] = useState(init.scope);
   const [arg, setArg] = useState(init.arg);
@@ -342,7 +343,10 @@ export function GraphView() {
   };
   const clearFilters = () => { clearTimeout(debounce.current); setFilter({}); setApplied({}); };
 
-  const scopeArgs = (sc, a) => ({ scope: sc, entity: sc === "entity" ? a : null, campaign: sc === "campaign" ? a : null, cluster: sc === "cluster" ? a : null });
+  // an applied allow-list: suppressed anomalies stay out of the anomalies and all scopes unless
+  // Show allow-listed is on, as on Anomalies and Threat IPs
+  const scopeArgs = (sc, a) => ({ scope: sc, entity: sc === "entity" ? a : null, campaign: sc === "campaign" ? a : null, cluster: sc === "cluster" ? a : null,
+    ...(run?.allowlist ? { allowlisted: showAl ? "show" : "hide" } : {}) });
   const draw = async (sc = scope, a = arg, { filtered = false } = {}) => {
     if ((sc === "entity" || sc === "campaign" || sc === "cluster") && !a) { toast("Enter an entity, campaign or cluster id first", "warn"); return; }
     try {
@@ -368,6 +372,13 @@ export function GraphView() {
       setFocus((x) => ({ ...x, graph: null }));
     } else if (!data) draw();
   }, [run?.runId, focus.graph]);
+  // Show allow-listed changed: draw the scope again (the open layout stays until then)
+  const alSeen = useRef(showAl);
+  useEffect(() => {
+    if (alSeen.current === showAl) return;
+    alSeen.current = showAl;
+    if (run?.allowlist && data && (scope === "anomalies" || scope === "all")) draw(scope, arg, { filtered: !!data.layoutFiltered });
+  }, [showAl]);
 
   // the hash (#graph?...): scope, filters and view options, written 300 ms after a change
   useEffect(() => {
@@ -567,6 +578,9 @@ export function GraphView() {
   const g = graphRef.current;
   const selN = selIdx !== null && data && selIdx >= 0 && selIdx < data.nodes.id.length ? selIdx : null;
   const sel = selN !== null ? { label: data.nodes.label[selN], nid: data.nodes.id[selN], kind: data.nodes.kind[selN], type: data.nodes.type[selN] || "normal", sid: data.nodes.sid[selN] } : null;
+  // an allow-listed client (clientFacts IPF bits): its badge in the details
+  const selIpf = selN !== null && sel.kind === "client" && data.attrs?.ipf ? data.attrs.ipf[selN] : 0;
+  const selAl = selIpf & IPF.al_conflict ? "conflict" : selIpf & IPF.allowlisted ? "suppressed" : null;
   const selDeg = selN !== null && index ? index.ptr[selN + 1] - index.ptr[selN] : 0;
   // a node the filter or the kind toggles hide is not drawn again through "Show only its neighbours"
   const selShown = selN !== null && (!vis || !!vis.nodes[selN]);
@@ -589,7 +603,8 @@ export function GraphView() {
     <div class={showCanvas ? "wp-graph-info" : "wp-graph-info static"} role="region" aria-label="Node details" data-testid="graph-node-info">
       <div class="wp-card-head"><b class="wp-mono" style={{ wordBreak: "break-all" }}>{sel.label || sel.nid}</b><button class="wp-iconbtn" type="button" onClick={close} aria-label="Close">{"\u2715"}</button></div>
       <dl class="wp-kv" style={{ marginTop: "6px" }}><dt>Kind</dt><dd>{sel.kind}{sel.kind === "session" ? ` (${sel.type})` : ""}</dd><dt>Links</dt><dd>{fmtNum(selDeg)}{deg && deg[selN] !== selDeg ? ` (${fmtNum(deg[selN])} shown)` : ""}</dd>
-        {sel.label && sel.label !== sel.nid && <><dt>Id</dt><dd class="wp-mono wp-small" style={{ wordBreak: "break-all" }}>{sel.nid}</dd></>}</dl>
+        {sel.label && sel.label !== sel.nid && <><dt>Id</dt><dd class="wp-mono wp-small" style={{ wordBreak: "break-all" }}>{sel.nid}</dd></>}
+        {selAl && <><dt>Allow-list</dt><dd data-testid="graph-node-al"><AllowlistBadge mark={selAl} /></dd></>}</dl>
       {showCanvas && labelled !== null && selDeg + 1 > labelled && <div class="wp-small wp-muted" style={{ margin: "4px 0" }}>{fmtNum(labelled)} of {fmtNum(selDeg + 1)} labels shown; hover a node for the rest.</div>}
       <div class="wp-row" style={{ marginTop: "6px" }}>
         {sel.sid && <button class="wp-btn sm primary" type="button" onClick={() => openSession(sel.sid)}>Open session</button>}
@@ -681,6 +696,11 @@ export function GraphView() {
         </fieldset>
       </div>}
       <p class="wp-small wp-gf-status" role="status" aria-live="polite" data-testid="graph-status">{status}</p>
+      {run?.allowlist && data?.allowlist && <div class="wp-row wp-small" style={{ margin: "0 0 6px" }} data-testid="graph-al">
+        <span class={showAl ? "" : "wp-muted"}>{showAl ? "Allow-listed anomalies are drawn." : data.allowlist.hidden > 0
+          ? `${fmtNum(data.allowlist.hidden)} allow-listed ${data.allowlist.hidden === 1 ? "anomaly is" : "anomalies are"} not drawn (on the IP allow-list, no conflict).`
+          : "No allow-listed anomaly is hidden in this scope."}</span>
+        <AllowlistToggle n={run.allowlist.suppressed?.anomalies || 0} /></div>}
       {cold && data && scope === "anomalies" && (data.matched ?? data.sessions) < 20 && <div class="wp-small wp-muted" data-testid="graph-suggest-all">
         Few sessions are flagged without a baseline. <button class="wp-link" type="button" onClick={() => { setScope("all"); draw("all", ""); }}>Show all sessions</button></div>}
       {glError && <div class="wp-banner info">{glError} The graph is shown as a table instead.</div>}

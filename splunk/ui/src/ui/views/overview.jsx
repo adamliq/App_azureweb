@@ -3,7 +3,7 @@
 import { useContext, useMemo, useState } from "preact/hooks";
 import { Ctx, NoRun } from "../app.jsx";
 import { Card, Tile, useAsync, ErrorNote } from "../components/basic.jsx";
-import { AllowlistBanners } from "../components/Allowlist.jsx";
+import { AllowlistBanners, AllowlistToggle } from "../components/Allowlist.jsx";
 import { Chart, histogramOption, timelineOption, rankedBarsOption, heatmapOption, classifySeriesOption } from "../charts.jsx";
 import { fmtNum } from "../format.js";
 import { TABLES, sourceLabel, SOURCE_NOTE, EXEC_LABEL, TIER_LABEL, UNKNOWN_REASON_LABEL, CLASSIFY_NOTE } from "../labels.js";
@@ -113,7 +113,9 @@ export function OverviewView() {
         {tg ? <Tile label="Emerging archetypes" value={NA} note="not evaluated (targeted run)" />
           : <Tile label="Emerging archetypes" value={fmtNum(run.emerging)} note={`${fmtNum(run.vanished)} vanished`} onClick={() => setTab("patterns")} />}
       </div>
-      {run.allowlist && <div style={{ marginTop: "10px" }}><AllowlistBanners info={run.allowlist} what="anomalies" hidden={run.allowlist.suppressed.anomalies} onInvestigate={investigate} /></div>}
+      {run.allowlist && <div style={{ marginTop: "10px" }}><AllowlistBanners info={run.allowlist} what="anomalies" hidden={run.allowlist.suppressed.anomalies} onInvestigate={investigate} />
+        {run.allowlist.suppressed.anomalies > 0 && <div class="wp-row wp-small" style={{ marginTop: "6px" }} data-testid="ov-al-toggle"><AllowlistToggle n={run.allowlist.suppressed.anomalies} />
+          <span class="wp-muted">{showAl ? "The charts below include them; the tiles above never count them." : "The charts below leave them out."}</span></div>}</div>}
       <ErrorNote error={ov.error} />
       {!api.can("overview") && <div class="wp-banner info">The browser engine does not serve the overview charts for this run yet.</div>}
       {opts && <div class="wp-grid cols-2">

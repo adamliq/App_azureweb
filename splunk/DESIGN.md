@@ -3786,13 +3786,13 @@ suppression and conflicts, parity). `engine/allowlist.js` is the byte-identical 
 | Where | What |
 |---|---|
 | Settings, IP allow-list card (`components/Allowlist.jsx`) | the table (address or range, reason, expiry with its status against the open run's window end, findings hidden in the open run), filter, 100-row pages; add form with validation and the hint for host bits; Edit, Remove (confirmed), Clear all (confirmed); Import... and Paste... open the preview; Export CSV / text / JSON and Copy; the open run's conflicts |
-| Import preview (modal) | format (auto, csv, txt, json), Merge or Replace, counts (added, changed, removed, unchanged), errors and warnings per line in tables (Apply disabled while there is any error, said in an `aria-live` line), a /16-/23 or /48-/63 range needs an explicit confirmation, "Applies to N open runs" |
-| Data | a `.csv`, `.txt` or `.json` whose name matches `(allow|white)[-_. ]?list` opens the same preview (IR content and reports keep their own rules: a `.json` must hold `entries` and no `anomalies`) |
+| Import preview (modal) | format (auto, csv, txt, json), Merge or Replace, counts (added, changed, removed, unchanged), errors and warnings per line in tables (Apply disabled while there is any error, said in an `aria-live` line, and while a new preview loads after a format or mode change), a /16-/23 or /48-/63 range needs an explicit confirmation (asked again after a format or mode change), "Applies to N open runs" |
+| Data | a `.csv`, `.txt` or `.json` whose name matches `(allow|white)[-_. ]?list` opens the same preview (IR content and reports keep their own rules: a `.json` must hold `entries` and no `anomalies`); several dropped together: the first opens, the others are named in an error (one preview at a time) |
 | Threat IPs | an Allow-list column with *Allow-list this IP* (or Remove) per row; the dialog offers the exact address or its /24 (/64), reason (required) and expiry (none, 30, 90 days, a date), previews the findings it would hide and says when it would be a conflict instead; the verdict cell carries an *Allow-listed* or *Allow-listed, conflict* badge (text, not colour only) |
 | Investigate | a banner: the entry, its reason and expiry, what is hidden, the conflict, Remove; or *Allow-list this IP* |
-| Threat IPs, Anomalies, Overview | suppressed findings are hidden by default and left out of the verdict tiles, with a note ("N allow-listed addresses not counted"); *Show allow-listed (N)* (`aria-pressed`, kept for the tab, not stored) brings them back greyed and sorted last; a conflict banner lists the conflicting addresses with their reasons and opens Investigate |
+| Threat IPs, Anomalies, Overview | suppressed findings are hidden by default and left out of the verdict tiles and the filter counts, with a note ("N allow-listed addresses not counted"); *Show allow-listed (N)* (`aria-pressed`, a check mark and bold when on, an outline in forced colours; kept for the tab, not stored) brings them back greyed and sorted last; a conflict banner lists the conflicting addresses with what each hits (the entry's reason is in Investigate and the Settings card) and opens Investigate |
+| Graph | the anomalies and all scopes leave out suppressed anomalies (a client is flagged only through a shown anomaly), with a note and the same toggle; entity, campaign and cluster scopes draw everything; an allow-listed client's details carry the badge (the `allowlisted` and `al_conflict` client bits in `IPF`) |
 | Campaigns | never hidden; an "N members" allow-listed badge (conflict variant) |
-| Graph | the `allowlisted` and `al_conflict` client bits in `IPF` |
 
 ### 27.3 Tests
 
@@ -3802,4 +3802,7 @@ digests, export bytes, re-apply, clear restores the canonical report, untrusted 
 `test/browser/allowlist.spec.cjs` (add from Threat IPs, hidden and the toggle, the ARTEX
 conflict, the Investigate banner, remove restores the canonical sha256; import errors, Merge and
 Replace, export bytes equal to the Python CLI's, a `whitelist.csv` drop, persistence across a
-reload with no address in web storage or engine events).
+reload with no address in web storage or engine events); `test/browser/allowlist_ux.spec.cjs`
+(the "What to allow-list" group ARIA, focus back to a usable control after Paste preview and
+Clear all, a time-of-day expiry kept by Edit, a cleared date refused, two files dropped at once,
+the Overview and Graph toggles).

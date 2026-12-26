@@ -393,12 +393,14 @@ The IP allow-list holds addresses you trust (a contracted scanner, a partner NAT
 monitoring service), each with a **reason** and an optional **expiry**. Allow-listed addresses
 are still analysed and shown with their true scores, marked *Allow-listed*; their findings are
 left out of the verdict tiles, the Threat IPs ranking and the counts, and are hidden by default
-in Threat IPs, Anomalies and Overview, with a note ("N allow-listed addresses not counted").
-*Show allow-listed* brings them back, greyed and sorted last.
+in Threat IPs, Anomalies, Overview (its charts) and Graph (the anomalies and all scopes), with
+a note ("N allow-listed addresses not counted"). *Show allow-listed*, on each of those pages,
+brings them back, greyed and sorted last.
 
 * **Never hidden: conflicts.** An allow-listed address that hits a CISA indicator, threat
   intelligence (including the Splunk context feed) or a full kill chain stays visible and is
-  listed in a conflict banner, with the entry's reason. Campaigns are never hidden; they get an
+  listed in a conflict banner with what it hits (CISA, threat intel, kill chain); the entry's
+  reason is shown in Investigate and in the Settings card's conflict list. Campaigns are never hidden; they get an
   "N members allow-listed" badge.
 * **Add one.** On **Threat IPs** (the Allow-list column) or in **Investigate**, *Allow-list this
   IP* asks for the exact address or its /24 (/64 for IPv6), a reason (required) and an expiry

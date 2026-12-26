@@ -257,6 +257,7 @@ export function DataView() {
 
   const onFiles = async (fileList) => {
     const files = [...fileList];
+    let alOpen = null;                  // one import preview at a time (a single dialog slot)
     for (const f of files) {
       const head = new TextDecoder().decode(new Uint8Array(await f.slice(0, 4096).arrayBuffer()));
       const kind = classifyFile(f.name, head);
@@ -264,6 +265,8 @@ export function DataView() {
         if (kind === "allowlist") {
           // the same import preview as Settings (Merge by default); nothing changes until Apply
           if (!api.has("allowlistPreview") || !alAsk) throw new Error(`${f.name}: an IP allow-list ${NEEDS_ENGINE.toLowerCase()}`);
+          if (alOpen !== null) throw new Error(`${f.name}: not imported. One IP allow-list file at a time: ${alOpen} is open for preview; drop or import ${f.name} after it.`);
+          alOpen = f.name;
           alAsk({ kind: "import", src: await importSource(f) });
         } else if (kind === "ctx_input") {
           // "Load context input": a Splunk context input onto the open run (design ctx 2, 6.6)
@@ -295,7 +298,7 @@ export function DataView() {
           if (!api.has("importFiles")) throw new Error(`${f.name}: analysing IR files ${NEEDS_ENGINE.toLowerCase()}`);
           const data = await f.arrayBuffer();
           await job("importFiles", () => api.call("importFiles", { files: [{ name: f.name, data }] }, { transfer: [data] }));
-        } else throw new Error(`${f.name}: not an IR, report, state, config or allow-list file (name contains allowlist)`);
+        } else throw new Error(`${f.name}: not an IR, report, state, config or allow-list file (name contains allowlist or whitelist)`);
       } catch (e) { toast(e.message, "error"); }
     }
   };

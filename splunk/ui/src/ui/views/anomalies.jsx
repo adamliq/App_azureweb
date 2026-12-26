@@ -74,7 +74,7 @@ export function AnomaliesView() {
   const selected = focus.session;
 
   useEffect(() => { if (focus.filter || focus.pattern) setFocus((f) => ({ ...f, filter: null, pattern: null })); }, []);
-  const facets = useAsync(() => (run && api.can("facets") ? api.q("facets") : null), [run?.runId, alGen]);
+  const facets = useAsync(() => (run && api.can("facets") ? api.q("facets", alInfo ? { allowlisted: showAl ? "show" : "hide" } : {}) : null), [run?.runId, alGen, showAl]);
 
   useEffect(() => {
     if (!selected || !run) { setDetail(null); return undefined; }

@@ -126,6 +126,27 @@ test("ReportModel with the demo allow-list: suppressed out of verdicts and the d
   assert.ok(firstSup > 0 && al.slice(firstSup).every((x) => x === "suppressed"), "shown again, suppressed sort last");
   assert.equal(m.anomalies({ filter: { allowlisted: "conflict" }, limit: 5000 }).columns.allowlist.every((x) => x === "conflict"), true);
   assert.ok(m.facets().allowlisted.some(([k]) => k === "suppressed"));
+  // the filter counts follow the table: hidden suppressed anomalies are not counted (shown again with the toggle)
+  const vsum = (f) => f.verdicts.reduce((a, [, n]) => a + n, 0);
+  assert.equal(vsum(m.facets()), hide.total);
+  assert.equal(vsum(m.facets({ allowlisted: "show" })), show.total);
+  assert.deepEqual(m.facets({ allowlisted: "show" }).allowlisted, m.facets().allowlisted, "the allowlisted facet counts every mark");
+  for (const [v, n] of m.facets().verdicts) assert.equal(m.anomalies({ filter: { verdict: v }, limit: 5000 }).total, n, `verdict ${v}`);
+  // Graph: the anomalies and all scopes leave suppressed anomalies out unless shown; drill-ins draw everything
+  const sup = r.anomalies.filter((a) => markOf(a) === "suppressed");
+  const supSids = new Set(sup.map((a) => a.session_id));
+  const gh = m.graph({ scope: "anomalies" });
+  const gs = m.graph({ scope: "anomalies", allowlisted: "show" });
+  assert.equal(gh.allowlist.hidden, sup.length);
+  assert.equal(gs.allowlist.hidden, 0);
+  assert.ok(!gh.nodes.sid.some((x) => x && supSids.has(x)), "no suppressed session drawn by default");
+  assert.ok(gs.nodes.sid.some((x) => x && supSids.has(x)), "shown again with the toggle");
+  assert.deepEqual(plain.graph({ scope: "anomalies" }).nodes, gs.nodes, "shown: the same graph as without a list");
+  assert.ok(!("allowlist" in plain.graph({ scope: "anomalies" })), "no list: no allowlist key");
+  assert.equal(m.graph({ scope: "all" }).allowlist.hidden, sup.length);
+  const scope = m.graph({ scope: "entity", entity: m.rows.find((x) => supSids.has(x.sid)).entity });
+  assert.ok(!("allowlist" in scope) && scope.nodes.sid.some((x) => x && supSids.has(x)), "an entity drill-in draws everything");
+  assert.ok(m.graphFacets({ scope: "anomalies" }).scope_total < m.graphFacets({ scope: "anomalies", allowlisted: "show" }).scope_total);
   const head = m.exportRun({ format: "csv" }).text.split("\r\n")[0];
   assert.ok(head.endsWith(",allowlist"));
   assert.equal(m.exportRun({ format: "csv" }).text.split("\r\n").length, csv0.split("\r\n").length, "the export keeps every anomaly");

@@ -39,7 +39,7 @@ export function AllowlistBadge({ mark, why = null }) {
   return <span class="wp-tag wp-al-badge" data-testid="al-badge" title="On the IP allow-list: left out of verdicts, rankings and alerts">{AL_TEXT.badge}</span>;
 }
 
-/** The global "Show allow-listed (N)" toggle (Anomalies, Threat IPs, Campaigns); page memory only */
+/** The global "Show allow-listed (N)" toggle (Overview, Anomalies, Threat IPs, Graph); page memory only */
 export function AllowlistToggle({ n }) {
   const { showAl, setShowAl } = useContext(Ctx);
   const label = `Show allow-listed (${fmtNum(n || 0)})`;
@@ -67,11 +67,17 @@ export function AllowlistBanners({ info, what = "addresses", hidden = null, onIn
   );
 }
 
-/** A modal dialog: focus trap, Esc closes, focus goes back to the opener */
-export function Modal({ title, onClose, children, testid = "al-dialog", wide = false }) {
+/** Can focus go back to this element (still in the page, shown, enabled, not the body)? */
+const canRefocus = (el) => !!el && el !== document.body && el.isConnected && !el.disabled && el.getClientRects().length > 0;
+
+/** A modal dialog: focus trap, Esc closes, focus goes back to the opener, else to returnTo() (an
+ * element), else to the page panel; never to the body (a removed or disabled opener) */
+export function Modal({ title, onClose, children, testid = "al-dialog", wide = false, returnTo = null }) {
   const box = useRef(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
+  const backRef = useRef(returnTo);
+  backRef.current = returnTo;
   useEffect(() => {
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const first = focusablesOf(box.current).find((x) => x.tagName !== "BUTTON" || !x.classList.contains("x")) || box.current;
@@ -85,7 +91,8 @@ export function Modal({ title, onClose, children, testid = "al-dialog", wide = f
     document.addEventListener("keydown", onKey, true);
     return () => {
       document.removeEventListener("keydown", onKey, true);
-      const to = opener && opener.isConnected ? opener : document.getElementById("wp-panel");
+      const back = backRef.current?.() || null;
+      const to = canRefocus(opener) ? opener : canRefocus(back) ? back : document.getElementById("wp-panel");
       to?.focus?.({ preventScroll: true });
     };
   }, []);
@@ -101,15 +108,23 @@ export function Modal({ title, onClose, children, testid = "al-dialog", wide = f
   );
 }
 
-/** Expiry choice: none, 30 or 90 days, or a date */
+/**
+ * Expiry choice: none, 30 or 90 days, or a date. An expiry with a time of day (from an import) is
+ * kept as it is, and keeps its time when only the date is changed. A cleared date is "" (not
+ * null, which means never): the forms refuse it until a date is chosen or "never" is picked.
+ */
 function ExpiryField({ value, onChange, id }) {
   const [kind, setKind] = useState(value ? "date" : "none");
   const set = (k) => { setKind(k); onChange(k === "none" ? null : k === "30" ? dayPlus(30) : k === "90" ? dayPlus(90) : value || dayPlus(30)); };
+  const day = value ? value.slice(0, 10) : "";
+  const time = value && value.length > 10 ? value.slice(10) : "";
   return (
     <span class="wp-row" style={{ gap: "6px" }}>
       <label class="wp-field">Expires<select value={kind} onChange={(e) => set(e.target.value)} aria-label="Expires" data-testid={`${id}-expires`}>
         <option value="none">never</option><option value="30">in 30 days</option><option value="90">in 90 days</option><option value="date">on a date</option></select></label>
-      {kind !== "none" && <label class="wp-field">Date (UTC)<input type="date" value={value || ""} onInput={(e) => onChange(e.target.value || null)} data-testid={`${id}-date`} /></label>}
+      {kind !== "none" && <label class="wp-field">Date (UTC)<input type="date" value={day} aria-invalid={day ? "false" : "true"}
+        onInput={(e) => onChange(e.target.value ? e.target.value + time : "")} data-testid={`${id}-date`} /></label>}
+      {kind !== "none" && time && <span class="wp-small wp-muted" data-testid={`${id}-time`}>at {time.slice(1).replace(/Z$/, "")} UTC</span>}
     </span>
   );
 }
@@ -125,7 +140,7 @@ export function AllowIpDialog({ ip, onClose, entry = null }) {
   const [choice, setChoice] = useState(entry ? "custom" : "exact");
   const [text, setText] = useState(entry ? display(entry.net) : ip);
   const [reason, setReason] = useState(entry?.reason || "");
-  const [expires, setExpires] = useState(entry?.expires ? entry.expires.slice(0, 10) : null);
+  const [expires, setExpires] = useState(entry?.expires || null);
   const [ack, setAck] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(null);
@@ -147,9 +162,9 @@ export function AllowIpDialog({ ip, onClose, entry = null }) {
   return (
     <Modal title={entry ? "Edit allow-list entry" : "Allow-list this IP"} onClose={() => onClose(false)} testid="al-ip-dialog">
       <div class="wp-al-form">
-        {!entry && <div class="wp-seg" role="radiogroup" aria-label="What to allow-list">
-          <button type="button" role="radio" aria-checked={choice === "exact" ? "true" : "false"} aria-pressed={choice === "exact" ? "true" : "false"} onClick={() => pick("exact")}>Exact address</button>
-          {wide && <button type="button" role="radio" aria-checked={choice === "wide" ? "true" : "false"} aria-pressed={choice === "wide" ? "true" : "false"} onClick={() => pick("wide")}>Its range {wide.slice(wide.indexOf("/"))}</button>}
+        {!entry && <div class="wp-seg" role="group" aria-label="What to allow-list">
+          <button type="button" aria-pressed={choice === "exact" ? "true" : "false"} onClick={() => pick("exact")}>Exact address</button>
+          {wide && <button type="button" aria-pressed={choice === "wide" ? "true" : "false"} onClick={() => pick("wide")}>Its range {wide.slice(wide.indexOf("/"))}</button>}
         </div>}
         <label class="wp-field">IP or CIDR<input class="wp-mono" value={text} onInput={(e) => { setText(e.target.value); setChoice("custom"); setAck(false); }} disabled={!!entry}
           aria-invalid={chk.code ? "true" : "false"} aria-describedby="al-ip-err" data-testid="al-ip-input" /></label>
@@ -257,10 +272,13 @@ export function ImportDialog({ src, onClose }) {
   const [format, setFormat] = useState("auto");
   const [mode, setMode] = useState("merge");
   const [ack, setAck] = useState(false);
+  // a new preview needs a new acknowledgement of its broad ranges
+  useEffect(() => { setAck(false); }, [format, mode]);
   const [busy, setBusy] = useState(false);
   const args = () => ({ ...(src.data ? { data: src.data } : { text: src.text }), name: src.name || null, format: format === "auto" ? null : format, mode });
   const pv = useAsync(() => api.call("allowlistPreview", args()), [format, mode, src]);
-  const p = pv.data;
+  // while a new preview loads (format or mode changed) the old one is not shown or applied
+  const p = pv.loading ? null : pv.data;
   const nErr = p ? p.errors.length + (p.errors_more || 0) : 0;
   const broad = p?.coverage?.broad || 0;
   const can = p && !nErr && p.diff && (!broad || ack) && !busy;
@@ -280,7 +298,7 @@ export function ImportDialog({ src, onClose }) {
     <Modal title={<>Import IP allow-list{src.name ? <>: <span class="wp-mono">{src.name}</span></> : null}</>} onClose={() => onClose(false)} testid="al-import" wide>
       <div class="wp-row">
         <label class="wp-field">Format<select value={format} onChange={(e) => setFormat(e.target.value)} data-testid="al-import-format" aria-label="Format">
-          <option value="auto">Auto ({p?.format || "detect"})</option><option value="csv">CSV</option><option value="txt">Text (one per line)</option><option value="json">JSON</option></select></label>
+          <option value="auto">Auto ({p?.format || pv.data?.format || "detect"})</option><option value="csv">CSV</option><option value="txt">Text (one per line)</option><option value="json">JSON</option></select></label>
         <span class="wp-seg" role="group" aria-label="Merge or replace">
           <button type="button" aria-pressed={mode === "merge" ? "true" : "false"} onClick={() => setMode("merge")} data-testid="al-mode-merge">Merge</button>
           <button type="button" aria-pressed={mode === "replace" ? "true" : "false"} onClick={() => setMode("replace")} data-testid="al-mode-replace">Replace</button></span>
@@ -371,6 +389,8 @@ export function AllowlistCard() {
   const [rm, setRm] = useState(null);
   const [clear, setClear] = useState(false);
   const fileRef = useRef(null);
+  const pasteRef = useRef(null);
+  const importRef = useRef(null);
   const info = useAsync(() => (run && api.can("allowlistInfo") ? api.q("allowlistInfo") : null), [run?.runId, alGen]);
   const ri = info.data;
   if (!api.has("allowlistGet")) return <Card title={AL_TEXT.name} sub={AL_TEXT.sub}><p class="wp-muted">Needs the browser engine.</p></Card>;
@@ -380,6 +400,7 @@ export function AllowlistCard() {
   const pages = Math.max(1, Math.ceil(shown.length / PAGE));
   const pg = Math.min(page, pages - 1);
   const we = run?.window?.end && typeof run.window.end === "string" ? expiresEpoch(run.window.end.replace(/\.\d+Z$/, "Z")) : null;
+  const reasonOf = new Map(entries.map((e) => [e.net, e.reason]));
   const hitOf = new Map((ri?.hits || []).map((h) => [h.net, h]));
   const confOf = new Map();
   for (const c of ri?.conflicts || []) confOf.set(c.net, (confOf.get(c.net) || 0) + 1);
@@ -413,9 +434,9 @@ export function AllowlistCard() {
         {differs && <div class="wp-banner info" data-testid="al-differs">Allow-list applied when this report was made (digest {run.allowlist.digest.slice(0, 8)}{"\u2026"}); your current list differs. {AL_TEXT.readOnly}</div>}
         {run?.readOnly && !run.allowlist && entries.length > 0 && <div class="wp-banner info">{AL_TEXT.readOnly}</div>}
         <div class="wp-row" style={{ marginBottom: "8px" }}>
-          <button class="wp-btn" type="button" onClick={() => fileRef.current?.click()} data-testid="al-import-btn">Import{"\u2026"}</button>
+          <button class="wp-btn" type="button" ref={importRef} onClick={() => fileRef.current?.click()} data-testid="al-import-btn">Import{"\u2026"}</button>
           <input ref={fileRef} type="file" accept=".csv,.txt,.json" style={{ display: "none" }} onChange={pick} aria-label="Allow-list file to import" data-testid="al-file" />
-          <button class="wp-btn" type="button" onClick={() => setPaste("")} data-testid="al-paste-btn">Paste{"\u2026"}</button>
+          <button class="wp-btn" type="button" ref={pasteRef} onClick={() => setPaste("")} data-testid="al-paste-btn">Paste{"\u2026"}</button>
           <span class="wp-small wp-muted">Export</span>
           <button class="wp-btn sm" type="button" onClick={() => exp("csv")} data-testid="al-export-csv">CSV</button>
           <button class="wp-btn sm" type="button" onClick={() => exp("txt")} data-testid="al-export-txt">Text</button>
@@ -425,7 +446,7 @@ export function AllowlistCard() {
         </div>
         {paste !== null && <div class="wp-row" style={{ alignItems: "flex-end" }}>
           <label class="wp-field" style={{ flex: "1 1 320px" }}>Paste a list (CSV, one address per line, or JSON)<textarea rows={5} value={paste} onInput={(e) => setPaste(e.target.value)} data-testid="al-paste" /></label>
-          <button class="wp-btn" type="button" disabled={!paste.trim()} onClick={() => { alAsk({ kind: "import", src: { name: null, text: paste } }); setPaste(null); }} data-testid="al-paste-preview">Preview</button>
+          <button class="wp-btn" type="button" disabled={!paste.trim()} onClick={() => { pasteRef.current?.focus(); alAsk({ kind: "import", src: { name: null, text: paste } }); setPaste(null); }} data-testid="al-paste-preview">Preview</button>
           <button class="wp-btn" type="button" onClick={() => setPaste(null)}>Cancel</button></div>}
         <h3>Add an address or range</h3>
         <div class="wp-row" style={{ alignItems: "flex-end" }}>
@@ -434,7 +455,7 @@ export function AllowlistCard() {
           <ExpiryField value={expires} onChange={setExpires} id="al-add" />
           <button class="wp-btn primary" type="button" disabled={!canAdd} onClick={add} data-testid="al-add-save">Add</button>
         </div>
-        <div id="al-add-err" class="wp-small wp-warntext" aria-live="polite" data-testid="al-add-err">{ip.trim() && chk.code ? codeText(chk.code) : ""}</div>
+        <div id="al-add-err" class="wp-small wp-warntext" aria-live="polite" data-testid="al-add-err">{ip.trim() && chk.code ? codeText(chk.code) : expires !== null && expiresEpoch(expires) === null ? codeText("expires") : ""}</div>
         {chk.broad && <label class="wp-check wp-small wp-warntext"><input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} data-testid="al-add-broad" />{codeText("broad")}: I want to allow-list this whole range.</label>}
         <div class="wp-row" style={{ margin: "10px 0 6px" }}>
           <input class="wp-input" type="search" placeholder="Filter address or reason" value={q} onInput={(e) => { setQ(e.target.value); setPage(0); }} aria-label="Filter the allow-list" style={{ flex: "1 1 220px" }} />
@@ -459,7 +480,7 @@ export function AllowlistCard() {
           : <p class="wp-muted" data-testid="al-empty">The list is empty. Add an address, import a file (CSV, text or JSON) or use Allow-list this IP on Threat IPs or Investigate.</p>}
         {ri && ri.conflicts.length > 0 && <div style={{ marginTop: "8px" }} data-testid="al-card-conflicts"><h3>Conflicts in the open run</h3>
           <ul class="wp-small" style={{ margin: "0 0 0 18px", padding: 0 }}>{ri.conflicts.slice(0, 50).map((c) => <li key={c.ip}>
-            <button class="wp-link wp-mono" type="button" onClick={() => investigate(c.ip)}>{c.ip}</button> ({display(c.net)}): {conflictText(c.why)}</li>)}</ul></div>}
+            <button class="wp-link wp-mono" type="button" onClick={() => investigate(c.ip)}>{c.ip}</button> ({display(c.net)}{reasonOf.get(c.net) ? <>: {reasonOf.get(c.net)}</> : null}): {conflictText(c.why)}</li>)}</ul></div>}
         <p class="wp-small wp-muted" style={{ marginTop: "8px" }}>
           Expiry is checked against the end of each run's window, not today. Different from Configuration's allow_cidrs (--allow-file), whose traffic is not analysed at all.
           Files: CSV with an ip (or cidr, address, net) column and optional reason and expires; text with one ITEM [expires=YYYY-MM-DD] [# reason] per line; or the JSON export. At most {fmtNum(al?.limits?.entries || 10000)} entries, 1 MiB.
@@ -467,7 +488,7 @@ export function AllowlistCard() {
       </div>
       {edit && <AllowIpDialog ip={display(edit.net)} entry={edit} onClose={() => setEdit(null)} />}
       {rm && <RemoveDialog entry={rm} onClose={() => setRm(null)} />}
-      {clear && <Modal title="Clear the IP allow-list" onClose={() => setClear(false)} testid="al-clear-dialog">
+      {clear && <Modal title="Clear the IP allow-list" onClose={() => setClear(false)} testid="al-clear-dialog" returnTo={() => importRef.current}>
         <p>Remove all {fmtNum(entries.length)} entries? Every finding counts again in the open analyses. Export the list first if you may want it back.</p>
         <div class="wp-row" style={{ justifyContent: "flex-end" }}><button class="wp-btn" type="button" onClick={() => setClear(false)}>Cancel</button>
           <button class="wp-btn danger" type="button" data-testid="al-clear-confirm" onClick={async () => { try { const r = await alSet({ clear: true }); if (r?.saved) toast("The IP allow-list is empty", "info"); } catch (e) { toast(e.message, "error"); } setClear(false); }}>Clear all</button></div>

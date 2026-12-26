@@ -159,9 +159,11 @@ def expires_epoch(text) -> int | None:
 
 def csv_cell(v) -> str:
     """report.js csvCell: quoted when needed, formula-escaped (a leading = + - @ TAB CR gets a
-    "'" unless the cell is a plain number)."""
+    "'" unless the cell is a plain number). A cell that is already "'"s before a formula
+    character gets one more, so _csv_cells reads it back unchanged."""
     s = "" if v is None else str(v)
-    if s and s[0] in _FORMULA and not _NUMERIC.fullmatch(s):
+    t = s.lstrip("'")
+    if t and t[0] in _FORMULA and not _NUMERIC.fullmatch(s):
         s = "'" + s
     if any(c in s for c in '",\r\n'):
         s = '"' + s.replace('"', '""') + '"'
@@ -292,7 +294,8 @@ def _split_lines(text: str) -> list[str]:
 
 def _csv_cells(line: str):
     """The cells of one CSV record on one line (RFC 4180 quoting), or None on a quote error.
-    Cells are trimmed of ASCII whitespace; one "'" before a formula character is removed."""
+    Cells are trimmed of ASCII whitespace; one "'" of a run of "'"s before a formula character
+    is removed (csv_cell adds it)."""
     cells = []
     i, n = 0, len(line)
     while True:
@@ -329,7 +332,7 @@ def _csv_cells(line: str):
                 return None
             i = j
         cell = _trim(cell)
-        if len(cell) > 1 and cell[0] == "'" and cell[1] in _FORMULA:
+        if cell[:1] == "'" and cell.lstrip("'")[:1] in tuple(_FORMULA):
             cell = cell[1:]
         cells.append(cell)
         if i >= n:
@@ -478,7 +481,9 @@ def _parse_json(text: str, out: _Out) -> None:
         out.fatal("json", MESSAGES["json_depth"])
         return
     try:
-        doc = json.loads(text, parse_constant=_no_constant)
+        # every number a double, as JSON.parse reads it: no int digit limit (a 5000-digit
+        # literal is a ValueError for int() but a number for the browser engine)
+        doc = json.loads(text, parse_constant=_no_constant, parse_int=float)
     except (ValueError, RecursionError):
         out.fatal("json")
         return
@@ -1102,10 +1107,16 @@ PARSE_CASES = [
     (("hex", "3230332e302e3131332e3720ff0a"), None, "bad.txt"),
     (("hex", "1f8b0800"), None, "x.csv.gz"),
     (("hex", ""), None, "empty.txt"),
+    ('{"version":1,"entries":[{"ip":"1.2.3.4","reason":"r"}],"x":' + "1" * 5000 + "}", None, "big.json"),
+    ('{"version": 1, "entries": [], "x": -' + "9" * 5000 + "}", None, "big2.json"),
+    ('{"version": 1' + "0" * 4400 + ', "entries": []}', None, "big3.json"),
+    ("ip,reason\r\n203.0.113.7,''=SUM(A1)\r\n203.0.113.8,'=x\r\n203.0.113.9,'''-1\r\n"
+     "203.0.113.10,'-1\r\n203.0.113.11,''\r\n", None, "quotes.csv"),
 ]
 
 _CELLS = ["", "a", "=1+1", "+x", "-x", "@x", "\tx", "\rx", "-1", "-1.5", "1e5", "-2E-3", "+1",
-          "'=x", 'a"b', "a,b", "a\nb", "a\r", "=", "-", "1.", "\u00e9", "=\u00e9"]
+          "'=x", "''=x", "'-1", "''@", "'", "''", "'a", 'a"b', "a,b", "a\nb", "a\r", "=", "-", "1.",
+          "\u00e9", "=\u00e9"]
 _EXPIRES = ["2027-01-31", "2027-01-31T18:00:00Z", "2000-01-01", "2999-12-31T23:59:59Z",
             "2028-02-29", "2027-02-29", "2026-12-14", "2026-12-14T23:59:56Z", "2026-12-13",
             "1970-01-01", "2027-13-01", "2027-00-10", "2027-01-00", "2027-01-31T23:60:00Z",

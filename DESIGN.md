@@ -6367,19 +6367,21 @@ sha256 of `net TAB expires TAB reason` lines (`added` left out).
 
 | Format | Grammar | Export |
 |---|---|---|
-| CSV (`.csv`) | a header with `ip`/`cidr`/`address`/`net` (ASCII case-insensitive, any order), optional `reason`, `expires`, `added`; RFC 4180 quotes on one line; one `'` before `= + - @ TAB CR` stripped | `ip,reason,expires`, CRLF, every cell through `csv_cell` (the twin of `report.js` `csvCell`) |
+| CSV (`.csv`) | a header with `ip`/`cidr`/`address`/`net` (ASCII case-insensitive, any order), optional `reason`, `expires`, `added`; RFC 4180 quotes on one line; one `'` of a run of `'` before `= + - @ TAB CR` stripped | `ip,reason,expires`, CRLF, every cell through `csv_cell` (`report.js` `csvCell`, plus one more `'` before a cell that already is `'`s and a formula character) |
 | Text (`.txt`, or anything else) | `ITEM [expires=DATE] [# reason]`; `#` at the start of a line is a comment; ASCII whitespace separates | a `# webprint IP allow-list v1 — N entries — sha256 …` header, LF |
 | JSON (`.json`, or text starting with `{`) | `{"version": 1, "entries": [{"ip", "reason", "expires", "added"}]}`; `generator` and `digest` ignored (a digest mismatch warns) | `json.dumps(indent=1, sort_keys=True, ensure_ascii=False)` + LF |
 
-A `.txt` file whose first line is a CSV header is read as CSV. The round trip is exact except for
-a reason that itself starts with an apostrophe and a formula character (`'=x` re-imports as
-`=x`).
+A `.txt` file whose first line is a CSV header is read as CSV. The round trip is exact, a reason
+that itself starts with apostrophes and a formula character included (`'=x` exports as `''=x`
+and re-imports as `'=x`).
 
 Limits (both engines; whole-file errors leave no entries): 1 MiB (`too_large`), strict UTF-8
 with one BOM removed (`encoding`), 20,000 lines (`too_many_lines`), 1,024 bytes per line
 (`too_long`, that line), 10,000 entries after a merge (`too_many`), 200 errors and 200 warnings
 listed (`errors_more`, `warnings_more`). Lines split on LF only, one trailing CR stripped. JSON
-is checked for nesting deeper than 3 levels before parsing (`json`), `NaN`/`Infinity` are
+is checked for nesting deeper than 3 levels before parsing (`json`), every number is read as a
+double as `JSON.parse` reads it (Python `parse_int=float`: no 4,300-digit integer limit, so a
+5,000-digit number is the same unknown key or `field_type` in both engines), `NaN`/`Infinity` are
 refused, `version` must be the number 1 (not `true`), duplicate keys keep the last value (as
 `JSON.parse`), and `__proto__`, `constructor` or `prototype` refuse the file (top level) or the
 entry (`forbidden_key`). The JS engine reads parsed JSON with own-property checks only and builds

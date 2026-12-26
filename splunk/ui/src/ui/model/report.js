@@ -260,15 +260,34 @@ export class ReportModel {
     return a ? this._ipIdx.get(a) || null : null;
   }
 
-  /** The sessions of a graph scope (before any filter). */
-  _scopeRows({ scope = "anomalies", entity = null, campaign = null, cluster = null } = {}) {
+  /**
+   * The sessions of a graph scope (before any filter). With an applied allow-list, the
+   * "anomalies" and "all" scopes leave out suppressed anomalies like the Anomalies table
+   * (allowlisted: "hide", the default; "show" keeps them), and "anomalies" flags a client only
+   * through an anomaly that is shown. Entity, campaign and cluster scopes are explicit drill-ins:
+   * everything of them is drawn.
+   */
+  _scopeRows({ scope = "anomalies", entity = null, campaign = null, cluster = null, allowlisted = null } = {}) {
     if (scope === "entity") return this.rows.filter((x) => x.entity === entity);
     if (scope === "campaign") return this.rows.filter((x) => x.campaign === campaign);
     if (scope === "cluster") return this.rows.filter((x) => x.cluster === cluster);
-    if (scope === "all") return this.rows;
+    const pass = alMode(this.r, allowlisted) === "hide" ? (x) => alPasses(x.al, "hide") : null;
+    if (scope === "all") return pass ? this.rows.filter(pass) : this.rows;
     const flagged = new Set();
-    for (const x of this.rows) if (x.anomaly) flagged.add(x.entity);
-    return this.rows.filter((x) => flagged.has(x.entity));
+    for (const x of this.rows) if (x.anomaly && (!pass || pass(x))) flagged.add(x.entity);
+    return this.rows.filter((x) => flagged.has(x.entity) && (!pass || pass(x)));
+  }
+
+  /** Suppressed (allow-listed) anomalies a graph scope leaves out (0 when shown), or null without
+   * an applied list or for a drill-in scope */
+  _graphAlHidden(args, shown) {
+    if (!hasAllowlist(this.r) || (args.scope !== "anomalies" && args.scope !== "all")) return null;
+    if (alMode(this.r, args.allowlisted) !== "hide") return 0;
+    const all = this._scopeRows({ ...args, allowlisted: "show" });
+    const kept = new Set(shown.map((x) => x.sid));
+    let n = 0;
+    for (const x of all) if (x.anomaly && x.al === "suppressed" && !kept.has(x.sid)) n++;
+    return n;
   }
 
   static comparator(key = "risk", dir = "desc") {
@@ -312,13 +331,18 @@ export class ReportModel {
     return { total: all.length, offset, columns: cols };
   }
 
-  /** Distinct values for the filter menus. */
-  facets() {
-    const c = (f) => { const m = new Map(); for (const x of this.rows) if (x.anomaly) for (const v of [].concat(f(x))) if (v) m.set(v, (m.get(v) || 0) + 1); return [...m.entries()].sort((a, b) => b[1] - a[1] || cmpStr(a[0], b[0])); };
+  /**
+   * Distinct values for the filter menus, with counts. With an applied list the counts follow
+   * the allowlisted mode (hidden suppressed anomalies are not counted, as in the table); the
+   * allowlisted facet itself counts every mark.
+   */
+  facets({ allowlisted = null } = {}) {
+    const alm = alMode(this.r, allowlisted);
+    const c = (f, every = false) => { const m = new Map(); for (const x of this.rows) if (x.anomaly && (every || alPasses(x.al, alm))) for (const v of [].concat(f(x))) if (v) m.set(v, (m.get(v) || 0) + 1); return [...m.entries()].sort((a, b) => b[1] - a[1] || cmpStr(a[0], b[0])); };
     return { types: c((x) => x.types), verdicts: c((x) => x.verdict), kinds: c((x) => x.kind), patterns: c((x) => x.patterns),
       campaigns: c((x) => x.campaign), signals: c((x) => x.signals), cisa: c((x) => (x.cisa ? x.cisa.strength || "weak" : null)),
       exec: c((x) => (x.tier !== null ? x.exec || "unknown" : null)), tiers: c((x) => x.tier), ai: c((x) => x.ai),
-      ...(hasAllowlist(this.r) ? { allowlisted: c((x) => x.al) } : {}) };
+      ...(hasAllowlist(this.r) ? { allowlisted: c((x) => x.al, true) } : {}) };
   }
 
   /** Everything about one session (anomaly fields win over the plain result). */
@@ -437,9 +461,10 @@ export class ReportModel {
    * and the node cap. Nodes and edges as columns, attrs (typed arrays, -1 = not applicable) and
    * their dict; matched / scope_total / drawn / dropped / capped say what was left out.
    */
-  graph({ scope = "anomalies", entity = null, campaign = null, cluster = null, maxNodes = 5000, routesPerSession = 6, filter = null } = {}) {
+  graph({ scope = "anomalies", entity = null, campaign = null, cluster = null, maxNodes = 5000, routesPerSession = 6, filter = null, allowlisted = null } = {}) {
     maxNodes = clampNodes(maxNodes);
-    const all = this._scopeRows({ scope, entity, campaign, cluster });
+    const all = this._scopeRows({ scope, entity, campaign, cluster, allowlisted });
+    const alHidden = this._graphAlHidden({ scope, entity, campaign, cluster, allowlisted }, all);
     const nf = normFilter(filter);
     const layers = this._layers();
     const ctx = { ipRow: (x) => this._ipRowOf(x), layers };
@@ -492,7 +517,7 @@ export class ReportModel {
     return { nodes, edges: { src: Int32Array.from(E.src), dst: Int32Array.from(E.dst), kind: E.kind }, dropped, sessions: drawn,
       drawn, matched, scope_total: all.length, maxNodes, filtered: Object.keys(nf).length > 0,
       capped: { routes: refused.route.size, hosts: refused.host.size, campaigns: refused.campaign.size, clusters: refused.cluster.size },
-      attrs, dict };
+      attrs, dict, ...(alHidden !== null ? { allowlist: { hidden: alHidden } } : {}) };
   }
 
   /** The resource layers (report.assets.layers, else the default list). */
@@ -576,8 +601,8 @@ export class ReportModel {
    * The graph filter menus of a scope: counts per option (sessions), the resources (top 50 of N, by
    * sessions), layers, the time extent and 48 start-histogram bins, and what the run can answer.
    */
-  graphFacets({ scope = "anomalies", entity = null, campaign = null, cluster = null } = {}) {
-    const rows = this._scopeRows({ scope, entity, campaign, cluster });
+  graphFacets({ scope = "anomalies", entity = null, campaign = null, cluster = null, allowlisted = null } = {}) {
+    const rows = this._scopeRows({ scope, entity, campaign, cluster, allowlisted });
     const layers = this._layers();
     const count = (f) => { const m = new Map(); for (const x of rows) for (const v of new Set([].concat(f(x)))) if (v) m.set(v, (m.get(v) || 0) + 1); return [...m.entries()].sort((a, b) => b[1] - a[1] || cmpStr(a[0], b[0])); };
     const facts = new Map();
