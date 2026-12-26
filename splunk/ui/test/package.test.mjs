@@ -189,3 +189,34 @@ test("the time lapse and graph filter code: in the bundle, no dynamic code, no n
     assert.ok(page.includes(s), `webprint.js has "${s}"`);
   }
 });
+
+test("the IP allow-list code: in the bundles, no dynamic code, no network, no inline handlers, no web storage, no new package file", () => {
+  ensureBuilt();
+  const SRC = join(UI, "src");
+  const files = ["ui/components/Allowlist.jsx", "ui/model/allowlist.js", "engine/allowlist.js", "ui/views/data.jsx",
+    "ui/views/ips.jsx", "ui/views/investigate.jsx", "ui/views/anomalies.jsx", "ui/views/overview.jsx", "ui/views/campaigns.jsx"];
+  for (const f of files) {
+    const text = readFileSync(join(SRC, f), "utf8");
+    assert.deepEqual(forbiddenIn(text), [], f);
+    // every change goes through the engine worker (no request, no REST endpoint), reasons and
+    // imported files are text nodes only (no HTML strings), and the list is never kept in web storage
+    for (const re of [/\bfetch\s*\(/, /XMLHttpRequest/, /\bWebSocket\b/, /sendBeacon/, /\bEventSource\b/, /innerHTML|outerHTML|insertAdjacentHTML|dangerouslySetInnerHTML/,
+      /setAttribute\(\s*["']on/i, /\son[a-z]+\s*=\s*["'{]/, /\blocalStorage\b|\bsessionStorage\b|\bindexedDB\b/, /\bnew\s+Function\b/, /\beval\s*\(/]) {
+      assert.ok(!re.test(text), `${f}: ${re}`);
+    }
+  }
+  // the engine keeps the list in its own storage file, and the RPCs are worker methods
+  const engine = readFileSync(join(SRC, "engine", "index.js"), "utf8");
+  assert.match(engine, /"settings\/allowlist\.json"/);
+  assert.ok(!/\b(?:local|session)Storage\s*(?:\.\s*(?:getItem|setItem|removeItem|clear|key)\b|\[)/.test(engine), "engine/index.js uses no web storage");
+  const host = readFileSync(join(SRC, "worker", "host.js"), "utf8");
+  for (const m of ["allowlistGet", "allowlistPreview", "allowlistSet", "allowlistExport", "allowlistApply"]) assert.ok(host.includes(`"${m}"`), `host.js lists ${m}`);
+  // the built bundles carry the feature (the package test of the .spl covers these files)
+  const page = readFileSync(join(PAGES, "webprint.js"), "utf8");
+  for (const s of ["Allow-list this IP", "IP allow-list"]) assert.ok(page.includes(s), `webprint.js has "${s}"`);
+  const eng = readFileSync(join(PAGES, "engine.host.mjs"), "utf8");
+  for (const s of ["settings/allowlist.json", "allowlistExport"]) assert.ok(eng.includes(s), `engine.host.mjs has "${s}"`);
+  // no file of its own in the app: no conf, lookup, REST handler or fixture
+  const paths = collect(APP_DIR).entries.map((e) => e.path);
+  assert.ok(!paths.some((p) => /allow-?list|whitelist/i.test(p)), paths.filter((p) => /allow-?list|whitelist/i.test(p)).join(", "));
+});

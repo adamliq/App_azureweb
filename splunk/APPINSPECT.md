@@ -49,6 +49,17 @@ query over the report already in the page, links carry only a validated address,
 fetched or sent. `test/package.test.mjs` checks their sources for dynamic code, network calls,
 HTML strings and inline handlers, and browser storage, and that the built page carries both.
 
+The IP allow-list (2026-12-26, still 0.1.3; DESIGN.md section 29, splunk/DESIGN.md section 27)
+adds no file to the package either: its UI and engine modules are in `webprint.js` and
+`engine.host.mjs`, and it adds no conf stanza, lookup, KV store collection, REST endpoint, host,
+dependency or permission. The list is kept in the engine's own per-user browser storage
+(`settings/allowlist.json`, OPFS), never in `localStorage`, and nothing is sent to Splunk or
+anywhere else. Imported files are parsed as untrusted text (size, line and entry limits, strict
+IP/CIDR grammar, `__proto__`/`constructor`/`prototype` keys refused) and CSV exports are
+formula-escaped. `test/package.test.mjs` checks its sources for dynamic code, network calls,
+HTML strings, inline handlers and web storage, that the built bundles carry it, and that the
+package has no allow-list file of its own.
+
 The skipped check is `check_for_valid_package_id`. It applies only to packages that ship an
 `app.manifest`. Webprint does not ship one; `app.conf` carries `[package] id = webprint`.
 

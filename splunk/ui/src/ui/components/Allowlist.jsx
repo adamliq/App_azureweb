@@ -1,7 +1,7 @@
 // The IP allow-list in the app (DESIGN.md 29, splunk/DESIGN.md 27): the Settings card, the import
 // preview, the "Allow-list this IP" confirm, the badges, the "Show allow-listed" toggle and the
 // conflict banners. The list lives in the engine's per-user storage (settings/allowlist.json),
-// never in localStorage; every change goes through the engine worker (no REST, nothing leaves the
+// never in web storage; every change goes through the engine worker (no REST, nothing leaves the
 // browser). Reasons and file contents are untrusted text: Preact text nodes only, never HTML.
 import { useContext, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { Ctx } from "../app.jsx";

@@ -1485,6 +1485,9 @@ the canvas label, hidden nodes not picked, forced colours).
   category's rows usually means a field spelling the IR does not list), rows rejected by reason.
 * **Store**: rows, unique rows, non-zeros, the ten longest posting lists, segments, bytes.
 * **Runs**: history, open, export (JSON, CSV, results JSONL), delete.
+* **IP allow-list files** (section 27): a dropped `.csv`, `.txt` or `.json` whose name matches
+  `(allow|white)[-_. ]?list` opens the allow-list import preview instead of being read as IR
+  content or a report; nothing is applied until the preview's Apply.
 
 ### 13.7 Settings
 
@@ -1501,6 +1504,10 @@ the canvas label, hidden nodes not picked, forced colours).
   `ip_intel` variant and attributes, readable indexes, the effective earliest per source) with
   "Check now", the settings form (`DESIGN.md` 28.7) and the guard explanation. Outside Splunk
   Web the card is read-only.
+* **IP allow-list** (section 27): the entries with reason, expiry (against the open run's
+  window end) and findings hidden; add, edit, remove, clear; Import... / Paste... through the
+  preview (Merge or Replace); Export CSV, text or JSON. Kept in the engine storage
+  (`settings/allowlist.json`), never in `localStorage`, and not part of the config JSON.
 
 ---
 

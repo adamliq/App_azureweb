@@ -275,8 +275,33 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--campaign")
     p.add_argument("--motifs", action="store_true")
 
-    p = sub.add_parser("allowlist", help="check, convert, apply or compare IP allow-lists "
-                                         "(DESIGN.md section 29)")
+    p = sub.add_parser(
+        "allowlist", help="check, convert, apply or compare IP allow-lists (DESIGN.md section 29)",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description="The IP allow-list: addresses you trust, each with a reason and an optional "
+                    "expiry.\nAllow-listed addresses are still analysed and shown with their "
+                    "true scores; their\nfindings stay out of verdicts, the Threat IPs ranking "
+                    "and the alerts. A CISA indicator,\nthreat intelligence or full kill chain "
+                    "on one is never hidden: it is reported as a conflict.\nNot --allow-file "
+                    "(allow_cidrs: never analysed) or --known-scanner (caps the score).",
+        epilog="formats (one file works everywhere, at most 1 MiB, 20,000 lines, 10,000 entries):\n"
+               "  CSV   ip,reason,expires   (cidr, address or net also name the address column)\n"
+               "  text  203.0.113.7 expires=2027-01-31 # reason   (one per line, # comments)\n"
+               "  JSON  {\"version\": 1, \"entries\": [{\"ip\": ..., \"reason\": ..., "
+               "\"expires\": ...}]}\n"
+               "  entries: exact IPv4/IPv6 addresses or CIDRs of at least /16 (IPv4) or /48 "
+               "(IPv6), no host\n"
+               "  bits; expiry: YYYY-MM-DD (end of that UTC day) or YYYY-MM-DDTHH:MM:SSZ, "
+               "checked against\n"
+               "  the run's window end, never the clock.\n\n"
+               "examples:\n"
+               "  webprint allowlist check allow.csv --config config.json\n"
+               "  webprint allowlist export allow.txt --to csv --out allow.csv   "
+               "(CSV cells are formula-escaped)\n"
+               "  webprint allowlist diff allow.csv new.json --mode replace\n"
+               "  webprint allowlist apply --report live.report.json --allowlist allow.csv "
+               "--out marked.json\n"
+               "  webprint detect ... --allowlist allow.csv")
     p.add_argument("action", choices=("check", "export", "apply", "diff"))
     p.add_argument("files", nargs="*", metavar="FILE",
                    help="check/export: allow-list files (merged in order); diff: OLD NEW")

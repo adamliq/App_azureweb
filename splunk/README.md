@@ -147,6 +147,9 @@ and chooses a compute path (section 6). Then, in **Data**:
    JSONL* or *CSV*, and each row of **Runs** has an *Export* button (report JSON; a run released
    to free memory and not kept in storage has none). Dropping an exported report on the same card
    reopens it read-only. Baselines export from the Baseline card as a state archive.
+6. **IP allow-list.** A `.csv`, `.txt` or `.json` file whose name contains *allowlist* or
+   *whitelist* (for example `whitelist.csv`) dropped on **Data** opens the allow-list import
+   preview; nothing changes until you press Apply. See "IP allow-list" below.
 
 ### Large windows
 
@@ -187,7 +190,7 @@ Then read the results:
 | **Graph** | clients, sessions, routes, hosts, campaigns and clusters as a WebGL network (ForceAtlas2 layout in a worker); scopes Flagged entities, All sessions, one entity, campaign or cluster; **filters** (verdict, min risk 0-10, type, attack tier, execution, outcome, AI, CISA, pattern, signal, campaign, cluster, seen before, Splunk context, Azure resource, layer, entity kind, a time range) with presets, that hide or dim the rest without moving it, or *Lay out filtered set*; a polite "Showing n of N nodes" status line; Find; a Table view (always available, the default under forced colours and without WebGL2) with CSV; **Save image (PNG)**: the graph as drawn (camera, filters, labels) at 2560 px, 3840 px (4K) or 7680 px (8K) on the longest side, capped by the GPU, with a caption line (run, "n of N", export time), saved locally; **Fit** resets the camera; the state in a validated `#graph?...` link |
 | **Investigate** | everything the open run knows about one IP, a range, an entity id or a text (below) |
 | *(every view)* | the two-axis classification: attack confidence (tier, basis, outcome) and execution (interactive, scripted, adaptive automation; AI tooling only from host telemetry; *unknown* with its reason). Overview has the attack-by-execution matrix, whose cells filter Anomalies, and the telemetry completeness; execution never changes a score or verdict |
-| **Settings** | the capability table and compute ladder with benchmark times, rung override, storage, memory ledger, the Edge JIT probe, and the engine configuration |
+| **Settings** | the capability table and compute ladder with benchmark times, rung override, storage, memory ledger, the Edge JIT probe, the engine configuration, and the **IP allow-list** (entries with reason, expiry and findings hidden; add, edit, remove; Import... with a preview, Merge or Replace; Export CSV, text or JSON; below) |
 
 ![Graph: the Likely malicious preset with Dim, "Highlighting 293 of 1,027 nodes"](app/screenshot-graph-filters.png)
 
@@ -383,6 +386,58 @@ fetches 3 253 of the day's 56 185 rows and takes about 1.1 s against 14 s for th
 ![Anomalies](app/screenshot-anomalies.png)
 
 ![Kill chain](app/screenshot-campaigns-kill-chain.png)
+
+### IP allow-list
+
+The IP allow-list holds addresses you trust (a contracted scanner, a partner NAT range, a
+monitoring service), each with a **reason** and an optional **expiry**. Allow-listed addresses
+are still analysed and shown with their true scores, marked *Allow-listed*; their findings are
+left out of the verdict tiles, the Threat IPs ranking and the counts, and are hidden by default
+in Threat IPs, Anomalies and Overview, with a note ("N allow-listed addresses not counted").
+*Show allow-listed* brings them back, greyed and sorted last.
+
+* **Never hidden: conflicts.** An allow-listed address that hits a CISA indicator, threat
+  intelligence (including the Splunk context feed) or a full kill chain stays visible and is
+  listed in a conflict banner, with the entry's reason. Campaigns are never hidden; they get an
+  "N members allow-listed" badge.
+* **Add one.** On **Threat IPs** (the Allow-list column) or in **Investigate**, *Allow-list this
+  IP* asks for the exact address or its /24 (/64 for IPv6), a reason (required) and an expiry
+  (none, 30 or 90 days, or a date), and previews what it would hide, or says that it would be a
+  conflict instead. *Remove* takes it off again. **Settings > IP allow-list** has the whole
+  list: add, edit, remove, clear.
+* **Import.** **Settings > IP allow-list > Import...** (a file) or **Paste...**, or drop the file
+  on **Data**. The preview shows the errors per line (Apply stays disabled until there are none),
+  the warnings, and what would be added, changed and removed; choose **Merge** (add to the list)
+  or **Replace** (the file becomes the list). Files are checked strictly: at most 1 MiB, 20 000
+  lines and 10 000 entries, UTF-8; exact IPv4 or IPv6 addresses or ranges of at least /16
+  (IPv4) or /48 (IPv6) with no host bits; ranges wider than /24 or /64 need a confirmation.
+* **Export.** CSV, text or JSON, the same bytes as `webprint allowlist export` on the command
+  line, so one file moves between the app, the CLI and other tabs or colleagues. CSV cells that
+  a spreadsheet would read as a formula are escaped with a leading `'`.
+* **Formats.**
+
+  ```
+  ip,reason,expires
+  203.0.113.7,Contracted pentest,2027-01-31
+  198.51.100.0/24,Partner NAT range,
+  2001:db8:10::/48,"Monitoring, EU",2027-06-30T00:00:00Z
+  ```
+
+  Text: one entry per line, `203.0.113.7 expires=2027-01-31 # Contracted pentest`, with `#`
+  comments. JSON: `{"version": 1, "entries": [{"ip": "203.0.113.7", "reason": "...",
+  "expires": "2027-01-31"}]}`. An expiry is a UTC date (the end of that day) or
+  `YYYY-MM-DDTHH:MM:SSZ`, and it is checked against the run's window end, never the clock, so
+  a report re-opened later reads the same.
+* **Where it is kept.** In this browser's engine storage for your user (OPFS; in memory for the
+  tab when there is none, which the card says), never in `localStorage`, never sent to Splunk or
+  anywhere else, and not written into progress messages. A save applies to every run open in the
+  tab; an imported report keeps the marks it was saved with. Removing every entry gives back the
+  exact report of a run without a list; with an empty list nothing changes (the demo's checksums
+  are the same).
+* **Not the config allow-lists.** `allow_cidrs` in the engine configuration means *never
+  analyse* (monitors, probes) and `known_scanners` caps the score; the IP allow-list keeps the
+  analysis and the score and hides only the findings, with a reason. DESIGN.md section 27 has
+  the design; the top-level README section I the command line.
 
 ### Splunk context (Enterprise Security)
 

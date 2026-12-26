@@ -1205,6 +1205,11 @@ class Config:
     def n_workers(self) -> int              # workers, with 0 resolved to os.cpu_count()
 ```
 
+**Three levels of trust** (section 29.1): `allow_cidrs` means *don't analyse* (no `ip:`/`net:`
+entity), `known_scanners` means *analyse but cap the score*, and the IP allow-list (`--allowlist`,
+not part of `Config`) means *analyse, keep the score, hide the findings with a reason and an
+expiry*. They are independent; `webprint allowlist check --config` warns about overlaps.
+
 ---
 
 ## 5. Parsing (`parser.py`, `route.py`, `waf.py`)
@@ -4059,6 +4064,10 @@ percentage".
 }
 ```
 
+* **IP allow-list keys** (section 29.6, additive, only when a non-empty list was applied):
+  `allowlist`, `ips.rows[].allowlist`, `anomalies[].allowlist`, `campaigns[].allowlist` and
+  `ips.totals.allowlisted`. Without a list the report has none of them and its bytes are
+  unchanged.
 * Times are epoch seconds in anomalies (as entraprint) and ISO strings in `window`.
 * `cluster` on an anomaly: `{"id", "size", "entities" (<= 20, sorted), "cluster_keys",
   "min_similarity", "max_similarity"}`.
@@ -4813,9 +4822,17 @@ webprint patterns  explain --report FILE --session ID      every pattern's score
 webprint patterns  refit --state DIR [--k 48]               refit archetypes, keeping ids (13.5)
 webprint patterns  export --state DIR --out DIR             library, centroids, prototypes for the
                                                            browser app (13.12)
+webprint allowlist check FILE... [--format csv|txt|json] [--config C] [--window-end T] [--json]
+webprint allowlist export FILE... --to csv|txt|json [--out FILE] [--mode merge|replace]
+webprint allowlist apply --report IN --allowlist FILE... --out OUT
+webprint allowlist diff OLD NEW [--mode merge|replace] [--json]   the IP allow-list (section 29.7)
 webprint bench     [--records 1000000] [--input LOG...] [--workers 1,2,4,8] [--json both|orjson|std]
                    [--micro] [--out DIR] [--keep] [--json-out FILE]          section 2.8
 ```
+
+`detect` and `watch` take `--allowlist FILE` (repeatable) for the IP allow-list (section 29);
+it is not `--allow-cidr` / `--allow-file` (`allow_cidrs`, never analysed), and each `--help`
+names the other.
 
 **Execution flags** (accepted by every command that reads logs or a state: `baseline`, `detect`,
 `tune`, `show`, `export`, `graph`, `watch`, `bench`). They change speed and memory, never a
