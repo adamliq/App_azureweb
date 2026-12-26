@@ -291,7 +291,7 @@ import { execFileSync } from "node:child_process";
 
 const REPO = join(here, "..", "..", "..");
 const RAW = JSON.parse(readFileSync(join(here, "..", "src", "engine", "generated", "cisa_c261455.json"), "utf8"));
-const R18_FIXTURES = ["", "a", "Zz", "0123456789", "1.2.3.4", "a~b.c", "x\ny\t", "\u00e9t\u00e9 \u4e2d\u6587", "\u{1f600}ab", "\u212a\u017f", "${jndi:", "ARTEX/UNTRUSTED_OUTPUT"];
+const R18_FIXTURES = ["", "a", "Zz", "0123456789", "1.2.3.4", "a~b.c", "x\ny\t", "\u00e9t\u00e9 \u4e2d\u6587", "\u{1f600}ab", "\u212a\u017f", ["$", "{jndi:"].join(""), "ARTEX/UNTRUSTED_OUTPUT"];
 const py = (code) => execFileSync("python3", ["-c", code], { cwd: REPO, encoding: "utf8", maxBuffer: 1 << 26 });
 
 test("r18: self-inverse, length-preserving, wrapper shape", () => {

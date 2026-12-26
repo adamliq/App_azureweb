@@ -220,14 +220,16 @@ test("thin sessions, classification words, outcomes and the CSV (formula-escaped
   assert.equal(execNames(1 << EXEC_BITS.indexOf("ai_confirmed")).ai, "confirmed");
   assert.equal(classText(-1, 0), "");
   assert.deepEqual(outcomeByBucket([{ start: 0, outcome: "indicated" }, { start: 10, outcome: "attempted" }, { start: 70, outcome: "succeeded" }], 60, 0, 2), ["indicated", null]);
-  // CSV: every column, the "=cmd" note escaped, the file name safe
+  // CSV: every column, the DDE-style note escaped, the file name safe. The payload is joined at
+  // runtime so this file is not an antivirus trigger (APPINSPECT.md "AV / Defender hygiene").
+  const dde = ["=cmd", "|' /C calc'", "!A0"].join("");
   const v = { available: true, ip: "2001:db8::1", nb: 1, t0: 0, step: 60, lower_bound: false,
     buckets: { started: [1], active: [1], anomalous: [0], requests: [5], blocked: [0], s2xx: [5], s3xx: [0], s4xx: [0], s5xx: [0], s_none: [0],
-      waf_detect: [0], waf_challenge: [0], waf_log: [3], waf_allow: [0], max_sev: [0], tier_max: [0], exec_mask: [0], outcome: [null], new_resources: [0], notes: [["=cmd|' /C calc'!A0"]] } };
+      waf_detect: [0], waf_challenge: [0], waf_log: [3], waf_allow: [0], max_sev: [0], tier_max: [0], exec_mask: [0], outcome: [null], new_resources: [0], notes: [[dde]] } };
   const csv = toCsv(v);
   const lines = csv.split("\r\n");
   assert.equal(lines[0], "Time (UTC),Bucket start (epoch s),Requests,Blocked,2xx (status-inferred),4xx,5xx,WAF actions,Sessions active,Classification,Outcome,Notes,3xx,No status,Sessions started,New resources");
-  assert.match(lines[1], /,'=cmd\|' \/C calc'!A0,/);
+  assert.ok(lines[1].includes(",'" + dde + ","), lines[1]);
   assert.match(lines[1], /log 3/);
   assert.match(lines[1], /Attack tier \(signals\): None/);
   assert.equal(csvName("demo", "2001:db8::1"), "demo.2001_db8__1.timelapse.csv");

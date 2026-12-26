@@ -1471,7 +1471,7 @@ with an `ApiId`, `route = api_route(...)` but `ids` still come from the `Url` pa
 on APIM too. Payload markers (on the decoded path and the raw query, case-insensitive):
 `traversal` (`../`, `..\`, `%2e%2e`, `..%2f`, `..%5c`, `etc/passwd`, `win.ini`, `boot.ini`), `sqli` (`' or `, `union select`,
 `sleep(`, `benchmark(`, `--` after a quote), `xss` (`<script`, `javascript:`, `onerror=`),
-`jndi` (`${jndi:`), `cmd` (query key `cmd`/`exec`/`c` together with a script path, or `;`/`|`
+`jndi` (`$` followed by `{jndi:`), `cmd` (query key `cmd`/`exec`/`c` together with a script path, or `;`/`|`
 followed by `id`, `whoami`, `cat `), `ssrf` (`169.254.169.254`, `metadata.google`). The path
 and query are percent-decoded again until stable (`MAX_DECODE` = 3 rounds) and SQL comments
 used as whitespace (`/**/`) are read as spaces, so a marker encoded twice (`..%252f`, `%2527`)

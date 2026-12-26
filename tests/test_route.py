@@ -13,6 +13,10 @@ from webprint.config import Config, ua_family
 from webprint.route import (FLAG_BIT, api_route, classify, normalise_path, query_keys,
                             redact_query, redact_url, split_url, strip_port, template)
 
+# the Log4Shell JNDI prefix, joined at runtime so this file is not an antivirus trigger
+# (splunk/APPINSPECT.md "AV / Defender hygiene")
+JNDI = "".join(["$", "{jndi:"])
+
 
 def names(bits: int) -> set[str]:
     return {n for n, b in FLAG_BIT.items() if bits & b}
@@ -89,7 +93,7 @@ def test_api_route():
     ("GET", "/cmd.aspx", "c=whoami", {"script", "secret", "payload:cmd"}, "shell"),
     ("GET", "/search", "q=%27%20or%201%3D1", {"payload:sqli"}, ""),
     ("GET", "/x", "q=<script>alert(1)</script>", {"payload:xss"}, ""),
-    ("GET", "/x", "q=${jndi:ldap://e}", {"payload:jndi"}, ""),
+    ("GET", "/x", "q=" + JNDI + "ldap://e}", {"payload:jndi"}, ""),
     ("GET", "/fetch", "url=http://169.254.169.254/metadata", {"payload:ssrf"}, ""),
     ("GET", "/../../etc/passwd", "", {"payload:traversal"}, ""),
     ("GET", "/%2e%2e/win.ini", "", {"payload:traversal"}, ""),
@@ -127,7 +131,7 @@ def _fuzz_paths(n: int, seed: int = 11) -> list[tuple[str, str]]:
              ".well-known", "security.txt", "phpmyadmin", "pma", "manager", "html", "union",
              "select", "a;id", "%252e", "web.config", "info.php", "shell.jsp"]
     qs = ["", "x=1", "wsdl", "__VIEWSTATE=a", "q=' or 1=1--", "cmd=id", "u=169.254.169.254",
-          "a=<script>", "p=${jndi:x}", "x=%27union%20select", "__foo=1"]
+          "a=<script>", "p=" + JNDI + "x}", "x=%27union%20select", "__foo=1"]
     out = []
     for _ in range(n):
         segs = [rng.choice(words) for _ in range(rng.randint(1, 6))]

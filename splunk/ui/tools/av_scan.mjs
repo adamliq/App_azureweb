@@ -15,11 +15,16 @@
 //     as a string literal writes it (needleForms), in the text read as latin1 and as UTF-8, with
 //     and without the line continuations joined. The tables themselves ship wp-r18-v1
 //     encoded (src/engine/r18.js), so the bundles must carry none of it.
-//  2. curated triggers (PATTERNS): EICAR, AMSI/ETW bypass names, the mimikatz family,
-//     PowerShell download cradles and encoded command lines, certutil downloads, the Log4Shell
-//     JNDI literal, webshell bodies, reverse shells, miner markers, base64 PE/ELF/gzip/zip
-//     headers; and any base64 run of 1000+ characters or base64 WebAssembly module except the
+//  2. curated triggers (PATTERNS): EICAR, AMSI/ETW bypass names, the LSASS credential dumping
+//     tool family, PowerShell download cradles and encoded command lines, certutil downloads,
+//     the Log4Shell JNDI literal, webshell bodies, reverse shells, miner markers, DDE / CSV
+//     formula payloads, base64 PE/ELF/gzip/zip headers; and any base64 run of 1000+ characters or base64 WebAssembly module except the
 //     one inline kernel module, pinned by the sha256 of its bytes (WASM_SHA256; DESIGN.md D11).
+// Profiles: --demo scans docs/demo (the GitHub Pages demo) with each .gz member decompressed
+// (Defender unpacks gzip); its data/ reports carry the matched rule's text by design, so check 1
+// covers the demo's bundles only. --repo scans the git-tracked files under REPO_ROOTS (a Windows
+// clone is scanned whole) with .gz members decompressed, for check 2 only: the Python engine and
+// the tests carry the plaintext tables, and the IR fixtures long synthetic runs, on purpose.
 // It only reports the public-looking IPv4 literals per script (rules.mjs strayIpsCisa checks
 // them). When clamscan is on PATH the CLI also runs ClamAV (--heuristic-alerts --detect-pua) on
 // the files and fails only on a detection; a missing ClamAV prints a skip line.
@@ -30,6 +35,7 @@
 import { readFileSync, readdirSync, statSync, mkdtempSync, writeFileSync, mkdirSync, rmSync, existsSync } from "node:fs";
 import { join, dirname, relative, basename } from "node:path";
 import { tmpdir } from "node:os";
+import { gunzipSync } from "node:zlib";
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -49,8 +55,8 @@ export const CISA_STANZAS = Object.freeze(["webprint_cisa_core", "webprint_cisa_
 const ENCODED = [
   ["EICAR test file", "9[\\CN@%C!B0K|RYVS-GFRG-FHEVIVGAN-QENQANGF-ENPVR", ""],
   ["AMSI/ETW bypass name", "rgveJgariRjgR|)fyvgH|abvffrFarcB|ersshOanpF|qryvnSgvaV:?(vfzn", "i"],
-  ["credential dumping (mimikatz family)", "czhqvavz}59,5{]a\\^[?)yyq~\\:?(fpifzbp|czhQrgveJczhQvavZ|thorq::rtryvivec|vjvxyvgart|czhqnfy|fqebjffncabtby|nfyehxrf|mgnxvzvz", "i"],
-  ["PowerShell IEX(", "(\\*f\\KRVo\\", ""],
+  ["credential dumping tool family", "czhqvavz}59,5{]a\\^[?)yyq~\\:?(fpifzbp|czhQrgveJczhQvavZ|thorq::rtryvivec|vjvxyvgart|czhqnfy|fqebjffncabtby|nfyehxrf|mgnxvzvz", "i"],
+  ["PowerShell expression-alias call", "(\\*f\\KRVo\\", ""],
   ["PowerShell download cradle", "tavegF91rfnOzbeS|garvyPorJ~\\grA|tavegFqnbyajbQ|abvffreckR-rxbiaV", "i"],
   ["encoded command (-enc + base64)", "}7,5{=},16{]/+4-5m-nM-N[+f\\)qanzzbpqrqbpar|bpar|par|ar|pr|r:?(-f\\", "i"],
   ["certutil download command line", ":?fcggu}53,5{]a\\^[rupnpyeh-}53,5{]a\\^[?)rkr~\\:?(yvghgerp", "i"],
@@ -59,6 +65,7 @@ const ENCODED = [
   ["webshell body", ")RVXBBP|GFRHDRE|GFBC|GRT:?(_$\\*f\\(\\*f\\)prkr_yyruf|heugffnc|zrgflf|gerffn|ynir:?(|cuc?\\<", "i"],
   ["reverse shell", "o\\v- ufnoo\\|/cpg/irq/", ""],
   ["miner marker", "rivuavbp|gutvabgclep|cpg+\\zhgnegf", "i"],
+  ["DDE / CSV formula payload", "]|([*f\\)YZKGEBCZV|RPVIERFORJ|YRPKRFZ|RQQ:?(*f\\=|o\\BGHNRQQo\\|+q\\}8,6{]M-N[!*f\\'*]a\\'^['*f\\|\\+]~_4-5m-nM-N[|!*f\\'*]a\\'^['*f\\|\\*]~_4-5m-nM-N[*f\\]-@+=[*f\\)]'\"g\\;,e\\a\\[|^:?(", "i"],
   ["base64 PE/ELF/gzip/zip header", "},76{]/+4-5m-nM-N[)OQfRH|Vf9U|EZI5s|NbIG|DcIG|DdIG:?()]/+4-5m-nM-N[!<?(", ""],
 ];
 /** the decoded trigger patterns: [name, RegExp] */
@@ -112,10 +119,13 @@ const ctx = (text, i, n) => JSON.stringify(text.slice(Math.max(0, i - 30), i + M
  * as latin1)}]; tables: decoded CISA tables (loadTables()). -> {findings: [{path, check, detail}],
  * info: [{path, publicIpv4}]}
  */
-export function avScan(files, { tables = loadTables(), wasmSha256 = WASM_SHA256 } = {}) {
+export function avScan(files, { tables = loadTables(), wasmSha256 = WASM_SHA256, cisa = true, binaries = true } = {}) {
   const findings = [], info = [];
   const add = (path, check, detail) => findings.push({ path, check, detail });
-  const sets = tables.map(cisaStrings);
+  // cisa: false, or a predicate of the path, skips check 1 (the repo profile; the demo's report
+  // data); binaries: false skips the base64 run and WebAssembly checks (the repo profile)
+  const sets = cisa ? tables.map(cisaStrings) : [];
+  const cisaFor = typeof cisa === "function" ? cisa : () => true;
   const forms = new Map();
   for (const f of files) {
     const base = basename(f.path);
@@ -133,7 +143,7 @@ export function avScan(files, { tables = loadTables(), wasmSha256 = WASM_SHA256 
       const u = Buffer.from(t, "latin1").toString("utf8");
       if (u !== t) texts.push(u);
     }
-    for (const s of sets) {
+    for (const s of cisaFor(f.path) ? sets : []) {
       for (const n of s.needles) {
         if (n === s.title && base === "THIRD-PARTY-NOTICES.txt") continue;
         let hit = null;
@@ -154,6 +164,7 @@ export function avScan(files, { tables = loadTables(), wasmSha256 = WASM_SHA256 
       const m = re.exec(text);
       if (m) add(f.path, name, ctx(text, m.index, m[0].length));
     }
+    if (!binaries) continue;
     // base64 WebAssembly: exactly the pinned module, at most once
     const wasm = [...text.matchAll(WASM_RE)];
     const pinned = wasm.filter((m) => sha256(Buffer.from(m[0], "base64")) === wasmSha256);
@@ -206,6 +217,34 @@ export function readAppDir(dir) {
   return out;
 }
 
+/** files plus, for each gzip file, its decompressed member as "<path>!" (Defender unpacks gzip,
+ * so the demo's .wpir.csv.gz and report .json.gz are scanned as their content) */
+export function withGunzip(files) {
+  const out = [];
+  for (const f of files) {
+    out.push(f);
+    if (!f.path.endsWith(".gz")) continue;
+    let data;
+    try { data = gunzipSync(f.data || Buffer.from(f.text, "latin1")); } catch { continue; }
+    out.push({ path: f.path + "!", text: data.toString("latin1"), data });
+  }
+  return out;
+}
+
+/** the repo profile: git-tracked files under these folders of the checkout (a Windows clone is
+ * scanned by Defender as a whole, not only the .spl) */
+export const REPO_ROOTS = Object.freeze(["webprint", "tests", "docs", "rules", "splunk/ui/src", "splunk/ui/test", "splunk/ui/tools",
+  "splunk/ui/bench", "splunk/docker", "DESIGN.md", "README.md", "splunk/APPINSPECT.md", "splunk/DESIGN.md", "splunk/PARITY.md",
+  "splunk/PERFORMANCE.md", "splunk/README.md"]);
+export const REPO_TOP = join(here, "..", "..");
+
+/** {path (repo-relative), text} of the tracked files under REPO_ROOTS */
+export function readRepoFiles(top = REPO_TOP, roots = REPO_ROOTS) {
+  const names = execFileSync("git", ["ls-files", "-z", "--", ...roots], { cwd: top, encoding: "utf8", maxBuffer: 1 << 26 })
+    .split("\0").filter(Boolean).sort();
+  return names.filter((n) => existsSync(join(top, n))).map((n) => ({ path: n, text: readFileSync(join(top, n)).toString("latin1") }));
+}
+
 /** {path, text, data} of the regular files of a .spl (paths without the top folder) */
 export async function readSplFiles(file) {
   const { readSpl, APP } = await import(pathToFileURL(join(here, "package.mjs")).href);
@@ -238,9 +277,14 @@ export function report({ findings, info }, log = console.log) {
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const argv = process.argv.slice(2);
-  const target = argv.find((a) => !a.startsWith("--")) || join(here, "..", "app", "webprint");
-  const files = target.endsWith(".spl") ? await readSplFiles(target) : readAppDir(target);
-  const res = avScan(files);
+  const repo = argv.includes("--repo"), demo = argv.includes("--demo");
+  const target = repo ? `${REPO_TOP} (repo profile: ${REPO_ROOTS.join(", ")})`
+    : demo ? join(REPO_TOP, "docs", "demo")
+    : argv.find((a) => !a.startsWith("--")) || join(here, "..", "app", "webprint");
+  const files = repo ? withGunzip(readRepoFiles())
+    : demo ? withGunzip(readAppDir(target))
+    : target.endsWith(".spl") ? await readSplFiles(target) : readAppDir(target);
+  const res = avScan(files, repo ? { cisa: false, binaries: false } : demo ? { cisa: (p) => !p.startsWith("data/") } : {});
   console.log(`av_scan ${target}: ${files.length} files`);
   report(res);
   let bad = res.findings.length;

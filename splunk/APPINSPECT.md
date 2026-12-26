@@ -139,10 +139,20 @@ below remove the most likely heuristic triggers anyway, and keep them out with a
   decode it, and it hides nothing from a reviewer. It is not base64, XOR or gzip on purpose: those
   raise entropy and look like a packed payload, while wp-r18 keeps ordinary JSON text (about
   4.7 bits/byte) and turns no value into a valid-looking public address (the `.`/`~` swap).
-- **No `${jndi:` literal in the bundles.** The JNDI payload exemplar of `src/engine/route.js` is
-  built with `["$", "{jndi:"].join("")`, which esbuild does not constant-fold (it folds `+`,
-  template literals and `String.fromCharCode`). The runtime value is the same, so redaction and
-  the reports are unchanged.
+- **No JNDI lookup literal (`$` followed by `{jndi:`) in the bundles or the source.** The JNDI
+  payload exemplar of `src/engine/route.js` is built with `["$", "{jndi:"].join("")`, which
+  esbuild does not constant-fold (it folds `+`, template literals and `String.fromCharCode`);
+  `webprint/route.py` builds it with `"".join(["$", "{jndi:"])`, and the Python and JS tests
+  build their JNDI strings the same way. The runtime value is the same, so redaction and the
+  reports are unchanged.
+- **No working LOLBin command line or DDE payload in the repo.** The synthetic Defender process
+  events of `webprint/synth.py` join their command lines from parts, and the certutil download
+  line is defanged (`hxxp://`): `certutil ... -urlcache` still gives the `download` verb, so the
+  demo reports are unchanged (full `6bbae5619e19`, targeted `ad0b392bef44`, cold
+  `59553fa0fc85`), while the demo data (`docs/demo/data/live_extras.wpir.csv.gz`) no longer
+  matches certutil-download or four-of-a-kind Windows recon signatures. The CSV escaping test of
+  `test/timeline.test.mjs` joins its DDE-style note at runtime; the allow-list CSV tests use only
+  `=HYPERLINK("x")` and `=SUM(A1)`.
 - **A banner comment** opens both bundles: the app, the file's role and the build script, no URL.
 - **The gate, `tools/av_scan.mjs`** (`npm run avscan`, or `npm run avscan -- <file.spl>`; it also
   runs inside `node build.mjs` on the bundles and inside `tools/check_package.mjs` on the
@@ -151,9 +161,10 @@ below remove the most likely heuristic triggers anyway, and keep them out with a
   egress entry) anywhere in the package except `default/macros.conf` inside the
   `webprint_cisa_core`, `webprint_cisa_web` and `webprint_cisa_extras` stanzas, the rule title in
   `THIRD-PARTY-NOTICES.txt` (attribution) and three reviewed ordinary words; a curated trigger
-  list (EICAR, AMSI/ETW bypass names, the mimikatz family, PowerShell download cradles and encoded
-  command lines, certutil downloads, the JNDI literal, webshell bodies, reverse shells, miner
-  markers, base64 PE/ELF/gzip/zip headers); any base64 run of 1000+ characters and any base64
+  list (EICAR, AMSI/ETW bypass names, the LSASS credential dumping tool family, PowerShell download
+  cradles and encoded command lines, certutil downloads, the JNDI literal, webshell bodies,
+  reverse shells, miner markers, DDE / CSV formula payloads (a formula cell that pipes to a program,
+  the DDE field code, the DDE, MSEXCEL and WEBSERVICE spreadsheet functions), base64 PE/ELF/gzip/zip headers); any base64 run of 1000+ characters and any base64
   WebAssembly module except the one inline kernel, pinned by the sha256 of its bytes
   (`WASM_SHA256`). It joins esbuild's line continuations first, so it checks what the minifier
   wrote, and the text as stored as well (a needle may end in a backslash). Each CISA string is
@@ -163,6 +174,16 @@ below remove the most likely heuristic triggers anyway, and keep them out with a
   Windows paths are caught in a README, a `.conf` and a bundle alike. Its own pattern list is stored wp-r18 encoded, so the scanner is not a trigger file
   itself. When `clamscan` is on PATH the CLI also runs ClamAV with `--heuristic-alerts
   --detect-pua` on the files and fails only on a detection.
+- **Two more profiles of the gate.** `node tools/av_scan.mjs --demo` scans the GitHub Pages demo
+  (`docs/demo`) with every `.gz` member decompressed, since Defender unpacks gzip: the curated
+  triggers everywhere, the CISA plaintext check on the bundles only (the demo's report data shows
+  the matched rule's text by design). `node tools/av_scan.mjs --repo` scans the git-tracked
+  engine, tests, docs, rules, Docker harness and Markdown (`REPO_ROOTS`), `.gz` members
+  decompressed, for the curated triggers only (the Python engine and the tests carry the
+  plaintext tables, and the IR fixtures long synthetic runs, on purpose), because a Windows clone
+  is scanned as a whole. `test/av_scan.test.mjs` runs the repo profile, so `npm test` fails when
+  a trigger string lands in the checkout; build trigger strings a test needs at runtime (joined
+  from parts, or wp-r18 encoded as that test does).
 - **Justified as they are.** `default/macros.conf` keeps the CISA values in plaintext: Splunk's
   `match()` needs the literal regex at search time, and a lookup would need `lookups/`, which the
   package layout forbids; `.conf` files are inert data. The inline base64 WebAssembly (DESIGN.md

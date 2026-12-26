@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { avScan, loadTables, stripCisaStanzas, WASM_SHA256, PATTERNS, cisaStrings } from "../tools/av_scan.mjs";
+import { avScan, loadTables, stripCisaStanzas, WASM_SHA256, PATTERNS, cisaStrings, withGunzip, readRepoFiles, REPO_ROOTS } from "../tools/av_scan.mjs";
+import { gzipSync } from "node:zlib";
 import { r18 } from "../src/engine/r18.js";
 import { KERNELS_B64 } from "../src/wasm/kernels.gen.js";
 import { createHash } from "node:crypto";
@@ -71,9 +72,9 @@ test("curated triggers fail", () => {
   const cases = {
     "Log4Shell JNDI literal": T(":vqaw{$"),
     "EICAR test file": T("RYVS-GFRG-FHEVIVGAN-QENQANGF-ENPVR"),
-    "credential dumping (mimikatz family)": T("fqebjffncabtby::nfyehxrf"),
+    "credential dumping tool family": T("fqebjffncabtby::nfyehxrf"),
     "PowerShell download cradle": T("(tavegFqnbyajbQ~)garvyPorJ~grA gprwoB-jrA("),
-    "PowerShell IEX(": T("( KRV"),
+    "PowerShell expression-alias call": T("( KRV"),
     "webshell body": T(";)]'k'[GFBC_$(ynir cuc?<"),
     "reverse shell": T("9999/6~5~5~56/cpg/irq/ &> v- ufno"),
     "miner marker": T("8888:ybbc~ezk//:cpg+zhgnegf"),
@@ -82,7 +83,7 @@ test("curated triggers fail", () => {
   };
   for (const [name, text] of Object.entries(cases)) assert.ok(checks("x.js", `var s = ${JSON.stringify(text)};`).includes(name), name);
   // the decoded list is real regex
-  assert.ok(PATTERNS.length >= 13 && PATTERNS.every(([, re]) => re instanceof RegExp));
+  assert.ok(PATTERNS.length >= 14 && PATTERNS.every(([, re]) => re instanceof RegExp));
 });
 
 test("base64 binaries: PE header and long runs fail, the pinned kernel passes once", () => {
@@ -102,4 +103,41 @@ test("base64 binaries: PE header and long runs fail, the pinned kernel passes on
 
 test("ordinary detection vocabulary passes", () => {
   assert.deepEqual(scan("x.js", 'const SHELL = new Set(["powershell.exe","cmd.exe","pwsh.exe"]); const UA = /sqlmap|nuclei|curl/i; const J = /\\$\\{jndi:/;'), []);
+});
+
+test("DDE / CSV formula payloads fail; the harmless formulas the allow-list tests use pass", () => {
+  const name = "DDE / CSV formula payload";
+  const bad = [T("5N!'pynp P/ '|qzp="), T("rkr~qzp\\78zrgflf\\fjbqavj\\:p BGHNRQQ"), T("6N!'pynp p/ rkr~qzp\\~~'|YRPKRFZ="),
+    T("5N!'pynp P/ '|qzp*)6+6(ZHF@"), T(")\"k//:cggu\"(RPVIERFORJ=")];
+  for (const p of bad) {
+    assert.ok(checks("tests/fixtures/allowlist/x.csv", `ip,note\r\n192.0.2.1,${p}\r\n`).includes(name), p);
+    assert.ok(checks("x.js", `var s = ${JSON.stringify(p)};`).includes(name), p);
+  }
+  // the escape set of the CSV writers, the benign test formulas and a minified function name
+  for (const ok of ['AA="=+-@\\t\\r"', '"=HYPERLINK(\\"x\\")"', "'=SUM(A1)", "function dde(e){return e}", "a = b | 'c' ! d"]) {
+    assert.ok(!checks("x.js", ok).includes(name), ok);
+  }
+});
+
+test("profiles: gzip members are scanned as their content; repo profile skips CISA and binary checks", () => {
+  const payload = T("5N!'pynp P/ '|qzp=");
+  const gz = gzipSync(Buffer.from(`ip,note\n192.0.2.1,${payload}\n`));
+  const files = withGunzip([{ path: "data/x.wpir.csv.gz", text: gz.toString("latin1"), data: gz }]);
+  assert.deepEqual(files.map((f) => f.path), ["data/x.wpir.csv.gz", "data/x.wpir.csv.gz!"]);
+  assert.deepEqual(avScan(files, { tables: TABLES }).findings.map((f) => [f.path, f.check]), [["data/x.wpir.csv.gz!", "DDE / CSV formula payload"]]);
+  // the CISA check by path (the demo profile: the bundles yes, the report data no) and off
+  const v = TABLES[0].indicators.find((i) => i.mode === "ipv4").value;
+  const two = [{ path: "webprint.js", text: `"${v}"` }, { path: "data/report.json", text: `"${v}"` }];
+  assert.deepEqual(avScan(two, { tables: TABLES, cisa: (p) => !p.startsWith("data/") }).findings.map((f) => f.path), ["webprint.js"]);
+  assert.deepEqual(avScan(two, { tables: TABLES, cisa: false }).findings, []);
+  assert.deepEqual(avScan([{ path: "f.json", text: `"${Buffer.alloc(900, 3).toString("base64")}"` }], { tables: TABLES, binaries: false }).findings, []);
+});
+
+test("the repo profile: no curated trigger in the tracked engine, tests and docs", () => {
+  let files;
+  try { files = withGunzip(readRepoFiles()); } catch { return; }   // not a git checkout
+  if (!files.length) return;
+  assert.ok(REPO_ROOTS.includes("webprint") && files.some((f) => f.path === "webprint/synth.py"));
+  const res = avScan(files, { cisa: false, binaries: false });
+  assert.deepEqual(res.findings, []);
 });

@@ -381,8 +381,10 @@ _GATE_CHARS = frozenset("'\"<>$;|()%\\")
 _GATE_WORDS = ("..", "passwd", "win.ini", "boot.ini", "169.254.", "metadata.", "union", "select",
                "javascript:", "onerror")
 # What a redacted query value becomes when it carried a marker: a fixed string that triggers the
-# same payload kind, so a record read back from the sink classifies as the original did.
-PAYLOAD_EXEMPLAR = {"traversal": "../", "sqli": "' or ", "xss": "<script", "jndi": "${jndi:",
+# same payload kind, so a record read back from the sink classifies as the original did. jndi is
+# joined from parts, as route.js does, so the source never carries the Log4Shell literal (an
+# antivirus trigger; splunk/APPINSPECT.md "AV / Defender hygiene").
+PAYLOAD_EXEMPLAR = {"traversal": "../", "sqli": "' or ", "xss": "<script", "jndi": "".join(["$", "{jndi:"]),
                     "cmd": ";id", "ssrf": "169.254.169.254"}
 
 

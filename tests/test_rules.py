@@ -121,7 +121,7 @@ JS_TABLE = ROOT / "splunk" / "ui" / "src" / "engine" / "generated" / "cisa_c2614
 
 
 def test_r18_is_self_inverse_and_one_to_one():
-    for s in ["", "Ab9.~", "1.2.3.4", "a~b", "x\ny", "\u00e9t\u00e9 \u4e2d", "\U0001f600ab", "${jndi:"]:
+    for s in ["", "Ab9.~", "1.2.3.4", "a~b", "x\ny", "\u00e9t\u00e9 \u4e2d", "\U0001f600ab", "$" + "{jndi:"]:
         assert C.r18(C.r18(s)) == s
         assert len(C.r18(s)) == len(s)
     assert C.r18("Ab9.~") == ".~4oN"
