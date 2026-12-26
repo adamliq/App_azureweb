@@ -652,3 +652,21 @@ abbr.wp-basis { text-decoration: none; font-size: 10px; font-weight: 700; border
 @media (prefers-reduced-motion: reduce) {
   .wp-drawer { scroll-behavior: auto; }
 }
+
+/* IP allow-list (DESIGN.md 29, splunk/DESIGN.md 27): text badges, the greyed suppressed rows, the dialogs */
+.wp-tag.wp-al-badge { margin-left: 6px; background: var(--surface-3); color: var(--text-secondary); border: 1px dashed var(--border-strong); }
+.wp-tag.wp-al-badge.conflict { background: color-mix(in srgb, var(--critical) 14%, transparent); color: var(--text-primary); border: 1px solid var(--critical); font-weight: 600; }
+.wp-vt-row.wp-al-dim { opacity: .6; }
+.wp-vt-row.wp-al-dim:focus, .wp-vt-row.wp-al-dim:hover { opacity: .85; }
+.wp-btn.sm.wp-al-act { padding: 0 6px; font-size: 11px; }
+.wp-btn.on { background: var(--accent-wash); border-color: var(--accent); }
+.wp-al-conf { color: var(--critical); font-weight: 600; }
+.wp-al-banner { align-items: center; gap: 10px; margin-bottom: 0; }
+.wp-modal-wrap { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; }
+.wp-modal-wrap .wp-drawer-backdrop { position: absolute; inset: 0; }
+.wp-modal { position: relative; background: var(--surface-1); color: var(--text-primary); border: 1px solid var(--border-strong); border-radius: 10px;
+  box-shadow: 0 10px 40px rgba(0,0,0,.35); padding: 12px 16px 14px; width: min(560px, calc(100vw - 24px)); max-height: calc(100vh - 40px); overflow: auto; }
+.wp-modal.wide { width: min(900px, calc(100vw - 24px)); }
+.wp-modal .wp-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.wp-modal .wp-card-head h2 { font-size: 16px; margin: 0; overflow-wrap: anywhere; }
+.wp-al-form { display: grid; gap: 6px; }

@@ -12,6 +12,7 @@ import { runDemo, runDemoTarget, demoLiveWindow } from "../demo.js";
 import { checkTarget, targetEstimateText } from "../model/lookup.js";
 import { targetParams } from "../../engine/target.js";
 import { MemoryGuard } from "../components/MemoryGuard.jsx";
+import { importSource } from "../components/Allowlist.jsx";
 
 /**
  * The preflight of a Splunk window (splunk/PERFORMANCE.md "Memory guard"): the plan (k probe,
@@ -36,9 +37,21 @@ export const memLine = (m) => {
 
 const NEEDS_ENGINE = "Needs the browser engine, which this build does not include yet.";
 
-/** Classify a dropped file by name and first bytes: ir | report | state | config | unknown. */
+/** An IP allow-list file by its name (DESIGN.md 29, R22): .csv, .txt or .json (never .gz or
+ * .jsonl) whose name holds allowlist or whitelist; IR content wins, and a .json must hold an
+ * entries list and no anomalies (a report saved as allowlist-review.json stays a report). */
+export const ALLOWLIST_NAME = /(allow|white)[-_. ]?list/i;
+function isAllowlistFile(n, head) {
+  if (!ALLOWLIST_NAME.test(n)) return false;
+  if (head.startsWith("#wp") || head.startsWith("cat,")) return false;
+  if (/\.(csv|txt)$/.test(n)) return true;
+  return /\.json$/.test(n) && head.includes('"entries"') && !head.includes('"anomalies"');
+}
+
+/** Classify a dropped file by name and first bytes: ir | report | state | config | allowlist | unknown. */
 export function classifyFile(name, head = "") {
   const n = name.toLowerCase();
+  if (isAllowlistFile(n, head)) return "allowlist";
   if (/\.wpir(\.csv)?(\.gz)?$|\.csv(\.gz)?$/.test(n)) return "ir";
   if (/\.tar(\.gz)?$|\.tgz$|state.*\.gz$/.test(n)) return "state";
   if (/config.*\.json$/.test(n)) return "config";
@@ -210,7 +223,7 @@ function TargetCard({ loaded, saved, NO_BASELINE, refresh, openSummary }) {
 }
 
 export function DataView() {
-  const { api, env, runOp, toast, setRun, setBadge, init, logs, run, bumpCtx, analyseTarget } = useContext(Ctx);
+  const { api, env, runOp, toast, setRun, setBadge, init, logs, run, bumpCtx, analyseTarget, alAsk } = useContext(Ctx);
   // Splunk context (design ctx 2): skip the ip_intel pre-pass for one run
   const [skipTi, setSkipTi] = useState(false);
   const now = Date.now();
@@ -245,10 +258,14 @@ export function DataView() {
   const onFiles = async (fileList) => {
     const files = [...fileList];
     for (const f of files) {
-      const head = new TextDecoder().decode(new Uint8Array(await f.slice(0, 16).arrayBuffer()));
+      const head = new TextDecoder().decode(new Uint8Array(await f.slice(0, 4096).arrayBuffer()));
       const kind = classifyFile(f.name, head);
       try {
-        if (kind === "ctx_input") {
+        if (kind === "allowlist") {
+          // the same import preview as Settings (Merge by default); nothing changes until Apply
+          if (!api.has("allowlistPreview") || !alAsk) throw new Error(`${f.name}: an IP allow-list ${NEEDS_ENGINE.toLowerCase()}`);
+          alAsk({ kind: "import", src: await importSource(f) });
+        } else if (kind === "ctx_input") {
           // "Load context input": a Splunk context input onto the open run (design ctx 2, 6.6)
           if (!run || run.readOnly || !api.has("ctxApply")) throw new Error(`${f.name}: a context input goes onto an open browser-engine run`);
           const text = await f.text();
@@ -278,7 +295,7 @@ export function DataView() {
           if (!api.has("importFiles")) throw new Error(`${f.name}: analysing IR files ${NEEDS_ENGINE.toLowerCase()}`);
           const data = await f.arrayBuffer();
           await job("importFiles", () => api.call("importFiles", { files: [{ name: f.name, data }] }, { transfer: [data] }));
-        } else throw new Error(`${f.name}: not an IR, report, state or config file`);
+        } else throw new Error(`${f.name}: not an IR, report, state, config or allow-list file (name contains allowlist)`);
       } catch (e) { toast(e.message, "error"); }
     }
   };
@@ -376,7 +393,7 @@ export function DataView() {
           <a class="wp-link" href={`${env.root}/${env.locale}/manager/${env.app}/admin/macros`} target="_blank" rel="noopener">Edit the macros</a>.</p>}
         <div class={`wp-drop${over ? " over" : ""}`} onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
           onDrop={(e) => { e.preventDefault(); setOver(false); onFiles(e.dataTransfer.files); }}>
-          Drop IR files (<span class="wp-mono">.wpir.csv.gz</span>), a report (<span class="wp-mono">.json</span>, <span class="wp-mono">.json.gz</span>, results <span class="wp-mono">.jsonl</span>), a state archive (<span class="wp-mono">.tar.gz</span>) or a config here, or{" "}
+          Drop IR files (<span class="wp-mono">.wpir.csv.gz</span>), a report (<span class="wp-mono">.json</span>, <span class="wp-mono">.json.gz</span>, results <span class="wp-mono">.jsonl</span>), a state archive (<span class="wp-mono">.tar.gz</span>), a config or an IP allow-list (a <span class="wp-mono">.csv</span>, <span class="wp-mono">.txt</span> or <span class="wp-mono">.json</span> whose name contains allowlist) here, or{" "}
           <label class="wp-link" style={{ cursor: "pointer", position: "relative" }}>choose files<input type="file" multiple class="wp-sr-only" onChange={(e) => onFiles(e.target.files)} data-testid="file-input" /></label>.
         </div>
         <div class="wp-row" style={{ marginTop: "10px", alignItems: "center" }} data-testid="export-open">

@@ -27,6 +27,8 @@ import { IpDrawer } from "./components/IpTimelapse.jsx";
 import { strictIp } from "./model/timeline.js";
 import { parseGraphParams, graphParams } from "./model/graphfilter.js";
 import { TL_TEXT } from "./labels.js";
+import { AllowlistDialogs } from "./components/Allowlist.jsx";
+import { Matcher } from "./model/allowlist.js";
 
 export const Ctx = createContext(null);
 
@@ -123,6 +125,15 @@ export function App({ api, env, boot = null }) {
   const lastFlush = useRef(0);
   // Splunk context generation: bumps when a run's context changed (late arrival, refresh, load)
   const [ctxGen, setCtxGen] = useState(0);
+  // the IP allow-list (DESIGN.md 29): its entries as the engine stores them (per Splunk user, engine
+  // storage, never localStorage), a generation that bumps when it changed, the page's dialogs and
+  // the "Show allow-listed" toggle (page memory only, default off, no address)
+  const [alGen, setAlGen] = useState(0);
+  const [al, setAl] = useState(null);
+  const [alAskState, alAsk] = useState(null);
+  const [showAl, setShowAl] = useState(false);
+  const alRef = useRef(null);
+  alRef.current = al;
   const [toasts, setToasts] = useState([]);
   const [focus, setFocus] = useState(() => {
     const ph = parseHash(location.hash);
@@ -419,6 +430,30 @@ export function App({ api, env, boot = null }) {
   const otherJobs = jobs.filter((j) => j !== activeJob && !TERMINAL.includes(j.status));
 
   const openRunSummary = useCallback((summary) => { setRun(summary); if (summary) setTab("overview"); }, []);
+  // ------------------------------------------------------------------ IP allow-list
+  useEffect(() => {
+    if (!engine || !api.has("allowlistGet")) return;
+    api.call("allowlistGet").then(setAl, () => setAl(null));
+  }, [alGen]);
+  const alMatcher = useMemo(() => (al?.entries?.length ? new Matcher(al.entries) : null), [al]);
+  const runRef = useRef(run);
+  runRef.current = run;
+  /** Change the list (engine allowlistSet with the digest last seen); the open run's summary and the views refresh */
+  const alSet = useCallback(async (args) => {
+    const r = await api.call("allowlistSet", { ...args, base: alRef.current?.digest ?? null });
+    if (r?.conflict) {
+      setAlGen((g) => g + 1);
+      toast("The IP allow-list was changed in another tab and has been reloaded: check it and try again.", "warn");
+      return r;
+    }
+    if (r?.saved) {
+      setAl((x) => ({ ...(x || {}), entries: r.entries, digest: r.digest }));
+      const cur = runRef.current;
+      if (cur && !cur.readOnly) { try { setRun(await api.openRun(cur.runId)); } catch { /* released */ } }
+      setAlGen((g) => g + 1);
+    }
+    return r;
+  }, [toast]);
   const openSession = useCallback((sid) => { setFocus((f) => ({ ...f, session: sid })); setTab("anomalies"); }, []);
   const openCampaign = useCallback((id) => { setFocus((f) => ({ ...f, campaign: id })); setTab("campaigns"); }, []);
   const showGraph = useCallback((g) => { setFocus((f) => ({ ...f, graph: g })); setTab("graph"); }, []);
@@ -478,7 +513,8 @@ export function App({ api, env, boot = null }) {
     crashed: crashed ? crumbText(crashed, { stageLabel, fmtNum }) : null, sampled: run?.sampling ? samplingText(run.sampling) : null });
   if (boot?.engineError) notes.unshift({ id: "engine", level: "error", text: `The browser engine did not start (${boot.engineError}). Imported reports still open read-only.` });
   const ctx = { api, engine, env, run, setRun: openRunSummary, ladder, setLadder, caps, runOp, toast, openSession, openCampaign, openPattern, jobs, bgJob, jobHistory,
-    showGraph, focus, setFocus, setTab, logs, theme, render, badge, setBadge, init, investigate, analyseTarget, openIps, openIpDrawer, ctxGen, bumpCtx: () => setCtxGen((g) => g + 1) };
+    showGraph, focus, setFocus, setTab, logs, theme, render, badge, setBadge, init, investigate, analyseTarget, openIps, openIpDrawer, ctxGen, bumpCtx: () => setCtxGen((g) => g + 1),
+    al, alGen, alSet, alMatcher, alAsk, showAl, setShowAl };
 
   return (
     <Ctx.Provider value={ctx}>
@@ -521,6 +557,7 @@ export function App({ api, env, boot = null }) {
       </main>
       <Progress job={activeJob} others={otherJobs} now={clock && Date.now()} onCancel={cancel} onDismiss={dismissJob} onSwitch={setActiveId}
         onInvestigate={() => { const t = activeJob?.params?.target; if (t?.length) investigate(t.join(" ")); }} />
+      <AllowlistDialogs ask={alAskState} onClose={() => alAsk(null)} />
       {focus.tl && run && <IpDrawer ip={focus.tl} opener={drawerOpener.current} onClose={closeIpDrawer} />}
       <div class="wp-toasts">{toasts.map((t) => (
         <div key={t.id} class={`wp-toast ${t.level}`} role={t.level === "error" || t.level === "warn" ? "alert" : "status"} title="Click to dismiss"

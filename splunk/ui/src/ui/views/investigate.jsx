@@ -22,6 +22,7 @@ import { summarise, investigateQuery, targetOfQuery, checkTarget, whyNoTarget, a
 import { SEARCH_MIN_PREFIX } from "../../engine/target.js";
 import { CisaBadge, cisaTitle } from "../components/CisaBadge.jsx";
 import { cisaRank } from "../model/cisa.js";
+import { AllowlistBanner } from "../components/Allowlist.jsx";
 
 const KIND_TEXT = { ip: "IP address", cidr: "Address range", entity: "Entity", text: "Text search" };
 const KIND_NOUN = { ip: "the IP address", cidr: "the range", entity: "the entity", text: "the text" };
@@ -248,6 +249,7 @@ export function InvestigateView() {
           {(coverageNote || r.sessions.total > SUMMARY_LIMIT) && <p class="wp-small wp-muted" style={{ margin: "8px 0 0" }}>{coverageNote}{r.sessions.total > SUMMARY_LIMIT ? ` The summary covers the ${fmtNum(SUMMARY_LIMIT)} riskiest of ${fmtNum(r.sessions.total)} sessions.` : ""}</p>}
         </Card>
 
+        {addressOf(r) && <AllowlistBanner ip={addressOf(r)} />}
         <IpMetrics r={r} />
         {addressOf(r) && <ContextPanel ip={addressOf(r)} />}
         {(addressOf(r) || r.kind === "cidr") && <IpTimelapse r={r} />}

@@ -12,6 +12,10 @@ import { SIG_KEY, patternLabel, fullChainLabel, FULL_CHAIN_NOTE, execCell, AI_LA
 import { CisaBadge, CisaSection, cisaTitle } from "../components/CisaBadge.jsx";
 
 const yes = (b) => (b ? "yes" : "");
+/** The IP allow-list column (DESIGN.md 29, R1): campaigns are never hidden, only badged */
+const AL_COL = { key: "allowlist", label: "Allow-listed", width: 120, sortable: false,
+  render: (r) => (r.allowlist ? <span class={`wp-tag wp-al-badge${r.allowlist.conflict ? " conflict" : ""}`} data-testid="camp-al">{r.allowlist.conflict ? "\u26a0 " : ""}{fmtNum(r.allowlist.ips)} {r.allowlist.ips === 1 ? "member" : "members"}</span> : ""),
+  title: (r) => (r.allowlist ? `${fmtNum(r.allowlist.ips)} member addresses are on the IP allow-list${r.allowlist.conflict ? "; at least one is a conflict (CISA, threat intel or kill chain)" : ""}. Campaigns are never hidden by the allow-list.` : "") };
 const COLUMNS = [
   { key: "id", label: "Campaign", width: 82, render: (r) => <span class="wp-mono">{r.id}</span> },
   { key: "status", label: "Status", width: 70 },
@@ -59,14 +63,17 @@ function CampaignClassification({ cl }) {
 }
 
 export function CampaignsView() {
-  const { api, run, setTab, focus, setFocus, openSession, theme, showGraph } = useContext(Ctx);
-  const res = useAsync(() => (run && api.can("campaigns") ? api.q("campaigns") : null), [run?.runId]);
+  const { api, run, setTab, focus, setFocus, openSession, theme, showGraph, alGen = 0 } = useContext(Ctx);
+  const res = useAsync(() => (run && api.can("campaigns") ? api.q("campaigns") : null), [run?.runId, alGen]);
   const [sel, setSel] = useState(focus.campaign || null);
   useEffect(() => { if (focus.campaign) { setSel(focus.campaign); setFocus((f) => ({ ...f, campaign: null })); } }, [focus.campaign]);
   const d = res.data;
   const selIdx = d && sel ? d.campaigns.findIndex((c) => c.id === sel) : -1;
   const option = useMemo(() => (d && d.campaigns.length ? campaignTimelineOption({ timeline: d.timeline, campaigns: d.campaigns, selected: selIdx >= 0 ? selIdx : null }) : null), [d, theme, selIdx]);
-  const cols = useMemo(() => (d?.campaigns.some((x) => x.cisa) ? COLUMNS : COLUMNS.filter((x) => x.key !== "cisa")), [d]);
+  const cols = useMemo(() => {
+    const c = d?.campaigns.some((x) => x.cisa) ? COLUMNS : COLUMNS.filter((x) => x.key !== "cisa");
+    return d?.campaigns.some((x) => x.allowlist) ? [...c.slice(0, 2), AL_COL, ...c.slice(2)] : c;
+  }, [d]);
   if (!run) return <NoRun setTab={setTab} what="The campaigns view" />;
   if (!api.can("campaigns")) return <Empty title="Campaigns are not available">The browser engine does not serve campaigns for this run yet.</Empty>;
   if (!d) return <div><ErrorNote error={res.error} />{!res.error && <div class="wp-muted">Loading{"\u2026"}</div>}</div>;

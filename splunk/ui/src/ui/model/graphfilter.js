@@ -23,7 +23,7 @@ export const G_KINDS = ["client", "session", "route", "host", "campaign", "clust
 export const KIND_CODE = { client: "c", session: "s", route: "r", host: "h", campaign: "k", cluster: "g" };
 export const CODE_KIND = Object.fromEntries(Object.entries(KIND_CODE).map(([k, v]) => [v, k]));
 /** attrs.ipf bits of a client node */
-export const IPF = Object.freeze({ new: 1, new_in_known_net: 2, returning: 4, cisa: 8, sab: 16, direct: 32, row: 64 });
+export const IPF = Object.freeze({ new: 1, new_in_known_net: 2, returning: 4, cisa: 8, sab: 16, direct: 32, row: 64, allowlisted: 128, al_conflict: 256 });
 /** attrs.cisa bits: strength rank in the low two bits (weak 1, medium 2, strong 3), then the role */
 export const CISA_BITS = Object.freeze({ weak: 1, medium: 2, strong: 3, attributed: 4, shared: 8, claimed: 16 });
 export const SIG_BITS = 31;            // signals with their own bit; bit 31 is "some other signal" (exact list: attrs.sigOPtr / sigOIdx)

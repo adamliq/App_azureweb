@@ -11,13 +11,15 @@ import { TYPES, VERDICTS, VERDICT_LABEL, KIND_LABEL, CISA_FILTERS, sigLabel, pat
 import { CisaBadge, cisaTitle } from "../components/CisaBadge.jsx";
 import { download } from "../download.js";
 import { investigateQuery } from "../model/lookup.js";
+import { AllowlistBadge, AllowlistToggle, AllowlistBanners } from "../components/Allowlist.jsx";
 
 // Identity first (risk, entity, verdict, what), then the context columns; Risk and Entity stay in
 // view when the table scrolls sideways, and What takes the width the card has left.
 export const anomalyTable = (onInvestigate, withCisa = true) => [
   { key: "risk", label: "Risk", width: 80, num: true, render: (r) => <Risk score={r.risk} /> },
   { key: "entity", label: "Entity", width: 200, render: (r) => <EntityCell entity={r.entity} onInvestigate={onInvestigate} /> },
-  { key: "verdict", label: "Verdict", width: 132, render: (r) => <Verdict verdict={r.verdict} />, title: (r) => VERDICT_LABEL[r.verdict] || r.verdict },
+  { key: "verdict", label: "Verdict", width: 132, render: (r) => <span>{<Verdict verdict={r.verdict} />}{r.allowlist && <AllowlistBadge mark={r.allowlist} />}</span>,
+    title: (r) => `${VERDICT_LABEL[r.verdict] || r.verdict || ""}${r.allowlist ? ` \u00b7 ${r.allowlist === "conflict" ? "Allow-listed, conflict (shown)" : "Allow-listed"}` : ""}` },
   { key: "attack", label: "Attack", width: 132, render: (r) => <AttackCell a={r.attack} />, title: (r) => attackTitle(r.attack) },
   { key: "exec", label: "Execution", width: 132, render: (r) => (r.exec ? <span>{r.exec}</span> : <span class="wp-muted">{"\u2013"}</span>),
     title: () => "How the session was run (per session). Descriptive only: never changes the risk or the verdict." },
@@ -49,7 +51,8 @@ export function AttackCell({ a }) {
 const EXEC_FILTERS = ["adaptive", "scripted", "interactive", "mixed", "unknown", "ai_suspected", "ai_confirmed"];
 
 export function AnomaliesView() {
-  const { api, env, run, focus, setFocus, toast, setTab, openCampaign, showGraph, investigate } = useContext(Ctx);
+  const { api, env, run, focus, setFocus, toast, setTab, openCampaign, showGraph, investigate, alGen = 0, showAl = false } = useContext(Ctx);
+  const alInfo = run?.allowlist || null;
   const onInvestigate = useCallback((e) => investigate(investigateQuery(e)), [investigate]);
   const withCisa = !!run?.cisa?.hits?.sessions;
   const columns = useMemo(() => anomalyTable(onInvestigate, withCisa), [onInvestigate, withCisa]);
@@ -70,7 +73,7 @@ export function AnomaliesView() {
   const selected = focus.session;
 
   useEffect(() => { if (focus.filter || focus.pattern) setFocus((f) => ({ ...f, filter: null, pattern: null })); }, []);
-  const facets = useAsync(() => (run && api.can("facets") ? api.q("facets") : null), [run?.runId]);
+  const facets = useAsync(() => (run && api.can("facets") ? api.q("facets") : null), [run?.runId, alGen]);
 
   useEffect(() => {
     if (!selected || !run) { setDetail(null); return undefined; }
@@ -83,9 +86,10 @@ export function AnomaliesView() {
   }, [selected, run?.runId]);
 
   const filter = useMemo(() => ({ scope, type: type || null, verdict: verdict || null, kind: kind || null, pattern: pattern || null,
-    campaign: campaign || null, cisa: cisa || null, exec: exec || null, tier: tier || null, text: text.trim() || null }),
-  [scope, type, verdict, kind, pattern, campaign, cisa, exec, tier, text]);
-  const queryKey = `${run?.runId}|${JSON.stringify(filter)}|${sort.key}:${sort.dir}`;
+    campaign: campaign || null, cisa: cisa || null, exec: exec || null, tier: tier || null, text: text.trim() || null,
+    ...(alInfo ? { allowlisted: showAl ? "show" : "hide" } : {}) }),
+  [scope, type, verdict, kind, pattern, campaign, cisa, exec, tier, text, !!alInfo, showAl]);
+  const queryKey = `${run?.runId}|${JSON.stringify(filter)}|${sort.key}:${sort.dir}|al${alGen}`;
   const fetchPage = useCallback((offset, limit) => api.q("anomalies", { sort, filter, offset, limit }), [queryKey]);
   const [total, setTotal] = useState(null);
   const [includeContext, setIncludeContext] = useState(false);
@@ -112,7 +116,9 @@ export function AnomaliesView() {
           <button class="wp-btn sm" type="button" onClick={() => exportRun("jsonl")}>Results JSONL</button>
           {run.hasContext && <label class="wp-small" title="Context reflects the exporter's ES access; off by default"><input type="checkbox" checked={includeContext} onChange={(e) => setIncludeContext(e.target.checked)} data-testid="export-ctx" /> Include ES context</label>}
         </>}>
+        {alInfo && <AllowlistBanners info={alInfo} what="anomalies" hidden={alInfo.suppressed.anomalies} onInvestigate={investigate} />}
         <div class="wp-row" style={{ marginBottom: "10px" }}>
+          {alInfo && <AllowlistToggle n={alInfo.suppressed.anomalies} />}
           <Seg value={scope} label="Scope" options={[["anomalies", "Anomalies"], ["all", "All sessions"]]} onChange={setScope} />
           <select class="wp-input" aria-label="Type" value={type} onChange={(e) => setType(e.target.value)}>
             <option value="">Any type</option>{f.types ? opt(f.types, (v) => v) : TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
@@ -147,7 +153,8 @@ export function AnomaliesView() {
           <input class="wp-input" type="search" placeholder="Filter entity, session, signal" value={text} onInput={(e) => setText(e.target.value)} style={{ flex: "1 1 160px" }} aria-label="Filter text" />
         </div>
         <VirtualTable columns={columns} fetchPage={fetchPage} queryKey={queryKey} sort={sort} onSort={setSort} height={620} freeze={2}
-          selectedKey={selected} onRowClick={(r) => setFocus((x) => ({ ...x, session: r.session_id }))} label="Anomalies" />
+          selectedKey={selected} onRowClick={(r) => setFocus((x) => ({ ...x, session: r.session_id }))} label="Anomalies"
+          refreshKey={alGen} rowClass={(r) => (r.allowlist === "suppressed" ? "wp-al-dim" : "")} />
         {f.signals?.length > 0 && <p class="wp-small wp-muted" style={{ marginTop: "8px" }}>
           Most common signals: {f.signals.slice(0, 8).map(([k, n]) => `${sigLabel(k)} (${n})`).join(", ")}.</p>}
         <p class="wp-small wp-muted">Thresholds of this run: OUTLIER &lt; {run.thresholds?.outlier ?? "\u2013"}, CLUSTER {"\u2265"} {run.thresholds?.cluster ?? "\u2013"}.</p>

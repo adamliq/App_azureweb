@@ -36,11 +36,15 @@ export async function runDemo(api, dataBase, { progress = () => {}, phase = () =
     await api.call("tune", { apply: man.flow?.tune_apply !== false }, { signal });
     progress("detect");
     phase("detect");
-    const run = await api.call("detect", { files: live, learn: !!man.flow?.learn, detail: man.flow?.detail !== false }, { transfer: live.map((f) => f.data), signal });
+    // the parity check compares the bytes without the user's IP allow-list, which is put on the
+    // run right after (DESIGN.md 29: the list is a post-pass; the report is otherwise the same)
+    const alOn = api.has("allowlistApply");
+    const run = await api.call("detect", { files: live, learn: !!man.flow?.learn, detail: man.flow?.detail !== false, ...(alOn ? { allowlist: false } : {}) }, { transfer: live.map((f) => f.data), signal });
     phase("verify");
     // digested in the worker (O1): only the hex string comes back; an older engine returns text
     const canon = await api.call("exportRun", { runId: run.runId, format: "canonical", as: "sha256" });
     const got = canon.sha256 ?? await sha256Hex(canon.text);
+    if (alOn) await api.call("allowlistApply", { runId: run.runId });
     const summary = await api.openRun(run.runId);
     return { summary, badge: got === want
       ? { ok: true, text: "identical to the Python engine", detail: `sha-256 ${got}` }
@@ -83,13 +87,15 @@ export async function runDemoTarget(api, dataBase, ips, { signal = null, baselin
   const window = Array.isArray(win) ? win : null;
   await api.call("stashState");
   let run;
+  const alOn = api.has("allowlistApply");
+  const noAl = alOn ? { allowlist: false } : {};
   try {
     // the reference config on top of the defaults, as runDemo sets it on a fresh page
     if (config && api.has("resetConfig")) await api.call("resetConfig");
     if (config && api.has("setConfig")) await api.call("setConfig", { config, replace: false });
     if (cold) {
       phase("detect");
-      run = await api.call("detect", { files: live, learn: false, detail: true, target: { ips, window }, baseline: false },
+      run = await api.call("detect", { files: live, learn: false, detail: true, target: { ips, window }, baseline: false, ...noAl },
         { transfer: live.map((f) => f.data), signal });
     } else {
       phase("baseline");
@@ -97,7 +103,7 @@ export async function runDemoTarget(api, dataBase, ips, { signal = null, baselin
       phase("tune");
       await api.call("tune", { apply: man.flow?.tune_apply !== false }, { signal });
       phase("detect");
-      run = await api.call("detect", { files: live, learn: false, detail: man.flow?.detail !== false, target: { ips, window } },
+      run = await api.call("detect", { files: live, learn: false, detail: man.flow?.detail !== false, target: { ips, window }, ...noAl },
         { transfer: live.map((f) => f.data), signal });
     }
   } finally {
@@ -114,6 +120,7 @@ export async function runDemoTarget(api, dataBase, ips, { signal = null, baselin
       ? { ok: true, text: `${what} identical to the Python engine`, detail: `${(tr.query || []).join(", ")}: sha-256 ${got}` }
       : { ok: false, text: `${what} differs from the Python engine`, detail: `browser ${got}, Python ${tr.canonical_sha256}` };
   }
+  if (alOn) await api.call("allowlistApply", { runId: run.runId });
   return { run, badge, window };
 }
 

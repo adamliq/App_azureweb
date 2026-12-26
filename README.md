@@ -627,7 +627,21 @@ full kill chain is **never hidden**: it is reported as a conflict.
    formula-escaped), `webprint allowlist apply --report IN --allowlist FILE --out OUT`
    re-applies a list to an existing report (no list removes the marks), and `webprint allowlist
    diff OLD NEW` shows what an import would add, change or remove.
-4. **Not `--allow-file`.** `--allow-cidr` / `--allow-file` (`allow_cidrs`) mean *never analyse*
+4. **In the Splunk app.** **Settings > IP allow-list** lists the entries with their reason,
+   expiry and how many findings each one hides in the open run; add, edit or remove an entry
+   there. **Import...** (or a `.csv`, `.txt` or `.json` file whose name contains *allowlist* or
+   *whitelist* dropped on **Data**) shows a preview first: the errors per line (Apply stays
+   disabled until there are none), what would be added, changed and removed, and a choice of
+   **Merge** or **Replace**. **Export** writes CSV, text or JSON, the same bytes as `webprint
+   allowlist export`. On **Threat IPs** and in **Investigate**, *Allow-list this IP* asks for a
+   reason and an expiry (the exact address, or its /24 or /64) and says how many findings it
+   would hide, or that it would be a conflict. Threat IPs, Anomalies and Overview hide the
+   allow-listed findings by default; *Show allow-listed* brings them back, greyed and marked.
+   Conflicts are listed in a banner. The list is kept with the engine's own storage in the
+   browser (never `localStorage`) and is applied to the runs open in the tab; imported reports
+   keep the marks they were saved with. Removing every entry gives back the exact report of a
+   run without a list.
+5. **Not `--allow-file`.** `--allow-cidr` / `--allow-file` (`allow_cidrs`) mean *never analyse*
    (monitors and probes), and `--known-scanner` caps the score during analysis. The IP
    allow-list keeps the analysis and the score and hides only the findings, with a reason.
 

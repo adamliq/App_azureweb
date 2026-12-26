@@ -3,6 +3,7 @@
 import { useContext, useMemo, useState } from "preact/hooks";
 import { Ctx, NoRun } from "../app.jsx";
 import { Card, Tile, useAsync, ErrorNote } from "../components/basic.jsx";
+import { AllowlistBanners } from "../components/Allowlist.jsx";
 import { Chart, histogramOption, timelineOption, rankedBarsOption, heatmapOption, classifySeriesOption } from "../charts.jsx";
 import { fmtNum } from "../format.js";
 import { TABLES, sourceLabel, SOURCE_NOTE, EXEC_LABEL, TIER_LABEL, UNKNOWN_REASON_LABEL, CLASSIFY_NOTE } from "../labels.js";
@@ -85,8 +86,8 @@ function ClassifySeries({ series }) {
 }
 
 export function OverviewView() {
-  const { api, run, setTab, openSession, theme, setFocus } = useContext(Ctx);
-  const ov = useAsync(() => (run && api.can("overview") ? api.q("overview") : null), [run?.runId]);
+  const { api, run, setTab, openSession, theme, setFocus, investigate, alGen = 0, showAl = false } = useContext(Ctx);
+  const ov = useAsync(() => (run && api.can("overview") ? api.q("overview", run.allowlist ? { allowlisted: showAl ? "show" : "hide" } : {}) : null), [run?.runId, alGen, showAl]);
   const o = ov.data;
   const opts = useMemo(() => (o ? {
     hist: histogramOption({ hist: o.hist, thresholds: o.thresholds }),
@@ -105,13 +106,14 @@ export function OverviewView() {
       <div class="wp-tiles" data-testid="tiles">
         <Tile label="Sessions" value={fmtNum(run.sessions)} note={`${fmtNum(run.requests)} requests`} />
         <Tile label="Anomalies" value={fmtNum(run.anomalies)} note={`outlier ${cold ? "n/a" : fmtNum(c.OUTLIER)} \u00b7 cluster ${tg ? "n/a" : fmtNum(c.CLUSTER)} \u00b7 pattern ${fmtNum(c.PATTERN)} \u00b7 campaign ${fmtNum(c.CAMPAIGN)}`} onClick={() => filterTo({})} />
-        <Tile label="Likely malicious" value={fmtNum(run.verdicts?.likely_malicious)} note={`${fmtNum(run.verdicts?.suspicious)} suspicious`} onClick={() => filterTo({ verdict: "likely_malicious" })} />
+        <Tile label="Likely malicious" value={fmtNum(run.verdicts?.likely_malicious)} note={`${fmtNum(run.verdicts?.suspicious)} suspicious${run.allowlist?.suppressed?.anomalies ? ` \u00b7 ${fmtNum(run.allowlist.suppressed.anomalies)} allow-listed hidden` : ""}`} onClick={() => filterTo({ verdict: "likely_malicious" })} />
         {tg ? <Tile label="Clusters" value={NA} note="not evaluated (targeted run)" />
           : <Tile label="Clusters" value={fmtNum(run.clusters)} note="near-identical sessions across clients" onClick={() => filterTo({ type: "CLUSTER" })} />}
         <Tile label="Campaigns" value={fmtNum(run.campaigns?.total)} note={`${run.campaigns?.new === null ? "new: not compared" : `${fmtNum(run.campaigns?.new)} new`} \u00b7 ${fmtNum(run.campaigns?.adaptive ?? run.campaigns?.agentic)} adaptive${run.campaigns?.ai_tooling !== null && run.campaigns?.ai_tooling !== undefined ? ` \u00b7 AI tooling recorded ${fmtNum(run.campaigns.ai_tooling)}` : ""} \u00b7 ${fmtNum(run.campaigns?.full_chain)} full chain${run.campaigns?.full_chain_inferred ? ` (${fmtNum(run.campaigns.full_chain_inferred)} web-inferred)` : ""}`} onClick={() => setTab("campaigns")} />
         {tg ? <Tile label="Emerging archetypes" value={NA} note="not evaluated (targeted run)" />
           : <Tile label="Emerging archetypes" value={fmtNum(run.emerging)} note={`${fmtNum(run.vanished)} vanished`} onClick={() => setTab("patterns")} />}
       </div>
+      {run.allowlist && <div style={{ marginTop: "10px" }}><AllowlistBanners info={run.allowlist} what="anomalies" hidden={run.allowlist.suppressed.anomalies} onInvestigate={investigate} /></div>}
       <ErrorNote error={ov.error} />
       {!api.can("overview") && <div class="wp-banner info">The browser engine does not serve the overview charts for this run yet.</div>}
       {opts && <div class="wp-grid cols-2">

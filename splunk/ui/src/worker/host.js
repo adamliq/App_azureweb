@@ -20,7 +20,8 @@ export const METHODS = ["init", "status", "caps", "bench", "getConfig", "setConf
   "tune", "detect", "cancel", "resume", "discard", "runs", "openRun", "deleteRun", "anomalies", "session", "neighbours",
   "queryByExample", "patterns", "explain", "campaigns", "embeddingMap", "graph", "storeStats", "irDiagnostics",
   "exportState", "importState", "exportRun", "importFiles", "clear",
-  "ctxStatus", "ctxProbe", "ctxSettings", "ctxSetSettings", "ctxFetch", "ctxApply", "ctxExportInput"];
+  "ctxStatus", "ctxProbe", "ctxSettings", "ctxSetSettings", "ctxFetch", "ctxApply", "ctxExportInput",
+  "allowlistGet", "allowlistPreview", "allowlistSet", "allowlistExport", "allowlistApply"];
 
 const EXTRA = new Map();
 /** Builder B (and tests) add or replace methods: fn(args, host, {signal, progress, transfer}). */
@@ -155,7 +156,7 @@ export class EngineHost {
     const what = { runs: "runs", jobs: "jobs", baseline: a.baseline ? `baselines/${checkName(a.baseline)}` : "baselines", all: "" }[scope];
     if (what === undefined) throw new Error(`unknown scope ${scope}`);
     await this.ufs.remove(what);
-    if (scope === "all") this.wpCtxSettings = null;     // the Splunk context settings went with it
+    if (scope === "all") { this.wpCtxSettings = null; this.wpAllow = null; }    // the Splunk context settings and the allow-list went with it
     return { cleared: scope };
   }
 

@@ -24,6 +24,8 @@ import { lookupReport } from "./lookup.js";
 import { Ticker } from "../compute/sched.js";
 import { ReportModel } from "../ui/model/report.js";
 import * as CTX from "./context.js";
+import * as AL from "./allowlist.js";
+import { withLock } from "../vdb/locks.js";
 import { ContextFetcher, Semaphore, makeInput } from "../ingest/context.js";
 import { PAD_DEFAULT } from "../ingest/spl.js";
 import { Tracker, planStages } from "./progress.js";
@@ -203,6 +205,40 @@ export class EngineSession {
     // opened; null (tests, no storage): a released run is a stub only, as before
     this.spillFs = null;
     this.loading = new Map();
+    // the IP allow-list (DESIGN.md 29, splunk/DESIGN.md 27): the user's current entries (the host
+    // reads them from settings/allowlist.json) and their digest; null until read
+    this.alEntries = null;
+    this.alDigest = null;
+  }
+
+  // ------------------------------------------------------------------ IP allow-list
+
+  /** The run's effective threat list (static threat_ips plus its ip_intel feed): its addresses are conflicts */
+  alThreatOf(m) {
+    if (Array.isArray(m.alThreat)) return m.alThreat;
+    const cfg = (this.state ? this.state.cfg : this.cfg).toDict();
+    const st = [...(cfg.threat_ips || [])];
+    const cr = this.ctxRuns.get(m.runId);
+    // a run read back from storage: its stored threat_intel conflicts are kept (null) unless it
+    // was never allow-listed; then the static list and its context feed are what it was scored with
+    if (Object.prototype.hasOwnProperty.call(m.r, "allowlist")) return null;
+    return cr?.input ? CTX.threatList(cr.input, st).list : st;
+  }
+
+  /**
+   * Put the current allow-list on a run (in place), unless it is read-only or already carries
+   * this list. An empty list strips the marks (the report is then byte-identical to one never
+   * allow-listed). The model is re-indexed and a spilled copy is stale. → whether it changed.
+   */
+  alSync(m, { force = false } = {}) {
+    if (!m || m.readOnly || this.alEntries === null) return false;
+    const has = Object.prototype.hasOwnProperty.call(m.r, "allowlist");
+    if (!this.alEntries.length && !has) return false;
+    if (!force && has && m.r.allowlist?.digest === this.alDigest) return false;
+    AL.apply(m.r, this.alEntries, this.alThreatOf(m));
+    m.alReindex?.();
+    m.spillPath = null;
+    return true;
   }
 
   // ------------------------------------------------------------------ memory guard
@@ -293,6 +329,7 @@ export class EngineSession {
     this.runs.clear(); this.ctxRuns.clear();
     for (const [id, m] of runs) this.runs.set(id, m);
     for (const [id, c] of ctxRuns) this.ctxRuns.set(id, c);
+    for (const id of back.keys()) this.alSync(this.runs.get(id));
     if (current !== null && runs.has(current)) this.current = current;
   }
 
@@ -334,6 +371,8 @@ export class EngineSession {
           const c = meta?.ctx;
           this.ctxRuns.set(id, { gen: stub.gen || 0, pending: false, input: c?.input ?? null, feedSha: c?.feedSha ?? null, error: c?.error ?? null,
             ...(c?.input ? { window: c.window, fetchWindow: c.fetchWindow, target: c.target } : {}) });
+          // the allow-list may have changed while the run was in storage (R19: never a read-only run)
+          this.alSync(model);
           if (this.current === null) this.current = id;
           return model;
         } finally { this.loading.delete(id); }
@@ -530,7 +569,7 @@ export class EngineSession {
    * on a fresh empty state with the current config; this.state, this.cfg and this.tuned are not
    * touched, and no baseline needs to be loaded.
    */
-  async detect({ files = null, plan = null, learn = false, detail = true, target = null, context = null, baseline = true, allow = null, keepRuns = null } = {}, { runtime = null, step = () => {}, source = null, signal = null, ctx = null, tr = null } = {}) {
+  async detect({ files = null, plan = null, learn = false, detail = true, target = null, context = null, baseline = true, allow = null, keepRuns = null, allowlist = null } = {}, { runtime = null, step = () => {}, source = null, signal = null, ctx = null, tr = null } = {}) {
     const cold = baseline === false;
     if (cold) {
       if (target === null || target === undefined) throw new Error("a run without a baseline needs a target");
@@ -603,6 +642,11 @@ export class EngineSession {
       st.cfg.threat_ips = list;
       feed = stats.fed ? stats.sha256 : null;
     }
+    // the IP allow-list (DESIGN.md 29): a snapshot of the entries when the run starts (false: none,
+    // e.g. the demo's parity check, which applies the list after it has compared the bytes); the
+    // run's effective threat list is kept for the conflicts of a later re-apply
+    const alList = allowlist === false ? [] : Array.isArray(allowlist) ? allowlist : (this.alEntries || []);
+    const tiEff = [...(st.cfg.threat_ips || [])];
     let pb = new PlanBuilder(st.cfg, { purpose: "detect", target: tgt, progress: step });
     let report;
     try {
@@ -647,10 +691,13 @@ export class EngineSession {
       if (live) ctxIn.scope_ips = CTX.scope(report, st.cfg.toDict(), CTX.settingsFromDict(ctxIn.settings).settings).ips;
       CTX.attach(report, ctxIn, st.cfg.toDict());
     }
+    // after the analyst and the context attach, before the model and its summary (R18)
+    if (alList.length) AL.apply(report, alList, tiEff);
     if (!tgt && !cold && (learn || st.patterns_changed)) st.settle();      // a targeted run never settles
     const runId = `run-${++this.seq}`;
     const label = tgt ? `IP ${tgt.query.join(", ")}${cold ? " (no baseline)" : ""}` : `detect ${this.seq}`;
     const model = new ReportModel(report, { runId, label, source: "engine", readOnly: false });
+    model.alThreat = tiEff;
     this.runs.set(runId, model);
     this.current = runId;
     const s = model.summary();
@@ -714,6 +761,8 @@ export class EngineSession {
         : "this run was scored with an ip_intel feed that this context input does not carry: refresh the context instead");
     }
     CTX.attach(m.r, v.input, cfg);
+    // the context's TI can change the allow-list conflicts (DESIGN.md 29: finalize after attach)
+    if (Object.prototype.hasOwnProperty.call(m.r, "allowlist")) { AL.finalize(m.r); m.alReindex?.(); }
     m.spillPath = null;                 // the report changed: a spilled copy is stale
     Object.assign(cr, { input: v.input, pending: false, error: null, window: v.input.window, fetchWindow: v.input.fetch_window, target: v.input.target });
     return { applied: true, warnings: v.warnings };
@@ -825,7 +874,65 @@ async function loadCtxSettings(host) {
   return host.wpCtxSettings;
 }
 
-const VIEW_METHODS = ["overview", "anomalies", "facets", "session", "explain", "patterns", "campaigns", "graph", "vectors", "prompt", "lookup", "ips", "ipsSummary", "ipRow", "ipRows", "ipTimeline", "graphFacets", "assets", "ctxSummary", "ctxLists", "ctxPanel", "ctxAssetMarks"];
+/** The IP allow-list of this Splunk user (DESIGN.md 29, splunk/DESIGN.md 27): the engine storage
+ * file, never localStorage. It holds the JSON export form ({version: 1, entries: [...]}). */
+export const AL_PATH = "settings/allowlist.json";
+const alLock = (host) => `webprint:${host.udir || "local"}:${AL_PATH}`;
+/** Cap of the bytes an import may send (the parser refuses more than 1 MiB itself) */
+const AL_SEND_MAX = AL.MAX_BYTES + 1;
+
+/** Read the stored list (fresh from storage): {entries, digest}. A damaged file reads as empty, with a warning. */
+async function readAllowlist(host) {
+  let b = null;
+  try { b = await host.ufs?.read(AL_PATH); } catch { b = null; }
+  if (!b || !b.length) return { entries: [], digest: null, warning: null };
+  const res = AL.parseText(b, "json", AL_PATH);
+  if (res.errors.length) return { entries: [], digest: null, warning: "the stored IP allow-list could not be read and is ignored" };
+  return { entries: res.entries, digest: AL.digest(res.entries), warning: null };
+}
+
+/** The list the runs use (read once per worker; every change re-reads it under the lock first) */
+async function loadAllowlist(host, s) {
+  if (!host.wpAllow) host.wpAllow = await readAllowlist(host);
+  if (s) { s.alEntries = host.wpAllow.entries; s.alDigest = host.wpAllow.digest; }
+  return host.wpAllow;
+}
+
+/** Bytes or text of an import as the worker received it (an ArrayBuffer, a typed array or text) */
+function importData(a) {
+  const d = a?.data ?? a?.text;
+  if (d instanceof ArrayBuffer || ArrayBuffer.isView(d)) {
+    if (d.byteLength > AL_SEND_MAX) return new Uint8Array(AL_SEND_MAX);       // parseText refuses it (too_large)
+    return d;
+  }
+  if (typeof d === "string") return d;
+  throw new Error("an allow-list import is a file's bytes or text");
+}
+
+/** The entries an "Allow-list this IP" form adds, validated like an imported JSON file */
+function addEntries(add) {
+  if (!Array.isArray(add) || !add.length || add.length > 100) throw new Error("add: one to 100 entries");
+  const doc = { version: AL.ALLOWLIST_VERSION, entries: add.map((e) => {
+    const g = (k) => (e && typeof e === "object" && Object.prototype.hasOwnProperty.call(e, k) && typeof e[k] === "string" ? e[k] : null);
+    return { ip: g("ip") ?? g("net") ?? "", reason: g("reason"), expires: g("expires"), added: g("added") };
+  }) };
+  return AL.parseText(JSON.stringify(doc), "json");
+}
+
+/** Counts of addresses covered per family ("2^n" past 2^53) and the entries wider than the broad limit */
+function coverage(entries) {
+  let v4 = 0, v6 = 0n, broad = 0;
+  for (const e of entries) {
+    const [, p] = e.net.split("/");
+    const v6e = e.net.includes(":");
+    const plen = Number(p);
+    if (v6e) v6 += 1n << BigInt(128 - plen); else v4 += 2 ** (32 - plen);
+    if (plen < AL.BROAD_PREFIX[v6e ? 6 : 4]) broad++;
+  }
+  return { v4, v6: v6 <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(v6) : `2^${v6.toString(2).length - 1}+`, broad };
+}
+
+const VIEW_METHODS = ["overview", "anomalies", "facets", "session", "explain", "patterns", "campaigns", "graph", "vectors", "prompt", "lookup", "ips", "ipsSummary", "ipRow", "ipRows", "ipTimeline", "graphFacets", "assets", "ctxSummary", "ctxLists", "ctxPanel", "ctxAssetMarks", "allowlistInfo", "allowlistOf", "allowlistPreviewIp"];
 
 /** The engine-worker methods (worker/host.js registerMethods): fn(args, host, {signal}) */
 export function engineMethods() {
@@ -1009,8 +1116,95 @@ export function engineMethods() {
       return { name: `${m.runId}.ctx_input.json`, mime: "application/json", text: JSON.stringify(cr.input, null, 1) };
     },
   };
+  // ---------------------------------------------------------------- IP allow-list (DESIGN.md 29)
+  // worker messages only: no REST, nothing sent to Splunk; no address in a progress event
+  const alRuns = (s) => [...s.runs.values()].filter((m) => !m.readOnly);
+  const alWindowEnd = (s) => {
+    const m = s.current !== null ? s.runs.get(s.current) : null;
+    const e = m?.r?.window?.end;
+    return typeof e === "string" ? AL.expiresEpoch(e.replace(/\.\d+Z$/, "Z")) : null;
+  };
+  const expiredNow = (s, entries) => {
+    const w = alWindowEnd(s);
+    if (w === null) return [];
+    return entries.filter((e) => e.expires !== null && AL.expiresEpoch(e.expires) < w)
+      .map((e) => ({ line: 0, item: AL.display(e.net), code: "expired_now", message: AL.MESSAGES.expired_now }));
+  };
+  const al = {
+    allowlistGet: async (a, host) => {
+      const s = sess(host);
+      const cur = await loadAllowlist(host, s);
+      return { entries: cur.entries, digest: cur.digest, storage: host.fs?.kind || null, warning: cur.warning,
+        runs: alRuns(s).length, limits: { entries: AL.MAX_ENTRIES, bytes: AL.MAX_BYTES, reason: AL.REASON_MAX } };
+    },
+    /** Parse an import and diff it with the stored list; nothing is saved */
+    allowlistPreview: async (a, host) => {
+      const s = sess(host);
+      const mode = a?.mode === "replace" ? "replace" : "merge";
+      const fmt = AL.FORMATS.includes(a?.format) ? a.format : null;
+      const res = AL.parseText(importData(a), fmt, typeof a?.name === "string" ? a.name.slice(0, 200) : null);
+      const cur = await readAllowlist(host);
+      const out = { format: res.format, lines: res.lines, errors: res.errors, errors_more: res.errors_more, warnings: [...res.warnings, ...expiredNow(s, res.entries)].slice(0, AL.REPORT_MAX),
+        warnings_more: res.warnings_more, entries: res.entries.length, mode, base: cur.digest, runs: alRuns(s).length, diff: null, result_count: null, coverage: coverage(res.entries) };
+      if (res.errors.length) return out;
+      const m = AL.merge(cur.entries, res.entries, mode);
+      if (m.errors.length) return { ...out, errors: m.errors };
+      return { ...out, diff: m.diff, result_count: m.entries.length };
+    },
+    /**
+     * Change the stored list: an import ({data | text, format, name, mode}), entries to add, nets
+     * to remove, or clear. base: the digest the page last saw; when the file changed since (another
+     * tab) nothing is saved and {conflict: true} comes back. Re-applies to every open engine run.
+     */
+    allowlistSet: async (a, host) => {
+      const s = sess(host);
+      return withLock(alLock(host), "exclusive", async () => {
+        const cur = await readAllowlist(host);
+        if (a && "base" in a && (a.base ?? null) !== cur.digest) {
+          host.wpAllow = cur; s.alEntries = cur.entries; s.alDigest = cur.digest;
+          return { saved: false, conflict: true, digest: cur.digest };
+        }
+        let next, diff = null, warnings = [];
+        if (a?.clear === true) { next = []; diff = { added: [], changed: [], removed: cur.entries, unchanged: [] }; }
+        else if (Array.isArray(a?.remove)) {
+          const gone = new Set(a.remove.filter((x) => typeof x === "string"));
+          next = cur.entries.filter((e) => !gone.has(e.net));
+          diff = { added: [], changed: [], removed: cur.entries.filter((e) => gone.has(e.net)), unchanged: [] };
+        } else {
+          const res = a?.add ? addEntries(a.add) : AL.parseText(importData(a), AL.FORMATS.includes(a?.format) ? a.format : null, typeof a?.name === "string" ? a.name.slice(0, 200) : null);
+          if (res.errors.length) return { saved: false, errors: res.errors, errors_more: res.errors_more, warnings: res.warnings };
+          const m = AL.merge(cur.entries, res.entries, a?.add ? "merge" : a?.mode === "replace" ? "replace" : "merge");
+          if (m.errors.length) return { saved: false, errors: m.errors, warnings: res.warnings };
+          next = m.entries; diff = m.diff; warnings = res.warnings;
+        }
+        const text = next.length ? AL.exportText(next, "json") : "";
+        if (next.length) await host.ufs?.write(AL_PATH, new TextEncoder().encode(text));
+        else await host.ufs?.remove(AL_PATH).catch(() => {});
+        host.wpAllow = { entries: next, digest: AL.digest(next), warning: null };
+        s.alEntries = next; s.alDigest = host.wpAllow.digest;
+        let applied = 0;
+        for (const m of alRuns(s)) if (s.alSync(m)) applied++;
+        return { saved: true, entries: next, digest: host.wpAllow.digest, diff, warnings, applied };
+      });
+    },
+    allowlistExport: async (a, host) => {
+      const fmt = AL.FORMATS.includes(a?.format) ? a.format : "csv";
+      const cur = await readAllowlist(host);
+      const mime = { csv: "text/csv", txt: "text/plain", json: "application/json" }[fmt];
+      return { name: `webprint-allowlist.${fmt}`, mime, text: AL.exportText(cur.entries, fmt), entries: cur.entries.length };
+    },
+    /** Put the current list on one engine run (the demo, after its parity check) */
+    allowlistApply: async (a, host) => {
+      const s = sess(host);
+      await loadAllowlist(host, s);
+      const m = await s.load(a?.runId);
+      const changed = s.alSync(m);
+      return { applied: changed, digest: s.alDigest, summary: changed ? m.summary() : null };
+    },
+  };
   const m = {
     ...ctx,
+    ...al,
     getConfig: async (a, host) => sess(host).getConfig(a || {}),
     setConfig: async (a, host) => sess(host).setConfig(a || {}),
     resetConfig: async (a, host) => sess(host).resetConfig(),
@@ -1059,6 +1253,7 @@ export function engineMethods() {
     detect: async (a, host, x = {}) => {
       const s = sess(host), args = a || {};
       s.memEnv = memEnv(host);
+      await loadAllowlist(host, s);
       let ctxOn = false;
       if (args.context?.input) ctxOn = "input";
       else if (args.context && !args.learn) { try { ctxOn = (await loadCtxSettings(host)).settings.enabled && !!source(host) ? "live" : false; } catch { ctxOn = false; } }

@@ -14,6 +14,7 @@ import { ipsPage, ipsSummary, ipRow, ipRows, ipTimeline } from "./ips.js";
 import { assetsModel } from "./assets.js";
 import { ctxSummary, ctxPanel, gapList, closedList, compactLine, ctxOf, assetMarksOf, ctxWant, ctxFilterOptions } from "./context.js";
 import { cisaRow, cisaWant, cisaRank, cisaSummary, cisaSession } from "./cisa.js";
+import { hasAllowlist, markOf, alMode, alPasses, allowlistInfo, allowlistOf, allowlistPreviewIp } from "./allowlist.js";
 import { normFilter, hasClientFilter, IPF, CISA_BITS, G_ES, G_LAYERS, G_VERDICTS, G_TYPES, G_TIERS, G_EXEC, G_OUTCOMES, G_AI, G_BASELINE,
   SIG_BITS, SIG_OTHER, RES_PER_IP } from "./graphfilter.js";
 
@@ -118,6 +119,8 @@ export class ReportModel {
         campaign: x.campaign?.id ?? (typeof x.campaign === "string" ? x.campaign : null),
         pattern: mp[0]?.id || null, patterns: mp.map((m) => m.id),
         archetype: x.archetype?.id || null, signals: sig, sev, cisa: cisaRow(an?.cisa ?? res?.cisa),
+        // the IP allow-list mark of an anomaly (DESIGN.md 29): null | "suppressed" | "conflict"
+        al: an ? markOf(an) : null,
         ...execOf(an?.classification?.execution, res?.cls), ...attackOf(an?.classification, res?.cls),
       });
     }
@@ -126,15 +129,26 @@ export class ReportModel {
     this.rowBySid = new Map(rows.map((x) => [x.sid, x]));
   }
 
+  /** After the allow-list was applied or finalized on this report in place (R18): the copied
+   * fields and the caches are rebuilt. */
+  alReindex() {
+    this._index();
+    this._lookupRows = null;
+    this._ipIdx = null;
+    this._ipRowsIdx = null;
+  }
+
   // ---------------------------------------------------------------- run summary and overview
   summary() {
     const r = this.r, rows = this.rows;
     const counts = Object.fromEntries(["OUTLIER", "CLUSTER", "PATTERN", "CAMPAIGN"].map((t) => [t, 0]));
     const verdicts = { likely_malicious: 0, suspicious: 0, benign: 0 };
+    // allow-listed anomalies without a conflict stay out of the verdict counts (DESIGN.md 29)
+    const al = hasAllowlist(r);
     for (const a of r.anomalies) {
       for (const t of a.types || []) if (t in counts) counts[t]++;
       const v = a.analysis?.verdict;
-      if (v in verdicts) verdicts[v]++;
+      if (v in verdicts && !(al && markOf(a) === "suppressed")) verdicts[v]++;
     }
     const camps = r.campaigns || [];
     return {
@@ -158,8 +172,18 @@ export class ReportModel {
       classify: classifySummary(r),
       hasContext: !!ctxOf(r),
       sampling: r.sampling && typeof r.sampling === "object" ? r.sampling : null,
+      // only with an applied list: the summary of a report without one is unchanged
+      ...(al ? { allowlist: allowlistInfo(r) } : {}),
     };
   }
+
+  // ---------------------------------------------------------------- IP allow-list (DESIGN.md 29)
+  /** report.allowlist for the views, or null */
+  allowlistInfo() { return allowlistInfo(this.r); }
+  /** One address's allow-list mark in this run ({ip}) */
+  allowlistOf(args = {}) { return allowlistOf(this.r, args); }
+  /** What allow-listing a net would hide here ({net}): display only */
+  allowlistPreviewIp(args = {}) { return allowlistPreviewIp(this.r, args); }
 
   // ---------------------------------------------------------------- search (splunk/DESIGN.md 22.8)
   /**
@@ -173,7 +197,8 @@ export class ReportModel {
     return lookupReport(this.r, { query, offset, limit, sort, hosts }, { raw: !!raw, rows: this._lookupRows });
   }
 
-  overview({ bins = 40, topN = 15, heatKinds = 10, timelinePoints = VIEW_CAPS.timelinePoints } = {}) {
+  overview({ bins = 40, topN = 15, heatKinds = 10, timelinePoints = VIEW_CAPS.timelinePoints, allowlisted = "hide" } = {}) {
+    const alm = alMode(this.r, allowlisted);
     const rows = this.rows;
     const hist = { lo: 0, hi: 1, counts: new Array(bins).fill(0) };
     const n = rows.length;
@@ -196,7 +221,7 @@ export class ReportModel {
     // top entities by risk among anomalies
     const ent = new Map();
     for (const x of rows) {
-      if (!x.anomaly) continue;
+      if (!x.anomaly || !alPasses(x.al, alm)) continue;
       const e = ent.get(x.entity) || { entity: x.entity, risk: 0, anomalies: 0, kinds: new Map() };
       e.risk = Math.max(e.risk, x.risk || 0); e.anomalies++;
       for (const s of new Set(x.signals)) e.kinds.set(s, (e.kinds.get(s) || 0) + 1);
@@ -221,7 +246,8 @@ export class ReportModel {
   _filter(f = {}) {
     const scope = f.scope || "anomalies";
     const text = String(f.text || "").trim().toLowerCase();
-    return this.rows.filter((x) => (scope === "all" || x.anomaly) && rowPasses(x, f, text));
+    const alm = alMode(this.r, f.allowlisted);
+    return this.rows.filter((x) => (scope === "all" || x.anomaly) && rowPasses(x, f, text) && alPasses(x.al, alm));
   }
 
   /** The address row (report.ips.rows) of a session's client, by address; built once. */
@@ -266,7 +292,10 @@ export class ReportModel {
 
   /** {sort: {key, dir}, filter, offset, limit} → {total, offset, columns} */
   anomalies({ sort = { key: "risk", dir: "desc" }, filter = {}, offset = 0, limit = 100 } = {}) {
-    const all = this._filter(filter).sort(ReportModel.comparator(sort.key, sort.dir));
+    const cmp = ReportModel.comparator(sort.key, sort.dir);
+    // shown again by the toggle, suppressed anomalies sort last whatever the column (R17)
+    const last = hasAllowlist(this.r) && alMode(this.r, filter?.allowlisted) !== "hide";
+    const all = this._filter(filter).sort(last ? (a, b) => ((a.al === "suppressed") - (b.al === "suppressed")) || cmp(a, b) : cmp);
     const page = all.slice(Math.max(0, offset), Math.max(0, offset) + Math.max(0, Math.min(limit, 5000)));
     const cols = {
       session_id: page.map((x) => x.sid), entity: page.map((x) => x.entity), display: page.map((x) => x.display),
@@ -279,6 +308,7 @@ export class ReportModel {
       cisa: page.map((x) => x.cisa), exec: page.map((x) => x.execCell),
       attack: page.map((x) => (x.tier ? { tier: x.tier, basis: x.basis, outcome: x.outcome } : null)), ai: page.map((x) => x.ai),
     };
+    if (hasAllowlist(this.r)) cols.allowlist = page.map((x) => x.al);
     return { total: all.length, offset, columns: cols };
   }
 
@@ -287,7 +317,8 @@ export class ReportModel {
     const c = (f) => { const m = new Map(); for (const x of this.rows) if (x.anomaly) for (const v of [].concat(f(x))) if (v) m.set(v, (m.get(v) || 0) + 1); return [...m.entries()].sort((a, b) => b[1] - a[1] || cmpStr(a[0], b[0])); };
     return { types: c((x) => x.types), verdicts: c((x) => x.verdict), kinds: c((x) => x.kind), patterns: c((x) => x.patterns),
       campaigns: c((x) => x.campaign), signals: c((x) => x.signals), cisa: c((x) => (x.cisa ? x.cisa.strength || "weak" : null)),
-      exec: c((x) => (x.tier !== null ? x.exec || "unknown" : null)), tiers: c((x) => x.tier), ai: c((x) => x.ai) };
+      exec: c((x) => (x.tier !== null ? x.exec || "unknown" : null)), tiers: c((x) => x.tier), ai: c((x) => x.ai),
+      ...(hasAllowlist(this.r) ? { allowlisted: c((x) => x.al) } : {}) };
   }
 
   /** Everything about one session (anomaly fields win over the plain result). */
@@ -627,10 +658,15 @@ export class ReportModel {
     }
     if (format === "csv") {
       const head = ["session_id", "entity", "kind", "start", "end", "requests", "nn_score", "risk", "verdict", "types", "pattern", "campaign", "cluster", "cisa"];
+      // the allowlist column only with an applied list: the default export bytes are unchanged
+      const al = hasAllowlist(this.r);
+      if (al) head.push("allowlist");
       const lines = [head.join(",")];
-      for (const x of this._filter({ scope: "anomalies" }).sort(ReportModel.comparator("risk", "desc"))) {
-        lines.push([x.sid, x.entity, x.kind, x.start, x.end, x.requests, x.nn ?? "", x.risk ?? "", x.verdict ?? "", x.types.join(" "),
-          x.pattern ?? "", x.campaign ?? "", x.cluster ?? "", x.cisa ? `${x.cisa.strength}${x.cisa.ip ? ` ${x.cisa.ip}` : ""}${x.cisa.authorized ? " authorized" : ""}` : ""].map(csvCell).join(","));
+      for (const x of this._filter({ scope: "anomalies", allowlisted: "show" }).sort(ReportModel.comparator("risk", "desc"))) {
+        const cells = [x.sid, x.entity, x.kind, x.start, x.end, x.requests, x.nn ?? "", x.risk ?? "", x.verdict ?? "", x.types.join(" "),
+          x.pattern ?? "", x.campaign ?? "", x.cluster ?? "", x.cisa ? `${x.cisa.strength}${x.cisa.ip ? ` ${x.cisa.ip}` : ""}${x.cisa.authorized ? " authorized" : ""}` : ""];
+        if (al) cells.push(x.al || "");
+        lines.push(cells.map(csvCell).join(","));
       }
       return { name: `${this.runId}.anomalies.csv`, mime: "text/csv", text: lines.join("\r\n") + "\r\n" };
     }
@@ -718,6 +754,8 @@ function clientFacts(row, layers) {
   if (row.cisa) ipf |= IPF.cisa;
   if ((row.success_after_block || 0) > 0) ipf |= IPF.sab;
   if (row.direct_to_origin) ipf |= IPF.direct;
+  // the IP allow-list (DESIGN.md 29): allow-listed, and with a conflict (CISA, TI, kill chain)
+  if (row.allowlist && typeof row.allowlist === "object") ipf |= Array.isArray(row.allowlist.conflict) && row.allowlist.conflict.length ? IPF.allowlisted | IPF.al_conflict : IPF.allowlisted;
   let esf = 0;
   if (row.ctx) G_ES.forEach((k, b) => { if (ctxWant(row, k)) esf |= 1 << b; });
   const res = [];

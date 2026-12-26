@@ -9,6 +9,7 @@ import { cisaWant, cisaRank, cisaIpIndicators } from "./cisa.js";
 import { ctxWant, ctxSortKey, ctxOf, ctxSummary } from "./context.js";
 import { strictIp, stepFor, allowedSteps, fromEngine, fromSessions, outcomeByBucket, rebin, thinOf, TL_CAPS, DENSE_COLS,
   EXEC_BITS, TIERS } from "./timeline.js";
+import { hasAllowlist, markOf, alMode, alPasses, allowlistInfo } from "./allowlist.js";
 
 const cmpStr = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const num = (x) => (typeof x === "number" && Number.isFinite(x) ? x : null);
@@ -90,7 +91,7 @@ function cutRowsOn(r, ri) {
  */
 export function ipsPage(r, { filter = "all", cisa = null, q = "", attack = null, subscription = null, resource_group = null,
   resource = null, resource_blocked = false, resource_row = null, ip = null, es = null, es_src = false, es_hide_ti_only = true,
-  sort = { key: "risk", dir: "desc" }, offset = 0, limit = 200 } = {}) {
+  allowlisted = "hide", sort = { key: "risk", dir: "desc" }, offset = 0, limit = 200 } = {}) {
   const ips = ipsBlock(r);
   if (!ips) return { available: false, total: 0, offset: 0, rows: [], rowsTotal: 0, rowsKept: 0, other: null };
   const text = String(q || "").trim().toLowerCase();
@@ -110,10 +111,18 @@ export function ipsPage(r, { filter = "all", cisa = null, q = "", attack = null,
     && (!resource || onResource(x, resource, !!resource_blocked) || (cut !== null && cut.has(x.ip)))
     && (!context || ctxWant(x, es, esOpt))
     && (!text || haystack(x).includes(text)));
+  // the IP allow-list (DESIGN.md 29): suppressed rows (marked, with anomalies, no conflict) are
+  // hidden by default; shown again by the toggle they sort last, whatever the column (R17)
+  const alm = alMode(r, allowlisted);
+  const al = hasAllowlist(r);
+  if (al) rows = rows.filter((x) => alPasses(markOf(x, { row: true }), alm));
   const key = Object.hasOwn(SORT_VAL, sort?.key) ? sort.key : "risk";
   const val = SORT_VAL[key];
   const sign = sort?.dir === "asc" ? 1 : -1;
+  const sup = (x) => (al && markOf(x, { row: true }) === "suppressed" ? 1 : 0);
   rows = rows.map((x) => [val(x), x]).sort((a, b) => {
+    const s0 = sup(a[1]) - sup(b[1]);
+    if (s0) return s0;
     const c = cmpVal(a[0], b[0]);
     if (c) return sign * c;
     // ties: more requests first, then the address
@@ -137,7 +146,9 @@ export function ipsSummary(r) {
   const target = r?.target && typeof r.target === "object" ? r.target : null;
   if (!ips) return { available: false, target };
   const rows = ips.rows;
-  const mal = rows.filter((x) => x.verdict === "likely_malicious");
+  // suppressed allow-listed rows keep their verdict but leave the malicious splits (R17)
+  const al = hasAllowlist(r);
+  const mal = rows.filter((x) => x.verdict === "likely_malicious" && !(al && markOf(x, { row: true }) === "suppressed"));
   const edges = ips.hist?.duration_edges_s || [60, 600, 3600, 14400, 86400];
   const durMal = new Array(edges.length + 1).fill(0);
   for (const x of mal) durMal[bisect(edges, num(x.duration_s) ?? 0)]++;
@@ -167,6 +178,8 @@ export function ipsSummary(r) {
     cisaStatus: r.cisa && typeof r.cisa === "object" ? r.cisa.status ?? null : null,
     // Splunk context (design ctx 11.1): null without report.context
     context: ctxOf(r) ? ctxSummary(r) : null,
+    // the IP allow-list: only with an applied list (the summary of a report without one is unchanged)
+    ...(al ? { allowlist: allowlistInfo(r) } : {}),
   };
 }
 

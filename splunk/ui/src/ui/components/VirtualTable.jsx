@@ -48,7 +48,7 @@ export function pagesFor(top, bottom, pageSize) {
  * currentKey: the row of a playback cursor (aria-current="true"; the time lapse table).
  */
 export function VirtualTable({ columns, fetchPage = null, rows: localRows = null, queryKey = "", rowHeight = 30, height = 520,
-  pageSize = 200, overscan = 10, onRowClick, selectedKey = null, currentKey = null, rowKey = (r) => r.session_id, sort = null, onSort = null, label = "table", freeze = 0, refreshKey = null }) {
+  pageSize = 200, overscan = 10, onRowClick, selectedKey = null, currentKey = null, rowKey = (r) => r.session_id, sort = null, onSort = null, label = "table", freeze = 0, refreshKey = null, rowClass = null }) {
   const outer = useRef(null);
   const scroller = useRef(null);
   const [scrollTop, setScrollTop] = useState(0);
@@ -190,7 +190,7 @@ export function VirtualTable({ columns, fetchPage = null, rows: localRows = null
     const r = rowAt(i);
     const key = r ? rowKey(r) : `loading-${i}`;
     items.push(
-      <div class={`wp-vt-row${onRowClick ? "" : " static"}`} role="row" key={key} aria-rowindex={i + 2} aria-selected={r && selectedKey !== null && key === selectedKey ? "true" : "false"}
+      <div class={`wp-vt-row${onRowClick ? "" : " static"}${r && rowClass ? ` ${rowClass(r) || ""}` : ""}`} role="row" key={key} aria-rowindex={i + 2} aria-selected={r && selectedKey !== null && key === selectedKey ? "true" : "false"}
         aria-current={r && currentKey !== null && key === currentKey ? "true" : undefined}
         style={{ top: `${(i + 1) * rowHeight}px`, height: `${rowHeight}px`, width: `${width}px` }} tabIndex={onRowClick ? (i === activeRow ? 0 : -1) : undefined}
         onFocus={onRowClick ? () => { if (i !== active) setActive(i); } : undefined}

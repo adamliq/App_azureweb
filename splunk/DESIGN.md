@@ -3737,3 +3737,62 @@ and 6b (`splunk/docker/README.md`, `RESULTS.md`).
 `engine/context.js` now memoises the parsed addresses and finds an IPv4 range's matches by
 binary search over the sorted guard rows: 193 ms (581 ms with 20,000 notable and 20,000 risk
 rows); still above the design's 50 ms budget (PERFORMANCE.md, "Splunk context").
+
+## 27. IP allow-list in the app (Settings, import/export, Threat IPs, Investigate)
+
+`DESIGN.md` section 29 is the contract (formats, validation, `report.allowlist`, the marks,
+suppression and conflicts, parity). `engine/allowlist.js` is the byte-identical port of
+`webprint/allowlist.py`. This section covers the browser side.
+
+### 27.1 Storage and RPCs
+
+* The list lives in the engine's own storage, `settings/allowlist.json` under the user directory
+  (OPFS when available, else memory for the tab, said so on the card), stored as the canonical
+  JSON export. Never `localStorage` or `sessionStorage`. A damaged file reads as an empty list
+  with a warning on the card.
+* RPCs (`engine/index.js`, `worker/host.js`, none exclusive): `allowlistGet`,
+  `allowlistPreview` (parse, validate and diff an import or a paste without saving; warns about
+  entries expired at the open run's window end), `allowlistSet` (import with merge or replace,
+  add or edit up to 100 entries, remove, clear), `allowlistExport` (csv, txt, json: the bytes of
+  `webprint allowlist export`), `allowlistApply` (one run). Every mutation runs under a Web Lock
+  on the file and carries the digest the page last read: a different digest (another tab saved
+  first) saves nothing and returns `{conflict: true, digest}`; the page reloads the list and
+  says so.
+* Imported files are untrusted: at most `MAX_BYTES` are read (the page cuts the file before
+  sending it), UTF-8 only, line and entry limits, JSON `__proto__`/`constructor`/`prototype`
+  keys refused, CSV export cells formula-escaped by `csvCell`. Nothing is sent outside the
+  browser; there is no new REST endpoint.
+* A save re-applies the list to every engine run open in the tab (`AL.apply`, then the model
+  re-indexes) and `detect` applies it to new runs; imported (read-only) reports keep the marks
+  they were saved with (R19), and the Settings card says when the open run's list differs.
+  `ctxApply` re-runs `AL.finalize`, so a threat-intel hit that arrives later turns a suppressed
+  address into a conflict.
+* The demo keeps its parity badge: `runDemo` / `runDemoTarget` detect with `allowlist: false`,
+  check the canonical sha256, then call `allowlistApply`. With an empty list every report, view
+  and export is byte-identical to a build without this feature (no `allowlist` key, column or
+  facet).
+* No allow-listed address goes into engine events (progress or otherwise), `localStorage` or
+  `sessionStorage` by this feature; the confirmation toasts name it on screen only.
+
+### 27.2 UI
+
+| Where | What |
+|---|---|
+| Settings, IP allow-list card (`components/Allowlist.jsx`) | the table (address or range, reason, expiry with its status against the open run's window end, findings hidden in the open run), filter, 100-row pages; add form with validation and the hint for host bits; Edit, Remove (confirmed), Clear all (confirmed); Import... and Paste... open the preview; Export CSV / text / JSON and Copy; the open run's conflicts |
+| Import preview (modal) | format (auto, csv, txt, json), Merge or Replace, counts (added, changed, removed, unchanged), errors and warnings per line in tables (Apply disabled while there is any error, said in an `aria-live` line), a /16-/23 or /48-/63 range needs an explicit confirmation, "Applies to N open runs" |
+| Data | a `.csv`, `.txt` or `.json` whose name matches `(allow|white)[-_. ]?list` opens the same preview (IR content and reports keep their own rules: a `.json` must hold `entries` and no `anomalies`) |
+| Threat IPs | an Allow-list column with *Allow-list this IP* (or Remove) per row; the dialog offers the exact address or its /24 (/64), reason (required) and expiry (none, 30, 90 days, a date), previews the findings it would hide and says when it would be a conflict instead; the verdict cell carries an *Allow-listed* or *Allow-listed, conflict* badge (text, not colour only) |
+| Investigate | a banner: the entry, its reason and expiry, what is hidden, the conflict, Remove; or *Allow-list this IP* |
+| Threat IPs, Anomalies, Overview | suppressed findings are hidden by default and left out of the verdict tiles, with a note ("N allow-listed addresses not counted"); *Show allow-listed (N)* (`aria-pressed`, kept for the tab, not stored) brings them back greyed and sorted last; a conflict banner lists the conflicting addresses with their reasons and opens Investigate |
+| Campaigns | never hidden; an "N members" allow-listed badge (conflict variant) |
+| Graph | the `allowlisted` and `al_conflict` client bits in `IPF` |
+
+### 27.3 Tests
+
+`test/allowlist_ui.test.mjs` (the view models on the demo report with
+`tests/fixtures/allowlist/demo.csv`, the Data routing, the RPCs on memory storage: conflict
+digests, export bytes, re-apply, clear restores the canonical report, untrusted JSON) and
+`test/browser/allowlist.spec.cjs` (add from Threat IPs, hidden and the toggle, the ARTEX
+conflict, the Investigate banner, remove restores the canonical sha256; import errors, Merge and
+Replace, export bytes equal to the Python CLI's, a `whitelist.csv` drop, persistence across a
+reload with no address in web storage or engine events).

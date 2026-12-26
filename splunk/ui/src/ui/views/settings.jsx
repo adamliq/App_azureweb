@@ -10,6 +10,7 @@ import { download } from "../download.js";
 import { esmBanner } from "../../app/esm.js";
 import { CisaRulesCard } from "../components/CisaRules.jsx";
 import { ContextSettingsCard } from "../components/ContextSettings.jsx";
+import { AllowlistCard } from "../components/Allowlist.jsx";
 
 const RUNGS = ["gpu", "wasm", "js", "single", "main"];
 const RUNG_NOTE = {
@@ -188,6 +189,7 @@ export function SettingsView() {
       <Card title="Configuration" sub="Grouped as the Python Config: sessions, detection thresholds, entity mode, allow-lists, sensitive routes, threat intel, patterns and extra sources.">
         <Config />
       </Card>
+      <div style={{ gridColumn: "1 / -1", minWidth: 0 }}><AllowlistCard /></div>
       <Card title="Privacy" sub="Data stays in this browser profile, under your Splunk user. Browser storage is shared by everyone who uses this profile on this Splunk site.">
         <button class="wp-btn danger" type="button" disabled={!api.has("clear")} onClick={() => api.call("clear", { scope: "all" }).then(() => toast("Cleared this user's webprint data"), (e) => toast(e.message, "error"))}>Clear my data</button>
       </Card>

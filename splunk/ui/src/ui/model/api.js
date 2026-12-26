@@ -4,7 +4,7 @@
 // same result shapes (DESIGN.md 13.8), so the views do not know which it is.
 import { ReportModel, parseReportText } from "./report.js";
 
-export const VIEW_QUERIES = ["overview", "anomalies", "facets", "session", "explain", "patterns", "campaigns", "graph", "vectors", "exportRun", "prompt", "lookup", "ips", "ipsSummary", "ipRow", "ipRows", "ipTimeline", "graphFacets", "assets", "ctxSummary", "ctxLists", "ctxPanel", "ctxAssetMarks"];
+export const VIEW_QUERIES = ["overview", "anomalies", "facets", "session", "explain", "patterns", "campaigns", "graph", "vectors", "exportRun", "prompt", "lookup", "ips", "ipsSummary", "ipRow", "ipRows", "ipTimeline", "graphFacets", "assets", "ctxSummary", "ctxLists", "ctxPanel", "ctxAssetMarks", "allowlistInfo", "allowlistOf", "allowlistPreviewIp"];
 
 /** signal → onProgress(ev): app.jsx runOp registers its job's sink on its AbortSignal, so every
  * engine call made with that signal reports to that job's panel (progress v2, DESIGN.md 8.4). */

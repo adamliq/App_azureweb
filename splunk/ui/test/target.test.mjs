@@ -592,7 +592,8 @@ test("runDemoTarget scores on a scratch state and always restores the analyst's 
     const r = await runDemoTarget(ok, "data/", ["198.51.100.23"]);
     assert.equal(r.run.runId, "run-9");
     assert.equal(r.badge, null);                                    // not the manifest's target
-    assert.deepEqual(ok.calls, ["stashState", "resetConfig", "setConfig", "buildBaseline", "tune", "detect", "restoreState"]);
+    // the IP allow-list goes on after the parity check (DESIGN.md 29): detect runs without it
+    assert.deepEqual(ok.calls, ["stashState", "resetConfig", "setConfig", "buildBaseline", "tune", "detect", "restoreState", "allowlistApply"]);
     for (const step of ["buildBaseline", "tune", "detect"]) {
       const bad = fake(step);
       await assert.rejects(runDemoTarget(bad, "data/", ["198.51.100.23"]), new RegExp(`${step} failed`));
@@ -626,7 +627,8 @@ test("runDemoTarget without a baseline: the reference config inside stash / rest
       return {};
     } };
     const r = await runDemoTarget(api, "data/", ["203.0.113.150"], { baseline: false });
-    assert.deepEqual(calls, ["stashState", "resetConfig", "setConfig", "detect", "restoreState", "exportRun"]);
+    assert.deepEqual(calls, ["stashState", "resetConfig", "setConfig", "detect", "restoreState", "exportRun", "allowlistApply"]);
+    assert.equal(args.detect.allowlist, false);
     assert.equal(args.detect.baseline, false);
     assert.equal(args.detect.learn, false);
     assert.equal(args.detect.detail, true);

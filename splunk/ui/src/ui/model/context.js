@@ -7,6 +7,7 @@
 // Every Splunk string here is data: it is only ever put in text nodes, titles or URL parameters
 // built with URLSearchParams, never in markup or chart labels (design 10, UX14).
 
+import { hasAllowlist, markOf } from "./allowlist.js";
 import { CTX_REASON, CTX_SIDE_LABEL, CTX_OWNER_LABEL, CTX_SEEN_LABEL, CTX_FILTERS, ctxReason, ctxPartial, sigLabel } from "../labels.js";
 
 const isObj = (x) => x !== null && typeof x === "object" && !Array.isArray(x);
@@ -160,7 +161,8 @@ export function ctxTile(r) {
 export function gapList(r, { hideTiOnly = true } = {}) {
   const c = ctxOf(r);
   if (!c || !sourceOk(c, "notables")) return { available: false, rows: [], hidden: 0, window: null, raw: false };
-  const all = rowsBy(r, (x) => x.ctx.gap === true);
+  // a suppressed allow-listed address is not a coverage gap (DESIGN.md 29); without a list nothing changes
+  const all = rowsBy(r, (x) => x.ctx.gap === true && !(hasAllowlist(r) && markOf(x, { row: true }) === "suppressed"));
   const rows = hideTiOnly ? all.filter((x) => x.ctx.ti_only !== true) : all;
   return { available: true, rows: rows.map(gapRow), hidden: all.length - rows.length, window: Array.isArray(c.gap_window) ? c.gap_window : null,
     raw: srcOf(c, "notables").mode === "raw" };
