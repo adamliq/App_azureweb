@@ -26,9 +26,10 @@ import * as cisa from "./cisa.js";
 import * as assets from "./assets.js";
 import { RULES as CR, unpack } from "./classify.js";
 
-export const IPS_VERSION = 4;               // 2: rows[].cisa, totals.cisa, caps.cisa, other.cisa_ips, data.cisa
+export const IPS_VERSION = 5;               // 2: rows[].cisa, totals.cisa, caps.cisa, other.cisa_ips, data.cisa
                                             // 3: rows[].classify (two-axis rollup, DESIGN.md 13.14 F.5)
                                             // 4: rows[].timeline, timeline, caps.timeline (per-IP time lapse)
+                                            // 5: rows[].classify.react (reaction to failures, DESIGN.md 30)
 export const IPS_TOP = 500;                // non-anomalous IPs kept, by requests
 export const IPS_CISA_MAX = 2000;          // CISA-qualifying IPs kept, by (strength, requests, address)
 export const IPS_ANOMALOUS_MAX = 2000;     // anomalous IPs kept, by (max severity, anomalies, requests)
@@ -868,7 +869,8 @@ export function build({ fold, lives, types, prun = null, run = null, state, repo
         const x = lives[j];
         const xr = x.xr || [null, null, null, null];
         return { cls: x.cls ?? 0, start: x.start, end: x.end ?? x.start, requests: x.requests, entity: x.entity,
-          seq: xr[0], post: xr[2], camp: prun ? (prun.memberOf.get(j) ?? null) : null, peers: x.peers || [] };
+          seq: xr[0], post: xr[2], camp: prun ? (prun.memberOf.get(j) ?? null) : null, peers: x.peers || [],
+          rxl: x.rxl || 0, rxh: x.rxh || 0, sid: x.sid ?? null };
       }), cfg),
       // no window: no time lapse (ips.timeline.rows_with = 0)
       timeline: W.buckets ? rowTimeline(p, t, l.js, lives, types, W) : null,

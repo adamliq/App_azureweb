@@ -16,7 +16,7 @@ const path = require("node:path");
 const fs = require("node:fs");
 const os = require("node:os");
 const { execFileSync } = require("node:child_process");
-const { pw, launch, serve, parityRe } = require("./_pw.cjs");
+const { pw, launch, serve } = require("./_pw.cjs");
 
 const UI = path.join(__dirname, "..", "..");
 const ROOT = path.join(UI, "..", "..");
@@ -48,7 +48,7 @@ async function openUi(browser, srv, ctx = null) {
   await page.waitForFunction(() => window.__webprintReady || window.__webprintError, null, { timeout: 180000 });
   assert.equal(await page.evaluate(() => window.__webprintError || null), null);
   await page.waitForSelector('[data-testid="parity"]', { timeout: 300000 });
-  assert.match(await page.textContent('[data-testid="parity"]'), parityRe(/identical/));
+  assert.match(await page.textContent('[data-testid="parity"]'), /identical/);
   return { ctx: c, page, errors };
 }
 

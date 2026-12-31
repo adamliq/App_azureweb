@@ -17,7 +17,6 @@ import { Config } from "../src/engine/config.js";
 import { SIGNAL_KINDS } from "../src/engine/fingerprint.js";
 import { EngineSession, checkConfig, fileText } from "../src/engine/index.js";
 import { canonical } from "../src/engine/pyjson.js";
-import { STAGE_B_PENDING } from "./_util.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const DEMO = join(here, "..", "..", "..", "docs", "demo", "data");
@@ -134,7 +133,7 @@ test("files: gzip and plain IR text decode alike", async () => {
   assert.equal(await fileText(gz), await fileText(plain));
 });
 
-test("end to end: the demo IR gives the Python engine's report and tune, byte for byte", { skip: STAGE_B_PENDING, timeout: 600_000 }, async () => {
+test("end to end: the demo IR gives the Python engine's report and tune, byte for byte", { timeout: 600_000 }, async () => {
   const mpath = join(DEMO, "manifest.json");
   if (!existsSync(mpath)) return;
   const man = JSON.parse(readFileSync(mpath, "utf8"));
@@ -172,10 +171,10 @@ test("end to end: the demo IR gives the Python engine's report and tune, byte fo
   assert.equal(page.total, man.report.anomalies);
 });
 
-test("O6': a low report cap keeps the same anomalies and campaign lists as selecting after building all", { skip: STAGE_B_PENDING, timeout: 600_000 }, async () => {
+test("O6': a low report cap keeps the same anomalies and campaign lists as selecting after building all", { timeout: 600_000 }, async () => {
   // golden: the canonical report of the demo IR with report_max_anomalies = 7, made before the
-  // running top-K (a149c1a; regenerated for IPS 4, the per-IP time lapse); 462 sessions are
-  // flagged, so 455 are cut
+  // running top-K (a149c1a; regenerated for IPS 4, the per-IP time lapse, and for the reaction to
+  // failures: python webprint.ir.run with the same config); 471 sessions are flagged, so 464 are cut
   const mpath = join(DEMO, "manifest.json");
   if (!existsSync(mpath)) return;
   const man = JSON.parse(readFileSync(mpath, "utf8"));
@@ -187,6 +186,6 @@ test("O6': a low report cap keeps the same anomalies and campaign lists as selec
   const r = await s.detect({ files: man.live.map(file), learn: man.flow.learn, detail: man.flow.detail });
   const rep = s.model(r.runId).r;
   assert.equal(rep.anomalies.length, 7);
-  assert.equal(rep.anomalies_truncated, 455);
-  assert.equal(sha(s.exportRun({ runId: r.runId, format: "canonical" }).text), "54022b893d49f318914d84c332e1d328cceea7fb3ab0c180263c3931bcaacd0a");
+  assert.equal(rep.anomalies_truncated, 464);
+  assert.equal(sha(s.exportRun({ runId: r.runId, format: "canonical" }).text), "f6030bcb2e6f9271eaa2c379c20a457a38ac49c7b3bc64ca0bfe043762fd3004");
 });

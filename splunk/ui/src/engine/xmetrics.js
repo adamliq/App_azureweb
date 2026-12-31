@@ -9,13 +9,15 @@
 // pyRound. No log, exp or fractional pow.
 
 import { BROWSERS, STEP_SYMBOLS } from "./config.js";
-import { FLAG_BIT, routeFamily } from "./route.js";
-import { hash32 } from "./hash.js";
+import { FLAG_BIT, PAYLOAD_MASK, routeFamily } from "./route.js";
+import { hash32, hash32Raw } from "./hash.js";
+import { ATTACK_GROUPS } from "./waf.js";
+import { evaluate as reactEvaluate } from "./react.js";
 import { pyRound } from "./pyfmt.js";
 import { cmpStr, lower } from "./pystr.js";
 
-export const XM_VERSION = 1;
-export const CLASSIFY_VERSION = 1;
+export const XM_VERSION = 2;
+export const CLASSIFY_VERSION = 2;
 export const TRIGGERS = ["ok", "D", "B", "N", "Q", "E", "K", "l", "CH"];
 export const [T_OK, T_D, T_B, T_N, T_Q, T_E, T_K, T_L, T_CH] = TRIGGERS.map((_, i) => i);
 export const TRIGGER_NAMES = { ok: "2xx/3xx", D: "401/403", B: "WAF block", N: "404 / other 4xx",
@@ -35,11 +37,13 @@ for (const [s, t] of [["D", T_D], ["B", T_B], ["N", T_N], ["Q", T_Q], ["E", T_E]
 }
 const B_DOUBLE = FLAG_BIT.double_encoded;
 const B_WAF_ONLY = FLAG_BIT.waf_only;
+const B_WRITE = FLAG_BIT.write;
 export const PARAMS_CAP = 256, HOSTS_CAP = 64, ROUTES_HEAD = 8, SEQ_MIN = 10;
 const WIN_60 = 60.0, WIN_900 = 900.0;
 
 export const NOT_MEASURABLE = [
-  ["payload_contents", "bodies and query values redacted at parse time"],
+  ["payload_contents", "bodies and query values redacted at parse time; only a "
+    + "non-reversible shape hash of the query is kept for comparison"],
   ["state_handling", "cookies and tokens stripped; no app session id"],
   ["js_execution", "no browser telemetry"],
   ["link_following", "no HTML or link graph; referer is a client claim"],
@@ -54,7 +58,8 @@ export const TC_INPUTS = [["ms_ts", 2], ["status", 2], ["latency", 1], ["referer
   ["bot_manager", 1], ["ja4", 1], ["baseline", 1]];
 const TC_FRONT = new Set(["waf", "bot_manager", "ja4"]);
 export const FIELD_COUNTERS = [["ms_ts", "f_ms_ts"], ["latency", "f_latency"], ["referer", "f_referer"],
-  ["ja4", "f_ja4"], ["ua", "f_ua"], ["status", "f_status0"], ["bot", "f_bot"]];
+  ["ja4", "f_ja4"], ["ua", "f_ua"], ["status", "f_status0"], ["bot", "f_bot"],
+  ["payload_shape", "f_pshape"], ["preredacted", "f_q_preredacted"]];
 
 /** xmetrics.trigger_of */
 export function triggerOf(sym, r) {
@@ -73,9 +78,159 @@ export function countFields(inc, stats, r) {
   if (r.ua) inc(stats, "f_ua");
   if (r.status === 0 && !(r.flags & B_WAF_ONLY)) inc(stats, "f_status0");
   if (r.waf && r.waf.bot) inc(stats, "f_bot");
+  if (r.pshape) inc(stats, "f_pshape");
 }
 
 const COMPACT = 1024;   // a window list drops its expired head once it is this long
+
+// ---------------------------------------------------------------- reaction to failures (30)
+// xmetrics.RAcc (DESIGN.md 30; design 2.3-2.4 with review R3, R5, R9-R13): the pause after a
+// failure, the rephrasing after a WAF block and the request that follows a request-shape error,
+// in fixed, bounded state allocated on the first failure. Only integers, the parser's class-string
+// hashes (pshape, penc), route and host strings and query-key arrays by reference: never a value.
+export const REACT_SAMPLES = 32, REACT_SHAPES = 32, REACT_ROUTES = 8, REACT_FOLLOW_RING = 8;
+export const REACT_BINS = [0.25, 0.5, 1.0, 2.0, 4.0, 7.0, 10.0, 20.0, 60.0];
+export const NBINS = REACT_BINS.length + 1;
+export const REACT_SHAPE_ERR = new Set([400, 405, 411, 412, 415, 422]);
+export const POOLS = ["block", "error"];
+const SHAPE_SAT = 255;
+
+/** xmetrics.react_bin */
+export function reactBin(x) {
+  if (x < 0.25) return 0;
+  if (x < 0.5) return 1;
+  if (x < 1.0) return 2;
+  if (x < 2.0) return 3;
+  if (x < 4.0) return 4;
+  if (x < 7.0) return 5;
+  if (x <= 10.0) return 6;
+  if (x < 20.0) return 7;
+  if (x < 60.0) return 8;
+  return 9;
+}
+
+function quantiles(samp, m) {
+  const srt = Float64Array.from(samp.subarray ? samp.subarray(0, m) : samp).sort();
+  if (!m) return { median_s: null, p10_s: null, p90_s: null };
+  return { median_s: m % 2 ? srt[m >> 1] : (srt[(m >> 1) - 1] + srt[m >> 1]) / 2,
+    p10_s: srt[Math.floor(0.1 * (m - 1))], p90_s: srt[Math.ceil(0.9 * (m - 1))] };
+}
+
+/** xmetrics._Pool: reactions to one failure pool */
+class Pool {
+  constructor() {
+    this.n = this.overlap = this.retry_x = this.no_lat = this.lat_ambig = this.coarse = 0;
+    this.hist = new Uint32Array(NBINS);
+    this.wmean = this.wm2 = 0.0;
+    this.samp = new Float64Array(REACT_SAMPLES);
+    this.ns = 0;
+  }
+
+  add(x, nolat, ambig, coarse) {
+    const n = ++this.n;
+    this.hist[reactBin(x)]++;
+    const d = x - this.wmean;
+    this.wmean += d / n;
+    this.wm2 += d * (x - this.wmean);
+    if (this.ns < REACT_SAMPLES) this.samp[this.ns++] = x;
+    if (nolat) this.no_lat++;
+    if (ambig) this.lat_ambig++;
+    if (coarse) this.coarse++;
+  }
+
+  out() {
+    const q = quantiles(this.samp, this.ns);
+    return { n: this.n, hist: [...this.hist], wmean: this.wmean, wm2: this.wm2, median_s: q.median_s,
+      p10_s: q.p10_s, p90_s: q.p90_s, overlap: this.overlap, retry_x: this.retry_x, no_lat: this.no_lat,
+      lat_ambig: this.lat_ambig, coarse: this.coarse };
+  }
+}
+
+/** xmetrics.RAcc: bounded reaction state of one session (allocated on its first failure) */
+export class RAcc {
+  constructor() {
+    this.pools = [new Pool(), new Pool()];
+    // backoff chain: [host, route, failures, last ts, first gap, prev gap, ratio run,
+    // non-decreasing, shape of the first, same shape]
+    this.bk = null;
+    this.backoff = false;
+    this.sh = new Uint32Array(REACT_SHAPES);
+    this.shr = new Uint8Array(REACT_SHAPES);
+    this.ring = new Uint32Array(REACT_ROUTES);
+    this.nring = 0;
+    this.rp_routes = [];
+    this.rs_routes = [];
+    this.shapes_sat = false;
+    this.after_block = this.rephrased = this.reencoded = this.identical = 0;
+    this.repeated = this.replayed = this.switched = this.noshape = 0;
+    this.rule_shift = this.waf_pairs = 0;
+    // follow ring: [route, query keys (the request's own array), method, ts, write-no-query]
+    this.fr = [];
+    this.shape_errors = this.revisited = this.follows = this.new_max = 0;
+    this.body_only = this.follow_unknown = 0;
+  }
+
+  routeSlot(rh) {
+    const ring = this.ring;
+    for (let i = 0; i < this.nring; i++) if (ring[i] === rh) return i;
+    if (this.nring < REACT_ROUTES) {
+      ring[this.nring++] = rh;
+      return this.nring - 1;
+    }
+    return SHAPE_SAT;
+  }
+
+  /** the route slot a shape (or rule-set) hash was first seen on; -1 when unseen */
+  seen(h) {
+    const sh = this.sh;
+    let i = h & (REACT_SHAPES - 1);
+    for (let k = 0; k < REACT_SHAPES; k++) {
+      const v = sh[i];
+      if (v === 0) return -1;
+      if (v === h) return this.shr[i];
+      i = (i + 1) & (REACT_SHAPES - 1);
+    }
+    return -1;
+  }
+
+  remember(h, slot) {
+    const sh = this.sh;
+    let i = h & (REACT_SHAPES - 1);
+    for (let k = 0; k < REACT_SHAPES; k++) {
+      const v = sh[i];
+      if (v === h) return;
+      if (v === 0) {
+        sh[i] = h;
+        this.shr[i] = slot;
+        return;
+      }
+      i = (i + 1) & (REACT_SHAPES - 1);
+    }
+    this.shapes_sat = true;
+  }
+
+  out() {
+    const [a, b] = this.pools;
+    const both = new Float64Array(a.ns + b.ns);
+    both.set(a.samp.subarray(0, a.ns), 0);
+    both.set(b.samp.subarray(0, b.ns), a.ns);
+    return {
+      pools: { block: a.out(), error: b.out() }, both: quantiles(both, both.length),
+      backoff: this.backoff,
+      rp: { after_block: this.after_block, rephrased: this.rephrased, routes: this.rp_routes.length,
+        reencoded: this.reencoded, identical: this.identical, repeated: this.repeated,
+        replayed: this.replayed, switched: this.switched, noshape: this.noshape,
+        rule_shift: this.rule_shift, rule_shift_routes: this.rs_routes.length, waf_pairs: this.waf_pairs,
+        shapes_sat: this.shapes_sat },
+      fw: { shape_errors: this.shape_errors, revisited: this.revisited, follows: this.follows,
+        new_max: this.new_max, body_only: this.body_only, follow_unknown: this.follow_unknown },
+    };
+  }
+}
+
+const attackGroups = (w) => (w && w.groups && w.groups.length ? w.groups.filter((g) => ATTACK_GROUPS.has(g)) : []);
+const rulesHash = (w) => (w && w.rules && w.rules.length ? hash32Raw(w.rules.join("|"), 2) || 1 : 0);
+const disjointArr = (a, b) => !a.some((x) => b.includes(x));
 
 /** A binary min-heap of numbers (heapq; only sizes and the minimum are read) */
 class MinHeap {
@@ -162,6 +317,23 @@ export class XAcc {
     this.r60b = this.r60a = this.nafter = 0;
     this.passed = this.awaitGap = false;
     this.routes = [];
+    // reaction to failures (DESIGN.md 30): the RAcc on the first failure or attack request, the
+    // histogram of reactions to 2xx/3xx, parameter additions after a 2xx/3xx, and the previous
+    // request's end time, latency, start, shape hashes, status, flags and WAF view
+    this.rx = null;
+    this.okh = null;
+    this.okev = this.oknn = this.prered = 0;
+    this.pend = this.pts = this.plat = 0.0;
+    this.ppe = this.pps = this.pst = this.pfl = this.pwr = 0;
+    this.pwm = false;
+    this.pag = [];
+    this.rkLat = Number(cfg.react_lat_ambig_s) * 1000.0;
+    this.rkWin = Number(cfg.react_rephrase_window_s);
+    this.rkFwin = Number(cfg.react_follow_window_s);
+    this.rkNew = Math.trunc(cfg.react_follow_new_max);
+    this.rkLo = Number(cfg.react_backoff_lo);
+    this.rkHi = Number(cfg.react_backoff_hi);
+    this.rkApim = new Set((cfg.react_apim_validation || []).map((x) => lower(x)));
   }
 
   row(t) {
@@ -200,14 +372,18 @@ export class XAcc {
       if (hs.has(lower(ref))) this.refself++;
     }
     if (this.routes.length < ROUTES_HEAD) this.routes.push(route);
-    if (!this.psat && r.query_keys.length) {
-      if (this.params === null) this.params = new Set();
-      const ps = this.params;
-      for (const q of r.query_keys) {
-        const pk = route + "\u0000" + q;
-        if (!ps.has(pk)) {
-          if (ps.size < PARAMS_CAP) ps.add(pk);
-          else { this.psat = true; break; }
+    let newn = 0;               // query-key names new on this route (-1: unknown, saturated)
+    if (r.query_keys.length) {
+      if (this.psat) newn = -1;
+      else {
+        if (this.params === null) this.params = new Set();
+        const ps = this.params;
+        for (const q of r.query_keys) {
+          const pk = route + "\u0000" + q;
+          if (!ps.has(pk)) {
+            if (ps.size < PARAMS_CAP) { ps.add(pk); newn++; }
+            else { this.psat = true; newn = -1; break; }
+          }
         }
       }
     }
@@ -294,6 +470,36 @@ export class XAcc {
       else rx = R_JUMP;
       this.row(pv[0])[rx]++;
     }
+    // reaction to failures (DESIGN.md 30)
+    const t0 = pv !== null ? pv[0] : -2;
+    if (qk.length && !r.pshape) this.prered++;     // a query without a shape: redacted before ingestion
+    const latJ = lat > 0 && lat <= LAT_MAX_MS ? lat : 0.0;
+    if (t0 === T_OK && !late) {
+      const d = ts - this.pend;
+      // an identical repeat after a success is polling, not a reaction
+      if (d >= 0.0 && !(host === pv[1] && route === pv[2] && method === pv[3] && sameKeys(qk, pv[4])
+          && dbl === pv[5] && r.pshape === this.pps)) {
+        if (this.okh === null) this.okh = new Uint32Array(NBINS);
+        this.okh[reactBin(d)]++;
+      }
+      if (newn > 0 && route === pv[2]) {
+        this.okev++;
+        if (newn >= 4 || this.okev >= 3) this.oknn++;
+      }
+    }
+    let rxa = this.rx;
+    if (rxa === null && (trig > 0 || f & PAYLOAD_MASK || (w && w.matched))) rxa = this.rx = new RAcc();
+    if (rxa !== null) this.react(rxa, r, pv, t0, trig, ts, late, host, route, fam, method, qk, dbl, f, w, latJ, newn);
+    this.pts = ts;
+    this.plat = latJ;
+    this.pend = latJ ? ts + latJ / 1000.0 : ts;
+    this.ppe = r.penc;
+    this.pps = r.pshape;
+    this.pst = r.status;
+    this.pfl = f;
+    this.pwm = !!(w && w.matched);
+    this.pag = attackGroups(w);
+    this.pwr = rulesHash(w);
     this.prev = [trig, host, route, method, qk, dbl, fam];
     let ring = this.ring;
     while (ring.length && k - ring[0][3] > this.rk) ring.shift();
@@ -332,6 +538,134 @@ export class XAcc {
     }
   }
 
+  /** xmetrics.XAcc._react: the per-request reaction work (design 2.3 with review R3, R9-R12) */
+  react(rx, r, pv, t0, trig, ts, late, host, route, fam, method, qk, dbl, f, w, latJ, newn) {
+    const sameReq = pv !== null && host === pv[1] && route === pv[2] && method === pv[3]
+      && sameKeys(qk, pv[4]) && dbl === pv[5];
+    // (T) the pause after a failure of the block (WAF block, 403) or error (404 / other 4xx,
+    // APIM key) pool; 401, failed logins, 429, 5xx and challenges are not pooled
+    const pool = t0 === T_B || (t0 === T_D && this.pst === 403) ? 0 : t0 === T_N || t0 === T_K ? 1 : -1;
+    if (pool >= 0 && !late) {
+      const pl = rx.pools[pool];
+      const d = ts - this.pend;
+      if (d < 0.0) pl.overlap++;
+      else if (sameReq && r.pshape === this.pps) pl.retry_x++;
+      else {
+        const lmax = latJ > this.plat ? latJ : this.plat;
+        pl.add(d, this.plat === 0.0, lmax > this.rkLat, ts === Math.trunc(ts) && this.pts === Math.trunc(this.pts));
+      }
+    }
+    // backoff: consecutive failures on one (host, route) with nothing in between
+    const bk = rx.bk;
+    if (trig > 0 && !late) {
+      if (bk !== null && bk[0] === host && bk[1] === route) {
+        const g = ts - bk[3];
+        const n = ++bk[2];
+        bk[3] = ts;
+        if (n === 2) bk[4] = bk[5] = g;
+        else {
+          const gp = bk[5];
+          if (gp > 0.0 && gp * this.rkLo <= g && g <= gp * this.rkHi) {
+            bk[6]++;
+            if (bk[6] >= 3) rx.backoff = true;
+          } else bk[6] = 0;
+          bk[7] = bk[7] && g >= gp;
+          bk[9] = bk[9] && r.pshape === bk[8];
+          if (bk[9] && bk[7] && bk[4] > 0.0 && g >= 4.0 * bk[4]) rx.backoff = true;
+          bk[5] = g;
+        }
+      } else rx.bk = [host, route, 1, ts, 0.0, 0.0, 0, true, r.pshape, true];
+    } else if (bk !== null) rx.bk = null;
+    // (P) rephrasing after a WAF block: attack-to-attack pairs on the route family
+    const ag = attackGroups(w);
+    const attJ = !!(f & PAYLOAD_MASK) || (!!(f & B_WAF_ONLY) && ag.length > 0);
+    let slot = -1, rh = 0;
+    if ((t0 === T_B || (t0 === T_D && this.pwm)) && !late && host === pv[1] && fam === pv[6]
+        && ts - this.pts <= this.rkWin) {
+      const pf = this.pfl, pag = this.pag;
+      const attI = !!(pf & PAYLOAD_MASK) || (!!(pf & B_WAF_ONLY) && pag.length > 0);
+      const wrJ = rulesHash(w);
+      if (pag.length && ag.length) {
+        rx.waf_pairs++;
+        if (wrJ !== this.pwr && !disjointArr(pag, ag)) {
+          rx.rule_shift++;
+          const h = hash32(route, 4);
+          if (!rx.rs_routes.includes(h) && rx.rs_routes.length < REACT_ROUTES) rx.rs_routes.push(h);
+        }
+      }
+      if (attI && attJ) {
+        rx.after_block++;
+        rh = hash32(route, 4);
+        slot = rx.routeSlot(rh);
+        const psi = this.pps, psj = r.pshape;
+        if (psi === 0 || psj === 0) {
+          // a rule set seen on another route, reached by a rule change: a replayed list
+          const sl = wrJ && pag.length && ag.length && wrJ !== this.pwr ? rx.seen(wrJ) : -1;
+          if (sl >= 0 && sl !== slot && sl !== SHAPE_SAT && slot !== SHAPE_SAT) rx.replayed++;
+          else rx.noshape++;
+        } else if (r.penc === this.ppe && psj === psi) rx.identical++;
+        else if (psj === psi) rx.reencoded++;
+        else {
+          const ki = pf & PAYLOAD_MASK, kj = f & PAYLOAD_MASK;
+          if (!((ki && kj) || (pag.length && ag.length))) rx.noshape++;
+          else if (!(ki & kj) && disjointArr(pag, ag)) rx.switched++;
+          else {
+            const sl = rx.seen(psj);
+            if (sl < 0) {
+              if (rx.shapes_sat) rx.repeated++;
+              else {
+                rx.rephrased++;
+                if (!rx.rp_routes.includes(rh) && rx.rp_routes.length < REACT_ROUTES) rx.rp_routes.push(rh);
+              }
+            } else if (sl !== slot && sl !== SHAPE_SAT && slot !== SHAPE_SAT) rx.replayed++;
+            else rx.repeated++;
+          }
+        }
+      }
+    }
+    if (attJ) {
+      if (slot < 0) slot = rx.routeSlot(hash32(route, 4));
+      if (r.pshape) rx.remember(r.pshape, slot);
+      if (ag.length && w.rules && w.rules.length) rx.remember(hash32Raw(w.rules.join("|"), 2) || 1, slot);
+    }
+    // (F) the request after a request-shape error on the same route
+    const fr = rx.fr;
+    if (fr.length) {
+      const win = this.rkFwin;
+      while (fr.length && ts - fr[0][3] > win) fr.shift();
+      for (let i = fr.length - 1; i >= 0; i--) {
+        const e = fr[i];
+        if (e[0] === route) {
+          fr.splice(i, 1);
+          rx.revisited++;
+          const iq = e[1];
+          const sup = !sameKeys(qk, iq) && iq.every((x) => qk.includes(x)) && method === e[2];
+          if (sup && newn < 0) rx.follow_unknown++;
+          else if (sup && newn >= 1 && newn <= this.rkNew) {
+            rx.follows++;
+            if (newn > rx.new_max) rx.new_max = newn;
+          } else if (e[4]) rx.body_only++;
+          break;
+        }
+      }
+    }
+    if (!(f & B_WAF_ONLY) && (REACT_SHAPE_ERR.has(r.status) || (r.error_source && this.rkApim.has(lower(r.error_source))))) {
+      rx.shape_errors++;
+      fr.push([route, qk, method, ts, !!(f & B_WRITE) && !qk.length]);
+      if (fr.length > REACT_FOLLOW_RING) fr.shift();
+    }
+  }
+
+  reactOut() {
+    const rx = this.rx, okh = this.okh;
+    if (rx === null && okh === null) return null;
+    const out = rx !== null ? rx.out() : { pools: null, both: null, backoff: false, rp: null, fw: null };
+    out.ok_hist = okh !== null ? [...okh] : new Array(NBINS).fill(0);
+    out.ok_newnames = this.oknn;
+    out.prered = this.prered;
+    return out;
+  }
+
   finish(stepHead) {
     if (this.last !== null) this.closeBurst(this.last);
     const pv = this.prev;
@@ -362,7 +696,7 @@ export class XAcc {
       params_n: this.params !== null ? this.params.size : 0, params_sat: this.psat,
       ref_n: this.refn, ref_self: this.refself, status_unknown: this.stu, ja4_n: this.ja4n,
       rm, recovered: this.recov, recover_n: this.recn, abandon: pv !== null && pv[0] > 0,
-      limit: lim, seq_sig: sig,
+      limit: lim, seq_sig: sig, react: this.reactOut(),
     };
   }
 }
@@ -439,8 +773,10 @@ function uaBrowser(agg) {
   return BROWSERS.has(best);
 }
 
-/** xmetrics.metrics: the public C.* values (a Map in Python's key order), or null */
-export function metrics(agg, cfg) {
+/** xmetrics.metrics: the public C.* values (a Map in Python's key order), or null. `react` is the
+ * reaction-to-failures block (react.evaluate; DESIGN.md 30); `shared` marks a key / user identity
+ * mixing many clients, `goodBot` a verified good bot (fingerprint). */
+export function metrics(agg, cfg, { shared = false, goodBot = false } = {}) {
   const x = agg.xm;
   if (!x) return null;
   const m = x.m;
@@ -525,6 +861,9 @@ export function metrics(agg, cfg) {
   o.set("accounts_n", keysOf(agg.peers).filter((p) => p.startsWith("key:") || p.startsWith("user:")).length);
   o.set("status_unknown_share", m ? r_(x.status_unknown / m, 3) : null);
   o.set("ja4_share", m ? r_(x.ja4_n / m, 3) : null);
+  // reaction to failures (DESIGN.md 30): the derived block only (no samples, no hashes)
+  o.set("react", reactEvaluate(x, o, cfg, { kind: agg.kind, shared, goodBot, uaFamilies: agg.ua_families,
+    ja4s: agg.ja4s, requests: agg.requests }));
   return o;
 }
 
@@ -608,6 +947,7 @@ export function telemetry(parseStats) {
   for (const [name, key] of FIELD_COUNTERS) {
     const c = g(key);
     if (name === "status") fields.set(name, n ? r_((n - c) / n, 3) : null);
+    else if (name === "preredacted") fields.set(name, n ? r_(Math.min(c, n) / n, 3) : null);
     else fields.set(name, n ? r_(c / n, 3) : null);
   }
   const rec = [];

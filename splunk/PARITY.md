@@ -436,6 +436,55 @@ imported Python report show the same numbers.
 | Both axes on Overview, Anomalies, Threat IPs, Campaigns, Investigate and Assets in light and dark at 1280, 1440, 1920 and 125% zoom (no overflow, spill, overlap, unnamed control or untitled ellipsis); the page's matrix equals the Python report's; forced colours | `test/browser/classify.spec.cjs` | pass |
 | The installed app in Splunk Web: the Overview matrix, unknown share and AI tile equal the report; a matrix cell filters Anomalies; Investigate's statement; the per-host table | `splunk/docker/page_e2e.cjs` (`classifyFlow`) | see `docker/RESULTS.md` |
 
+## Reaction to failures, AI fidelity and High-fidelity IPs (DESIGN.md 30, 2026-12-31)
+
+The JS twin of stage A. `src/engine/route.js` `payloadShape3` (the payload shape `pshape` and
+the encoding shape `penc` of a raw query, before redaction; a bounded memo of 4 096 entries,
+keyed only by queries of at most 512 code points, and `hash.js` `hash32Raw`, the uncached
+hash), `parser.js` / `waf.js` / `correlate.js` (the two new request slots; a query already
+redacted upstream gives `[0, 0]` and counts `f_q_preredacted`), `xmetrics.js` (`RAcc`, allocated
+on a session's first failure, `xm.react`, XM_VERSION and CLASSIFY_VERSION 2), `react.js` (new:
+the three sub-signals, contras, missing-data codes, family and config echo), `classify.js`
+(the veto and the ladder: `ai_reaction_mode` "raise" lifts a corroborated `ai_suspected` from
+low to medium only, under `max_confidence` and the completeness cap; never a corroborator),
+`pipeline.js` / `rollup.js` / `ipstats.js` (`rows[].classify.react`, IPS_VERSION 5,
+`report.classify.counts.react`), `aifid.js` and `hifi.js` (new; `allowlist.js` now exports
+`intelReasons`, `keyOf` and `cmpKey`, and its conflict rules use `intelReasons` with the same
+output), `config.js` `checkReact`.
+
+Parity traps handled: the packed per-session form is up to 62 bits, more than a JS number holds,
+so `react.pack` returns two uint32 words `[lo, hi]` (the lives carry `rxl` / `rxh`) and
+`generated/react_vectors.json` lists Python's int split the same way (`packs[].words`); the
+character-class strings are hashed from UTF-8 with surrogates passed through, as
+`hash32_raw` encodes them; the 128 / 512 cuts count code points, not UTF-16 units; `aifid`
+texts go through `classify.num`, so `1.0` prints as Python's `1.0`; the High-fidelity CSV and
+lookup use CRLF, cells lose control characters and are cut at 512 code points, and the block
+list sorts by `allowlist.keyOf`.
+
+Memory: `MEM.version` 3 adds `MEM.react` (4 400 B, the open-session worst case; measured 4 218 B
+in Node with every ring full, above the design's 1 200 B, which counted the buffers only) charged
+`P x MEM.react` in `parts.fixed` (review R14: the batch sessionizer keeps one open session per
+partition; `memBase` passes `partitions`), not per session. `runspill.js` SPILL_VERSION 2 (the
+lives carry the packed words). The other constants were not re-measured in this stage.
+
+Golden changes in this stage: the demo with `report_max_anomalies = 7` (`engine.test.mjs`)
+`54022b89...` -> `f6030bcb...` (471 flagged, 464 cut; computed by `webprint.ir.run` with the same
+config, and the JS engine gives the same bytes); T-MEM 100k `8e8fa459...` -> `5bb288c1...`, flood
+`704581dd...` -> `39ccbcb0...` (the flood equals `webprint.ir.run` on the same IR). The 100k
+bench IR (`bench/gen_ir.sh 100000 --split`) has one pre-existing difference, the same before and
+after this stage (checked on the parent of stage A): Python flags one more session
+(`key:contoso-apim/mobile-app`, an OUTLIER at nn 0.686), so one `related` list differs; the
+aggregates of both runs are byte-identical. It is not in the demo and is left for a later fix.
+
+| Check | Where | Result |
+|---|---|---|
+| 50 reaction streams (`xm.react` and the react block of each), 50 packs (two words and the unpacked dict), 44 payload-shape cases (re-encodings, order, `+` / `%20`, `%25`, bad escapes, non-ASCII, lone surrogates, 32 / 128 / 512 edges, comment markers, path markers, the exemplar classes), the config echo | `test/react.test.mjs` against `generated/react_vectors.json` | pass |
+| Execution metrics and rollup vectors with `xm.react` (the stage-A skips removed) | `test/classify.test.mjs` | pass |
+| 44 High-fidelity cases: `evaluate` with allow-listed rows hidden and shown, the csv / txt / lookup exports byte for byte, the families and the AI-fidelity reasons of every address | `test/hifi.test.mjs` against `generated/hifi_vectors.json` | pass |
+| The demo report, its stages, the targeted and cold targeted runs, IPv6, the estate variants and the allow-list runs byte-identical (the stage-A xfails removed) | `tests/test_js_parity.py` | pass |
+| High-fidelity selection, exports and AI-fidelity reasons of the demo report, JS against Python | `tests/test_js_parity.py::test_hifi_exports_identical` | pass |
+| `MEM.react` in `parts.fixed`, independent of the session count | `test/memmodel.test.mjs` | pass |
+
 ## Tolerances
 
 None in use. `splunk/ui/test/parity_tolerances.json` keeps one reviewed, inactive T1 entry for

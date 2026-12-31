@@ -310,3 +310,32 @@ def expected(s: dict) -> dict:
     met = metrics(agg, cfg)
     return {**s, "xm_react": (agg.xm or {}).get("react"),
             "react": met.get("react") if met else None}
+
+
+def shape_cases() -> list[dict]:
+    """route.payload_shape parity inputs (design 7.2): re-encodings, parameter order, '+' and
+    %20, %25 double encoding, invalid escapes, non-ASCII, the 32 / 128 / 512 truncation edges,
+    SQL comments, path markers and already redacted values. Built from fragments at run time
+    (no literal attack payload in the source)."""
+    from urllib.parse import quote
+
+    from .route import PAYLOAD_EXEMPLAR
+    q1 = chr(39)
+    cases = [("/p", ""), ("/p", "-"), ("/p", "a=1&b=2"), ("/p", "b=2&a=1"), ("/p", "id=1" + q1),
+             ("/p", "id=1%27"), ("/p", "id=1%2527"), ("/p", "q=a+b"), ("/p", "q=a%20b"),
+             ("/p", "q=A%2fB"), ("/p", "q=A%2FB"), ("/p", "q=%zz%2"), ("/p", "q=caf\u00e9"),
+             ("/p", "q=\U0001F600x"), ("/p", "Q%20K=v&q+k=w"), ("/p", "q=x/" + "**/y"),
+             ("/p", "q=x/" + "*a*/y/" + "*"), ("/p", "a&b"), ("/p", "a=&=b"), ("/p", "&&"),
+             ("/p", "k\u00c9y=1"), ("/p", "k" * 40 + "=1"), ("/p", "x=\t\n\v z"),
+             ("/p", "q=1" + q1 + " OR 2=2"), ("", "a=1"), ("/a/" + "..%2f" * 3 + "x", ""),
+             ("/a/" + "..%2f" * 3 + "x", "a=1"), ("/p", "q=" + "9" * 127 + "Z" + "z"),
+             ("/p", "q=" + "a" * 128 + "%41"), ("/p", "q=" + "b" * 505 + "&r=" + "c" * 20),
+             ("/p", "q=" + "d" * 600), ("/p", "&".join(f"k{i:02d}=v{i}" for i in range(20))),
+             ("/p", "&".join(f"k{19 - i:02d}=v" + q1 * i for i in range(20))),
+             ("/p", "q=%F0%9F%98%80"), ("/p", "q=%C3%28"), ("/p", "q=\ud800x")]
+    for k in sorted(PAYLOAD_EXEMPLAR):
+        cases.append(("/p", "q=" + quote(PAYLOAD_EXEMPLAR[k], safe="")))
+    ex = "".join(PAYLOAD_EXEMPLAR[k] for k in sorted(PAYLOAD_EXEMPLAR)[:2])
+    cases.append(("/p", "q=" + quote(ex, safe="") + "&r="))
+    cases.append(("/p", "q=" + quote(ex, safe="") + "&r=1"))
+    return [{"path": p, "rawq": q} for p, q in cases]

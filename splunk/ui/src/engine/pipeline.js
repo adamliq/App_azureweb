@@ -23,6 +23,7 @@ import { EDGE_FIELDS } from "./aggregate.js";
 import { signalIds } from "./catalogue.js";
 import { heuristicRisk, cisaCorroborated, attackOutcome, verdictOf } from "./analyst.js";
 import * as classify from "./classify.js";
+import * as react from "./react.js";
 import * as RU from "./rollup.js";
 import * as IPS from "./ipstats.js";
 import * as cisa from "./cisa.js";
@@ -385,7 +386,8 @@ export async function detect(run, state, { learn = false, detail = false, patter
   const fps = new Map();
   for (const { a, fp, part, pat, extra } of items) {
     const sigd = fp.signals.map(signalToDict);
-    lives.push({ cls: sessionCls(fp.features, sigd, a.cisa, pat, cfg, tctx), sid: a.session_id, entity: a.entity, kind: a.kind, display: a.display, start: a.start,
+    const [pc, [rxl, rxh]] = sessionCls(fp.features, sigd, a.cisa, pat, cfg, tctx);
+    lives.push({ cls: pc, rxl, rxh, sid: a.session_id, entity: a.entity, kind: a.kind, display: a.display, start: a.start,
       end: a.end, requests: a.requests, maxsev: fp.max_severity,
       eligible: fp.signals.some((s) => s.severity >= 2 && s.kind !== "new_client"),
       scanner: a.known_scanner, peers: [...a.peers.keys()].sort(cmpStr), signals: fp.signals.map((s) => s.kind),
@@ -507,12 +509,18 @@ export async function detect(run, state, { learn = false, detail = false, patter
   const jOf = new Map(flagged.map((j) => [lives[j].sid, j]));
   for (const a of anomalies) {
     const c = a.classification;
-    lives[jOf.get(a.session_id)].cls = classify.pack(c, c.completeness.tc);
+    const lv = lives[jOf.get(a.session_id)];
+    lv.cls = classify.pack(c, c.completeness.tc);
+    [lv.rxl, lv.rxh] = react.pack(c.execution.react);
   }
   quiet({ stage: "classify", done: flagged.length, count: { classified: anomalies.length } });
   quiet({ stage: "classify", detail: `tallying ${lives.length} sessions` });
   const tally = classify.tallyNew();
-  for (const x of lives) classify.tallyAdd(tally, x.cls);
+  const rtally = react.tallyNew();
+  for (const x of lives) {
+    classify.tallyAdd(tally, x.cls);
+    react.tallyAdd(rtally, x.rxl, x.rxh);
+  }
   const scores = empty ? [] : nn.filter((s) => s > -1.0);
   const enr = new Enricher(cfg);
   const srcKeys = ["afd", "waf", "apim", "app", "mde_proc", "kv", "aad_audit", "aad_signin", "graph"];
@@ -532,6 +540,7 @@ export async function detect(run, state, { learn = false, detail = false, patter
   report.cisa = cisa.reportBase(cisa.forCfg(cfg), report.parse_stats);
   report.classify = classify.deepPlain(xmetrics.reportBlock(report.parse_stats));
   classify.finishReport(report.classify, tally, cfg);
+  report.classify.counts.react = rtally;
   const ser = RU.seriesNew(window);
   for (const x of lives) RU.seriesAdd(ser, x.start, x.requests, x.cls);
   report.classify.series = RU.seriesOut(ser);
@@ -604,7 +613,7 @@ function sessionCls(feats, sigs, cx, pat, cfg, tctx) {
   const c = classify.classify(feats, sigs, cfg, { tier: classify.tierSignals(sigs, pat ? pat[1] : null), basis: "signals",
     outcome: attackOutcome({ signals: sigs, features: feats }), completeness: comp,
     cx: cx ? cisa.anomalyCisa(cx) : null, refererLogged: !!tctx.referer });
-  return classify.pack(c, comp.get("tc"));
+  return [classify.pack(c, comp.get("tc")), react.pack(c.execution.react)];
 }
 
 /** extend_baseline: sessions the store already holds are skipped; in order against the

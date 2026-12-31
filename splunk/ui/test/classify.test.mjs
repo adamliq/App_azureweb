@@ -89,7 +89,7 @@ function runStream(s) {
   return [acc.finish(), cfg];
 }
 
-test("execution metrics: every metric stream gives Python's xm and metrics (C.1-C.13)", { skip: STAGE_B_PENDING }, () => {
+test("execution metrics: every metric stream gives Python's xm and metrics (C.1-C.13)", () => {
   assert.ok(XV.streams.length >= 230);
   for (const s of XV.streams) {
     const [agg, cfg] = runStream(s);
@@ -234,7 +234,6 @@ test("UI labels: every execution primary, label and unknown reason has a label",
 // ------------------------------------------------------------- stage 5: cross-session rollups
 
 import * as RU from "../src/engine/rollup.js";
-import { STAGE_B_PENDING } from "./_util.mjs";
 
 test("rollup vectors: campaign classification (16 campaigns) equals Python's", () => {
   const cfg = new Config();
@@ -255,7 +254,7 @@ test("rollup vectors: campaign classification (16 campaigns) equals Python's", (
   for (const p of ["adaptive", "scripted", "interactive", "mixed", "unknown", "ai_suspected", "ai_confirmed"]) assert.ok(prim.has(p), p);
 });
 
-test("rollup vectors: Threat IPs rows, series, tooling union equal Python's", { skip: STAGE_B_PENDING }, () => {
+test("rollup vectors: Threat IPs rows, series, tooling union equal Python's", () => {
   const cfg = new Config();
   const V5 = V.rollups;
   for (const [i, a] of V5.addresses.entries()) assert.deepEqual(plain(RU.address(a.sessions, cfg)), a.out, `address ${i}`);

@@ -20,12 +20,6 @@ from pathlib import Path
 
 import pytest
 
-# Stage A of the reaction-to-failures work (DESIGN.md section 30) changed the Python engine
-# (payload shapes, xm.react, classification.execution.react, IPS v5, counts.react) and the
-# demo; the JS twin follows in stage B, which removes this mark. strict: a test that starts
-# to pass before then fails, so the mark cannot outlive its reason.
-STAGE_B = pytest.mark.xfail(strict=True, reason="stage B: the JS twin of DESIGN.md 30 is pending")
-
 ROOT = Path(__file__).resolve().parent.parent
 UI = ROOT / "splunk" / "ui"
 DEMO = ROOT / "docs" / "demo" / "data"
@@ -192,15 +186,61 @@ def demo(tmp_path_factory):
 
 
 @needs_node
-@STAGE_B
 def test_demo_report_identical(demo):
     assert_same(demo["py"]["tune"], (demo["js"] / "tune.json").read_text(encoding="utf-8"), "tune")
     assert_same(demo["py"]["report"], (demo["js"] / "report.json").read_text(encoding="utf-8"),
                 "report")
 
 
+HIFI_DUMP = r"""
+import { readFileSync, writeFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+const [eng, inp, out] = process.argv.slice(2);
+const H = await import(pathToFileURL(eng + "/hifi.js").href);
+const A = await import(pathToFileURL(eng + "/aifid.js").href);
+const { Config } = await import(pathToFileURL(eng + "/config.js").href);
+const { report, threat_ips, cfg, meta } = JSON.parse(readFileSync(inp, "utf8"));
+const c = Config.fromDict(cfg);
+const res = { exports: {}, evaluate: {}, aifid: {} };
+for (const mode of ["hide", "show"]) res.evaluate[mode] = H.evaluate(report, threat_ips, c, { allowlisted: mode });
+for (const f of H.FORMATS) res.exports[f] = H.exportHifi(res.evaluate.hide.rows, f, meta);
+for (const r of report.ips.rows) res.aifid[r.ip] = A.reasons(report, r.ip, c);
+writeFileSync(out, JSON.stringify(res));
+"""
+
+
 @needs_node
-@STAGE_B
+def test_hifi_exports_identical(demo, tmp_path):
+    """High-fidelity selection, its three exports (byte for byte) and the AI-fidelity reasons
+    of every Threat IPs address: engine/hifi.js and aifid.js == webprint/hifi.py and aifid.py
+    on the demo report."""
+    from webprint import aifid, hifi
+    from webprint.config import Config
+    cfg_d = json.loads((DEMO / "config.json").read_text(encoding="utf-8"))
+    cfg = Config.from_dict(cfg_d)
+    report = json.loads(demo["py"]["report"])
+    ti = list(cfg_d.get("threat_ips") or [])
+    meta = {"run": "demo", "window_end": (report.get("window") or {}).get("end")}
+    inp, out, script = tmp_path / "in.json", tmp_path / "out.json", tmp_path / "hifi_dump.mjs"
+    inp.write_text(json.dumps({"report": report, "threat_ips": ti, "cfg": cfg_d, "meta": meta}),
+                   encoding="utf-8")
+    script.write_text(HIFI_DUMP, encoding="utf-8")
+    p = subprocess.run([NODE, str(script), str(UI / "src" / "engine"), str(inp), str(out)],
+                       cwd=str(UI), capture_output=True, text=True, timeout=600)
+    assert p.returncode == 0, p.stderr[-2000:]
+    js = json.loads(out.read_text(encoding="utf-8"))
+    hide = hifi.evaluate(report, ti, cfg, allowlisted="hide")
+    assert hide["rows"], "the demo has a High-fidelity address"
+    assert js["evaluate"]["hide"] == json.loads(json.dumps(hide))
+    assert js["evaluate"]["show"] == json.loads(json.dumps(hifi.evaluate(report, ti, cfg,
+                                                                         allowlisted="show")))
+    for f in hifi.FORMATS:
+        assert js["exports"][f] == hifi.export(hide["rows"], f, meta), f
+    for r in report["ips"]["rows"]:
+        assert js["aifid"][r["ip"]] == json.loads(json.dumps(aifid.reasons(report, r["ip"], cfg))), r["ip"]
+
+
+@needs_node
 def test_demo_digest_matches_manifest(demo):
     """The browser demo checks this digest (docs/demo/data/manifest.json)."""
     man = json.loads((DEMO / "manifest.json").read_text(encoding="utf-8"))
@@ -240,15 +280,14 @@ def assert_ips_same(py_text: str, js_text: str, what: str) -> dict:
 
 @needs_node
 @needs_ips
-@STAGE_B
 def test_demo_ips_identical(demo):
     ips = assert_ips_same(demo["py"]["report"], (demo["js"] / "report.json").read_text(encoding="utf-8"),
                           "demo report.ips")
-    assert ips["version"] == 4 and ips["unit"] == "hour" and ips["buckets"] == 24
+    assert ips["version"] == 5 and ips["unit"] == "hour" and ips["buckets"] == 24
     rows = {r["ip"]: r for r in ips["rows"]}
     a = rows["203.0.113.150"]
-    assert (a["requests"], a["full_chain"], a["devices"], a["aggressiveness"]) == (801, True, ["web-iis01"], "spray")
-    assert [r["ip"] for r in ips["rows"][:4]] == ["203.0.113.150", "203.0.113.88", "198.51.100.160",
+    assert (a["requests"], a["full_chain"], a["devices"], a["aggressiveness"]) == (810, True, ["web-iis01"], "spray")
+    assert [r["ip"] for r in ips["rows"][:4]] == ["203.0.113.150", "198.51.100.160", "203.0.113.88",
                                                   "198.51.100.23"]
     assert ips["rows_kept"] <= ips["rows_total"] and ips["totals"]["thin_ips"] > 0
     # Azure resources (DESIGN.md 25.5): the attacker's rows list the estate's resources, the
@@ -264,7 +303,6 @@ def test_demo_ips_identical(demo):
 
 @needs_node
 @needs_ips
-@STAGE_B
 @pytest.mark.parametrize("variant", ["no-patterns", "ip+ua"])
 def test_demo_ips_variant_identical(tmp_path, variant):
     """report.ips with the pattern layers off (no attacks, campaigns or devices) and in ip+ua
@@ -297,7 +335,6 @@ def _strip_resources(report: dict) -> dict:
 
 @needs_node
 @needs_ips
-@STAGE_B
 def test_ir_v1_reads_the_same(estate3, tmp_path):
     """Old IR (version 1: the web resourceid slot holds the last segment only) gives the same
     report as IR 2 in both engines, but for report.ips resources; and the two engines agree on
@@ -389,8 +426,7 @@ def demo_stages(tmp_path_factory):
 
 
 @needs_node
-@pytest.mark.parametrize("stage", [pytest.param(x, marks=STAGE_B) for x in
-                                    ("aggs_baseline", "aggs_live", "fingerprints")] + ["vectors"])
+@pytest.mark.parametrize("stage", ["aggs_baseline", "aggs_live", "fingerprints", "vectors"])
 def test_demo_stage(demo, demo_stages, stage):
     js = _lines(demo["js"] / f"{stage}.jsonl")
     py = demo_stages[stage]
@@ -428,7 +464,6 @@ VARIANTS = {
 
 
 @needs_node
-@STAGE_B
 @pytest.mark.parametrize("variant", sorted(VARIANTS))
 def test_estate3_variant(estate3, tmp_path, variant):
     over, learn = VARIANTS[variant]
@@ -481,7 +516,6 @@ needs_target = pytest.mark.skipif(not _has_target_run(), reason="webprint.ir.run
 
 @needs_node
 @needs_target
-@STAGE_B
 @pytest.mark.parametrize("case", sorted(TARGETED))
 def test_targeted_identical(tmp_path, case):
     target, window = TARGETED[case]
@@ -504,7 +538,7 @@ def test_targeted_identical(tmp_path, case):
             assert rep["ips"]["totals"]["signins"]["ips_without_web"] is None
         if case == "ip":
             r = rep["ips"]["rows"][0]
-            assert (r["ip"], r["requests"], r["full_chain"]) == ("203.0.113.150", 801, True)
+            assert (r["ip"], r["requests"], r["full_chain"]) == ("203.0.113.150", 810, True)
             assert r["resources"]
             assert rep["ips"]["totals"]["resources"]["total"] == len(r["resources"]) + r["resources_more"]
 
@@ -525,7 +559,6 @@ def demo_v6(tmp_path_factory):
 
 @needs_node
 @needs_target
-@STAGE_B
 def test_targeted_ipv6_identical(demo_v6, tmp_path):
     rep = compare_targeted(demo_v6, tmp_path, ["2001:db8:5::/64"])
     assert rep["target"]["cidrs"] == ["2001:db8:5::/64"]
@@ -574,7 +607,6 @@ def _assert_cold(rep: dict) -> None:
 
 @needs_node
 @needs_target
-@STAGE_B
 def test_targeted_no_baseline_identical(tmp_path):
     target, window = TARGETED["ip"]
     rep = compare_targeted_cold(DEMO, tmp_path, target, window)
@@ -584,7 +616,6 @@ def test_targeted_no_baseline_identical(tmp_path):
 
 @needs_node
 @needs_target
-@STAGE_B
 def test_targeted_no_baseline_ipv6_identical(demo_v6, tmp_path):
     rep = compare_targeted_cold(demo_v6, tmp_path, ["2001:db8:5::/64"])
     _assert_cold(rep)
@@ -790,7 +821,6 @@ def test_cisa_summaries_identical(tmp_path):
 
 
 @needs_node
-@STAGE_B
 def test_cisa_fixture_report_identical(tmp_path):
     """The CISA extra fixture (tests/fixtures/cisa/artex_fixture.json: every category, IP roles,
     shared egress, Defender, sign-in, audit, Graph, Key Vault) projected to IR and analysed
@@ -840,7 +870,6 @@ def test_cisa_fixture_report_identical(tmp_path):
 
 
 @needs_node
-@STAGE_B
 def test_demo_no_detail_identical(tmp_path):
     """"Analyse without detail" (the memory guard's detail-off option): `ir run --no-detail`
     (detail=False: no results, 3 neighbours per session) against the JS engine's detail=false."""
@@ -864,7 +893,6 @@ SAMPLED = UI / "tools" / "sampled_dump.mjs"
 
 
 @needs_node
-@STAGE_B
 @pytest.mark.parametrize("budget,block_hours", [(20000, 2), (30000, 3)])
 def test_sampled_live_identical(tmp_path, budget, block_hours):
     """Sampled live (splunk/PERFORMANCE.md "Memory guard"): the browser engine fetches a sampled
@@ -960,7 +988,6 @@ def _check_demo_allowlist(rep: dict, targeted: bool = False) -> None:
 
 
 @needs_node
-@STAGE_B
 def test_demo_allowlist_identical(tmp_path):
     """The demo run with the allow-list fixture through both engines: byte-identical, with the
     known scanner and the synthetic scanner suppressed, the ARTEX attacker a conflict (CISA and
@@ -986,7 +1013,6 @@ def test_demo_allowlist_identical(tmp_path):
 
 @needs_node
 @needs_target
-@STAGE_B
 def test_targeted_allowlist_identical(tmp_path):
     """The targeted demo run on the ARTEX attacker with the allow-list: the conflict case."""
     from webprint import allowlist as AL, ir

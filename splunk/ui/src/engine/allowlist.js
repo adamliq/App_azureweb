@@ -149,15 +149,15 @@ export function display(net) {
   return net.endsWith("/32") ? net.slice(0, -3) : net;
 }
 
-/** {v, n, p} of a canonical net or address text, or null */
-function keyOf(item) {
+/** {v, n, p} of a canonical net or address text, or null (allowlist._key) */
+export function keyOf(item) {
   if (typeof item !== "string" || item === "") return null;
   const r = parseOne(item, ZERO, true);
   return r.code ? null : { v: r.v, n: r.n, p: r.p };
 }
 
 const cmpN = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
-const cmpKey = (a, b) => (a.v - b.v) || cmpN(a.n, b.n) || (a.p - b.p);
+export const cmpKey = (a, b) => (a.v - b.v) || cmpN(a.n, b.n) || (a.p - b.p);
 
 /** allowlist.parse_item: {net, v, p, code} of one trimmed item (code null when valid) */
 export function parseItem(item) {
@@ -692,6 +692,35 @@ export function apply(report, entries, threatIps = null) {
   return finalize(report, threatIps, prevTi);
 }
 
+// The threat-intelligence evidence of an address (shared with the High-fidelity families,
+// hifi.js, so the two features never disagree on what counts as threat intelligence): reason
+// code -> the allow-list conflict it raises.
+export const INTEL_CONFLICT = { splunk_ip_intel: "splunk_ti", splunk_threat_activity: "splunk_ti",
+  splunk_context: "splunk_ti", threat_list: "threat_intel", threat_intel_ip: "threat_intel",
+  threat_list_prev: "threat_intel" };
+export const INTEL_ORDER = ["threat_list", "threat_intel_ip", "threat_list_prev", "splunk_ip_intel",
+  "splunk_threat_activity", "splunk_context"];
+
+/** allowlist.intel_reasons: the threat-intelligence reason codes of an address, in INTEL_ORDER */
+export function intelReasons(addr, row, anoms, ctxIps, tiCls, prevTi = null) {
+  const got = new Set();
+  if (isObj(row)) {
+    const c = row.ctx;
+    if (isObj(c)) {
+      if (isObj(c.ti) && c.ti.hit === true) got.add("splunk_ip_intel");
+      if (typeof c.tm === "number" && c.tm > 0) got.add("splunk_threat_activity");
+    }
+  }
+  const x = typeof addr === "string" && isObj(ctxIps) && own(ctxIps, addr) ? ctxIps[addr] : null;
+  if (isObj(x) && (truthy(x.ti) || truthy(x.activity))) got.add("splunk_context");
+  if (tiCls !== null && tiCls !== undefined && typeof addr === "string" && tiCls.contains(addr)) got.add("threat_list");
+  if (prevTi !== null && prevTi !== undefined && prevTi.has(addr)) got.add("threat_list_prev");
+  for (const a of anoms || []) {
+    if ((a.signals || []).some((sg) => isObj(sg) && sg.kind === "threat_intel_ip")) got.add("threat_intel_ip");
+  }
+  return INTEL_ORDER.filter((k) => got.has(k));
+}
+
 /**
  * allowlist.finalize: recompute conflicts, suppression, the campaigns' marks, report.allowlist's
  * counts and ipstats.finish from the marks already on the report (after a context attach).
@@ -736,17 +765,11 @@ export function finalize(report, threatIps = null, prevTi = null) {
     if (r !== undefined) {
       if (r.cisa !== null && r.cisa !== undefined) w.add("cisa");
       if (r.full_chain === true) w.add("kill_chain");
-      const c = r.ctx;
-      if (isObj(c)) {
-        if (isObj(c.ti) && c.ti.hit === true) w.add("splunk_ti");
-        if (typeof c.tm === "number" && c.tm > 0) w.add("splunk_ti");
-      }
     }
-    const x = typeof addr === "string" && own(ctxIps, addr) ? ctxIps[addr] : null;
-    if (isObj(x) && (truthy(x.ti) || truthy(x.activity))) w.add("splunk_ti");
-    if (tiCls !== null && typeof addr === "string" && tiCls.contains(addr)) w.add("threat_intel");
-    if (threatIps === null && prevTi.has(addr)) w.add("threat_intel");
-    for (const a of byIp.get(addr) || []) for (const k of ownWhy(a, addr)) w.add(k);
+    for (const k of intelReasons(addr, r, byIp.get(addr) || [], ctxIps, tiCls, threatIps === null ? prevTi : null)) {
+      w.add(INTEL_CONFLICT[k]);
+    }
+    for (const a of byIp.get(addr) || []) if (truthy(a.cisa)) w.add("cisa");
     return w;
   };
   const memo = new Map();

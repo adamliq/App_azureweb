@@ -6,6 +6,7 @@
 import R from "./generated/classify_rules.json" with { type: "json" };
 import { reprFloat, pyRound } from "./pyfmt.js";
 import { classificationBlock } from "./xmetrics.js";
+import { firedSubs, letters, configEcho as reactEcho } from "./react.js";
 
 export const RULES = R;
 const CONF_RANK = { low: 1, medium: 2, high: 3 };
@@ -267,14 +268,35 @@ export function execution(features, signals, cfg, { completeness = null, cx = nu
       against: [], missing: [], caveat: R.caveat.ai_confirmed,
       evidence: items.map((t) => ({ k: "tooling", v: t.source })).slice(0, R.evidence_max) });
   }
+  // the reaction-to-failures family (DESIGN.md 30): vetoed by an interactive or mixed behaviour
+  // primary; never a corroborator, it only raises a corroborated low to medium
+  const rb = get(features, "react");
+  const react = rb !== null && typeof rb === "object" && !Array.isArray(rb) ? clone(rb) : null;
+  if (react !== null && reason === null && react.family !== "not_assessed") {
+    const bprim = conflicting(labels) ? "mixed" : (R.primary_order.find((l) => labels.has(l)) || "unknown");
+    if (bprim === "interactive" || bprim === "mixed") {
+      react.family = "contra";
+      react.reason = "interactive";
+    }
+  }
+  const rf = react !== null && react.family === "fired" && cfg.ai_reaction_mode === "raise";
   const ad = labels.get("adaptive");
   if (ad && rank(ad.confidence) >= 2) {
     const cor = corroborators(cx, ja4Common, campaignAi, analyst, direct);
     if (cor.length) {
-      const conf = cap(cor.length >= 2 ? "medium" : "low", c0);
+      let conf = cor.length >= 2 ? "medium" : "low";
+      const raised = rf && cor.length === 1;
+      if (raised) conf = "medium";
+      conf = cap(cap(conf, R.max_confidence.ai_suspected), c0);
+      if (raised && react !== null) react.effect = conf === "medium" ? "raised" : "capped";
+      const because = cor.map((c) => R.corroborator[c]);
+      const evidence = cor.map((c) => ({ k: "corroborator", v: c }));
+      if (rf) {
+        because.push(R.react_text.replaceAll("{signals}", firedSubs(react).map((k) => R.react_names[k]).join(", ")));
+        evidence.push({ k: "reaction", v: letters(react) });
+      }
       labels.set("ai_suspected", { label: "ai_suspected", confidence: conf, score: cor.length, groups: [],
-        because: cor.map((c) => R.corroborator[c]), against: [], missing: [], caveat: R.caveat.ai_suspected,
-        evidence: cor.map((c) => ({ k: "corroborator", v: c })) });
+        because, against: [], missing: [], caveat: R.caveat.ai_suspected, evidence });
     }
   }
   const behaviour = R.behaviour.filter((l) => labels.has(l));
@@ -285,10 +307,27 @@ export function execution(features, signals, cfg, { completeness = null, cx = nu
   }
   const primary = reason === "conflicting" ? "mixed" : (R.primary_order.find((l) => labels.has(l)) || "unknown");
   const ai = labels.has("ai_confirmed") ? "confirmed" : labels.has("ai_suspected") ? "suspected" : "unconfirmed";
-  return { primary, labels: R.labels.filter((l) => labels.has(l)).map((l) => labels.get(l)),
+  const out = { primary, labels: R.labels.filter((l) => labels.has(l)).map((l) => labels.get(l)),
     unknown_reason: reason, claims: claims(signals, cx), ai,
     tooling: tl.filter((t) => t.join === "high").map((t) => ({ ids: (t.ids || []).slice(0, 3), source: t.source,
       join: t.join, direct: !!t.direct })).slice(0, 8) };
+  if (react !== null) out.react = react;
+  return out;
+}
+
+function conflicting(labels) {
+  const it = labels.get("interactive"), sc = labels.get("scripted");
+  return !!(it && sc && rank(it.confidence) >= 2 && rank(sc.confidence) >= 2);
+}
+
+/** copy.deepcopy of a plain JSON-like value (Maps become objects) */
+function clone(v) {
+  if (v === null || typeof v !== "object") return v;
+  if (Array.isArray(v)) return v.map(clone);
+  if (v instanceof Map) return Object.fromEntries([...v].map(([k, x]) => [k, clone(x)]));
+  const o = {};
+  for (const k of Object.keys(v)) o[k] = clone(v[k]);
+  return o;
 }
 
 function attackSig(signals) {
@@ -515,6 +554,7 @@ export function configEcho(cfg) {
   const keys = ["exec_min_req", "cv_min_gaps", "cv_machine", "cv_human", "thr_r60", "thr_conc", "thr_disc", "pause_s",
     "idle_s", "burst_gap", "burst_min", "rca_min", "rca_dep_min", "recover_k", "rotate_s", "resume_gap"];
   const out = Object.fromEntries(keys.map((k) => [k, cfg[k]]));
+  Object.assign(out, reactEcho(cfg));
   out.thresholds_basis = "floors";
   out.rules_version = R.version;
   return out;
@@ -561,6 +601,9 @@ export function finishClassification(report, anomalies) {
   if (!changed.size) return moves;
   if (tally) {
     const cu = counts(tally);
+    const rc = cget(block, "counts");
+    const rv = rc instanceof Map ? rc.get("react") : rc ? rc.react : undefined;
+    if (rv !== undefined) cu.counts.react = rv;
     cset(block, "counts", cu.counts);
     cset(block, "unknown", cu.unknown);
     cset(cget(block, "telemetry"), "tc_bands", cu.tc_bands);

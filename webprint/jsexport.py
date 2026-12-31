@@ -343,9 +343,15 @@ def react_vectors() -> dict:
         b = s.get("react")
         if isinstance(b, dict):
             p = RX.pack(b)
-            packs.append({"name": s["name"], "packed": p, "unpacked": RX.unpack(p)})
+            # the JS twin packs into two uint32 words [lo, hi] (a JSON number loses bits
+            # above 2^53)
+            packs.append({"name": s["name"], "packed": p, "words": [p & 0xFFFFFFFF, p >> 32],
+                          "unpacked": RX.unpack(p)})
+    from .route import payload_shape3
+    shapes = [{**c, "out": list(payload_shape3(c["path"], c["rawq"]))}
+              for c in rvectors.shape_cases()]
     return {"fields": list(rvectors.FIELDS), "streams": streams, "packs": packs,
-            "config": RX.config_echo(Config())}
+            "shapes": shapes, "config": RX.config_echo(Config())}
 
 
 def hifi_vectors() -> dict:

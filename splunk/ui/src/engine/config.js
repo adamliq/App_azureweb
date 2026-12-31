@@ -255,6 +255,25 @@ export function checkCisa(authorized, suppress) {
   }
 }
 
+export const REACTION_MODES = ["raise", "off"];
+
+/** config.check_react: the reaction and High-fidelity settings (DESIGN.md 30) */
+export function checkReact(c) {
+  if (!(0 < c.react_script_s && c.react_script_s < c.react_llm_max_s)) throw new Error("react_script_s must be > 0 and below react_llm_max_s");
+  if (!(0 <= c.react_cv_min && c.react_cv_min < c.react_cv_max)) throw new Error("react_cv_min must be >= 0 and below react_cv_max");
+  if (!(0 < c.react_backoff_lo && c.react_backoff_lo < c.react_backoff_hi)) throw new Error("react_backoff_lo must be > 0 and below react_backoff_hi");
+  for (const k of ["react_llm_share", "react_ok_fast_share", "react_rephrase_share", "react_follow_share"]) {
+    if (!(0 <= c[k] && c[k] <= 1)) throw new Error(`${k} must be in [0, 1]`);
+  }
+  if (!REACTION_MODES.includes(c.ai_reaction_mode)) throw new Error(`ai_reaction_mode must be one of ${REACTION_MODES.join(", ")}`);
+  const hm = Math.trunc(c.hifi_min_families);
+  if (!(1 <= hm && hm <= 3)) throw new Error("hifi_min_families must be in 1..3");
+  for (const k of ["react_min_n", "react_ok_min", "react_rephrase_min", "react_follow_min", "react_follow_new_max",
+    "react_mining_min", "hifi_web_min_signals"]) {
+    if (Math.trunc(c[k]) < 1) throw new Error(`${k} must be at least 1`);
+  }
+}
+
 export class Config {
   constructor(d = {}) {
     for (const f of FIELDS) this[f.name] = clone(f.default);
@@ -262,6 +281,7 @@ export class Config {
       if (k in FIELD_TYPES) this[k] = clone(v instanceof PyFloat ? v.v : v);
     }
     checkCisa(this.cisa_authorized, this.cisa_suppress);
+    checkReact(this);
   }
 
   /** Every setting that can change a result (EXEC_FIELDS left out), in declaration order. */

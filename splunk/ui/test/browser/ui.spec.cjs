@@ -8,7 +8,7 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const fs = require("node:fs");
 const { execFileSync } = require("node:child_process");
-const { pw, launch, serve, parityRe } = require("./_pw.cjs");
+const { pw, launch, serve } = require("./_pw.cjs");
 
 const UI = path.join(__dirname, "..", "..");
 const DEMO_DATA = path.join(UI, "..", "..", "docs", "demo", "data");
@@ -40,7 +40,7 @@ test("every tab renders in light and dark with no page errors", { skip, timeout:
       const { ctx, page, errors } = await openUi(browser, srv, theme);
       assert.equal(await page.getAttribute(".wp-root", "data-theme"), theme);
       await page.waitForSelector('[data-testid="parity"]', { timeout: 120000 });
-      assert.match(await page.textContent('[data-testid="parity"]'), parityRe(/identical to the Python engine|verified/));
+      assert.match(await page.textContent('[data-testid="parity"]'), /identical to the Python engine|verified/);
       for (const tab of TABS) {
         await page.click(`#tab-${tab}`);
         assert.equal(await page.getAttribute(`#tab-${tab}`, "aria-selected"), "true");

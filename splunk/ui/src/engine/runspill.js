@@ -25,7 +25,7 @@
 
 import { PyFloat } from "./pyjson.js";
 
-export const SPILL_VERSION = 1;
+export const SPILL_VERSION = 2;   // 2: lives carry the packed reaction words (rxl, rxh; DESIGN.md 30)
 const BLOCK = 256;               // array items per frame
 const FLUSH_CHARS = 1 << 20;     // characters held before they are encoded and compressed
 const T = "\u0000";

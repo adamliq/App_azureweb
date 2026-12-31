@@ -11,6 +11,7 @@ import {
 } from "./config.js";
 import { pyre, pyFull, lastgroup, escape } from "./pyre.js";
 import { pyStrip, lower, isDigit, cpLen, cpSlice, countOf, cmpStr } from "./pystr.js";
+import { hash32Raw } from "./hash.js";
 
 export const MAX_SEGMENTS = 12, MAX_ROUTE_LEN = 200, MAX_IDS = 4;
 export const MAX_QUERY_KEYS = 16, MAX_QUERY_KEY_LEN = 32;
@@ -415,6 +416,148 @@ export function classify(method, path, query, cfg = null, { operation = "", qkey
   if (query && bits & B_SCRIPT && CMD_KEY.test(query)) kinds.add("cmd");
   for (const k of kinds) bits |= FLAG_BIT[`payload:${k}`];
   return [bits, family];
+}
+
+// ------------------------------------------------------------------- payload shape (30.2)
+// route.payload_shape (DESIGN.md 30, design 2.2 with review R1/R2): two 32-bit hashes of the
+// query's *class strings*, never of a raw value. pshape is the decoded, canonical form; penc the
+// raw form. Code points as Python's str (cpSlice), ASCII-only lowering, code-point sort.
+export const SHAPE_CACHE = 4096, SHAPE_RAW_MAX = 512, SHAPE_VALUE_MAX = 128, SHAPE_PAIRS = 16;
+const WS_RUN = /[ \t\n\r\f\v]+/g;
+const RUN = /([\s\S])\1+/g;
+const NON_ASCII = /[^\x00-\x7f]/gu;
+const ESC = /%[0-9A-Fa-f]{2}/g;
+const UPPER = /[A-Z]/g;
+
+function classTable(keepCase) {
+  const t = new Array(128);
+  for (let c = 0; c < 128; c++) {
+    const ch = String.fromCharCode(c);
+    if (c >= 97 && c <= 122) t[c] = "a";
+    else if (c >= 65 && c <= 90) t[c] = keepCase ? "A" : "a";
+    else if (c >= 48 && c <= 57) t[c] = "9";
+    else if (" \t\n\r\f\v".includes(ch)) t[c] = "_";
+    else if (c >= 33 && c <= 126) t[c] = ch;
+    else t[c] = "u";
+  }
+  return t;
+}
+const CLS_LOWER = classTable(false), CLS_CASE = classTable(true);
+
+/** route.class_shape: the character-class string of `text`, runs collapsed */
+export function classShape(text, keepCase = false) {
+  if (!text) return "";
+  text = text.replace(NON_ASCII, "\u0000");
+  const t = keepCase ? CLS_CASE : CLS_LOWER;
+  let s = "";
+  for (let i = 0; i < text.length; i++) s += t[text.charCodeAt(i)];
+  return s.replace(RUN, "$1");
+}
+
+/** route.raw_class: the raw-form class string (penc) */
+export function rawClass(text) {
+  if (text.includes("%")) text = text.replace(ESC, (m) => (/[A-F]/.test(m) ? "%H" : "%h"));
+  return classShape(text, true);
+}
+
+const asciiLower = (s) => s.replace(UPPER, (c) => String.fromCharCode(c.charCodeAt(0) + 32));
+
+let EXEMPLAR_FORMS = null;
+function exemplarForms() {
+  if (EXEMPLAR_FORMS === null) {
+    const ks = Object.keys(PAYLOAD_EXEMPLAR).sort(cmpStr);
+    const out = new Set();
+    for (let m = 1; m < 1 << ks.length; m++) {
+      out.add(quote(ks.filter((_, i) => (m >> i) & 1).map((k) => PAYLOAD_EXEMPLAR[k]).join("")));
+    }
+    EXEMPLAR_FORMS = out;
+  }
+  return EXEMPLAR_FORMS;
+}
+
+/** route.query_preredacted: every value empty or a fixed point of redactQuery (review R2) */
+export function queryPreredacted(rawq) {
+  if (!rawq || rawq === "-") return false;
+  const forms = exemplarForms();
+  let seen = false;
+  for (const part of rawq.split("&")) {
+    const eq = part.indexOf("=");
+    if (eq < 0) continue;
+    seen = true;
+    const v = part.slice(eq + 1);
+    if (v && !forms.has(v)) return false;
+  }
+  return seen;
+}
+
+const lastSegment = (path) => { const i = path.lastIndexOf("/"); return i >= 0 ? path.slice(i + 1) : path; };
+
+function shapeName(k) {
+  if (k.includes("%") || k.includes("+")) k = unquotePlus(k);
+  return cpSlice(asciiLower(pyStrip(k)), 0, MAX_QUERY_KEY_LEN);
+}
+
+function shapeValue(v) {
+  const d = decoded(v, true, MAX_DECODE);
+  if (d.length) v = d[d.length - 1];
+  v = asciiLower(v);
+  if (v.includes("/*")) v = v.replace(SQL_COMMENT, " ");
+  v = v.replace(WS_RUN, " ");
+  return cpSlice(v, 0, SHAPE_VALUE_MAX);
+}
+
+const nz = (h) => h || 1;
+const splitKV = (part) => { const eq = part.indexOf("="); return eq < 0 ? [part, ""] : [part.slice(0, eq), part.slice(eq + 1)]; };
+
+function shape(seg, rawq) {
+  const q = rawq && rawq !== "-" ? rawq : "";
+  const mark = !!seg && payloadKinds(seg, "").size > 0;
+  if (!q && !mark) return [0, 0, false];
+  if (q && queryPreredacted(q)) return [0, 0, true];
+  const pairs = [], raw = [];
+  if (q) {
+    for (const part of cpSlice(q, 0, SHAPE_RAW_MAX).split("&")) {
+      if (!part) continue;
+      const [k, v] = splitKV(part);
+      raw.push(cpSlice(k, 0, MAX_QUERY_KEY_LEN) + "=" + rawClass(v));
+    }
+    for (const part of q.split("&")) {
+      if (!part) continue;
+      const [k, v] = splitKV(part);
+      pairs.push([shapeName(k), classShape(shapeValue(v))]);
+    }
+  }
+  if (mark) {
+    pairs.push(["~path", classShape(cpSlice(asciiLower(seg), 0, SHAPE_VALUE_MAX))]);
+    raw.push("~path=" + rawClass(cpSlice(seg, 0, SHAPE_VALUE_MAX)));
+  }
+  pairs.sort((a, b) => cmpStr(a[0], b[0]) || cmpStr(a[1], b[1]));
+  const ps = nz(hash32Raw(pairs.slice(0, SHAPE_PAIRS).map(([k, v]) => k + "=" + v).join("&"), 0));
+  const pe = nz(hash32Raw(raw.join("&"), 1));
+  return [ps, pe, false];
+}
+
+const SHAPE_MEMO = new Map();
+/** route.payload_shape3: [pshape, penc, pre-redacted] of a decoded path and a raw query */
+export function payloadShape3(path, rawq) {
+  const seg = lastSegment(path || "");
+  if (rawq && cpLen(rawq) <= SHAPE_RAW_MAX) {
+    const k = seg + "\u0000" + rawq;
+    let v = SHAPE_MEMO.get(k);
+    if (v === undefined) {
+      v = shape(seg, rawq);
+      if (SHAPE_MEMO.size >= SHAPE_CACHE) SHAPE_MEMO.clear();
+      SHAPE_MEMO.set(k, v);
+    }
+    return v;
+  }
+  return shape(seg, rawq || "");
+}
+
+/** route.payload_shape: [pshape, penc]; [0, 0] is "no shape" */
+export function payloadShape(path, rawq) {
+  const [ps, pe] = payloadShape3(path, rawq);
+  return [ps, pe];
 }
 
 // -------------------------------------------------------------------------------- redaction

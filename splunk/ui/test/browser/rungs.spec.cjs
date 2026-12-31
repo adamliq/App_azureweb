@@ -8,7 +8,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { pw, launch, openHarness, call, serve, referenceSelftest, record, ROOT, assertParityDigest } = require("./_pw.cjs");
+const { pw, launch, openHarness, call, serve, referenceSelftest, record, ROOT } = require("./_pw.cjs");
 
 const PARAMS = { rows: 6000, queries: 300, k: 5 };
 const RUNGS = ["gpu", "wasm", "js", "single", "main"];
@@ -75,6 +75,6 @@ test("full analysis on the demo IR is identical on every rung and equals the Pyt
       } finally { await ctx.close(); }
     }
     assert.equal(new Set(digests.values()).size, 1, `reports differ across rungs: ${JSON.stringify([...digests])}`);
-    assertParityDigest(assert, [...digests.values()][0], man.report.canonical_sha256, "the browser report equals the Python engine's");
+    assert.equal([...digests.values()][0], man.report.canonical_sha256, "the browser report equals the Python engine's");
   } finally { await browser.close(); await srv.close(); }
 });

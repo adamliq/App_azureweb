@@ -5,6 +5,7 @@
 // ranking or a campaign id. Comparisons, integer sums and one square root, in Python's order.
 import { RULES as R, num, statement as sessionStatement, toolingConfidence, unpack } from "./classify.js";
 import { pyRound } from "./pyfmt.js";
+import * as RX from "./react.js";
 import { cmpStr } from "./pystr.js";
 
 export const ROLLUP_VERSION = 1;
@@ -266,7 +267,7 @@ export function address(ss, cfg) {
     unknown_sessions: mix.unknown, sessions: n,
     ai: mix.ai_confirmed ? "confirmed" : mix.ai_suspected ? "suspected" : "unconfirmed",
     accounts_targeted: acc.size, accounts_capped: capped, r24h_max: best,
-    resumed, sched_period_s: period, post_limit_mode: mode };
+    resumed, sched_period_s: period, post_limit_mode: mode, react: addressReact(ss) };
 }
 
 /** rollup.retier_address */
@@ -352,4 +353,40 @@ export function adjust(report, moves) {
     }
   }
   if (S !== null) ser.scales = seriesOut(S).scales;
+}
+
+export const REACT_MISSING_MAX = 8;
+
+/** rollup.address_react: ips.rows[].classify.react (IPS v5; DESIGN.md 30) from the sessions'
+ * packed reaction results (rxl / rxh, react.pack), in (start, entity) order. Counts only. */
+export function addressReact(ss) {
+  const out = { sessions: 0, not_assessed: 0, family: 0, partial: 0, fired: { think: 0, rephrase: 0, follow: 0 },
+    contra: Object.fromEntries(RX.CONTRAS.map((c) => [c, 0])), best: null, missing: [], raised: 0 };
+  const miss = new Set();
+  let bestN = 0;
+  for (const s of ss) {
+    const c = RX.unpack(s.rxl || 0, s.rxh || 0);
+    if (c === null || c.st === null) continue;
+    if (c.st === "not_assessed") {
+      out.not_assessed++;
+      for (const m of c.miss) miss.add(m);
+      continue;
+    }
+    out.sessions++;
+    if (c.st === "fired") out.family++;
+    else if (c.st === "partial") out.partial++;
+    let n = 0;
+    for (const [k, x] of [["think", "T"], ["rephrase", "P"], ["follow", "F"]]) {
+      if (c[x] === "fired") { out.fired[k]++; n++; }
+    }
+    for (const k of RX.contraOf(c)) out.contra[k]++;
+    if (c.eff === "raised") out.raised++;
+    for (const m of c.miss) miss.add(m);
+    if (n > bestN) {
+      bestN = n;
+      out.best = { sid: s.sid ?? null, think_median_s: c.tm, think_n: c.tn, rephrased: c.rp, follows: c.fo, fired: n };
+    }
+  }
+  out.missing = RX.MISSING_CODES.filter((c) => miss.has(c)).slice(0, REACT_MISSING_MAX);
+  return out;
 }

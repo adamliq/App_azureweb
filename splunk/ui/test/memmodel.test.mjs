@@ -21,7 +21,6 @@ import { collect } from "../src/ingest/collect.js";
 import { HEADER, SENTINEL } from "../src/engine/ir.js";
 import { EngineSession, engineMethods, canonical } from "../src/engine/index.js";
 import { crumbOf, parseCrumb, saveCrumb, loadCrumb, clearCrumb, crumbText, CRUMB_KEY } from "../src/ui/breadcrumb.js";
-import { STAGE_B_PENDING } from "./_util.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const UI = join(HERE, "..");
@@ -47,7 +46,7 @@ test("memmodel: estimate is monotone in rows, bytes, sessions, detail, learn, po
   // a fetch much larger than the rows kept (short window, wide pad) can be the peak
   const wide = estimate({ ...base, fetchRows: 3_000_000 });
   assert.ok(wide.peak > e0);
-  assert.equal(wide.peak, Math.round(MEM.fixed + wide.parts.baseline + wide.parts.pool + wide.parts.fetch + wide.parts.map));
+  assert.equal(wide.peak, Math.round(wide.parts.fixed + wide.parts.baseline + wide.parts.pool + wide.parts.fetch + wide.parts.map));
   // calibration (MEM version 2, bench/pipeline_bench.cjs, Chromium): 1M records → 548k live rows
   // peaked at 964 MB; the model stays a little above every measured peak (PERFORMANCE.md)
   const cal = [[196_253, 6005, 5163, 430], [547_980, 16_801, 16_153, 964], [799_237, 24_654, 23_593, 1275], [1_050_487, 31_798, 31_040, 1683]];
@@ -55,7 +54,7 @@ test("memmodel: estimate is monotone in rows, bytes, sessions, detail, learn, po
     const r = estimate({ liveRows, sessions, baseSessions, poolWorkers: 3 }).peak / 2 ** 20 / mb;
     assert.ok(r >= 1 && r < 1.2, `${liveRows} rows: model / measured ${r.toFixed(2)}`);
   }
-  assert.equal(MEM.version, 2);
+  assert.equal(MEM.version, 3);
   assert.ok(estimate({ liveRows: 0 }).peak >= MEM.fixed);
 });
 
@@ -307,7 +306,7 @@ test("watchdog: projection, warn once at 85 %, abort above 115 % (override: the 
 const haveDemo = existsSync(join(DEMO, "manifest.json"));
 const file = (n) => ({ name: n, data: readFileSync(join(DEMO, n)) });
 
-test("engine: a tiny budget stops detect (state, cfg, runs, threat_ips unchanged); the next detect succeeds; guard on/off same bytes; S5 stubs", { skip: STAGE_B_PENDING, timeout: 1_800_000 }, async () => {
+test("engine: a tiny budget stops detect (state, cfg, runs, threat_ips unchanged); the next detect succeeds; guard on/off same bytes; S5 stubs", { timeout: 1_800_000 }, async () => {
   const man = JSON.parse(readFileSync(join(DEMO, "manifest.json"), "utf8"));
   const cfg = JSON.parse(readFileSync(join(DEMO, man.config), "utf8"));
   const s = new EngineSession();
@@ -472,4 +471,18 @@ test("memmodel: the per-IP time lapse fold (MEM.ipTlKey) is in the detect peak, 
   const none = estimate({ liveRows: 30_000, sessions: 1000, m: { ...MEM, ipTlKey: 0 } });
   assert.equal(e.peak - none.peak, e.parts.iptl);
   assert.equal(e.retained, none.retained);
+});
+
+test("memmodel: the open reaction states (MEM.react) are P x react in fixed, held and retained, not per session (R14)", () => {
+  const e = estimate({ liveRows: 30_000, sessions: 1000 });
+  assert.equal(e.parts.fixed, Math.round(MEM.fixed + MEM.partitions * MEM.react));
+  const p8 = estimate({ liveRows: 30_000, sessions: 1000, partitions: 8 });
+  assert.equal(e.peak - p8.peak, Math.round((MEM.partitions - 8) * MEM.react));
+  assert.equal(e.retained - p8.retained, Math.round((MEM.partitions - 8) * MEM.react));
+  // the sessions do not scale it: 100 times the sessions add no reaction bytes
+  const many = estimate({ liveRows: 30_000, sessions: 100_000 });
+  assert.equal(many.parts.fixed, e.parts.fixed);
+  const none = estimate({ liveRows: 30_000, sessions: 1000, m: { ...MEM, react: 0 } });
+  assert.equal(e.peak - none.peak, MEM.partitions * MEM.react);
+  assert.equal(MEM.react, 4400);
 });

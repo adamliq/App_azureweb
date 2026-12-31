@@ -231,7 +231,7 @@ export function fingerprintAgg(agg, profiles, cfg, batch = null, firstUse = null
   if (sharedAttributable(c)) c.sigs = c.sigs.filter((s) => !PER_CLIENT_SIGNALS.has(s.kind));
   const sigs = c.sigs.map((s, i) => [s, i]).sort((x, y) => (y[0].severity - x[0].severity) ||
     ((ORDER.get(x[0].kind) ?? 99) - (ORDER.get(y[0].kind) ?? 99)) || (x[1] - y[1])).map((x) => x[0]);
-  const feats = featuresOf(agg, cfg, c.hist);
+  const feats = featuresOf(agg, cfg, c.hist, { shared: sharedAttributable(c), goodBot: verifiedGoodBot(agg, cfg) });
   if (agg.xm) knownRoutes(c, feats);
   return new Fingerprint(agg.session_id, agg.entity, agg.display, agg.kind, agg.start, agg.end, feats, sigs,
     tokensOf(agg, sigs, feats.get("timing") || ""));
@@ -757,7 +757,7 @@ const byCountDesc = (m) => [...m].sort((x, y) => (y[1] - x[1]) || cmpStr(x[0], y
 const sortedMap = (m) => new Map([...m].sort((x, y) => cmpStr(x[0], y[0])));
 
 /** the features dict (a Map, Python key order) */
-export function featuresOf(agg, cfg, history = 0) {
+export function featuresOf(agg, cfg, history = 0, { shared = false, goodBot = false } = {}) {
   const a = agg;
   const edges = a.edges.filter((e) => e.host !== OTHER);
   const ok = sum(edges, (e) => e.ok);
@@ -793,7 +793,7 @@ export function featuresOf(agg, cfg, history = 0) {
     ["stages", stages],
     ["mutation_examples", [...a.mutation_examples]],
   ]);
-  const met = xmetrics.metrics(a, cfg);
+  const met = xmetrics.metrics(a, cfg, { shared, goodBot });
   if (met !== null) for (const [k, v] of met) f.set(k, v);
   if (a.bots.size) f.set("bots", sortedMap(a.bots));
   if (a.kind === "net") f.set("targets", sortedMap(a.targets));

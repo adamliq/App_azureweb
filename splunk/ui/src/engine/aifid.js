@@ -1,0 +1,187 @@
+// aifid.py: the per-IP AI-fidelity reason list (DESIGN.md 30; design 4.4 with review R7, R8).
+//
+// reasons(report, ip) says, for one Threat IPs address, where its AI assessment stands and why:
+// the AI state and its confidence, the highest tier the data could reach, which reaction-to-
+// failures signals fired (with their measured values), which did not or were contradicted, the
+// corroborators present, the adaptive precondition, the missing data (react.MISSING_CODES) and
+// what would raise it. Pure: it reads the report only. Texts carry counts, seconds and shares: no
+// address, host, route or anything derived from a query value.
+
+import { num } from "./classify.js";
+import * as RX from "./react.js";
+import { pyRoundInt } from "./pyfmt.js";
+import { cmpStr } from "./pystr.js";
+
+export const AIFID_VERSION = 1;
+export const CORROBORATORS = ["intel", "campaign", "analyst", "ja4"];
+export const NOTE = RX.NOTE;
+export const NEXT = {
+  confirmed: "the highest tier: host telemetry recorded the tool; it does not prove the whole activity was autonomous",
+  no_adaptive: "an AI tier needs adaptive automation at medium or above on observed evidence first",
+  k0: "low needs one external corroborator: an attributed CISA address, AI tooling recorded on the campaign by host telemetry, or an analyst label",
+  k0_rf: "low needs one external corroborator (an attributed CISA address, host tooling on the campaign, or an analyst label); with the reaction pattern it would then be medium",
+  k1: "medium needs a second corroborator, or the reaction pattern (pause, rephrase, follow) on the same session",
+  capped: "telemetry completeness caps the confidence; more complete logs (millisecond times, status, latency, WAF) would lift the cap",
+  medium: "medium is the most web logs support; AI tooling recorded needs Defender process telemetry joined to the campaign",
+};
+const CONF_RANK = { low: 1, medium: 2, high: 3 };
+const rank = (c) => (c ? CONF_RANK[c] || 0 : 0);
+const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+const isNum = (v) => typeof v === "number";
+/** Python truthiness of a JSON value */
+const truthy = (v) => !(v === null || v === undefined || v === false || v === 0 || v === "" ||
+  (Array.isArray(v) && v.length === 0) || (isObj(v) && Object.keys(v).length === 0));
+
+const pct = (x) => (isNum(x) ? `${pyRoundInt(x * 100)}%` : "n/a");
+const secs = (x) => (x !== null && x !== undefined ? num(x) + " s" : "n/a");
+
+function thinkText(t) {
+  const pool = { block: "WAF blocks or 403s", error: "404s and other request errors", both: "failures" }[t.pool] || "failures";
+  const n = t.n || 0;
+  const med = n <= 32 ? "median" : "median of the first 32";
+  let txt = `paused ${secs(t.median_s)} (${med}) after ${num(n)} ${pool}; ${pct(t.llm_share)} in 1-10 s; CV ${num(t.cv ?? null)}`;
+  if (t.ok_n) txt += `; ${pct(t.ok_fast_share)} of reactions to successes under 1 s`;
+  return txt;
+}
+
+function rephraseText(p) {
+  const g = (k) => num(p[k] ?? null);
+  if (p.basis === "waf_rule_shift") return `the WAF rule changed within the rule group on ${g("rule_shift")} of ${g("after_block")} blocked retries`;
+  return `rephrased ${g("rephrased")} of ${g("after_block")} blocked attempts on ${g("routes")} routes (${g("reencoded")} re-encodings, ${g("replayed")} replays)`;
+}
+
+function followText(f) {
+  const g = (k) => num(f[k] ?? null);
+  return `added a new parameter after ${g("follows")} of ${g("revisited")} revisited request-shape errors (${g("shape_errors")} errors)`;
+}
+
+const TEXT = { think: thinkText, rephrase: rephraseText, follow: followText };
+export const CONTRA_TEXT = {
+  script: "reactions under 1 s: a script's pace", fixed: "a fixed sleep between requests (low variation)",
+  human: "long, irregular pauses: a person's pace", backoff: "exponential backoff: a retry library",
+  replay: "the same payloads replayed across routes: a payload list",
+  mining: "many new parameter names after successes: parameter mining",
+  interactive: "the session's timing is interactive (human-like)" };
+const NOT_FIRED = {
+  think: "pauses after failures outside the 1-10 s band or without a contrast",
+  rephrase: "blocked attempts were re-encoded, repeated or switched, not rephrased",
+  follow: "request-shape errors were not followed by an added parameter",
+};
+
+function missingText(code, ctx) {
+  const [n, k] = ctx[code] || [0, 0];
+  return RX.MISSING_TEXT[code].replaceAll("{n}", num(n)).replaceAll("{k}", num(k));
+}
+
+function anomsOf(report, ip) {
+  return (report.anomalies || []).filter((a) => a.kind === "ip" && typeof a.entity === "string"
+    && a.entity.startsWith("ip:") && a.entity.slice(3).split("|")[0] === ip);
+}
+
+const reactOf = (a) => {
+  const ex = isObj(a.classification) && isObj(a.classification.execution) ? a.classification.execution : {};
+  return isObj(ex.react) ? ex.react : null;
+};
+
+function bestOf(anoms) {
+  let best = null, bn = -1;
+  const srt = anoms.map((a, i) => [a, i]).sort((x, y) => ((x[0].start || 0) - (y[0].start || 0))
+    || cmpStr(x[0].entity || "", y[0].entity || "") || (x[1] - y[1]));
+  for (const [a] of srt) {
+    const rx = reactOf(a);
+    if (rx === null) continue;
+    const n = RX.firedSubs(rx).length;
+    if (n > bn) { best = rx; bn = n; }
+  }
+  return best;
+}
+
+const cfgInt = (cfg, k, d) => Math.trunc(cfg && cfg[k] !== undefined ? cfg[k] : d);
+
+/** aifid.reasons: the AI-fidelity reason list of one address */
+export function reasons(report, ip, cfg = null) {
+  const rows = (isObj(report.ips) ? report.ips.rows : null) || [];
+  const row = rows.find((r) => r.ip === ip) || null;
+  const cl = row !== null && isObj(row.classify) ? row.classify : {};
+  const anoms = anomsOf(report, ip);
+  const ai = cl.ai || "unconfirmed";
+  let conf = null, adaptive = null, raised = false, capped = false;
+  const present = [];
+  for (const a of anoms) {
+    const ex = isObj(a.classification) && isObj(a.classification.execution) ? a.classification.execution : {};
+    for (const lab of ex.labels || []) {
+      if (lab.label === "ai_suspected") {
+        if (rank(lab.confidence) > rank(conf)) conf = lab.confidence;
+        for (const ev of lab.evidence || []) if (ev.k === "corroborator" && !present.includes(ev.v)) present.push(ev.v);
+      }
+      if (lab.label === "ai_confirmed" && ai === "confirmed" && rank(lab.confidence) > rank(conf)) conf = lab.confidence;
+      if (lab.label === "adaptive" && rank(lab.confidence) > rank(adaptive)) adaptive = lab.confidence;
+    }
+    const rx = isObj(ex.react) ? ex.react : null;
+    if (rx !== null) {
+      raised = raised || rx.effect === "raised";
+      capped = capped || rx.effect === "capped";
+    }
+  }
+  const best = bestOf(anoms);
+  const rxr = isObj(cl.react) ? cl.react : null;
+  const fired = [], notFired = [], contra = [];
+  for (const k of RX.SUBS) {
+    const x = best !== null ? best[k] : null;
+    if (!isObj(x)) continue;
+    const st = x.state;
+    if (st === "fired") fired.push({ id: k, text: TEXT[k](x) });
+    else if (st === "contra") contra.push({ id: k, text: CONTRA_TEXT[x.reason] || "contradicted" });
+    else if (st === "not_fired" || st === "band") {
+      let txt = NOT_FIRED[k];
+      if (st === "band") {
+        txt = x.reason === "pauses_after_successes" ? "pauses in the 1-10 s band, but also after successes"
+          : "pauses in the 1-10 s band; too few successes to compare";
+      }
+      notFired.push({ id: k, text: txt });
+    }
+  }
+  if (best !== null && best.reason === "interactive") contra.push({ id: "family", text: CONTRA_TEXT.interactive });
+  const codes = [];
+  const ctx = {};
+  if (best !== null) {
+    codes.push(...RX.missingCodes(best));
+    const t = isObj(best.think) ? best.think : {};
+    ctx.few_failures = [t.n || 0, cfgInt(cfg, "react_min_n", 6)];
+    ctx.few_successes = [t.ok_n || 0, cfgInt(cfg, "react_ok_min", 5)];
+    ctx.no_latency = [t.no_latency || 0, 0];
+    const p = isObj(best.rephrase) ? best.rephrase : {};
+    ctx.few_blocks = [p.after_block || 0, cfgInt(cfg, "react_rephrase_min", 4)];
+  } else if (rxr !== null) codes.push(...(rxr.missing || []));
+  const plainOf = (m) => (m instanceof Map ? Object.fromEntries(m) : isObj(m) ? m : {});
+  const ps = plainOf(report.parse_stats);
+  const src = plainOf(report.sources);
+  const wafRows = Math.trunc(Number(ps.waf || 0)) + Math.trunc(Number(src.waf || 0));
+  const waf = row !== null && isObj(row.waf) ? row.waf : {};
+  const st = row !== null && isObj(row.status) ? row.status : {};
+  if (!wafRows || (!Object.values(waf).some((v) => isNum(v) && v) && (st["4xx"] || 0) > 0)) codes.push("no_waf");
+  const host = anoms.some((a) => {
+    const cp = a.campaign || {};
+    if (!isObj(cp)) return false;
+    if (truthy(a.tooling)) return true;
+    const kc = isObj(cp.kill_chain) ? cp.kill_chain : {};
+    return (kc.events || []).some((ev) => isObj(ev) && ev.source === "mde_proc");
+  });
+  if (ai !== "confirmed" && !host) codes.push("no_host_telemetry");
+  const rfAny = anoms.some((a) => { const r = reactOf(a); return r !== null && r.family === "fired"; });
+  if (rfAny && !present.length && ai !== "confirmed") codes.push("no_external_corroborator");
+  const missing = RX.MISSING_CODES.filter((c) => codes.includes(c)).map((c) => ({ id: c, text: missingText(c, ctx) }));
+  const met = rank(adaptive) >= 2;
+  let nxt;
+  if (ai === "confirmed") nxt = NEXT.confirmed;
+  else if (!met) nxt = NEXT.no_adaptive;
+  else if (!present.length) nxt = rfAny ? NEXT.k0_rf : NEXT.k0;
+  else if (capped) nxt = NEXT.capped;
+  else if (conf === "medium") nxt = NEXT.medium;
+  else nxt = NEXT.k1;
+  return { version: AIFID_VERSION, ip, ai, confidence: conf, ceiling: ai === "confirmed" ? "high" : "medium",
+    fired, not_fired: notFired, contra,
+    corroborators: { present: CORROBORATORS.filter((c) => present.includes(c)), absent: CORROBORATORS.filter((c) => !present.includes(c)) },
+    precondition: { adaptive, met }, raised, missing, next: nxt, note: NOTE,
+    sessions: { assessed: rxr !== null ? (rxr.sessions ?? 0) : 0, family: rxr !== null ? (rxr.family ?? 0) : 0 } };
+}

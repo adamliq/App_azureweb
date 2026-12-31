@@ -219,7 +219,8 @@ function wafOnly(hits, cfg) {
     ids, v.blocked ? 403 : 0);
   Object.assign(r, { client_ip: h0.client_ip, socket_ip: h0.socket_ip, tracking_ref: h0.tracking_ref,
     resource_id: h0.resource_id || "",
-    waf: v, flags: bits | B_WAF_ONLY, sensitive: family, ioc: cisa.merge("", hitsIoc(hits)) });
+    waf: v, flags: bits | B_WAF_ONLY, sensitive: family, ioc: cisa.merge("", hitsIoc(hits)),
+    pshape: h0.pshape || 0, penc: h0.penc || 0 });
   return finalize(premark(r, cfg));
 }
 

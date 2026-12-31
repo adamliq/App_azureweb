@@ -262,7 +262,8 @@ export class EngineSession {
       if (i >= ids.length - room || (cr && (cr.pending || cr.fetching))) runs += this.runBytes(this.runs.get(id));
     });
     return { baseSessions: cold || !this.state ? 0 : this.state.store.size, detail: detail || cold, learn: !!learn && !cold, cold,
-      poolWorkers: Number(this.memEnv?.poolWorkers) || 0, retainedRunBytes: runs };
+      poolWorkers: Number(this.memEnv?.poolWorkers) || 0, retainedRunBytes: runs,
+      partitions: Number((this.state ? this.state.cfg : this.cfg).partitions) || null };
   }
 
   /**

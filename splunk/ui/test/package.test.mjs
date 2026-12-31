@@ -212,9 +212,10 @@ test("the IP allow-list code: in the bundles, no dynamic code, no network, no in
   const host = readFileSync(join(SRC, "worker", "host.js"), "utf8");
   for (const m of ["allowlistGet", "allowlistPreview", "allowlistSet", "allowlistExport", "allowlistApply"]) assert.ok(host.includes(`"${m}"`), `host.js lists ${m}`);
   // the built bundles carry the feature (the package test of the .spl covers these files)
-  const page = readFileSync(join(PAGES, "webprint.js"), "utf8");
+  // (esbuild's lineLimit may split a literal with a line continuation, so join them first)
+  const page = joinContinuations(readFileSync(join(PAGES, "webprint.js"), "utf8"));
   for (const s of ["Allow-list this IP", "IP allow-list"]) assert.ok(page.includes(s), `webprint.js has "${s}"`);
-  const eng = readFileSync(join(PAGES, "engine.host.mjs"), "utf8");
+  const eng = joinContinuations(readFileSync(join(PAGES, "engine.host.mjs"), "utf8"));
   for (const s of ["settings/allowlist.json", "allowlistExport"]) assert.ok(eng.includes(s), `engine.host.mjs has "${s}"`);
   // no file of its own in the app: no conf, lookup, REST handler or fixture
   const paths = collect(APP_DIR).entries.map((e) => e.path);

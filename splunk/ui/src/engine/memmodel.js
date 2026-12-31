@@ -13,7 +13,8 @@
 const MiB = 2 ** 20, GiB = 2 ** 30;
 
 export const MEM = Object.freeze({
-  version: 2,               // recalibrated after the Tier 2 fixes (O-EXP, O1, O2, O4, O5, O6'); version 1: 32 MiB, 1 900, 900
+  version: 3,               // 3: the reaction-to-failures state (react, partitions); 2: recalibrated after the Tier 2 fixes
+                            // (O-EXP, O1, O2, O4, O5, O6'); version 1: 32 MiB, 1 900, 900
   fixed: 96 * MiB,          // the engine worker after boot and baseline+tune (modules, tables, the store's arenas, garbage)
   liveRow: 1200,            // one live IR row at the detect peak (MAP output, JOIN, fingerprint), 525 B rows
   refRowBytes: 525,         // the IR text width the constants were measured at (bench/gen_ir.sh rows)
@@ -30,6 +31,13 @@ export const MEM = Object.freeze({
                             // 2+ keys, its headers included), held to the end of detect; measured worst case 135 B a session
                             // (2 sessions an address in 2 buckets), 107 B at 5, 79 B at 20, 58 B at 100 (PERFORMANCE.md)
   ipTlShare: 1,             // the share of sessions charged: all of them (the worst case assumes every address opens keys)
+  react: 4_400,             // one open session's reaction state (xmetrics RAcc: two failure pools, the shape table, the
+                            // route and follow rings), worst case: measured 4 218 B in Node with every ring full (the typed
+                            // arrays' headers are most of it; the design's 1 200 B counted the buffers only); the batch
+                            // sessionizer keeps one open session per REDUCE
+                            // partition, so it is charged P times in fixed (review R14), not per session: a finished
+                            // session keeps only its packed two words (lives rxl / rxh) and xm.react inside the aggregate
+  partitions: 64,           // P when the caller does not say (Config.partitions)
   cage: 3.2 * GiB,          // what the engine may use of the ~4 GB cage (the page and pool keep the rest)
 });
 
@@ -43,17 +51,18 @@ const num = (x, d = 0) => (Number.isFinite(Number(x)) && Number(x) >= 0 ? Number
  *   sessions: live sessions (default liveRows / rowsPerSession)
  *   baseSessions: sessions held by the baseline state (0 without one: cold)
  *   detail, learn, poolWorkers, retainedRunBytes (earlier runs kept), cold
+ *   partitions: REDUCE partitions P (default MEM.partitions): P x MEM.react open reaction states in fixed
  * → {bytes (= peak), peak, retained, parts: {fixed, fetch, map, join, report, baseline, runs, pool, learn, iptl}, sessions}
  */
 export function estimate({ liveRows = 0, fetchRows = null, bytesPerRow = null, sessions = null, baseSessions = 0,
-  detail = true, learn = false, poolWorkers = 0, retainedRunBytes = 0, cold = false, m = MEM } = {}) {
+  detail = true, learn = false, poolWorkers = 0, retainedRunBytes = 0, cold = false, partitions = null, m = MEM } = {}) {
   const rows = num(liveRows);
   const fetched = fetchRows === null || fetchRows === undefined ? rows : Math.max(num(fetchRows), 0);
   const bpr = bytesPerRow === null || bytesPerRow === undefined || !(Number(bytesPerRow) > 0) ? m.refRowBytes : Number(bytesPerRow);
   const sess = sessions === null || sessions === undefined ? Math.ceil(rows / m.rowsPerSession) : num(sessions);
   const perRow = m.liveRow + m.liveByte * Math.max(0, bpr - m.refRowBytes);
   const parts = {
-    fixed: m.fixed,
+    fixed: m.fixed + (partitions === null || partitions === undefined ? m.partitions : num(partitions)) * m.react,
     fetch: fetched * bpr * m.textByte,                 // the fetched text, before parse
     map: rows * m.mapRow,                              // the rows parsed while the text is still held
     join: rows * perRow,                               // the detect peak

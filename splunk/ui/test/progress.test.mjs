@@ -16,7 +16,6 @@ import { EngineSession, engineMethods, jobParams } from "../src/engine/index.js"
 import { EngineClient } from "../src/app/engine-client.js";
 import { canonical } from "../src/engine/pyjson.js";
 import { jobTitle, paramsLine, countsLine, etaText, rateLine, summaryText, mergeSnap, stepOf, splunkLine, computeLine, windowText } from "../src/ui/jobs.js";
-import { STAGE_B_PENDING } from "./_util.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const DEMO = join(here, "..", "..", "..", "docs", "demo", "data");
@@ -189,7 +188,7 @@ test("T4: stage plans for every job and mode", () => {
 
 const haveDemo = existsSync(join(DEMO, "manifest.json"));
 
-test("T1: canonical reports and the baseline are identical with progress and the memory guard on and off (full, targeted, no baseline, append)", { skip: STAGE_B_PENDING, timeout: 1_800_000 }, async () => {
+test("T1: canonical reports and the baseline are identical with progress and the memory guard on and off (full, targeted, no baseline, append)", { timeout: 1_800_000 }, async () => {
   const man = JSON.parse(readFileSync(join(DEMO, "manifest.json"), "utf8"));
   const cfg = JSON.parse(readFileSync(join(DEMO, man.config), "utf8"));
   const win = (man.target_report_cold || man.target_report).window;

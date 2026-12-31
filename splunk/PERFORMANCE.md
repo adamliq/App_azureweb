@@ -486,6 +486,19 @@ every cap). A report file dropped on the Data view is checked before it is read:
 trailer gives the text size, and above 400 MB of JSON, or above a fifth of the budget (the parse
 takes about 5x the text), it is refused with the CLI as the way to open it.
 
+### The reaction to failures (December 2026)
+
+`MEM` version 3 (`DESIGN.md` 30, review R14) adds `MEM.react` = 4 400 B: one open session's
+reaction state (`xmetrics` `RAcc`: two failure pools with a 10-bin histogram and 32 samples, the
+32-entry shape table, the 8-entry route and follow rings), allocated on the session's first
+failure and released when the session finishes. Measured in Node over 20 000 states with every
+ring full: 4 218 B each (heap plus array buffers; the typed-array headers are most of it). The
+batch sessionizer keeps one open session per REDUCE partition, so `estimate` charges
+`P x MEM.react` in `parts.fixed` (P = `Config.partitions`, 64 by default: about 275 KB), not per
+session; a finished session keeps only two packed words on the live-session columns and
+`xm.react` in its aggregate. `liveRow`, `session` and `sessionNoDetail` were not re-measured with
+`bench/pipeline_bench.cjs` in this change; the T-MEM ceilings (224 MB, flood 384 MB) still hold.
+
 ### The per-IP time lapse and graph filtering (December 2026)
 
 The time lapse (`report.ips.rows[].timeline`, `IPS_VERSION` 4, `DESIGN.md` 23.14) adds one term

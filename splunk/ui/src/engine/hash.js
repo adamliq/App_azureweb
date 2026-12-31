@@ -130,6 +130,20 @@ export function hash32(s, seed = 0) {
   return v;
 }
 
+/** sketch.hash32_raw: hash32 without any memo (DESIGN.md 30, review R1): per-request strings
+ * that must not be kept alive by a cache (the payload shape and raw-form class strings) */
+export function hash32Raw(s, seed = 0) {
+  const mix = Number((BigInt(seed) * 0x9e3779b1n) & 0xffffffffn);
+  let c = 0xffffffff, ascii = true;
+  for (let i = 0; i < s.length; i++) {
+    const u = s.charCodeAt(i);
+    if (u > 0x7f) { ascii = false; break; }
+    c = CRC_TABLE[(c ^ u) & 0xff] ^ (c >>> 8);
+  }
+  const h = ascii ? (c ^ 0xffffffff) >>> 0 : crc32Bytes(utf8(s));
+  return fmix32((h ^ mix) >>> 0);
+}
+
 const hex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
 
 const SHA_W = new Int32Array(80);

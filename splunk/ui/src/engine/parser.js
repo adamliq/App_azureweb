@@ -8,7 +8,7 @@
 import { stripIpPort, uaFamily, uaFamilyNotProbe, w3cUa, webCategory, extraCategory } from "./config.js";
 import { classifier, internalIp } from "./net.js";
 import { FLAG_BIT, FLAGS, apiRoute, classify, normalisePath, queryKeys, redactedPath, splitUrl,
-  stripPort, template, memo } from "./route.js";
+  stripPort, template, memo, payloadShape3 } from "./route.js";
 import { MAX_MATCH_VARS, normaliseAction, normaliseMode, parseRuleName, redactMatchValue, wafHit } from "./waf.js";
 import { pyStrip, lower, upper, pyInt, pyFloat as pyParseFloat, isDigit, cpSlice, cmpStr } from "./pystr.js";
 import { PyFloat, pyStr, pyLoads } from "./pyjson.js";
@@ -36,11 +36,11 @@ export const WEB_FIELDS = ["id", "category", "ts", "resource", "host", "method",
   "tracking_ref", "ref", "corr", "origin_forwarded", "origin_status", "cache", "http_version",
   "tls", "ja4", "sni", "result", "pop", "referer_host", "api", "operation", "subscription",
   "product", "user", "backend_host", "backend_path", "computer", "waf", "flags", "sensitive",
-  "asn", "country", "threat", "resource_id", "origin_rid", "ioc", "origin_rid2"];
+  "asn", "country", "threat", "resource_id", "origin_rid", "ioc", "origin_rid2", "pshape", "penc"];
 // Field defaults of the NamedTuple (WebRequest(...) with fewer positional values).
 const WEB_DEFAULTS = ["", "", 0, "", "", "", "", "", [], [], 0, "", "", "", null, 0, 0, 0.0, "",
   "none", "", "", "", "", "", "", false, null, "", "", "", "", "", "", "", "", "", "", "", "",
-  "", "", "", "", null, 0, "", 0, "", "", "", "", "", ""];
+  "", "", "", "", null, 0, "", 0, "", "", "", "", "", "", 0, 0];
 
 /** A WebRequest from positional values (Python field order); missing ones take the defaults.
  * Written as one object literal (keys in WEB_FIELDS order, test/engine.test.mjs checks it): a
@@ -75,6 +75,9 @@ export function webRequest(...v) {
     // assets 3.2 (DESIGN.md 27): the App Service an exact-joined APIM row reached, on its
     // Front Door row
     origin_rid2: n > 53 ? v[53] : D[53],
+    // the payload shape hashes of the query's class strings, computed before redaction
+    // (route.payloadShape; DESIGN.md 30); 0 = none
+    pshape: n > 54 ? v[54] : D[54], penc: n > 55 ? v[55] : D[55],
   };
 }
 
@@ -152,6 +155,7 @@ const resource = memo((rid) => {
 // it next to the last segment above, which every existing use reads as before
 const resourceId = memo(ridOf, 4096);
 const withRid = (r, rid) => { r.resource_id = resourceId(rid); return r; };
+const withShape = (r, [ps, pe]) => { r.pshape = ps; r.penc = pe; return r; };
 const up = (s) => upper(pyStrip(s));
 const low = (s) => lower(pyStrip(s));
 const istr = (s) => pyStrip(s);
@@ -278,6 +282,19 @@ function category(rec) {
     }
   }
   return typeof raw === "string" ? raw : "";
+}
+
+/** parser._pshape: [pshape, penc] before redaction; [0, 0] and the f_q_preredacted counter for a
+ * record redacted upstream (the query digest marker, or values already a fixed point of
+ * redactQuery: review R2) */
+function pshapeOf(path, rawq, qd, stats) {
+  if (truthy(qd)) {
+    inc(stats, "f_q_preredacted");
+    return [0, 0];
+  }
+  const [ps, pe, pre] = payloadShape3(path, rawq);
+  if (pre) inc(stats, "f_q_preredacted");
+  return [ps, pe];
 }
 
 const qdigest = (stored, rawq) => (stored ? toStr(stored) : rawq && rawq !== "-" ? sha(rawq) : "");
@@ -455,14 +472,15 @@ function afd(rec, props, ctx, stats, keep) {
   const rid_ = tracking ? "afd|" + tracking
     : "afd|" + sha(timeS, cip, sip, host, method, spath, qdigest(qd, rawq), statusRaw, ua,
       toStr(reqb), toStr(respb), toStr(taken));
-  return withRid(webRequest(
+  const shp = pshapeOf(path, rawq, qd, stats);
+  return withShape(withRid(webRequest(
     rid_, "afd", ts, resource(toStr(rid)), host, method, spath, route, qk, ids, status, sub,
     err, "", null, toInt(reqb), toInt(respb), toFloat(taken) * 1000.0, cpSlice(w3cUa(ua), 0, MAX_UA), fam,
     cip, sip, "", tracking, "", "", forwarded, null,
     truthy(cache) ? up(toStr(cache)) : "", truthy(httpver) ? httpVersion(toStr(httpver)) : "",
     truthy(secproto) ? tlsVersion(toStr(secproto)) : "", truthy(ja4) ? istr(toStr(ja4)) : "", sniS,
     result, truthy(pop) ? istr(toStr(pop)) : "", ref ? splitUrl(ref)[0] : "", "", "", "", "", "",
-    bh, bp, "", null, flags | bits, family), toStr(rid));
+    bh, bp, "", null, flags | bits, family), toStr(rid)), shp);
 }
 
 function waf(rec, props, ctx, stats) {
@@ -512,7 +530,8 @@ function waf(rec, props, ctx, stats) {
     : "waf|" + sha(timeS, cip, host, redactedPath(path), rule, act);
   return wafHit(hid, ts, tracking, resource(toStr(rid)), istr(toStr(policy)),
     normaliseMode(toStr(mode)), rule, ruleset, version, group, ruleId, act, host,
-    redactedPath(path), queryKeys(rawq), cip, sip, names, values, resourceId(toStr(rid)));
+    redactedPath(path), queryKeys(rawq), cip, sip, names, values, resourceId(toStr(rid)), "",
+    ...payloadShape3(path, rawq).slice(0, 2));     // counted on the access rows only
 }
 
 function apim(rec, props, ctx, stats, keep) {
@@ -572,7 +591,8 @@ function apim(rec, props, ctx, stats, keep) {
   const lat = duration !== null ? duration : total;
   const ref = Object.hasOwn(hdr, "referer") ? hdr.referer : "";
   const azref = hdr["x-azure-ref"];
-  return withRid(webRequest(
+  const shp = pshapeOf(path, rawq, qd, stats);
+  return withShape(withRid(webRequest(
     rid_, "apim", ts, resource(toStr(rid)), host, method, spath, route, qk, ids,
     toInt(statusRaw), "", reason ? istr(reason) : "", source ? istr(source) : "",
     bstatus === null || toStr(bstatus) === "" ? null : toInt(bstatus), toInt(reqsize),
@@ -583,7 +603,7 @@ function apim(rec, props, ctx, stats, keep) {
     truthy(proto) ? httpVersion(toStr(proto)) : "", truthy(tlsv) ? tlsVersion(toStr(tlsv)) : "",
     "", "", "", "", ref ? splitUrl(ref)[0] : "", api, op, subS,
     truthy(product) ? istr(toStr(product)) : "", toStr(user), bh, bp, "", null, flags | bits,
-    family), toStr(rid));
+    family), toStr(rid)), shp);
 }
 
 const SUCCESS_RESULTS = new Set(["", "success", "succeeded", "ok"]);
@@ -626,13 +646,14 @@ function app(rec, props, ctx, stats, keep) {
   const rid_ = "app|" + sha(timeS, cip, spath, qdigest(qd, rawq), method, toStr(statusRaw), comp,
     toStr(taken), ua, toStr(csbytes), toStr(scbytes), toStr(sport));
   const ref = toStr(referer);
-  return withRid(webRequest(
+  const shp = pshapeOf(path, rawq, qd, stats);
+  return withShape(withRid(webRequest(
     rid_, "app", ts, resource(toStr(rid)), host, method, spath, route, qk, ids,
     toInt(statusRaw), sub && sub !== "0" ? istr(sub) : "",
     !SUCCESS_RESULTS.has(lower(res)) ? istr(res) : "", "", null, toInt(csbytes),
     toInt(scbytes), toFloat(taken), cpSlice(ua, 0, MAX_UA), fam, cip, "", "", "", "", "", false, null,
     "", "", "", "", "", "", "", ref ? splitUrl(ref)[0] : "", "", "", "", "", user,
-    "", "", comp, null, flags | bits, family), toStr(rid));
+    "", "", comp, null, flags | bits, family), toStr(rid)), shp);
 }
 
 const NORMALISERS = { afd, waf, apim, app };

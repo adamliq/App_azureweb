@@ -6,7 +6,7 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const fs = require("node:fs");
 const { execFileSync } = require("node:child_process");
-const { pw, launch, serve, parityRe } = require("./_pw.cjs");
+const { pw, launch, serve } = require("./_pw.cjs");
 
 const UI = path.join(__dirname, "..", "..");
 const DOCS = path.join(UI, "..", "..", "docs");
@@ -33,7 +33,7 @@ test("docs/demo boots, stays same-origin and shows a verified parity badge", { s
     const badge = page.locator('[data-testid="parity"]');
     await badge.waitFor({ timeout: 300000 });
     const text = await badge.textContent();
-    assert.match(text, parityRe(/verified|identical/i), `badge: ${text} (${await badge.getAttribute("title")})`);
+    assert.match(text, /verified|identical/i, `badge: ${text} (${await badge.getAttribute("title")})`);
     assert.match(await page.textContent("main"), /1,276/);
     assert.deepEqual(foreign, []);
     assert.deepEqual(errors, []);
