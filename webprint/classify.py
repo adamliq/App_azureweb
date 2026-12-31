@@ -26,7 +26,7 @@ import math
 import re
 
 from . import classify_rules as CR
-from .react import fired_subs, letters
+from .react import fired_subs, letters, pv_state, slot_s
 
 R = CR.table()
 CONF_RANK = {None: 0, "low": 1, "medium": 2, "high": 3}
@@ -93,6 +93,12 @@ def inputs(features: dict, referer_logged: bool, cluster_nets: int = 0) -> dict:
     else:
         F["rca_fixed_all"] = None
     F["cluster_nets"] = int(cluster_nets or 0)
+    # S, varied payload structure (design 0.1.7 section 5.3): the rule table's view
+    rb = features.get("react")
+    pv = rb.get("payload") if isinstance(rb, dict) else None
+    F["pv_state"] = pv_state(pv)
+    F["pv_n"] = pv.get("n") if isinstance(pv, dict) else None
+    F["pv_distinct"] = pv.get("distinct") if isinstance(pv, dict) else None
     return F
 
 
@@ -407,7 +413,9 @@ def execution(features: dict, signals, cfg, *, completeness: dict | None = None,
             evidence = [{"k": "corroborator", "v": c} for c in cor]
             if rf:
                 because.append((R["react_alone_text"] if alone else R["react_text"]).replace(
-                    "{signals}", ", ".join(R["react_names"][k] for k in fired_subs(react))))
+                    "{signals}", ", ".join(R["react_names"][k] for k in
+                                           fired_subs(react)
+                                           + (["payload"] if slot_s(react) else []))))
                 evidence.append({"k": "reaction", "v": letters(react)})
             labels["ai_suspected"] = {
                 "label": "ai_suspected", "confidence": conf, "score": len(cor), "groups": [],

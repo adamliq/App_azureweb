@@ -186,10 +186,12 @@
   "calleripaddress": "198.51.100.40",
   "requestheaders": {
    "User-Agent": "AcmeSync/2.3",
+   "Cookie": "1",
    "X-Forwarded-For": [
     "203.0.113.9",
     "10.0.0.1"
    ],
+   "Authorization": "1",
    "X-Azure-Ref": "ref-xyz"
   },
   "lasterror": {
@@ -215,7 +217,8 @@
   "clienttlsversion": "1.2",
   "clientprotocol": "HTTP/1.1",
   "requestheaders": {
-   "user-agent": "ReportingService/1.0"
+   "user-agent": "ReportingService/1.0",
+   "Cookie": "1"
   },
   "lasterrorreason": "BackendConnectionFailure",
   "lasterrorsource": "forward-request",
@@ -257,6 +260,7 @@
   "result": "Success",
   "computername": "RD0003FF4A1B2C",
   "sport": "443",
+  "cookie": "1",
   "webprintCisa": ""
  },
  {

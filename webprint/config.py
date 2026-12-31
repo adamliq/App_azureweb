@@ -483,6 +483,20 @@ def check_react(c) -> None:
               "react_follow_new_max", "react_mining_min", "hifi_web_min_signals"):
         if int(getattr(c, k)) < 1:
             raise ValueError(f"{k} must be at least 1")
+    for k in ("pv_template_top", "pv_distinct_lo", "pv_distinct_min", "pv_struct_share",
+              "pv_random_share", "pv_focus_share", "pv_sweep_share", "ua_rot_switch_share",
+              "hset_rare_share"):
+        v = getattr(c, k)
+        if not 0 <= v <= 1:
+            raise ValueError(f"{k} must be in [0, 1]")
+    if not 0 <= c.pv_h_lo < c.pv_h_hi <= 8:
+        raise ValueError("pv_h_lo must be >= 0 and below pv_h_hi (<= 8)")
+    for k in ("pv_min_n", "pv_react_min", "ua_rot_min_req", "ua_rot_min_distinct",
+              "ua_rot_min_window", "ua_kmv_k", "ua_spike_hist", "ua_spike_min_hist"):
+        if int(getattr(c, k)) < 1:
+            raise ValueError(f"{k} must be at least 1")
+    if int(c.ua_kmv_k) < 2:
+        raise ValueError("ua_kmv_k must be at least 2")
 
 
 EXEC_FIELDS = frozenset({"workers", "partitions", "join_shards", "chunk_bytes", "spill_records",
@@ -713,6 +727,37 @@ class Config:
     react_mining_min: int = 10
     react_apim_validation: list[str] = field(default_factory=lambda: [
         "validate-parameters", "validate-content", "validate-headers"])
+    # payload structure, S (design 0.1.7 section 5.3 with review R21; floors from first
+    # principles and the synthetic cases, never tuned to a customer's or a dataset's data)
+    pv_min_n: int = 8                 # attack requests with a shaped payload needed
+    pv_template_top: float = 0.6      # the most used shape on this share: one template (contra)
+    pv_distinct_lo: float = 0.2       # distinct shapes / requests below: one template (contra)
+    pv_distinct_min: float = 0.5      # distinct shapes / requests at least: varied
+    pv_struct_share: float = 0.6      # share of values in [pv_h_lo, pv_h_hi) bits per character
+    pv_h_lo: float = 2.0
+    pv_h_hi: float = 5.0
+    pv_random_bits: int = 5           # values at or above this many bits per character ...
+    pv_random_share: float = 0.7      # ... on this share, with a CV of q below pv_random_cv:
+    pv_random_cv: float = 0.15        #   random fuzz strings (contra)
+    pv_focus_share: float = 0.6       # share of the counted requests on at most 2 route families
+    pv_sweep_share: float = 0.5       # shapes also seen on another family, of distinct (contra)
+    pv_react_min: int = 4             # new shapes right after a non-404 4xx / 5xx on the family
+    # traffic features (design 0.1.7 section 4; descriptive only: no score, label or verdict)
+    ua_window_s: float = 300.0        # window of the most distinct user agents
+    ua_rot_min_req: int = 10          # requests needed to assess rotation
+    ua_rot_min_distinct: int = 5      # distinct user agents
+    ua_rot_min_window: int = 4        # distinct user agents within ua_window_s
+    ua_rot_switch_share: float = 0.3  # consecutive user-agent changes / (requests - 1)
+    ua_rot_med_max: int = 3           # median requests per user agent at most (each used a few
+                                      #   times; more: several clients behind one address)
+    ua_kmv_k: int = 128               # site-wide distinct-UA sketch per time bucket
+    ua_spike_min: int = 50            # distinct user agents in a bucket for a spike
+    ua_spike_ratio: float = 4.0       # x the lower median of the previous buckets
+    ua_spike_hist: int = 24           # previous non-empty buckets compared
+    ua_spike_min_hist: int = 6        # earlier buckets needed
+    hset_rare_max_entities: int = 2   # a header set used by at most this many entities ...
+    hset_rare_share: float = 0.01     # ... and by less than this share of the API entities ...
+    hset_rare_min_pop: int = 20       # ... with at least this many API entities in the run
     ai_reaction_mode: str = "raise"   # "raise": the reaction family alone gives ai_suspected
                                       #   at low (behaviour only) and raises a corroborated low
                                       #   to medium; "strict": only the raise; "off": no effect

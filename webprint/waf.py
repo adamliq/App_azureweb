@@ -56,6 +56,8 @@ class WafHit(NamedTuple):
     penc: int = 0
     src: str = "waf"           # the source category: "waf" (Front Door) | "agwf" (Application
                                #   Gateway); a WAF-only request takes it as its category
+    qpol: int = 0              # repeated parameter names / payload numbers of the requestUri
+    pstat: int = 0             #   query (route.query_pollution / payload_shape4; design 0.1.7)
 
 
 class WafVerdict(NamedTuple):

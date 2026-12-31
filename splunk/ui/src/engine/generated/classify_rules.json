@@ -666,6 +666,36 @@
   },
   {
    "contra": false,
+   "group": "adaptation",
+   "id": "a_payload_var",
+   "label": "adaptive",
+   "null": "false",
+   "src": "observed",
+   "test": {
+    "f": "pv_state",
+    "op": "==",
+    "v": "fired"
+   },
+   "text": "varied payload structure over {pv_n} attack requests ({pv_distinct} shapes); observed, not proof",
+   "w": 2
+  },
+  {
+   "contra": true,
+   "group": "adaptation",
+   "id": "a_x_template",
+   "label": "adaptive",
+   "null": "false",
+   "src": "observed",
+   "test": {
+    "f": "pv_state",
+    "op": "==",
+    "v": "contra:template"
+   },
+   "text": "attack payloads follow one template ({pv_n} requests, {pv_distinct} shapes)",
+   "w": 1
+  },
+  {
+   "contra": false,
    "group": "recovery",
    "id": "a_rec1",
    "label": "adaptive",
@@ -925,6 +955,7 @@
  "react_alone_text": "failure-conditioned reaction pattern: {signals}; behaviour only, observed, not proof",
  "react_names": {
   "follow": "new parameter after errors",
+  "payload": "varied payload structure after errors",
   "rephrase": "rephrased after blocks",
   "think": "pause after failures"
  },
@@ -996,5 +1027,5 @@
   "likely_malicious": "high",
   "suspicious": "medium"
  },
- "version": 3
+ "version": 4
 }

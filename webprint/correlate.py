@@ -388,7 +388,7 @@ def _waf_only(hits: Sequence[WafHit], cfg: "Config") -> WebRequest:
                    ids, 403 if v.blocked else 0, client_ip=h0.client_ip, socket_ip=h0.socket_ip,
                    tracking_ref=h0.tracking_ref, waf=v, flags=bits | B_WAF_ONLY, sensitive=family,
                    resource_id=h0.resource_id, ioc=cisa.merge("", _hits_ioc(hits)),
-                   pshape=h0.pshape, penc=h0.penc)
+                   pshape=h0.pshape, penc=h0.penc, qpol=h0.qpol, pstat=h0.pstat)
     return finalize(premark(r, cfg))
 
 

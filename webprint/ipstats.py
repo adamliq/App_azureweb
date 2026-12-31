@@ -37,7 +37,7 @@ from .config import AFD_ONLY_CATS, KILL_CHAIN, subnet_of
 from .parallel import read_run, write_run
 from .parser import parse_resource_id
 
-IPS_VERSION = 5                # 2: rows[].cisa, totals.cisa, caps.cisa, other.cisa_ips, data.cisa
+IPS_VERSION = 6                # 2: rows[].cisa, totals.cisa, caps.cisa, other.cisa_ips, data.cisa
                                # 3: rows[].classify (two-axis rollup, DESIGN.md 13.14 F.5)
                                # 4: rows[].timeline, timeline, caps.timeline (per-IP time lapse)
                                # 5: rows[].classify.react (reaction to failures, DESIGN.md 30)

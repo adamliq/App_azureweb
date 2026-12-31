@@ -384,6 +384,57 @@ def test_validation_client_ranks_below_the_agent(scenario):
     assert "192.0.2.10" not in rank[:1]
 
 
+# --------------------------------------------- traffic features and S (0.1.7 stage B)
+
+def _result(report, ent):
+    return [r for r in report["results"] if r["entity"] == ent]
+
+
+def test_scenario_traffic_and_payload_structure(scenario):
+    """Design 0.1.7 sections 4-5 on the synthetic scenario: the agent's varied SQL injection
+    fires S (it fills the payload slot: P has no blocks to rephrase in Detection mode); the
+    DAST sweep reads "sweep"; repeated parameters are counted with names only; the NAT office
+    reads "several clients"; browser rotation reads rotating_or_shared and react withholds
+    (multi_client, R29). None of it moves a score: these are execution-axis or descriptive."""
+    r, e = scenario["report"], scenario["expected"]
+    ag = _result(r, e["agent"]["entity"])
+    assert e["agent"]["pv"] in {x["traffic"]["pv"] for x in ag}
+    assert e["agent"]["ua"] in {x["traffic"]["ua"][1] for x in ag}
+    an = [a for a in _anoms(r, e["agent"]["entity"])
+          if (a["classification"]["execution"].get("react") or {}).get("payload", {})
+          .get("state") == "fired"]
+    assert an
+    for a in an:
+        rx = a["classification"]["execution"]["react"]
+        pv = rx["payload"]
+        assert pv["slot"] and rx["rephrase"]["state"] != "fired"
+        assert pv["react"] >= 4 and pv["focus_share"] >= 0.6
+        assert a["classification"]["execution"]["ai"] != "confirmed"
+    sw = _result(r, e["sweep"]["entity"])
+    assert {x["traffic"]["pv"] for x in sw} == {"contra:" + e["sweep"]["pv"]}
+    hp = {x["ip"]: x for x in r["ips"]["rows"]}["203.0.113.90"]["traffic"]["hpp"]
+    assert hp["conflicting"] == e["hpp"]["conflicting"] and hp["names"] == ["id"]
+    nat = _result(r, e["nat"]["entity"])
+    assert {x["traffic"]["ua"][1] for x in nat} == {e["nat"]["ua"]}
+    rot = _result(r, e["rotator"]["entity"])
+    assert {x["traffic"]["ua"][1] for x in rot} == {e["rotator"]["ua"]}
+    assert {x["traffic"]["pv"] for x in rot} == {"missing:multi_client"}
+    assert r["traffic"]["hpp"]["requests"] >= 12 and "attack" not in r["traffic"]["hpp"]["text"]
+    assert r["classify"]["counts"]["react"]["slot_s"] >= 1
+    assert r["classify"]["counts"]["react"]["s_contra"]["sweep"] >= 1
+    # decoys: an array parameter is never a repeated name
+    dec = {x["ip"]: x for x in r["ips"]["rows"]}.get("192.0.2.80")
+    assert dec is not None and "a[]" not in json.dumps(dec.get("traffic"))
+
+
+def test_scenario_llm_prompt_has_no_traffic_or_s(scenario):
+    from webprint.analyst import build_prompt
+    for a in _anoms(scenario["report"], scenario["expected"]["agent"]["entity"]):
+        p = build_prompt(a, a["types"][0])
+        assert '"traffic"' not in p and "varied payload structure" not in p
+        assert '"payload"' not in p
+
+
 # ----------------------------------------------------------------------------- eval-dataset
 
 def test_eval_dataset_on_the_scenario(scenario, capsys):

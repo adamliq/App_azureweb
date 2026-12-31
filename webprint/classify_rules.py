@@ -29,7 +29,7 @@ a label alone; nothing written by the client is ever AI evidence (``CLAIM_NOTE``
 """
 from __future__ import annotations
 
-RULES_VERSION = 3
+RULES_VERSION = 4          # 4: a_payload_var, a_x_template, the P-or-S slot (design 0.1.7)
 
 LABELS = ("interactive", "scripted", "adaptive", "ai_suspected", "ai_confirmed")
 BEHAVIOUR = ("adaptive", "scripted", "interactive")       # the execution phrase, in this order
@@ -176,6 +176,15 @@ ITEMS = (
     _i("a_x_fixed", "adaptive", "adaptation", 1, {"f": "rca_fixed_all", "op": "==", "v": True},
        "every failure class gets one fixed reaction (a fixed retry rule)", contra=True,
        null="false"),
+    # payload structure, S (design 0.1.7 section 5.3 with R21): the conditioned "fired" only
+    _i("a_payload_var", "adaptive", "adaptation", 2,
+       {"f": "pv_state", "op": "==", "v": "fired"},
+       "varied payload structure over {pv_n} attack requests ({pv_distinct} shapes); "
+       "observed, not proof", null="false"),
+    _i("a_x_template", "adaptive", "adaptation", 1,
+       {"f": "pv_state", "op": "==", "v": "contra:template"},
+       "attack payloads follow one template ({pv_n} requests, {pv_distinct} shapes)",
+       contra=True, null="false"),
     # --- recovery
     _i("a_rec1", "adaptive", "recovery", 2, {"f": "recover_classes", "op": ">=", "v": 1},
        "recovered from {recover_classes} failure class(es) on the same route family",
@@ -257,7 +266,8 @@ REACT_TEXT = ("failure-conditioned reaction pattern: {signals}; observed behavio
 REACT_ALONE_TEXT = ("failure-conditioned reaction pattern: {signals}; behaviour only, "
                     "observed, not proof")
 REACT_NAMES = {"think": "pause after failures", "rephrase": "rephrased after blocks",
-               "follow": "new parameter after errors"}
+               "follow": "new parameter after errors",
+               "payload": "varied payload structure after errors"}
 # host evidence of AI tooling: CISA categories that name the tool on a host, and their weight
 TOOLING_HIGH = ("hash", "cmdline")
 TOOLING_MEDIUM = ("file",)

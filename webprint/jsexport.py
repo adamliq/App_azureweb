@@ -53,7 +53,28 @@ def tables() -> dict:
     # aggregate._IV_EDGES (PERIOD_BASE * PERIOD_RATIO ** i): libm pow, so taken from Python
     from .aggregate import _IV_EDGES
     return {"log1p_qn": log1p, "iv_edges": [float.hex(x) for x in _IV_EDGES],
-            "assets": assets_constants(), "context": context_constants()}
+            "assets": assets_constants(), "context": context_constants(),
+            "traffic": traffic_constants()}
+
+
+def traffic_constants() -> dict:
+    """Traffic and payload-structure constants (design 0.1.7 sections 4-5): the LOG2 table of
+    the entropy (log2(i), i = 0..SHAPE_VALUE_MAX, as exact hex floats: JS must not use its
+    own log), the header bits and the per-session caps."""
+    from . import parser, route, traffic, xmetrics
+    return {"log2": [float.hex(x) for x in route.LOG2], "pv_min_len": route.PV_MIN_LEN,
+            "hpp_pairs_max": route.HPP_PAIRS_MAX,
+            "expected_headers": list(parser.EXPECTED_HEADERS),
+            "hp_afd": parser.HP_AFD, "hp_app": parser.HP_APP, "hp_logged": parser.HP_LOGGED,
+            "hset_max_names": parser.HSET_MAX_NAMES,
+            "hset_max_name_len": parser.HSET_MAX_NAME_LEN,
+            "ua_slots": xmetrics.UA_SLOTS, "ua_ring": xmetrics.UA_RING,
+            "hpp_names": xmetrics.HPP_NAMES, "hsets": xmetrics.HSETS,
+            "pv_shapes": xmetrics.PV_SHAPES, "pv_fams": xmetrics.PV_FAMS,
+            "pv_bins": xmetrics.PV_BINS, "pv_kmv": xmetrics.PV_KMV, "set_cap": traffic.SET_CAP, "set_top": traffic.SET_TOP,
+            "ip_ua_slots": traffic.IP_UA_SLOTS, "ip_names": traffic.IP_NAMES,
+            "spike_top": traffic.SPIKE_TOP, "max_buckets": traffic.MAX_BUCKETS,
+            "version": traffic.TRAFFIC_VERSION}
 
 
 def context_constants() -> dict:

@@ -20,7 +20,7 @@ from webprint import parser  # noqa: E402
 from webprint.config import Config  # noqa: E402
 from webprint.parser import (TimeBucketDeduper, WebRequest, items_from_records,  # noqa: E402
                              parse_record, parse_time, read_items, records_from_body,
-                             redact_record, unwire, wire)
+                             redact_record, unwire, wire, HP_BIT, HP_LOGGED)
 from webprint.route import FLAG_BIT, FLAGS  # noqa: E402
 from webprint.waf import WafHit, verdict  # noqa: E402
 
@@ -48,7 +48,7 @@ def parse_all(recs, cfg=None, stats=None):
 
 
 def _noshape(r):
-    return r._replace(pshape=0, penc=0)
+    return r._replace(pshape=0, penc=0, pstat=0, qpol=0)
 
 
 def utc(s: str) -> float:
@@ -238,7 +238,11 @@ def test_native_apim_shape():
         assert secret not in text, secret
     # the payload shape is taken before redaction (DESIGN.md 30, R2): a redacted record keeps
     # everything else and has no shape
-    assert parse_record(redact_record(rec), Config()) == _noshape(r)
+    # the header-name set too (design 0.1.7 section 4.3, review R9): a sink record keeps the
+    # four kept headers only, so its set is theirs (a documented gap of sink archives)
+    red = parse_record(redact_record(rec), Config())
+    assert red == _noshape(r)._replace(hset=red.hset, hpres=red.hpres)
+    assert red.hset and red.hset != r.hset and red.hpres & HP_LOGGED
 
 
 def test_afd_fields_and_flags():
@@ -293,9 +297,14 @@ def test_redaction_of_sample(sample):
     # the AFD query value is gone (the WAF match value is kept by design, truncated, 5.2)
     assert "1=1" not in repr(items[0]) + json.dumps(red[0])
     assert "dashboard" not in json.dumps(red)                   # Referer keeps its host only
-    # a redacted record parses to the same item (ids included)
-    assert [parse_record(r, Config()) for r in red] == [_noshape(x) for x in items]
+    # a redacted record parses to the same item (ids included); an APIM sink record keeps the
+    # four kept headers only, so its header-name set is theirs (design 0.1.7 4.3, R9 gap)
+    got = [parse_record(r, Config()) for r in red]
+    assert got == [_noshape(x)._replace(hset=g.hset, hpres=g.hpres)
+                   if getattr(x, "category", "") == "apim" else _noshape(x)
+                   for x, g in zip(items, got)]
     assert items[-1].path == "/users/{email}/orders"
+    assert items[-1].hpres & HP_BIT["cookie"] and got[-1].hpres == items[-1].hpres
 
 
 def test_waf_secret_values_masked():

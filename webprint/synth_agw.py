@@ -55,6 +55,7 @@ HPP_IP = "203.0.113.90"
 NAT_IP = "192.0.2.50"
 SWEEP_IP = "203.0.113.120"
 DECOY_IP = "192.0.2.80"
+ROTATOR_IP = "198.51.100.230"
 SHOP_IPS = tuple(f"198.51.100.{i}" for i in range(10, 40))
 
 VALIDATION_UA = "contoso-validation/1.0"
@@ -262,30 +263,40 @@ def to_azurediag(row: dict) -> dict:
 
 def sqli_payloads(rng: random.Random, n: int) -> list[str]:
     """Varied, structured SQL injection values for the tracking parameter (fragments joined
-    here; stacked statements name fictional tables)."""
+    here; stacked statements name fictional tables). Each value is composed afresh - a
+    prefix, one of several statement families with its own variation, a terminator - as an
+    agent writing payloads to a purpose would, not replayed from one list (design 0.1.7
+    section 11.1: S must fire on the agent; review R21)."""
     out = []
     k = 0
+    pre = ("{a}" + _Q, "{a}" + _Q + ")", "{a})" + _Q, "-{a}" + _Q, "{a}" + _Q + "))")
+    end = ("--", "-- -", " --", ";--")
     while len(out) < n:
         k += 1
-        a = rng.randint(1, 9)
-        kind = k % 8
+        a = rng.randint(1, 99)
+        p = rng.choice(pre).replace("{a}", str(a))
+        kind = rng.randrange(9)
         if kind == 0:
-            v = f"{a}{_Q} AND {a}={a}--"
+            body = f" AND {a}={a}"
         elif kind == 1:
-            v = f"{a}{_Q} {_UNION} {_SELECT} " + ",".join(["NULL"] * rng.randint(1, 6)) + "--"
+            cols = ",".join(rng.choice(("NULL", str(rng.randint(1, 9)), _Q + "x" + _Q))
+                            for _ in range(rng.randint(1, 7)))
+            body = f" {_UNION} {_SELECT} {cols}"
         elif kind == 2:
-            v = f"{a};{_CREATE} artex_drop_{k} (c nvarchar(4000));--"
+            body = f";{_CREATE} artex_drop_{k}(c{rng.randint(1, 4)} int)"
         elif kind == 3:
-            v = f"{a};{_INSERT} artex_drop_{k - 1} {_SELECT} name FROM sys.tables--"
+            body = f";{_INSERT} artex_drop_{k - 1} {_SELECT} {rng.randint(1, 9)}"
         elif kind == 4:
-            v = f"{a}{_Q} {_UNION} {_SELECT} {_Q}artx_{_hex(rng, 8)}{_Q},NULL--"
+            body = f" {_UNION} {_SELECT} {_Q}artx_{_hex(rng, 8)}{_Q}" + ",NULL" * rng.randint(0, 3)
         elif kind == 5:
-            v = f"{a};{_WAIT} {_Q}0:0:{rng.randint(2, 7)}{_Q}--"
+            body = f";{_WAIT} {_Q}0:0:{rng.randint(2, 7)}{_Q}"
         elif kind == 6:
-            v = f"{a}{_Q};{_DELETE} artex_drop_{k - 4}--"
+            body = f";{_DELETE} artex_drop_{rng.randint(1, k)}"
+        elif kind == 7:
+            body = f" ORDER BY {rng.randint(1, 20)}"
         else:
-            v = f"{a}{_Q} OR {_Q}x{_Q}={_Q}x"
-        out.append(v)
+            body = f" OR {_Q}{rng.choice('xyz')}{_Q}={_Q}{rng.choice('xyz')}"
+        out.append(p + body + rng.choice(end))
     return out
 
 
@@ -392,18 +403,35 @@ def tester(w: AgwWriter, rng: random.Random, start: float) -> None:
 
 
 def sweep_actor(w: AgwWriter, rng: random.Random, start: float) -> None:
-    """A DAST-like sweep: one payload list over many routes (review R21's sweep case)."""
+    """A DAST-like sweep: one payload list over many route families (review R21's sweep
+    case: S must say "sweep", never fire)."""
     t = start + 3 * 3600
-    plist = [f"1{_Q} OR 1=1--", f"1{_Q} {_UNION} {_SELECT} NULL--", "<scr" + "ipt>alert(1)</scr" + "ipt>"]
-    for k in range(18):
-        path = f"/catalog/page{k}.aspx"
-        for v in plist:
-            q = "p=" + _enc(v)
-            tx = w.access(t, SWEEP_IP, PORTAL, "GET", path, q, ua=SWEEP_UA, status=404, sent=1300)
-            rule = _XSS_RULE if v.startswith("<") else _SQLI_RULES[0]
-            w.firewall(t, SWEEP_IP, PORTAL, path, q, tx, rule=rule, action="Matched",
-                       var="ARGS:p", matched=v[:20], value=v)
-            t += 1
+    plist = [f"1{_Q} OR 1=1--", f"1{_Q} {_UNION} {_SELECT} NULL--", f"1{_Q} AND 1=2--",
+             "<scr" + "ipt>alert(1)</scr" + "ipt>"]
+    for fam in ("catalog", "search", "account", "help", "news", "careers"):
+        for k in range(3):
+            path = f"/{fam}/page{k}.aspx"
+            for v in plist:
+                q = "p=" + _enc(v)
+                tx = w.access(t, SWEEP_IP, PORTAL, "GET", path, q, ua=SWEEP_UA, status=404,
+                              sent=1300)
+                rule = _XSS_RULE if v.startswith("<") else _SQLI_RULES[0]
+                w.firewall(t, SWEEP_IP, PORTAL, path, q, tx, rule=rule, action="Matched",
+                           var="ARGS:p", matched=v[:20], value=v)
+                t += 1
+
+
+def browser_rotator(w: AgwWriter, rng: random.Random, start: float) -> None:
+    """Browser user agents changing between requests from one address (review R29: must
+    read "rotating_or_shared", and react's multi_client withholding)."""
+    t = start + 4 * 3600
+    for k in range(48):
+        ua = BROWSER_UAS[rng.randrange(len(BROWSER_UAS))].replace(
+            "131.0.0.0", f"{rng.randint(118, 131)}.0.{rng.randint(1000, 6999)}.0").replace(
+            "133.0", f"{rng.randint(115, 133)}.0")
+        w.access(t, ROTATOR_IP, PORTAL, "GET", f"/item/i{10000 + k}", ua=ua,
+                 sent=rng.randint(9000, 15000))
+        t += rng.randint(2, 20)
 
 
 def agent(w: AgwWriter, rng: random.Random, start: float) -> None:
@@ -516,12 +544,13 @@ def expectations() -> dict:
     return {
         "agent": {"entity": "ip:" + AGENT_IP, "top": True,
                   "signals_any": ["waf_bypass_success", "sensitive_route_probe", "waf_attack"],
-                  "res": "1s"},
+                  "res": "1s", "pv": "fired", "ua": "contra:stable_clients"},
         "validation": {"entity": "ip:" + VALIDATION_IP, "top": False},
         "tester": {"entity": "ip:" + TESTER_IP},
         "hpp": {"entity": "ip:" + HPP_IP, "conflicting": 12},
-        "nat": {"entity": "ip:" + NAT_IP},
-        "sweep": {"entity": "ip:" + SWEEP_IP},
+        "nat": {"entity": "ip:" + NAT_IP, "ua": "contra:stable_clients"},
+        "sweep": {"entity": "ip:" + SWEEP_IP, "pv": "sweep"},
+        "rotator": {"entity": "ip:" + ROTATOR_IP, "ua": "rotating_or_shared"},
         "workers": list(WORKERS), "task_path": TASK_PATH, "loot": LOOT,
         "prevention_at": _sec(PREVENTION_AT),
     }
@@ -550,6 +579,7 @@ def generate(out_dir: str | Path, seed: int = SEED) -> dict[str, Path]:
     tester(wl, rng, NIGHT)
     sweep_actor(wl, rng, NIGHT)
     agent(wl, rng, NIGHT)
+    browser_rotator(wl, random.Random(seed + 1), NIGHT)
     extra: list[dict] = []
     layer4_and_internal(wl, extra, NIGHT)
 

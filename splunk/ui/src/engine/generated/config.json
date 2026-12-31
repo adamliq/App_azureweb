@@ -1041,6 +1041,168 @@
    "type": "list"
   },
   {
+   "default": 8,
+   "exec": false,
+   "name": "pv_min_n",
+   "type": "int"
+  },
+  {
+   "default": 0.6,
+   "exec": false,
+   "name": "pv_template_top",
+   "type": "float"
+  },
+  {
+   "default": 0.2,
+   "exec": false,
+   "name": "pv_distinct_lo",
+   "type": "float"
+  },
+  {
+   "default": 0.5,
+   "exec": false,
+   "name": "pv_distinct_min",
+   "type": "float"
+  },
+  {
+   "default": 0.6,
+   "exec": false,
+   "name": "pv_struct_share",
+   "type": "float"
+  },
+  {
+   "default": 2.0,
+   "exec": false,
+   "name": "pv_h_lo",
+   "type": "float"
+  },
+  {
+   "default": 5.0,
+   "exec": false,
+   "name": "pv_h_hi",
+   "type": "float"
+  },
+  {
+   "default": 5,
+   "exec": false,
+   "name": "pv_random_bits",
+   "type": "int"
+  },
+  {
+   "default": 0.7,
+   "exec": false,
+   "name": "pv_random_share",
+   "type": "float"
+  },
+  {
+   "default": 0.15,
+   "exec": false,
+   "name": "pv_random_cv",
+   "type": "float"
+  },
+  {
+   "default": 0.6,
+   "exec": false,
+   "name": "pv_focus_share",
+   "type": "float"
+  },
+  {
+   "default": 0.5,
+   "exec": false,
+   "name": "pv_sweep_share",
+   "type": "float"
+  },
+  {
+   "default": 4,
+   "exec": false,
+   "name": "pv_react_min",
+   "type": "int"
+  },
+  {
+   "default": 300.0,
+   "exec": false,
+   "name": "ua_window_s",
+   "type": "float"
+  },
+  {
+   "default": 10,
+   "exec": false,
+   "name": "ua_rot_min_req",
+   "type": "int"
+  },
+  {
+   "default": 5,
+   "exec": false,
+   "name": "ua_rot_min_distinct",
+   "type": "int"
+  },
+  {
+   "default": 4,
+   "exec": false,
+   "name": "ua_rot_min_window",
+   "type": "int"
+  },
+  {
+   "default": 0.3,
+   "exec": false,
+   "name": "ua_rot_switch_share",
+   "type": "float"
+  },
+  {
+   "default": 3,
+   "exec": false,
+   "name": "ua_rot_med_max",
+   "type": "int"
+  },
+  {
+   "default": 128,
+   "exec": false,
+   "name": "ua_kmv_k",
+   "type": "int"
+  },
+  {
+   "default": 50,
+   "exec": false,
+   "name": "ua_spike_min",
+   "type": "int"
+  },
+  {
+   "default": 4.0,
+   "exec": false,
+   "name": "ua_spike_ratio",
+   "type": "float"
+  },
+  {
+   "default": 24,
+   "exec": false,
+   "name": "ua_spike_hist",
+   "type": "int"
+  },
+  {
+   "default": 6,
+   "exec": false,
+   "name": "ua_spike_min_hist",
+   "type": "int"
+  },
+  {
+   "default": 2,
+   "exec": false,
+   "name": "hset_rare_max_entities",
+   "type": "int"
+  },
+  {
+   "default": 0.01,
+   "exec": false,
+   "name": "hset_rare_share",
+   "type": "float"
+  },
+  {
+   "default": 20,
+   "exec": false,
+   "name": "hset_rare_min_pop",
+   "type": "int"
+  },
+  {
    "default": "raise",
    "exec": false,
    "name": "ai_reaction_mode",

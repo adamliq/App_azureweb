@@ -91,8 +91,12 @@ function cisaEvidence(cx) {
 
 /** analyst._withhold: the reaction-to-failures because-line derives from redacted query values,
  * so the model gets a fixed text instead (DESIGN.md 30) */
+function withheldLine(line) {
+  return typeof line === "string" && T.withheld_prefixes.some((p) => line.startsWith(p));
+}
+
 function withhold(line) {
-  return typeof line === "string" && line.startsWith(T.react_prefix) ? T.react_withheld : line;
+  return withheldLine(line) ? T.react_withheld : line;
 }
 
 /** analyst._classification_evidence: the engine's assessment, without metrics or evidence lists */
@@ -111,14 +115,15 @@ function classificationEvidence(c) {
     e.labels = labels.map((x) => {
       const l = pick(x, T.class_label_keys);
       if (Array.isArray(l.because)) l.because = l.because.map(withhold);
+      if (Array.isArray(l.against)) l.against = l.against.map(withhold);
       return l;
     });
     out.execution = e;
     // the reaction-to-failures line is quoted in the statement too (DESIGN.md 30)
-    if (typeof out.statement === "string" && out.statement.includes(T.react_prefix)) {
+    if (typeof out.statement === "string" && T.withheld_prefixes.some((p) => out.statement.includes(p))) {
       let st = out.statement;
       for (const x of labels) for (const b of Array.isArray(x.because) ? x.because : []) {
-        if (typeof b === "string" && b.startsWith(T.react_prefix)) st = st.split(b).join(T.react_withheld);
+        if (withheldLine(b)) st = st.split(b).join(T.react_withheld);
       }
       out.statement = st;
     }
@@ -132,11 +137,12 @@ function classificationEvidence(c) {
 export function buildPrompt(anomaly, type = primaryType(anomaly)) {
   const ev = {};
   for (const k of T.evidence_keys) if (Object.hasOwn(anomaly, k)) ev[k] = anomaly[k];
-  // features.react never reaches the model (DESIGN.md 30)
+  // features.react and features.traffic never reach the model (DESIGN.md 30; design 0.1.7
+  // section 10.4)
   const feats = ev.features instanceof Map ? Object.fromEntries(ev.features) : ev.features;
-  if (isObj(feats) && Object.hasOwn(feats, "react")) {
+  if (isObj(feats) && T.no_llm_features.some((k) => Object.hasOwn(feats, k))) {
     const g = {};
-    for (const k of Object.keys(feats)) if (k !== "react") g[k] = feats[k];
+    for (const k of Object.keys(feats)) if (!T.no_llm_features.includes(k)) g[k] = feats[k];
     ev.features = g;
   }
   const camp = anomaly.campaign;

@@ -938,9 +938,11 @@
     "result",
     "computername",
     "sport",
+    "cookie",
     "webprintquerydigest"
    ],
    "types": {
+    "cookie": "present",
     "resourceid": "rid"
    }
   },

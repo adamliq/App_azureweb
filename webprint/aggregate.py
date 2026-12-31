@@ -956,6 +956,10 @@ class SessionAcc:
             # itself look like an attacker.
             self.joined += 1
             return
+        xm = self.xm
+        if xm is not None and not (self.kind == "ip" and r.corr == "exact"
+                                   and r.category == "apim"):
+            xm.tadd(r, ts)          # traffic features (design 0.1.7 section 4): every request
         f = r.flags
         s = r.status
         static = f & B_STATIC

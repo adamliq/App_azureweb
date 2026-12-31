@@ -167,7 +167,9 @@ def test_client_claims_never_change_timing_rate_or_reaction_metrics():
     the reaction matrix."""
     rnd = random.Random(10)
     cfg = Config()
-    claim = {"ua_browser", "browser_inconsistent", "ref_self_share", "ref_none_share"}
+    # traffic (design 0.1.7 section 4) describes the client-written user agents themselves
+    claim = {"ua_browser", "browser_inconsistent", "ref_self_share", "ref_none_share",
+             "traffic"}
     for _ in range(CASES):
         reqs = _stream(rnd)
         other = [r._replace(ua_family=rnd.choice(("Chrome", "artex", "python-requests")),

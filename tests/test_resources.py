@@ -168,7 +168,11 @@ def test_ir_version_1_rows_read_as_before():
         if isinstance(y, WebRequest) or type(y).__name__ == "WafHit":
             assert x.resource == y.resource
             assert x.resource_id == x.resource
-            assert x._replace(resource_id="") == y._replace(resource_id="")
+            # an older IR file carries the four kept APIM headers only (its header-name set is
+            # theirs) and no App Service cookie-presence slot (design 0.1.7 section 4.3)
+            hs = (dict(hset=0, hpres=0) if getattr(y, "category", "") in ("apim", "app")
+                  else {})
+            assert x._replace(resource_id="", **hs) == y._replace(resource_id="", **hs)
             n += 1
         else:
             assert x == y

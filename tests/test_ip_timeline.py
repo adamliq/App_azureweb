@@ -137,14 +137,14 @@ def test_column_sums_equal_the_row(name):
     out = ipstats.run_case(case(name))
     for b in (out["ips"], out["finished"]):
         _check_sums(b)
-        assert b["version"] == 5
+        assert b["version"] == 6          # 6: rows[].traffic (design 0.1.7)
         assert b["caps"]["timeline"] == {"buckets_per_row": 400, "points": b["timeline"]["points_max"]}
 
 
 def test_demo_report_sums_and_tally():
     rep = json.loads(gzip.decompress((DEMO / "report.py.json.gz").read_bytes()))
     b = rep["ips"]
-    assert b["version"] == 5 and b["timeline"]["rows_with"] == len(b["rows"])
+    assert b["version"] == 6 and b["timeline"]["rows_with"] == len(b["rows"])
     assert b["timeline"]["omitted_rows"] == 0
     _check_sums(b)
     assert b["timeline"]["points"] == sum(len(r["timeline"]["rows"]) + len(r["timeline"]["thin"])
@@ -187,7 +187,7 @@ def test_targeted_and_not_compared_runs():
     full = rows_of(ipstats.run_case({**case("timeline"), "tl_points": None})["ips"])
     out = ipstats.run_case(c)
     b = out["ips"]
-    assert b["version"] == 5 and b["totals"]["baseline"] is None
+    assert b["version"] == 6 and b["totals"]["baseline"] is None
     for r in b["rows"]:
         assert r["baseline"] is None and r["timeline"] == full[r["ip"]]["timeline"]
 

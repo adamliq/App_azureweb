@@ -28,7 +28,9 @@ def tables() -> dict:
             "max_list": analyst._MAX_LIST, "cisa_context": analyst.CISA_CONTEXT,
             "class_keys": list(analyst._CLASS_KEYS), "class_exec_keys": list(analyst._CLASS_EXEC_KEYS),
             "class_label_keys": list(analyst._CLASS_LABEL_KEYS),
-            "react_prefix": analyst.REACT_PREFIX, "react_withheld": analyst.REACT_WITHHELD}
+            "react_prefix": analyst.REACT_PREFIX, "react_withheld": analyst.REACT_WITHHELD,
+            "withheld_prefixes": list(analyst._WITHHELD_PREFIXES),
+            "no_llm_features": list(analyst._NO_LLM_FEATURES)}
 
 
 def text() -> str:

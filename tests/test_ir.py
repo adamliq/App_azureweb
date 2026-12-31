@@ -143,12 +143,19 @@ def test_typed_slots_decode():
 
 
 def test_reduced_slots_keep_only_what_the_parser_reads():
-    h = {"User-Agent": "u", "Cookie": "c", "Authorization": "Bearer x", "x-forwarded-for": ["1", "2"]}
-    assert json.loads(ir._reduce_headers(h)) == [["User-Agent", "u"], ["x-forwarded-for", ["1", "2"]]]
+    # the four kept headers with their values; every other header by name with "1" (a value)
+    # or "" (none) only (design 0.1.7 section 4.3): never a cookie or a token
+    h = {"User-Agent": "u", "Cookie": "c", "Authorization": "Bearer x", "x-forwarded-for": ["1", "2"],
+         "Accept": "", "X-Empty": []}
+    assert json.loads(ir._reduce_headers(h)) == [
+        ["User-Agent", "u"], ["Cookie", "1"], ["Authorization", "1"],
+        ["x-forwarded-for", ["1", "2"]], ["Accept", ""], ["X-Empty", ""]]
     assert json.loads(ir._reduce_headers(json.dumps(h))) == json.loads(ir._reduce_headers(h))
     lst = [{"name": "Cookie", "value": "c"}, {"Name": "REFERER", "Value": "r"}, "junk"]
-    assert json.loads(ir._reduce_headers(lst)) == [["REFERER", "r"]]
-    assert ir._reduce_headers({"Cookie": "c"}) == ""
+    assert json.loads(ir._reduce_headers(lst)) == [["Cookie", "1"], ["REFERER", "r"]]
+    assert json.loads(ir._reduce_headers({"Cookie": "c"})) == [["Cookie", "1"]]
+    assert ir._reduce_headers({}) == ""
+    assert "Bearer" not in ir._reduce_headers(h) and '"c"' not in ir._reduce_headers(lst)
     le = {"message": "secret", "reason": "R", "Source": "S"}
     assert json.loads(ir._reduce_lasterror(le)) == {"reason": "R", "source": "S"}
     assert json.loads(ir._reduce_lasterror("text")) == {"reason": None, "source": None}
@@ -445,8 +452,9 @@ def test_js_vectors_are_current():
 
 # sha256 of the expansion of `webprint_ir_web` (the text before the macro was split in two,
 # with the IR 2 resourceid slot: lower(...) of the whole id instead of its last segment; IR 4:
-# the Application Gateway categories agw / agwf in the category case, the slots and wp_t1)
-WEB_EXPANSION_SHA256 = "3c35508597dc9aa7a6cee4a5337ce7f60d99341776a083cc8b1ff9767788aaf5"
+# the Application Gateway categories agw / agwf in the category case, the slots and wp_t1;
+# 0.1.7 stage B: APIM header names with presence in wp_hp, the App Service cookie presence slot)
+WEB_EXPANSION_SHA256 = "6803a761c544d6433ed3561636ef3ef03595abd8dd14cd4496842d891b12d528"
 
 
 def test_split_web_macro_expands_to_the_same_text():

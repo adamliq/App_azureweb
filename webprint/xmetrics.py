@@ -33,11 +33,12 @@ from __future__ import annotations
 
 import math
 from array import array
+from bisect import bisect_left
 from heapq import heappop, heappush
 from typing import TYPE_CHECKING
 
 from .config import BROWSERS, FRONT_CATS, STEP_SYMBOLS, Config
-from .route import FLAG_BIT, PAYLOAD_MASK, route_family
+from .route import FLAG_BIT, PAYLOAD_MASK, qpol_names, route_family
 from .sketch import hash32, hash32_raw
 from .waf import ATTACK_GROUPS
 
@@ -45,7 +46,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from .aggregate import SessionAgg
     from .parser import WebRequest
 
-XM_VERSION = 2
+XM_VERSION = 3           # 3: xm.traffic (design 0.1.7 sections 4, 5); 2 still reads
 CLASSIFY_VERSION = 2      # anomalies[].classification, report.classify
 
 # Trigger classes (rows of the reaction matrix). "ok" is any 2xx/3xx answer.
@@ -70,6 +71,9 @@ for _s, _t in (("D", T_D), ("B", T_B), ("N", T_N), ("Q", T_Q), ("E", T_E), ("K",
 B_DOUBLE = FLAG_BIT["double_encoded"]
 B_WAF_ONLY = FLAG_BIT["waf_only"]
 B_WRITE = FLAG_BIT["write"]
+_HP_LOGGED = 1 << 15                   # parser.HP_LOGGED (APIM request headers logged)
+_HP_AL = 1 << 1                        # parser.HP_BIT["accept-language"]
+_HP_SF = 1 << 5                        # parser.HP_BIT["sec-fetch-site"]
 
 PARAMS_CAP = 256
 HOSTS_CAP = 64
@@ -236,7 +240,7 @@ class RAcc:
                  "rs_routes", "shapes_sat", "after_block", "rephrased", "reencoded",
                  "identical", "repeated", "replayed", "switched", "noshape", "rule_shift",
                  "waf_pairs", "fr", "frt", "shape_errors", "revisited", "follows", "new_max",
-                 "body_only", "follow_unknown")
+                 "body_only", "follow_unknown", "tied")
 
     def __init__(self) -> None:
         self.pools = (_Pool(), _Pool())
@@ -259,6 +263,7 @@ class RAcc:
         self.frt = 0
         self.shape_errors = self.revisited = self.follows = self.new_max = 0
         self.body_only = self.follow_unknown = 0
+        self.tied = 0
 
     # -- shape table
     def route_slot(self, rh: int) -> int:
@@ -318,7 +323,8 @@ class RAcc:
                        "shapes_sat": self.shapes_sat},
                 "fw": {"shape_errors": self.shape_errors, "revisited": self.revisited,
                        "follows": self.follows, "new_max": self.new_max,
-                       "body_only": self.body_only, "follow_unknown": self.follow_unknown}}
+                       "body_only": self.body_only, "follow_unknown": self.follow_unknown},
+                "tied": self.tied}
 
 
 def _attack_groups(w) -> tuple:
@@ -327,6 +333,200 @@ def _attack_groups(w) -> tuple:
     return tuple(g for g in w.groups if g in ATTACK_GROUPS)
 
 
+
+
+# ------------------------------------------------- traffic features (design 0.1.7 sections 4-5)
+# Descriptive per-session state, fixed-size and lazily allocated (review R38): TAcc on the first
+# of a second distinct user agent, a repeated parameter name or an APIM header set; SAcc on the
+# first attack request (payload kinds) with a payload shape (review R21). Only integers, hashes
+# and query-parameter *names* (already in query_keys) are kept: never a value.
+UA_SLOTS = 64            # distinct user agents per session (more: ua_over)
+UA_RING = 64             # (ts, hash) of the last requests, for the most UAs in ua_window_s
+HPP_NAMES = 8            # repeated parameter names kept per session
+HSETS = 4                # header sets kept per session (more: hs_over)
+PV_SHAPES = 64           # payload shapes per session (more: over)
+PV_FAMS = 8              # route families per session (more: fam_over)
+PV_BINS = 10             # histogram of q >> 5 (whole bits per character)
+PV_KMV = 32              # distinct shapes beyond the table: the 32 smallest shape hashes (KMV),
+                         #   so "distinct / n" is not capped by PV_SHAPES on a long session
+_U16 = 65535
+
+
+def ua_hash(ua: str) -> int:
+    """The user-agent hash of the traffic features: hash32(ua, 7), the empty UA 1 ("none")."""
+    return (hash32(ua, 7) or 1) if ua else 1
+
+
+def _tied(a: float, b: float) -> bool:
+    """Two requests in the same whole second (review R31): their order is arbitrary."""
+    return a == b and a == int(a)
+
+
+class TAcc:
+    """User agents, repeated parameters and header sets of one session."""
+    __slots__ = ("uh", "uc", "uf", "un", "over", "rt", "rh", "ri", "rn", "win", "sw",
+                 "hpp", "hconf", "hrep", "hnames", "hs", "hsc", "hs_over")
+
+    def __init__(self) -> None:
+        self.uh = array("I", bytes(4 * UA_SLOTS))
+        self.uc = array("H", bytes(2 * UA_SLOTS))
+        self.uf = array("I", bytes(4 * UA_SLOTS))       # first-seen second of each UA
+        self.un = 0
+        self.over = 0
+        self.rt = array("d", bytes(8 * UA_RING))
+        self.rh = array("I", bytes(4 * UA_RING))
+        self.ri = self.rn = 0
+        self.win = 1
+        self.sw = 0
+        self.hpp = self.hconf = self.hrep = 0
+        self.hnames: dict | None = None
+        self.hs: list = []
+        self.hsc: list = []
+        self.hs_over = 0
+
+    def ua_add(self, h: int, ts: float, n: int = 1) -> bool:
+        """Count n requests of UA h; True when h is new to the session."""
+        uh = self.uh
+        for i in range(self.un):
+            if uh[i] == h:
+                c = self.uc[i] + n
+                self.uc[i] = c if c < _U16 else _U16
+                return False
+        if self.un < UA_SLOTS:
+            i = self.un
+            uh[i] = h
+            self.uc[i] = n if n < _U16 else _U16
+            self.uf[i] = int(ts) if ts > 0 else 0
+            self.un += 1
+        else:
+            self.over = self.over + n if self.over + n < _U16 else _U16
+        return True
+
+    def ring(self, h: int, ts: float, changed: bool, window: float) -> None:
+        i = self.ri
+        self.rt[i] = ts
+        self.rh[i] = h
+        self.ri = (i + 1) % UA_RING
+        if self.rn < UA_RING:
+            self.rn += 1
+        if changed:
+            seen = set()
+            rt, rh = self.rt, self.rh
+            for j in range(self.rn):
+                if ts - rt[j] < window and rt[j] <= ts:
+                    seen.add(rh[j])
+            if len(seen) > self.win:
+                self.win = len(seen)
+
+    def out(self) -> dict:
+        tab = [[self.uh[i], self.uc[i], self.uf[i]] for i in range(self.un)]
+        hn = self.hnames or {}
+        return {"tab": tab, "over": self.over, "win": self.win, "sw": self.sw,
+                "hpp": [self.hpp, self.hconf, self.hrep],
+                "hpp_names": sorted(hn.items()),
+                "hs": [[h, c] for h, c in zip(self.hs, self.hsc)], "hs_over": self.hs_over}
+
+
+class SAcc:
+    """Payload structure of a session's attack requests (design 5.2 with R16, R21, R31)."""
+    __slots__ = ("n", "sh", "shc", "shf", "ns", "over", "fams", "famc", "fam_over", "hq",
+                 "nq", "qs", "qq", "rs", "react", "tied", "kmv")
+
+    def __init__(self) -> None:
+        self.n = 0
+        self.sh = array("I", bytes(4 * PV_SHAPES))
+        self.shc = array("H", bytes(2 * PV_SHAPES))
+        self.shf = array("B", bytes(PV_SHAPES))
+        self.ns = 0
+        self.over = 0
+        self.fams: list = []
+        self.famc = array("I", bytes(4 * PV_FAMS))
+        self.fam_over = 0
+        self.hq = array("I", bytes(4 * PV_BINS))
+        self.nq = self.qs = self.qq = self.rs = 0
+        self.react = self.tied = 0
+        self.kmv: list = []
+
+    def fam_slot(self, fam: str) -> int:
+        fl = self.fams
+        for i, x in enumerate(fl):
+            if x == fam:
+                return i
+        if len(fl) < PV_FAMS:
+            fl.append(fam)
+            return len(fl) - 1
+        return -1
+
+    def seen(self, h: int) -> int:
+        sh = self.sh
+        for i in range(self.ns):
+            if sh[i] == h:
+                return i
+        return -1
+
+    def add(self, ps: int, pst: int, fam: str, after_fail: bool, tied: bool) -> None:
+        self.n += 1
+        fi = self.fam_slot(fam)
+        if fi >= 0:
+            self.famc[fi] += 1
+        else:
+            self.fam_over += 1
+        km = self.kmv
+        j = bisect_left(km, ps)
+        if j == len(km) or km[j] != ps:
+            if len(km) < PV_KMV:
+                km.insert(j, ps)
+            elif ps < km[-1]:
+                km.insert(j, ps)
+                km.pop()
+        i = self.seen(ps)
+        if after_fail:
+            if tied:
+                self.tied += 1
+            elif i < 0:
+                self.react += 1
+        if i < 0:
+            if self.ns < PV_SHAPES:
+                i = self.ns
+                self.sh[i] = ps
+                self.ns += 1
+            else:
+                self.over += 1
+        if i >= 0:
+            c = self.shc[i] + 1
+            self.shc[i] = c if c < _U16 else _U16
+            if fi >= 0:
+                self.shf[i] |= 1 << fi
+        if pst:
+            q = pst & 255
+            b = q >> 5
+            self.hq[b if b < PV_BINS else PV_BINS - 1] += 1
+            self.nq += 1
+            self.qs += q
+            self.qq += q * q
+            self.rs += (pst >> 8) & 255
+
+    def out(self) -> dict:
+        top = max(self.shc[:self.ns]) if self.ns else 0
+        fc = sorted(self.famc[:len(self.fams)], reverse=True)
+        sweep = 0
+        for i in range(self.ns):
+            m = self.shf[i]
+            if m & (m - 1):
+                sweep += 1
+        # the distinct shapes: exact while the table holds them, else the KMV estimate
+        # floor((k - 1) * 2^32 / kth) in doubles (as traffic._Kmv; review R17), at least ns
+        d = self.ns
+        if self.over and len(self.kmv) >= PV_KMV:
+            est = math.floor(float(PV_KMV - 1) * 4294967296.0 / float(self.kmv[-1]))
+            d = est if est > d else d + 1
+        elif self.over:
+            d = len(self.kmv)
+        return {"n": self.n, "distinct": self.ns, "distinct_est": d, "top": top,
+                "over": self.over,
+                "hq": list(self.hq), "nq": self.nq, "q_sum": self.qs, "q_sq": self.qq,
+                "rep_sum": self.rs, "routes": len(self.fams) + (1 if self.fam_over else 0),
+                "focus": sum(fc[:2]), "sweep": sweep, "react": self.react, "tied": self.tied}
 
 
 class XAcc:
@@ -341,7 +541,13 @@ class XAcc:
                  "lim", "lts", "pa", "r60b", "r60a", "nafter", "passed", "await_gap",
                  "routes", "rx", "okh", "okev", "oknn", "pend", "plat", "pts", "ppe", "pps",
                  "pst", "pfl", "pwm", "pwr", "pag", "prered", "rk_lat", "rk_win", "rk_fwin", "rk_new",
-                 "rk_lo", "rk_hi", "rk_apim")
+                 "rk_lo", "rk_hi", "rk_apim",
+                 # traffic features (design 0.1.7): the first UA (hash, requests, first second),
+                 # the previous request's UA and time, the header presence OR / AND, browser
+                 # requests without logged accept-language / sec-fetch-site, the lazy TAcc and
+                 # SAcc, and the UA window
+                 "u0", "u0n", "u0t", "uph", "upt", "tn", "hpo", "hpa", "bal", "bsf", "tr", "sa",
+                 "uwin")
 
     def __init__(self, cfg: Config) -> None:
         self.pause_s = float(cfg.pause_s)
@@ -405,6 +611,98 @@ class XAcc:
         self.rk_lo = float(cfg.react_backoff_lo)
         self.rk_hi = float(cfg.react_backoff_hi)
         self.rk_apim = frozenset(x.lower() for x in cfg.react_apim_validation)
+        self.u0 = self.u0n = self.uph = self.tn = self.bal = self.bsf = 0
+        self.u0t = self.upt = 0.0
+        self.hpo = 0
+        self.hpa = -1
+        self.tr: TAcc | None = None
+        self.sa: SAcc | None = None
+        self.uwin = float(cfg.ua_window_s)
+
+    def _tacc(self) -> TAcc:
+        t = self.tr
+        if t is None:
+            t = self.tr = TAcc()
+            if self.u0n:
+                t.ua_add(self.u0, self.u0t, self.u0n)
+                t.ring(self.u0, self.upt, False, self.uwin)
+        return t
+
+    def tadd(self, r: "WebRequest", ts: float) -> None:
+        """The traffic features of one request (every request of the session, static ones
+        too; design 0.1.7 section 4)."""
+        self.tn += 1
+        h = ua_hash(r.ua)
+        t = self.tr
+        changed = False
+        if t is None:
+            if self.u0n == 0:
+                self.u0, self.u0n, self.u0t = h, 1, ts
+            elif h == self.u0:
+                self.u0n += 1
+            else:
+                t = self._tacc()
+        if t is not None:
+            changed = h != self.uph and self.tn > 1
+            t.ua_add(h, ts)
+            t.ring(h, ts, changed, self.uwin)
+            if changed and not _tied(ts, self.upt):
+                t.sw += 1
+        self.uph = h
+        self.upt = ts
+        hp = r.hpres
+        self.hpo |= hp
+        self.hpa = hp if self.hpa < 0 else self.hpa & hp
+        if hp & _HP_LOGGED and r.ua_family in BROWSERS:
+            if not hp & _HP_AL:
+                self.bal += 1
+            if not hp & _HP_SF:
+                self.bsf += 1
+        qp = r.qpol
+        if qp:
+            t = self._tacc()
+            t.hpp += 1
+            if qp >> 4 & 15:
+                t.hconf += 1
+            rp = qp >> 8 & 255
+            if rp > t.hrep:
+                t.hrep = rp
+            hn = t.hnames
+            if hn is None:
+                hn = t.hnames = {}
+            for k in qpol_names(qp, r.query_keys):
+                if k in hn:
+                    hn[k] += 1
+                elif len(hn) < HPP_NAMES:
+                    hn[k] = 1
+        hs = r.hset
+        if hs:
+            t = self._tacc()
+            try:
+                i = t.hs.index(hs)
+                t.hsc[i] += 1
+            except ValueError:
+                if len(t.hs) < HSETS:
+                    t.hs.append(hs)
+                    t.hsc.append(1)
+                else:
+                    t.hs_over += 1
+
+    def traffic_out(self) -> dict:
+        t = self.tr
+        if t is not None:
+            out = t.out()
+        else:
+            out = {"tab": [[self.u0, min(self.u0n, _U16), int(self.u0t)]] if self.u0n else [],
+                   "over": 0, "win": 1 if self.u0n else 0, "sw": 0, "hpp": [0, 0, 0],
+                   "hpp_names": [], "hs": [], "hs_over": 0}
+        out["n"] = self.tn
+        out["hp_or"] = self.hpo
+        out["hp_and"] = self.hpa if self.hpa >= 0 else 0
+        out["bcm"] = [self.bal, self.bsf]
+        out["pv"] = self.sa.out() if self.sa is not None else None
+        out["prered"] = self.prered
+        return out
 
     def _row(self, t: int) -> list:
         if t == T_OK:
@@ -613,6 +911,16 @@ class XAcc:
         if rxa is not None:
             self._react(rxa, r, t0, trig, ts, late, host, route, fam, method, qk, dbl, f, w,
                         lat_j, newn)
+        # payload structure (S; design 0.1.7 section 5.2 with R21, R31): attack requests only
+        if f & PAYLOAD_MASK and r.pshape:
+            sa = self.sa
+            if sa is None:
+                sa = self.sa = SAcc()
+            ps_ = self.pst
+            sa.add(r.pshape, r.pstat, fam,
+                   t0 > -2 and not late and fam == self.pf
+                   and ((400 <= ps_ < 500 and ps_ != 404) or ps_ >= 500),
+                   _tied(ts, self.pts))
         self.pts = ts
         self.plat = lat_j
         self.pend = ts + lat_j / 1000.0 if lat_j else ts
@@ -719,7 +1027,10 @@ class XAcc:
         ag = _attack_groups(w)
         att_j = bool(f & PAYLOAD_MASK) or (bool(f & B_WAF_ONLY) and bool(ag))
         slot = -1
-        if (t0 == T_B or (t0 == T_D and self.pwm)) and not late and host == self.ph \
+        tie = _tied(ts, self.pts)
+        if tie and (t0 == T_B or (t0 == T_D and self.pwm)):
+            rx.tied += 1        # same whole second: the order is arbitrary (review R31)
+        if (t0 == T_B or (t0 == T_D and self.pwm)) and not late and not tie and host == self.ph \
                 and fam == self.pf and ts - self.pts <= self.rk_win:
             pf_ = self.pfl
             pag = self.pag
@@ -784,6 +1095,9 @@ class XAcc:
                 del fr[0]
             for i in range(len(fr) - 1, -1, -1):
                 e = fr[i]
+                if e[0] == route and _tied(ts, e[3]):
+                    rx.tied += 1    # review R31: a same-second pair is no reaction
+                    continue
                 if e[0] == route:
                     del fr[i]
                     rx.revisited += 1
@@ -842,7 +1156,8 @@ class XAcc:
                 "status_unknown": self.stu, "ja4_n": self.ja4n,
                 "rm": rm, "recovered": self.recov, "recover_n": self.recn,
                 "abandon": self.pt > 0,
-                "limit": lim, "seq_sig": sig, "react": self._react_out()}
+                "limit": lim, "seq_sig": sig, "react": self._react_out(),
+                "traffic": self.traffic_out()}
 
     def _react_out(self) -> dict | None:
         rx, okh = self.rx, self.okh
@@ -1064,6 +1379,10 @@ def metrics(agg: "SessionAgg", cfg: Config, *, shared: bool = False,
     from .react import evaluate
     out["react"] = evaluate(x, out, cfg, kind=agg.kind, shared=shared, good_bot=good_bot,
                             ua_families=agg.ua_families, ja4s=agg.ja4s, requests=agg.requests)
+    # traffic features (design 0.1.7 section 4): descriptive only, read by nothing that scores
+    from .traffic import session_block
+    out["traffic"] = session_block(x, cfg, kind=agg.kind, good_bot=good_bot, ja4s=agg.ja4s,
+                                   ja4_share=out["ja4_share"], ua_families=agg.ua_families)
     return out
 
 

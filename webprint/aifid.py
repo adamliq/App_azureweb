@@ -102,6 +102,26 @@ _CONTRA_TEXT = {
     "backoff": "exponential backoff: a retry library", "replay": "the same payloads replayed "
     "across routes: a payload list", "mining": "many new parameter names after successes: "
     "parameter mining", "interactive": "the session's timing is interactive (human-like)"}
+_PV_CONTRA = {
+    "template": "attack payloads follow one template: a payload list",
+    "random": "high-entropy values of near-constant randomness: fuzz strings",
+    "sweep": "the same payloads across many routes: a scanner sweep",
+}
+_PV_BAND = {
+    "low_variety": "attack payloads varied little",
+    "unstructured": "attack payloads were not mostly structured text (2-5 bits per character)",
+    "unfocused": "attack payloads spread over many route families",
+    "no_reaction": "new payload shapes did not follow error responses",
+}
+
+
+def _pv_text(x: dict) -> str:
+    return (f"varied payload structure: {C.num(x.get('distinct') or 0)} shapes over "
+            f"{C.num(x.get('n') or 0)} attack requests; "
+            f"{C.num(round((x.get('struct_share') or 0) * 100))}% of values 2-5 bits per "
+            f"character; {C.num(x.get('react') or 0)} new shapes right after error responses")
+
+
 _NOT_FIRED = {
     "think": "pauses after failures outside the 1-10 s band or without a contrast",
     "rephrase": "blocked attempts were re-encoded, repeated or switched, not rephrased",
@@ -195,6 +215,25 @@ def reasons(report: Mapping, ip: str, cfg=None) -> dict:
                        x.get("reason") == "pauses_after_successes" else
                        "pauses in the 1-10 s band; too few successes to compare")
             not_fired.append({"id": k, "text": txt})
+    # S, varied payload structure (design 0.1.7 section 5.3): it fills the payload slot only
+    # where P did not fire; its contras never veto the family (R21)
+    pvx = best.get("payload") if isinstance(best, dict) else None
+    pv_missing: list = []
+    if isinstance(pvx, dict):
+        st = pvx.get("state")
+        if st == "fired":
+            fired.append({"id": "payload", "text": _pv_text(pvx)})
+        elif st in RX.PV_CONTRAS:
+            contra.append({"id": "payload", "text": _PV_CONTRA[st]})
+        elif st == "band":
+            not_fired.append({"id": "payload", "text": _PV_BAND.get(pvx.get("reason"),
+                                                                    _PV_BAND["low_variety"])})
+        elif st == "missing":
+            for c in pvx.get("missing") or ():
+                if c in RX.PV_MISSING:
+                    pv_missing.append({"id": c, "text": RX.PV_MISSING_TEXT[c].replace(
+                        "{n}", C.num(pvx.get("n") or 0)).replace(
+                        "{k}", C.num(_cfg_int(cfg, "pv_min_n", 8)))})
     if isinstance(best, dict) and best.get("reason") == "interactive":
         contra.append({"id": "family", "text": _CONTRA_TEXT["interactive"]})
     # missing data
@@ -242,6 +281,7 @@ def reasons(report: Mapping, ip: str, cfg=None) -> dict:
             txt = (NO_COR_NO_LABEL if c == "no_external_corroborator" and not alone
                    else _missing_text(c, ctx))
             missing.append({"id": c, "text": txt})
+    missing.extend(m for m in pv_missing if m["id"] not in seen)
     if ai == "confirmed":
         nxt = NEXT["confirmed"]
     elif not met:

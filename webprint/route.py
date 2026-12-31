@@ -26,6 +26,7 @@ a redacted record still classifies the same way; no user data survives).
 """
 from __future__ import annotations
 
+import math
 import re
 import sys
 from functools import lru_cache
@@ -648,14 +649,14 @@ def _nz(h: int) -> int:
     return h or 1
 
 
-def _shape(seg: str, rawq: str) -> tuple[int, int, bool]:
+def _shape(seg: str, rawq: str) -> tuple[int, int, bool, int]:
     from .sketch import hash32_raw
     q = rawq if rawq and rawq != "-" else ""
     mark = bool(seg) and bool(payload_kinds(seg, ""))
     if not q and not mark:
-        return 0, 0, False
+        return 0, 0, False, 0
     if q and query_preredacted(q):
-        return 0, 0, True
+        return 0, 0, True, 0
     pairs = []
     raw = []
     if q:
@@ -670,27 +671,159 @@ def _shape(seg: str, rawq: str) -> tuple[int, int, bool]:
                 continue
             eq = part.find("=")
             k, v = (part, "") if eq < 0 else (part[:eq], part[eq + 1:])
-            pairs.append((_shape_name(k), class_shape(_shape_value(v))))
+            sv = _shape_value(v)
+            pairs.append((_shape_name(k), class_shape(sv), sv))
     if mark:
-        sc = class_shape(_ascii_lower(seg)[:SHAPE_VALUE_MAX])
-        pairs.append(("~path", sc))
+        sv = _ascii_lower(seg)[:SHAPE_VALUE_MAX]
+        pairs.append(("~path", class_shape(sv), sv))
         raw.append("~path=" + raw_class(seg[:SHAPE_VALUE_MAX]))
+    # (name, class string) decide the order; the value only breaks ties between identical
+    # (name, class) pairs, which hash the same, so pshape is as before
     pairs.sort()
     pairs = pairs[:SHAPE_PAIRS]
-    ps = _nz(hash32_raw("&".join(k + "=" + v for k, v in pairs), 0))
+    ps = _nz(hash32_raw("&".join(k + "=" + v for k, v, _ in pairs), 0))
     pe = _nz(hash32_raw("&".join(raw), 1))
-    return ps, pe, False
+    return ps, pe, False, _pstat(pairs)
 
 
 _shape_cached = lru_cache(maxsize=SHAPE_CACHE)(_shape)
 
 
-def payload_shape3(path: str, rawq: str) -> tuple[int, int, bool]:
-    """(pshape, penc, pre-redacted) of a decoded path and a raw query; (0, 0, _) is "no shape"."""
+def payload_shape4(path: str, rawq: str) -> tuple[int, int, bool, int]:
+    """(pshape, penc, pre-redacted, pstat) of a decoded path and a raw query; (0, 0, _, 0) is
+    "no shape" (pstat: payload_stats, design 0.1.7 section 5.1)."""
     seg = _last_segment(path or "")
     if rawq and len(rawq) <= SHAPE_RAW_MAX:
         return _shape_cached(seg, rawq)
     return _shape(seg, rawq or "")
+
+
+def payload_shape3(path: str, rawq: str) -> tuple[int, int, bool]:
+    """(pshape, penc, pre-redacted) of a decoded path and a raw query; (0, 0, _) is "no shape"."""
+    return payload_shape4(path, rawq)[:3]
+
+
+# --- payload structure numbers (design 0.1.7 section 5.1, review R16) ----------------------
+# Computed on the shaped values (_shape_value: decoded, ASCII-lower-cased, SQL comments and
+# whitespace runs collapsed, at most SHAPE_VALUE_MAX code points), before redaction; only the
+# packed integer leaves this module. No log is computed: LOG2[i] = log2(i) is a table (exported
+# to the JS twin as exact doubles), and the sums run in a fixed order (ascending code point,
+# the shared non-ASCII class last), so both engines get the same bits.
+PV_MIN_LEN = 4                       # values shorter than this are not measured
+LOG2 = (0.0,) + tuple(math.log2(i) for i in range(1, SHAPE_VALUE_MAX + 1))
+
+
+def value_entropy_q(v: str) -> tuple[int, int]:
+    """(q, rep_q) of one shaped value of at least PV_MIN_LEN code points: q = round(H * 32)
+    (H the Shannon entropy in bits per character, ASCII characters as themselves, every
+    non-ASCII code point one class; banker's rounding, at most 255) and rep_q the quantised
+    repetitiveness 1 - distinct bigrams / (n - 1), integer only (R16)."""
+    n = len(v)
+    counts: dict = {}
+    u = 0
+    for ch in v:
+        if ch < "\x80":
+            counts[ch] = counts.get(ch, 0) + 1
+        else:
+            u += 1
+    s = 0.0
+    for ch in sorted(counts):
+        c = counts[ch]
+        s += c * LOG2[c]
+    if u:
+        s += u * LOG2[u]
+    h = LOG2[n] - s / n
+    q = round(h * 32)
+    if q > 255:
+        q = 255
+    if q < 0:
+        q = 0
+    d = len({v[i:i + 2] for i in range(n - 1)})
+    rep = (2 * 255 * (n - 1 - d) + (n - 1)) // (2 * (n - 1))
+    return q, rep
+
+
+def _pstat(pairs: list) -> int:
+    """pstat = q | rep << 8 | q_max << 16 | min(nvals, 15) << 24 over the shaped values of at
+    least PV_MIN_LEN code points: q and rep of the longest (ties: the first in (name, class)
+    order), q_max over all; 0 when there is none."""
+    best = -1
+    bq = brep = qmax = nv = 0
+    for _k, _c, v in pairs:
+        n = len(v)
+        if n < PV_MIN_LEN:
+            continue
+        q, rep = value_entropy_q(v)
+        nv += 1
+        if q > qmax:
+            qmax = q
+        if n > best:
+            best, bq, brep = n, q, rep
+    if not nv:
+        return 0
+    return bq | brep << 8 | qmax << 16 | (nv if nv < 15 else 15) << 24
+
+
+# --- repeated parameter names (design 0.1.7 section 4.2, review R30) -------------------------
+HPP_PAIRS_MAX = 64                   # query pairs read; more sets the truncated flag
+
+
+def query_pollution(rawq: str) -> tuple[int, bool]:
+    """(qpol, truncated) of a raw query, before redaction: names repeated in the query. Names
+    are taken as query_keys takes them; empty names and array names ('a[]') are skipped. dup:
+    names occurring twice or more; conf: those whose raw values are not all equal (compared
+    here, never stored); rep: the highest occurrence count; mask: a bit per repeated name over
+    the sorted query_keys tuple. qpol = min(dup, 15) | min(conf, 15) << 4 | min(rep, 255) << 8
+    | mask << 16; 0 when no name repeats."""
+    if not rawq or rawq == "-" or "&" not in rawq:
+        return 0, False
+    parts = rawq.split("&")
+    trunc = len(parts) > HPP_PAIRS_MAX
+    seen: dict = {}
+    for part in parts[:HPP_PAIRS_MAX]:
+        if not part:
+            continue
+        eq = part.find("=")
+        k, v = (part, "") if eq < 0 else (part[:eq], part[eq + 1:])
+        if "%" in k or "+" in k:
+            k = unquote_plus(k, errors="replace")
+        k = k.strip().lower()[:MAX_QUERY_KEY_LEN]
+        if not k or k.endswith("[]"):
+            continue
+        e = seen.get(k)
+        if e is None:
+            seen[k] = [1, v, False]
+        else:
+            e[0] += 1
+            if v != e[1]:
+                e[2] = True
+    dup = conf = rep = 0
+    names = []
+    for k, e in seen.items():
+        if e[0] >= 2:
+            dup += 1
+            names.append(k)
+            if e[2]:
+                conf += 1
+            if e[0] > rep:
+                rep = e[0]
+    if not dup:
+        return 0, trunc
+    mask = 0
+    qk = query_keys(rawq)
+    for k in names:
+        try:
+            mask |= 1 << qk.index(k)
+        except ValueError:
+            pass
+    return ((dup if dup < 15 else 15) | (conf if conf < 15 else 15) << 4
+            | (rep if rep < 255 else 255) << 8 | mask << 16), trunc
+
+
+def qpol_names(qpol: int, qk: tuple) -> list:
+    """The repeated names of a packed qpol, from the request's query_keys tuple."""
+    m = qpol >> 16
+    return [k for i, k in enumerate(qk) if m >> i & 1]
 
 
 def payload_shape(path: str, rawq: str) -> tuple[int, int]:

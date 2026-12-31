@@ -43,8 +43,9 @@ from typing import TYPE_CHECKING, Iterable, Iterator, NamedTuple, Union
 from . import cisa, jsonio
 from .config import (AGW_CATS, NetClassifier, extra_category, strip_ip_port, ua_family,
                      ua_family_not_probe, w3c_ua, web_category)
+from .sketch import hash32
 from .route import (FLAG_BIT, FLAGS, PAYLOAD_KINDS, api_route, classify, normalise_path,  # noqa: F401
-                    payload_shape3, query_keys, redact_query, redact_raw_path, redact_url, redacted_path,
+                    payload_shape3, payload_shape4, query_keys, query_pollution, redact_query, redact_raw_path, redact_url, redacted_path,
                     split_url, strip_port, template)
 from .waf import (MAX_MATCH_VARS, WafHit, WafVerdict, agw_action, agw_rule, normalise_action,
                   normalise_mode, parse_rule_name, redact_match_value)
@@ -142,6 +143,12 @@ class WebRequest(NamedTuple):
     penc: int = 0               #   before redaction (route.payload_shape; DESIGN.md 30); 0 = none
     waf_mode: str = ""          # Application Gateway access rows: the logged WAFMode
                                 #   ("detection" | "prevention" | ""), read by the join (correlate)
+    # traffic and payload features computed before redaction (design 0.1.7 sections 4, 5):
+    # integers only, never a value
+    qpol: int = 0               # repeated query parameter names (route.query_pollution)
+    hset: int = 0               # hash of the sorted request-header names (APIM), 0 = none
+    hpres: int = 0              # expected headers present (HPRES_BITS) + source bits 13-15
+    pstat: int = 0              # payload entropy / repetitiveness (route.payload_shape4)
 
     @property
     def status_class(self) -> str:
@@ -466,7 +473,7 @@ _FIELDS: dict[str, tuple[str, ...]] = {
              "lasterror", "lasterrorreason", "lasterrorsource", "correlationid"),
     "app": ("time", "resourceid", "cip", "cshost", "csmethod", "csuristem", "csuriquery",
             "scstatus", "scsubstatus", "timetaken", "csbytes", "scbytes", "useragent", "referer",
-            "csusername", "result", "computername", "sport", QDIGEST),
+            "csusername", "result", "computername", "sport", "cookie", QDIGEST),
     # Application Gateway access log (design 0.1.7 section 3.2): Event Hub / AzureDiagnostics
     # ApplicationGatewayAccessLog and the Log Analytics table AGWAccessLogs
     "agw": ("time", "resourceid", "transactionid", "httpmethod", "httpversion", "requesturi",
@@ -637,6 +644,74 @@ def _headers(h) -> dict[str, str]:
 
 _KEEP_HEADERS = frozenset({"user-agent", "x-forwarded-for", "x-azure-ref", "referer"})
 
+# Header names and presence (design 0.1.7 section 4.3, review R18): the expected headers, one
+# bit each in WebRequest.hpres, and the source bits. Names only; no value but the four kept
+# headers' is read into anything that outlives the call.
+EXPECTED_HEADERS = ("accept", "accept-language", "accept-encoding", "cookie", "referer",
+                    "sec-fetch-site", "sec-fetch-mode", "sec-ch-ua", "origin",
+                    "x-requested-with")
+HP_BIT = {h: 1 << i for i, h in enumerate(EXPECTED_HEADERS)}
+HP_COOKIE, HP_REFERER = HP_BIT["cookie"], HP_BIT["referer"]
+HP_AFD = 1 << 13            # Front Door: only the referer is logged
+HP_APP = 1 << 14            # App Service columns: cookie and referer presence
+HP_LOGGED = 1 << 15         # APIM: request headers were logged for this request
+HP_EXPECTED_MASK = (1 << len(EXPECTED_HEADERS)) - 1
+HSET_MAX_NAMES = 48
+HSET_MAX_NAME_LEN = 64
+_TOKEN_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+", re.ASCII)
+
+
+def _hval(v) -> str:
+    if isinstance(v, list):
+        v = ",".join(str(x) for x in v)
+    return _str(v)
+
+
+def _headers_and_set(h) -> tuple[dict, int, int, int]:
+    """(kept headers as _headers gives them, hset, hpres, names skipped) of an APIM header
+    object. hset hashes the sorted lower-case names (at most HSET_MAX_NAMES, RFC 7230 tokens
+    of at most HSET_MAX_NAME_LEN characters; others are skipped and counted); hpres has a bit
+    per EXPECTED_HEADERS name with a non-empty value, and HP_LOGGED when any name was read.
+    An IR record carries the value "1" (or "") for every header but the four kept ones."""
+    out: dict[str, str] = {}
+    if not h:
+        return out, 0, 0, 0
+    if isinstance(h, str):
+        try:
+            h = jsonio.loads(h)
+        except ValueError:
+            return out, 0, 0, 0
+    if isinstance(h, dict):
+        items = h.items()
+    elif isinstance(h, list):
+        items = ((d.get("name") or d.get("Name"), d.get("value") or d.get("Value"))
+                 for d in h if isinstance(d, dict))
+    else:
+        return out, 0, 0, 0
+    names: set = set()
+    pres = 0
+    bad = 0
+    for k, v in items:
+        if type(k) is not str:
+            continue
+        kl = k.lower()
+        if kl in _KEEP_HEADERS and kl not in out:
+            out[kl] = _hval(v)
+        if len(k) > HSET_MAX_NAME_LEN or not _TOKEN_NAME.fullmatch(k):    # ASCII names only
+            bad += 1
+            continue
+        if kl not in names:
+            if len(names) >= HSET_MAX_NAMES:
+                continue
+            names.add(kl)
+        b = HP_BIT.get(kl)
+        if b and not pres & b and _hval(v):
+            pres |= b
+    if not names:
+        return out, 0, 0, bad
+    hs = hash32(",".join(sorted(names)), 11) or 1
+    return out, hs, pres | HP_LOGGED, bad
+
 
 # -------------------------------------------------------------------------- configuration
 
@@ -738,17 +813,22 @@ def _url_parts(uri: str, host_hint: str):
     return host, path, rawq, double
 
 
-def _pshape(path: str, rawq: str, qd, stats) -> tuple[int, int]:
-    """(pshape, penc) of a request before redaction; (0, 0) and the f_q_preredacted counter
-    for a record redacted upstream (the query digest marker, or values that are already a
-    fixed point of redact_query: review R2)."""
+def _pshape(path: str, rawq: str, qd, stats) -> tuple[int, int, int, int]:
+    """(pshape, penc, pstat, qpol) of a request before redaction; zeros and the
+    f_q_preredacted counter for a record redacted upstream (the query digest marker, or values
+    that are already a fixed point of redact_query: review R2). pstat and qpol (design 0.1.7
+    sections 4.2 and 5.1) are integers only; a truncated query counts hpp_truncated."""
     if qd:
         stats["f_q_preredacted"] += 1
-        return 0, 0
-    ps, pe, pre = payload_shape3(path, rawq)
+        return 0, 0, 0, 0
+    ps, pe, pre, pst = payload_shape4(path, rawq)
     if pre:
         stats["f_q_preredacted"] += 1
-    return ps, pe
+        return ps, pe, 0, 0
+    qp, trunc = query_pollution(rawq)
+    if trunc:
+        stats["hpp_truncated"] += 1
+    return ps, pe, pst, qp
 
 
 def _web(method: str, path: str, rawq: str, cfg, operation: str = ""):
@@ -814,7 +894,7 @@ def _afd(rec, props, ctx: _Ctx, stats, keep: bool):
         flags |= B_SNI
     ref = _str(referer) or _str(referrer)
     tracking = _str(tracking)
-    ps, pe = _pshape(path, rawq, qd, stats)
+    ps, pe, pst, qp = _pshape(path, rawq, qd, stats)
     if tracking:
         rid_ = "afd|" + tracking
     else:   # the URL in a fallback key is its redacted form, so redact_record keeps the id
@@ -829,7 +909,7 @@ def _afd(rec, props, ctx: _Ctx, stats, keep: bool):
         result,
         _istr(_str(pop)) if pop else "", split_url(ref)[0] if ref else "", "", "", "", "", "",
         bh, bp, "", None, flags | bits, family, resource_id=_resource_id(_str(rid)),
-        pshape=ps, penc=pe)
+        pshape=ps, penc=pe, qpol=qp, hpres=(HP_AFD | HP_REFERER) if ref else HP_AFD, pstat=pst)
 
 
 def _waf(rec, props, ctx: _Ctx, stats, keep: bool):
@@ -869,20 +949,23 @@ def _waf(rec, props, ctx: _Ctx, stats, keep: bool):
             values.append(redact_match_value(var, m.get("matchVariableValue",
                                                          m.get("MatchVariableValue"))))
     tracking = _str(tracking)
-    ps, pe = _pshape(path, rawq, None, _SINK)    # counted on the access rows only
+    ps, pe, pst, qp = _pshape(path, rawq, None, _SINK)    # counted on the access rows only
     hid = (f"waf|{tracking}|{rule}|{act}" if tracking
            else "waf|" + _sha(time_s, cip, host, redacted_path(path), rule, act))
     return WafHit(hid, ts, tracking, _resource(_str(rid)), _istr(_str(policy)),
                   normalise_mode(_str(mode)), _intern(rule), ruleset, version, group, rule_id,
                   act, host, redacted_path(path), query_keys(rawq), cip, sip, tuple(names),
-                  tuple(values), _resource_id(_str(rid)), pshape=ps, penc=pe)
+                  tuple(values), _resource_id(_str(rid)), pshape=ps, penc=pe, qpol=qp,
+                  pstat=pst)
 
 
 def _apim(rec, props, ctx: _Ctx, stats, keep: bool):
     (time_s, rid, method, url, status_raw, bstatus, reqsize, respsize, duration, total, api, op,
      sub, product, user, burl, cache, tlsv, proto, caller, headers, lasterr, lreason, lsource,
      corr, qd) = _read("apim", rec, props)
-    hdr = _headers(headers)
+    hdr, hset, hpres, bad = _headers_and_set(headers)
+    if bad:
+        stats["hset_bad_name"] += bad
     ua = hdr.get("user-agent", "")
     fam = ua_family(ua)
     flags = 0
@@ -932,7 +1015,7 @@ def _apim(rec, props, ctx: _Ctx, stats, keep: bool):
                               cip, ua, _str(reqsize), _str(respsize))
     lat = duration if duration is not None else total
     ref = hdr.get("referer", "")
-    ps, pe = _pshape(path, rawq, qd, stats)
+    ps, pe, pst, qp = _pshape(path, rawq, qd, stats)
     return WebRequest(
         rid_, "apim", ts, _resource(_str(rid)), host, method, spath, route, qk, ids,
         _int(status_raw), "", _istr(reason) if reason else "", _istr(source) if source else "",
@@ -944,7 +1027,8 @@ def _apim(rec, props, ctx: _Ctx, stats, keep: bool):
         http_version(_str(proto)) if proto else "", tls_version(_str(tlsv)) if tlsv else "",
         "", "", "", "", split_url(ref)[0] if ref else "", api, op, sub_s,
         _istr(_str(product)) if product else "", _str(user), bh, bp, "", None, flags | bits,
-        family, resource_id=_resource_id(_str(rid)), pshape=ps, penc=pe)
+        family, resource_id=_resource_id(_str(rid)), pshape=ps, penc=pe, qpol=qp, hset=hset,
+        hpres=hpres, pstat=pst)
 
 
 _SUCCESS_RESULTS = frozenset({"", "success", "succeeded", "ok"})
@@ -952,7 +1036,7 @@ _SUCCESS_RESULTS = frozenset({"", "success", "succeeded", "ok"})
 
 def _app(rec, props, ctx: _Ctx, stats, keep: bool):
     (time_s, rid, cip, cshost, method, stem, query, status_raw, substatus, taken, csbytes,
-     scbytes, ua, referer, username, result, computer, sport, qd) = _read("app", rec, props)
+     scbytes, ua, referer, username, result, computer, sport, cookie, qd) = _read("app", rec, props)
     ua = w3c_ua(ua) if type(ua) is str else ""
     fam = ua_family(ua)
     flags = 0
@@ -985,7 +1069,9 @@ def _app(rec, props, ctx: _Ctx, stats, keep: bool):
     rid_ = "app|" + _sha(time_s, cip, spath, _qdigest(qd, rawq), method, _str(status_raw), comp,
                          _str(taken), ua, _str(csbytes), _str(scbytes), _str(sport))
     ref = _str(referer)
-    ps, pe = _pshape(path, rawq, qd, stats)
+    ps, pe, pst, qp = _pshape(path, rawq, qd, stats)
+    # presence only: the cookie value is never kept (design 0.1.7 section 4.3)
+    hp = HP_APP | (HP_COOKIE if _str(cookie) else 0) | (HP_REFERER if ref else 0)
     return WebRequest(
         rid_, "app", ts, _resource(_str(rid)), host, method, spath, route, qk, ids,
         _int(status_raw), _istr(sub) if sub and sub != "0" else "",
@@ -993,7 +1079,7 @@ def _app(rec, props, ctx: _Ctx, stats, keep: bool):
         _int(scbytes), _float(taken), ua[:MAX_UA], fam, cip, "", "", "", "", "", False, None,
         "", "", "", "", "", "", "", split_url(ref)[0] if ref else "", "", "", "", "", user,
         "", "", comp, None, flags | bits, family, resource_id=_resource_id(_str(rid)),
-        pshape=ps, penc=pe)
+        pshape=ps, penc=pe, qpol=qp, hpres=hp, pstat=pst)
 
 
 _AGW_NO_ERROR = frozenset({"", "ERRORINFO_NO_ERROR", "NoError"})
@@ -1062,7 +1148,7 @@ def _agw(rec, props, ctx: _Ctx, stats, keep: bool):
     if mode == "detection":
         stats["waf_mode_detection"] += 1
     txid = _lower(_str(txid)) if txid else ""
-    ps, pe = _pshape(path, rawq, qd, stats)
+    ps, pe, pst, qp = _pshape(path, rawq, qd, stats)
     if txid:
         rid_ = "agw|" + txid
     else:
@@ -1075,7 +1161,8 @@ def _agw(rec, props, ctx: _Ctx, stats, keep: bool):
         http_version(_str(httpver)) if httpver else "",
         tls_version(_str(sslproto)) if sslproto else "", _istr(_str(ja4)) if ja4 else "", "",
         "", "", "", "", "", "", "", "", bh, "", "", None, flags | bits, family,
-        resource_id=_resource_id(_str(rid)), pshape=ps, penc=pe, waf_mode=mode)
+        resource_id=_resource_id(_str(rid)), pshape=ps, penc=pe, waf_mode=mode, qpol=qp,
+        pstat=pst)
 
 
 # "<data> found within [VAR:name:value]" (Log Analytics DetailedData) and "Matched Data: <x>
@@ -1184,13 +1271,13 @@ def _agwf(rec, props, ctx: _Ctx, stats, keep: bool):
     if m is not None:
         names, values = (m[0],), (m[1],)
     txid = _lower(_str(txid)) if txid else ""
-    ps, pe = _pshape(path, rawq, None, _SINK)    # counted on the access rows only
+    ps, pe, pst, qp = _pshape(path, rawq, None, _SINK)    # counted on the access rows only
     hid = (f"agwf|{txid}|{rule_id}|{act}" if txid
            else "agwf|" + _sha(time_s, cip, host, redacted_path(path), rule, act))
     return WafHit(hid, ts, txid, _resource(_str(rid)), _istr(_str(policy)), mode, rule,
                   ruleset, version, group, rule_id, act, host, redacted_path(path),
                   query_keys(rawq), cip, "", names, values, _resource_id(_str(rid)), pshape=ps,
-                  penc=pe, src="agwf")
+                  penc=pe, src="agwf", qpol=qp, pstat=pst)
 
 
 _NORMALISERS = {"afd": _afd, "waf": _waf, "apim": _apim, "app": _app, "agw": _agw,
@@ -1272,7 +1359,7 @@ _KEEP: dict[str, frozenset[str]] = {
 }
 _KEEP_FLAT = {c: k | _ENVELOPE for c, k in _KEEP.items()}   # a flat record: one level
 _ACT_URL, _ACT_HOST, _ACT_QUERY, _ACT_STEM, _ACT_HEADERS, _ACT_LASTERR, _ACT_ERRORS, \
-    _ACT_DETAILS, _ACT_KEEP, _ACT_AGWDATA, _ACT_AGWDETAILS = range(11)
+    _ACT_DETAILS, _ACT_KEEP, _ACT_AGWDATA, _ACT_AGWDETAILS, _ACT_PRESENT = range(12)
 _ACTIONS = {"requesturi": _ACT_URL, "originurl": _ACT_URL, "url": _ACT_URL,
             "backendurl": _ACT_URL, "referer": _ACT_HOST, "referrer": _ACT_HOST,
             "csuriquery": _ACT_QUERY, "csuristem": _ACT_STEM, "requestheaders": _ACT_HEADERS,
@@ -1281,7 +1368,9 @@ _ACTIONS = {"requesturi": _ACT_URL, "originurl": _ACT_URL, "url": _ACT_URL,
             "errors": _ACT_ERRORS, "details": _ACT_DETAILS,
             # Application Gateway (design 0.1.7 section 3.3, review R9)
             "requestquery": _ACT_QUERY, "originalrequesturiwithargs": _ACT_URL,
-            "detaileddata": _ACT_AGWDATA, "details_data": _ACT_AGWDATA}
+            "detaileddata": _ACT_AGWDATA, "details_data": _ACT_AGWDATA,
+            # App Service Cookie (design 0.1.7 section 4.3, R9): presence only
+            "cookie": _ACT_PRESENT}
 # Per-category overrides: the Application Gateway firewall details object is {message, data,
 # file, line}: the message is dropped and the matched data redacted.
 _CAT_ACTIONS = {"agwf": {**_ACTIONS, "details": _ACT_AGWDETAILS}}
@@ -1454,6 +1543,8 @@ def _apply(action: int, v):
         return redact_agw_data(v) if isinstance(v, str) else None
     if action == _ACT_AGWDETAILS:
         return _redact_agw_details(v)
+    if action == _ACT_PRESENT:
+        return "1" if _str(v) else ""
     return v
 
 

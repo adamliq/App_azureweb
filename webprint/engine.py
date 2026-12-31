@@ -36,7 +36,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable, Iterator, Sequence
 
-from . import __version__, cisa, classify, ipstats, jsonio, parallel, react, rollup, xmetrics
+from . import (__version__, cisa, classify, ipstats, jsonio, parallel, react, rollup, traffic,
+               xmetrics)
 from .aggregate import (BlockIndex, SessionAgg, acc_factory, drop_benign_nets, iter_aggs,
                         mark_distributed, mark_waf_then_success, projections)
 from .baseline import FirstUse, ProfileStore
@@ -747,7 +748,8 @@ def cluster_key(entity: str, cfg: Config) -> str:
 class _Live:
     """Compact per-session columns of a detect run (about 64 bytes a session plus its row)."""
     __slots__ = ("sid", "entity", "kind", "display", "start", "end", "requests", "maxsev",
-                 "eligible", "scanner", "peers", "signals", "part", "pat", "cls", "xr", "rx")
+                 "eligible", "scanner", "peers", "signals", "part", "pat", "cls", "xr", "rx",
+                 "sx")
 
     def __init__(self, t: tuple) -> None:
         (self.sid, self.entity, self.kind, self.display, self.start, self.end, self.requests,
@@ -763,6 +765,8 @@ class _Live:
         self.xr = t[15] if len(t) > 15 else None
         # the packed reaction-to-failures result (react.pack; DESIGN.md 30): 0 = none
         self.rx = t[16] if len(t) > 16 else 0
+        # the packed S of the reaction family (react.pack_s; design 0.1.7 5.3, R20): 0 = none
+        self.sx = t[17] if len(t) > 17 else 0
 
 
 def _detect_part(args) -> list:
@@ -775,6 +779,7 @@ def _detect_part(args) -> list:
     pc: _PatternCtx | None = c.get("pat")
     ipw = c.get("ips")          # (window, geo) of the Threat IPs fold (section 25)
     ipp = ipstats.IpPart(*ipw) if ipw is not None else None
+    site = traffic.SiteAcc(ipw[0] if ipw is not None else None, cfg)
     it = run.iter_part(Path(path)) if run is not None else iter(c["aggs"][part])
     out = []
     fps = []
@@ -792,10 +797,14 @@ def _detect_part(args) -> list:
                         fp.max_severity)
             d = fp.to_dict()
             d.pop("text", None)
-            cls, rxp = _session_cls(d, a.cisa, pat, cfg, c["tctx"])
+            cls, rxp, sxp = _session_cls(d, a.cisa, pat, cfg, c["tctx"])
+            if a.kind == "ip":
+                ua_st = ((d.get("features") or {}).get("traffic") or {}).get("ua") or {}
+                site.add(a.entity, ipstats.address_of(a.entity), a.xm, ua_st.get("state"))
             live = (a.session_id, a.entity, a.kind, a.display, a.start, a.end, a.requests,
                     fp.max_severity, elig, a.known_scanner, tuple(sorted(a.peers)),
-                    tuple(s.kind for s in fp.signals), part, pat, cls, _rollup_cols(a, d), rxp)
+                    tuple(s.kind for s in fp.signals), part, pat, cls, _rollup_cols(a, d), rxp,
+                    sxp)
             # the row as packed int32/float32 bytes: what the parent's arrays hold anyway, and
             # about a tenth of the pickled tuples of Python ints and floats sent back
             out.append(((a.start, a.entity), live, array("i", row.keys()).tobytes(),
@@ -819,6 +828,8 @@ def _detect_part(args) -> list:
     parallel.write_run(Path(fp_out), fps, cfg.spill_compress)
     if ipp is not None:
         ipp.close(Path(fp_out).parent / f"ips{part:05d}.run", cfg.spill_compress)
+    parallel.write_run(Path(fp_out).parent / f"traffic{part:05d}.run", [site.to_tuple()],
+                       cfg.spill_compress)
     if motifs is not None:
         for sh, recs in enumerate(motifs):
             if recs:
@@ -845,7 +856,7 @@ def _rollup_cols(a, d: dict):
     return (seq, lts, sys.intern(post) if post else None, _top_host(a))
 
 
-def _session_cls(d: dict, cx, pat, cfg, tctx: dict) -> tuple[int, int]:
+def _session_cls(d: dict, cx, pat, cfg, tctx: dict) -> tuple[int, int, int]:
     """The packed classification of a session from its fingerprint dict (features, signals),
     CISA summary and pattern columns: attack tier on basis "signals" (DESIGN.md 13.14 E.1);
     and the packed reaction-to-failures result (react.pack)."""
@@ -857,7 +868,8 @@ def _session_cls(d: dict, cx, pat, cfg, tctx: dict) -> tuple[int, int]:
                           basis="signals", outcome=attack_outcome({"signals": sigs, "features": feats}),
                           completeness=comp, cx=cisa.anomaly_cisa(cx) if cx else None,
                           referer_logged=bool(tctx.get("referer")))
-    return classify.pack(c, comp["tc"]), react.pack(c["execution"].get("react"))
+    rb = c["execution"].get("react")
+    return classify.pack(c, comp["tc"]), react.pack(rb), react.pack_s(rb)
 
 
 def _edge_dict(e) -> dict:
@@ -1106,11 +1118,12 @@ def _detect(run, aggs_by_part, parts, work, state, batch, stats, window, n_reque
         lv = lives[j_of[a["session_id"]]]
         lv.cls = classify.pack(c, c["completeness"]["tc"])
         lv.rx = react.pack(c["execution"].get("react"))
+        lv.sx = react.pack_s(c["execution"].get("react"))
     tally = classify.tally_new()
     rtally = react.tally_new()
     for x in lives:
         classify.tally_add(tally, x.cls)
-        react.tally_add(rtally, x.rx)
+        react.tally_add(rtally, x.rx, x.sx)
     scores = [s for s in nn if s > -1.0] if not empty else []
     report = {
         "webprint": __version__,
@@ -1164,6 +1177,18 @@ def _detect(run, aggs_by_part, parts, work, state, batch, stats, window, n_reque
         window=window, state=state, report=report, stats=stats, targeted=target is not None,
         compared=not cold)
     prog.put("addresses", len((report.get("ips") or {}).get("rows") or ()))
+    # traffic features (design 0.1.7 section 4): the partitions' partials, in partition order
+    site = traffic.SiteAcc(window, cfg)
+    for i in range(len(parts)):
+        sp = work / f"traffic{i:05d}.run"
+        if sp.exists():
+            for t in parallel.read_run(sp):
+                site.merge_tuple(t)
+    report["traffic"] = site.report(cfg, baseline=not cold)
+    for row in (report.get("ips") or {}).get("rows") or ():
+        tr = site.ip_row(row.get("ip") or "")
+        if tr is not None:
+            row["traffic"] = tr
     cisa.report_final(report["cisa"])
     prog.step("results", total=len(lives) if detail else len(anomalies),
               unit="sessions" if detail else "anomalies")
@@ -1526,6 +1551,10 @@ def _results(lives, types, nn, nn_row, own, tops, member, clusters, Q, fps, stor
                     "signals": [_signal_out(s) for s in fpd.get("signals", ())],
                     "fingerprint": Fingerprint.from_dict(fpd).text if fpd else "",
                     "edges": fpd.get("edges", []),
+                    "traffic": traffic.compact(
+                        (fpd.get("features") or {}).get("traffic"),
+                        react.pv_state(((fpd.get("features") or {}).get("react") or {})
+                                       .get("payload"))),
                     "neighbours": {"any": ns,
                                    "same_entity": [n for n in ns if n["entity"] == x.entity],
                                    "other_entities": [n for n in ns if n["entity"] != x.entity]},

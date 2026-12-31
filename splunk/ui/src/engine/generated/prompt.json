@@ -85,6 +85,10 @@
   "classification"
  ],
  "max_list": 50,
+ "no_llm_features": [
+  "react",
+  "traffic"
+ ],
  "query_value": "([?&][^=&#\\s\\\"]+)=[^&#\\s\\\"]*",
  "react_prefix": "failure-conditioned reaction pattern",
  "react_withheld": "behavioural reaction evidence (details withheld)",
@@ -122,5 +126,10 @@
   "CLUSTER",
   "OUTLIER",
   "PATTERN"
+ ],
+ "withheld_prefixes": [
+  "failure-conditioned reaction pattern",
+  "varied payload structure",
+  "attack payloads follow one"
  ]
 }

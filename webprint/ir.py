@@ -97,7 +97,7 @@ WEB_FIELDS: dict[str, tuple[str, ...]] = {
              "webprintquerydigest"),
     "app": ("time", "resourceid", "cip", "cshost", "csmethod", "csuristem", "csuriquery",
             "scstatus", "scsubstatus", "timetaken", "csbytes", "scbytes", "useragent", "referer",
-            "csusername", "result", "computername", "sport", "webprintquerydigest"),
+            "csusername", "result", "computername", "sport", "cookie", "webprintquerydigest"),
     "agw": ("time", "resourceid", "transactionid", "httpmethod", "httpversion", "requesturi",
             "requestquery", "originalrequesturiwithargs", "host", "originalhost", "useragent",
             "clientip", "httpstatus", "serverstatus", "receivedbytes", "sentbytes", "timetaken",
@@ -111,7 +111,8 @@ WEB_TYPES: dict[str, dict[str, str]] = {
     "afd": {"resourceid": "rid", "isreceivedfromclient": "bool"},
     "waf": {"resourceid": "rid", "details": "matches"},
     "apim": {"resourceid": "rid", "requestheaders": "headers", "lasterror": "lasterror"},
-    "app": {"resourceid": "rid"},
+    # present: "1" when the Cookie column has a value, never the cookie (design 0.1.7 4.3)
+    "app": {"resourceid": "rid", "cookie": "present"},
     "agw": {"resourceid": "rid"},
     # agwdata: only details.data (the matched data, redacted by the parser) leaves Splunk; the
     # message, file and line do not (review R8)
@@ -282,23 +283,36 @@ def _coalesce_get(d: dict, *names: str):
     return None
 
 
+def _present(x) -> str:
+    """"1" for a header value that is there, "" for none (parser._hval / _str: a missing
+    placeholder or an empty list is none)."""
+    return "1" if parser._hval(x) else ""
+
+
 def _reduce_headers(v) -> str:
-    """The four kept request headers of an APIM header object (dict, JSON text, or a list of
-    {name, value}) as [[name, value], ...] in their order; '' when none."""
+    """The request headers of an APIM header object (dict, JSON text, or a list of {name,
+    value}) as [[name, value], ...] in their order: the four kept headers with their values,
+    every other header with "1" (a value) or "" (none) - names and presence only (design
+    0.1.7 section 4.3); '' when none."""
     h = _maybe_json(v)
     pairs = []
     if isinstance(h, dict):
         for k, x in h.items():
-            if type(k) is str and k.lower() in KEEP_HEADERS:
-                pairs.append([k, x])
+            if type(k) is str:
+                pairs.append([k, x] if k.lower() in KEEP_HEADERS else [k, _present(x)])
     elif isinstance(h, list):
         for d in h:
             if not isinstance(d, dict):
                 continue
             n = _coalesce_get(d, "name", "Name")
-            if type(n) is str and n.lower() in KEEP_HEADERS:
-                pairs.append([n, _coalesce_get(d, "value", "Value")])
+            if type(n) is str:
+                x = _coalesce_get(d, "value", "Value")
+                pairs.append([n, x] if n.lower() in KEEP_HEADERS else [n, _present(x)])
     return _compact(pairs) if pairs else ""
+
+
+def _reduce_present(v) -> str:
+    return "1" if parser._str(v) else ""
 
 
 def _reduce_matches(v) -> str:
@@ -343,6 +357,7 @@ def _reduce_rid(v) -> str:
 
 
 _REDUCERS = {"rid": _reduce_rid, "headers": _reduce_headers, "matches": _reduce_matches,
+             "present": _reduce_present,
              "agwdata": _reduce_agwdata,
              "lasterror": _reduce_lasterror, "targets": _reduce_targets}
 
@@ -477,7 +492,7 @@ _BOOLS = {"true": True, "false": False}
 
 
 def _decode(t: str, s: str):
-    if t == "rid" or t == "lastseg":
+    if t == "rid" or t == "lastseg" or t == "present":
         return s
     if t == "bool":
         return _BOOLS.get(s.lower(), s)
@@ -810,6 +825,15 @@ def _spl_in(expr: str, values: Sequence[str]) -> str:
 _SPL_HEADERS = _spl_in("lower(wp_hk)", KEEP_HEADERS)
 
 
+def _spl_present(x: str, yes: str = '"1"', no: str = '""') -> str:
+    """SPL: `yes` when the value x is there (not null, not empty, not a missing placeholder,
+    not an empty JSON array: parser._hval / _str), else `no`. Names and presence only
+    (design 0.1.7 section 4.3); the string form of a JSON value is compared."""
+    v = f'("" . {x})'
+    miss = ", ".join(_spl_str(m) for m in sorted(parser._MISSING) + ["[]"])
+    return f"if(isnull({v}) OR in({v}, {miss}), {no}, {yes})"
+
+
 def _spl_x_value(slot: Slot) -> str:
     d, keys, low = ("wp_xp", "wp_xk", "wp_xl") if slot.level == "p" else \
                    ("wp_rec", "wp_rk", "wp_rl")
@@ -927,11 +951,15 @@ def spl(table: dict | None = None) -> dict[str, str]:
              'wp_hl=if(cat=="apim" AND substr(ltrim(wp_t1), 1, 1)=="[", json_array_to_mv(wp_t1), '
              'null()) '
              f'| eval wp_hp=mvappend(mvmap(wp_hk, if({_SPL_HEADERS}, '
-             'json_array(wp_hk, json_extract(wp_t1, wp_hk)), null())), '
+             'json_array(wp_hk, json_extract(wp_t1, wp_hk)), '
+             f'json_array(wp_hk, {_spl_present("json_extract(wp_t1, wp_hk)")}))), '
              'mvmap(wp_hl, if(' + _spl_in('lower(coalesce(json_extract(wp_hl, "name"), '
                                           'json_extract(wp_hl, "Name")))', KEEP_HEADERS) +
              ', json_array(coalesce(json_extract(wp_hl, "name"), json_extract(wp_hl, "Name")), '
-             'coalesce(json_extract(wp_hl, "value"), json_extract(wp_hl, "Value"))), null())))')
+             'coalesce(json_extract(wp_hl, "value"), json_extract(wp_hl, "Value"))), '
+             'json_array(coalesce(json_extract(wp_hl, "name"), json_extract(wp_hl, "Name")), '
+             + _spl_present('coalesce(json_extract(wp_hl, "value"), '
+                            'json_extract(wp_hl, "Value"))') + '))))')
 
     def web_slot(cat: str, f: str) -> str:
         t = WEB_TYPES[cat].get(f)
@@ -943,6 +971,8 @@ def spl(table: dict | None = None) -> dict[str, str]:
             return 'coalesce(json_extract(wp_t1, "data"), json_extract(wp_t1, "Data"))'
         if t == "headers":
             return 'if(isnull(wp_hp), null(), "[" . mvjoin(wp_hp, ",") . "]")'
+        if t == "present":
+            return _spl_present(_spl_web_value(f), '"1"', "null()")
         if t == "lasterror":
             return ('if(isnull(wp_t2), null(), json_object("reason", '
                     'coalesce(json_extract(wp_t2, "reason"), json_extract(wp_t2, "Reason")), '

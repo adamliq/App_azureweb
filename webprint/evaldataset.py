@@ -61,7 +61,19 @@ def _react(a: dict) -> dict:
         b = rx.get(k) or {}
         sub[letter] = {"state": b.get("state"), "missing": list(b.get("missing") or ()),
                        "contra": list(b.get("contra") or ())}
+    pv = rx.get("payload") or {}
+    # S, varied payload structure (design 0.1.7 section 5.3): state, reason and counts only
+    sub["S"] = {"state": pv.get("state"), "missing": list(pv.get("missing") or ()),
+                "reason": pv.get("reason"), "n": pv.get("n"), "distinct": pv.get("distinct"),
+                "react": pv.get("react"), "tied": pv.get("tied"), "slot": pv.get("slot")}
+    tr = (a.get("features") or {}).get("traffic") or {}
+    ua = tr.get("ua") or {}
+    hp = tr.get("hpp") or {}
     return {"family": rx.get("family"), "effect": rx.get("effect"), "sub": sub,
+            "traffic": {"ua_distinct": ua.get("distinct"), "ua_state": ua.get("state"),
+                        "ua_missing": list(ua.get("missing") or ()),
+                        "hpp_requests": hp.get("requests"),
+                        "hpp_conflicting": hp.get("conflicting")},
             "primary": ex.get("primary"), "ai": ex.get("ai"),
             "labels": sorted(f"{x.get('label')}:{x.get('confidence')}"
                              for x in ex.get("labels") or ())}
