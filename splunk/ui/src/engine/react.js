@@ -3,12 +3,13 @@
 //
 // Three sub-signals, each with a state from fired | band | not_fired | contra | missing:
 // think (T, the pause after a WAF block or 403, else after 404 / other 4xx and APIM key errors,
-// in the 1-10 s band with moderate variation and a faster reaction to successes), rephrase (P, a
-// new payload shape on the route family after a WAF block) and follow (F, 1-3 new parameter
-// names after a request-shape error). The family fires on two of three with no contra. It is
-// observed client behaviour, never proof: it only raises an already corroborated ai_suspected
-// from low to medium (classify.execution), never creates one, and never changes a score,
-// verdict or campaign.
+// in the 1-10 s band with moderate variation and a faster reaction to successes while failures
+// are slower: the failure contrast), rephrase (P, a new payload shape on the route family after a
+// WAF block) and follow (F, 1-3 new parameter names after a request-shape error). The family
+// fires on two of three with no contra. It is observed client behaviour, never proof: alone (on
+// an adaptive session) it gives ai_suspected at low ("behaviour only"), and it raises a
+// corroborated low to medium (classify.execution, ai_reaction_mode "raise"; "strict" only
+// raises); it never changes a score, verdict or campaign.
 //
 // Pure functions of xm.react and a few metrics; comparisons, integer sums, + - * / and sqrt, then
 // pyRound, as xmetrics.js. The packed per-session form is two uint32 words [lo, hi] here (one
@@ -47,7 +48,7 @@ export const MISSING_TEXT = {
   good_bot: "a verified good bot",
   no_waf: "no WAF log for this address's requests: blocks are seen as 403 only, no rule ids",
   no_host_telemetry: "AI tooling recorded needs Defender process telemetry (mde_proc) joined to the campaign; none joined for this address",
-  no_external_corroborator: "reaction signals fired; no external corroborator, so no AI tier",
+  no_external_corroborator: "reaction signals fired, but no external corroborator: behaviour alone supports AI assistance suspected at low at most",
 };
 export const NOTE = "observed client behaviour; not proof of AI involvement";
 // bit offsets of the packed form (react.PACK): st..tn in the low word, rp, fo, miss in the high word
@@ -58,9 +59,10 @@ const TS = { missing: 0, not_fired: 1, band: 2, fired: 3, script: 4, fixed: 5, h
 const T_OF = ["missing", "not_fired", "band", "fired", "script", "fixed", "human", "backoff"];
 const PF = { missing: 0, not_fired: 1, fired: 2, contra: 3 };
 const PF_OF = ["missing", "not_fired", "fired", "contra"];
-const EFF = { none: 0, raised: 1, capped: 2 };
-const EFF_OF = ["none", "raised", "capped"];
+const EFF = { none: 0, raised: 1, capped: 2, behaviour_only: 3 };
+const EFF_OF = ["none", "raised", "capped", "behaviour_only"];
 export const BIN_EDGES = [0.25, 0.5, 1.0, 2.0, 4.0, 7.0, 10.0, 20.0, 60.0];
+export const SAMPLES = 32; // reactions sampled per pool (xmetrics REACT_SAMPLES): median_s, p10, p90
 
 const r_ = (x, n) => pyRound(x, n);
 const fget = (m, k) => (m instanceof Map ? m.get(k) : m == null ? undefined : m[k]);
@@ -128,7 +130,7 @@ function think(rx, feats, cfg) {
   const blk = nn(pools.block), err = nn(pools.error);
   const mn = Math.trunc(cfg.react_min_n);
   const out = { state: "missing", reason: null, pool: null, n: 0, median_s: null, p10_s: null, p90_s: null,
-    cv: null, llm_share: null, ok_n: 0, ok_fast_share: null, overlap: 0, retries_excluded: 0, no_latency: 0,
+    median_lo_s: null, median_hi_s: null, cv: null, llm_share: null, fail_fast_share: null, ok_n: 0, ok_fast_share: null, overlap: 0, retries_excluded: 0, no_latency: 0,
     missing: [] };
   if (blk === null && err === null) {
     out.reason = "few_failures";
@@ -170,6 +172,12 @@ function think(rx, feats, cfg) {
   const h = p.hist;
   const llm = h[3] + h[4] + h[5] + h[6];
   out.llm_share = r_(llm / n, 3);
+  out.fail_fast_share = r_((h[0] + h[1] + h[2]) / n, 3);
+  // the median over all reactions, as a histogram bin (the sampled median_s covers the
+  // first SAMPLES per pool only)
+  const fb = medianBin(h, n);
+  out.median_lo_s = fb === 0 ? 0.0 : BIN_EDGES[fb - 1];
+  out.median_hi_s = fb < BIN_EDGES.length ? BIN_EDGES[fb] : null;
   // a contra in any pool with enough reactions vetoes (R10), except the error pool's
   // machine-speed answer to 404s and other 4xx when the block pool is the one evaluated
   let contra = rx.backoff ? "backoff" : null;
@@ -195,11 +203,17 @@ function think(rx, feats, cfg) {
       return out;
     }
     const fast = okh[0] + okh[1] + okh[2];
+    const ffast = h[0] + h[1] + h[2];
     const okb = medianBin(okh, okN);
-    const fb = medianBin(h, n);
     const loFail = fb === 0 ? 0.0 : BIN_EDGES[fb - 1];
     const hiOk = okb < BIN_EDGES.length ? BIN_EDGES[okb] : null;
-    if (fast >= cfg.react_ok_fast_share * okN || (hiOk !== null && loFail >= cfg.react_contrast * hiOk)) out.state = "fired";
+    // the contrast: successes answered under 1 s while the failures are slower (their median in
+    // a higher bin, and a clear gap between the two sub-second shares), or the failure median at
+    // least react_contrast x the success median. A tool that sleeps the same way after every
+    // request, whatever the outcome, shows no contrast (R-a)
+    if ((fast >= cfg.react_ok_fast_share * okN && fb > okb
+         && fast * n - ffast * okN >= cfg.react_fast_gap * okN * n)
+        || (hiOk !== null && loFail >= cfg.react_contrast * hiOk)) out.state = "fired";
     else {
       out.state = "band";
       out.reason = "pauses_after_successes";
@@ -389,7 +403,7 @@ export function contraOf(c) {
 // --- report.classify.counts.react -------------------------------------------------------------
 
 export function tallyNew() {
-  return { assessed: 0, family: 0, partial: 0, think: 0, rephrase: 0, follow: 0, raised: 0,
+  return { assessed: 0, family: 0, partial: 0, think: 0, rephrase: 0, follow: 0, raised: 0, behaviour_only: 0,
     contra: Object.fromEntries(CONTRAS.map((c) => [c, 0])) };
 }
 
@@ -403,12 +417,13 @@ export function tallyAdd(t, lo, hi) {
   if (c.P === "fired") t.rephrase++;
   if (c.F === "fired") t.follow++;
   if (c.eff === "raised") t.raised++;
+  else if (c.eff === "behaviour_only") t.behaviour_only++;
   for (const k of contraOf(c)) t.contra[k]++;
 }
 
 export const ECHO_KEYS = ["react_min_n", "react_script_s", "react_llm_max_s", "react_llm_share",
   "react_cv_min", "react_cv_max", "react_ok_min", "react_ok_fast_share",
-  "react_contrast", "react_lat_ambig_s", "react_backoff_lo", "react_backoff_hi",
+  "react_fast_gap", "react_contrast", "react_lat_ambig_s", "react_backoff_lo", "react_backoff_hi",
   "react_rephrase_window_s", "react_rephrase_min", "react_rephrase_share",
   "react_follow_window_s", "react_follow_new_max", "react_follow_min",
   "react_follow_share", "react_mining_min", "react_apim_validation",

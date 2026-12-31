@@ -12,7 +12,7 @@ import { TABLES, sourceLabel, SOURCE_NOTE, EXEC_LABEL, TIER_LABEL, UNKNOWN_REASO
 /** "Reaction pattern: N sessions (pause n, rephrase n, follow n); raised AI suspicion in k" (DESIGN.md 30) */
 export function reactLine(rc) {
   if (!rc || typeof rc !== "object") return null;
-  return `Reaction pattern: ${fmtNum(rc.family ?? 0)} of ${fmtNum(rc.assessed ?? 0)} assessed sessions (pause ${fmtNum(rc.think ?? 0)}, rephrase ${fmtNum(rc.rephrase ?? 0)}, follow ${fmtNum(rc.follow ?? 0)}); raised AI suspicion in ${fmtNum(rc.raised ?? 0)}`;
+  return `Reaction pattern: ${fmtNum(rc.family ?? 0)} of ${fmtNum(rc.assessed ?? 0)} assessed sessions (pause ${fmtNum(rc.think ?? 0)}, rephrase ${fmtNum(rc.rephrase ?? 0)}, follow ${fmtNum(rc.follow ?? 0)}); raised AI suspicion in ${fmtNum(rc.raised ?? 0)}${rc.behaviour_only ? `; AI suspected at low from behaviour only in ${fmtNum(rc.behaviour_only)}` : ""}`;
 }
 
 function ClassificationCard({ cl, onCell, onReact }) {

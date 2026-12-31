@@ -281,6 +281,13 @@ export const REACT_SUB_NOTE = {
 };
 export const REACT_STATE_WORD = { fired: "fired", not_fired: "not fired", band: "not fired", contra: "contradicted", missing: "missing" };
 export const REACT_NOTE = "observed client behaviour; not proof of AI involvement";
+/** An ai_suspected at low from the reaction signals alone (no external corroborator) */
+export const BEHAVIOUR_ONLY = "behaviour only";
+/** "AI assistance suspected (low, behaviour only)" | "AI assistance suspected (medium)" | "AI involvement unconfirmed" */
+export function aiStateText(ai, conf = null, behaviourOnly = false) {
+  const c = conf && behaviourOnly && !String(conf).includes(BEHAVIOUR_ONLY) ? `${conf}, ${BEHAVIOUR_ONLY}` : conf;
+  return `${AI_LABEL[ai] || ai}${c ? ` (${c})` : ""}`;
+}
 export const AIFID_TOOLING_LINE = "AI tooling recorded needs host telemetry (Defender) joined to the campaign.";
 export const AIFID_TOOLING_JOINED = "Host process telemetry is joined for this campaign and recorded no AI tooling.";
 /** The AI corroborators' texts, from the engine's rule table (classify_rules.CORROBORATOR) */
@@ -295,6 +302,13 @@ const REACT_POOL = { block: "WAF blocks or 403s", error: "404s and other request
 const rnum = (v, d = 2) => (typeof v === "number" && Number.isFinite(v) ? String(Math.round(v * 10 ** d) / 10 ** d) : "n/a");
 const rpct = (v) => (typeof v === "number" && Number.isFinite(v) ? `${Math.round(v * 100)}%` : "n/a");
 const rcnt = (v) => (typeof v === "number" && Number.isFinite(v) ? v.toLocaleString("en-US") : "0");
+/** The median pause over all reactions: exact while every reaction was sampled (32), else the
+ * histogram bin it falls in, so it agrees with the 1-10 s share beside it (engine/aifid.js) */
+function reactMedian(x) {
+  const lo = x.median_lo_s ?? null, hi = x.median_hi_s ?? null;
+  if ((x.n || 0) <= 32 || lo === null) return `${rnum(x.median_s)} s`;
+  return hi === null ? `over ${rnum(lo)} s` : `${rnum(lo)}\u2013${rnum(hi)} s`;
+}
 /** One session's reaction block (classification.execution.react) as three evidence lines:
  * [{id, label, state, word, text}]. Counts, seconds and shares only (no value of a request). */
 export function reactLines(rx, missingText = null) {
@@ -308,8 +322,8 @@ export function reactLines(rx, missingText = null) {
     if (st === "contra") text = REACT_CONTRA_TEXT[x.reason] || "contradicted";
     else if (st === "missing") text = (x.missing || []).map((c) => (missingText ? missingText(c, rx) : c)).join("; ") || "not measured";
     else if (id === "think") {
-      text = `Paused ${rnum(x.median_s)} s (${x.n > 32 ? "median of the first 32" : "median"}, ${rcnt(x.n)} ${REACT_POOL[x.pool] || "failures"}; ${rpct(x.llm_share)} in 1\u201310 s; CV ${rnum(x.cv, 3)})`
-        + (x.ok_n ? `; ${rpct(x.ok_fast_share)} of ${rcnt(x.ok_n)} reactions to successes under 1 s` : "")
+      text = `Median pause ${reactMedian(x)} (${rcnt(x.n)} ${REACT_POOL[x.pool] || "failures"}; ${rpct(x.llm_share)} in 1\u201310 s; CV ${rnum(x.cv, 3)})`
+        + (x.ok_n ? `; under 1 s: ${rpct(x.ok_fast_share)} of ${rcnt(x.ok_n)} reactions to successes, ${rpct(x.fail_fast_share)} after failures` : "")
         + (st === "band" ? (x.reason === "pauses_after_successes" ? "; but also after successes" : "; too few successes to compare") : "");
     } else if (id === "rephrase") {
       text = x.basis === "waf_rule_shift" ? `The WAF rule changed within the rule group on ${rcnt(x.rule_shift)} of ${rcnt(x.after_block)} blocked retries`
@@ -332,7 +346,7 @@ export function aiFidelityCell(row, conf = null) {
   const word = { unconfirmed: "unconfirmed", suspected: "suspected", confirmed: "tooling recorded" }[ai] || ai;
   const rank = ({ unconfirmed: 0, suspected: 1, confirmed: 2 }[ai] ?? 0) * 10 + n;
   const contra = Object.entries(rx.contra || {}).filter(([, v]) => v > 0).map(([k]) => k);
-  const parts = [`${AI_LABEL[ai] || ai}${conf ? ` (${conf})` : ""}`];
+  const parts = [aiStateText(ai, conf)];
   if (!rx.sessions) parts.push("reaction to failures: no session assessed");
   else {
     parts.push(`reaction to failures in ${rx.sessions} assessed session(s): ${n ? fired.map((k) => REACT_SUB_LABEL[k].toLowerCase()).join(", ") : "no signal fired"}`);

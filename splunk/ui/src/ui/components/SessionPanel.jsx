@@ -5,7 +5,7 @@ import { VirtualTable } from "./VirtualTable.jsx";
 import { PatternEvidence } from "./Explain.jsx";
 import { fmtNum, fmtScore, fmtTime, fmtBytes, fmtDur, plural } from "../format.js";
 import { sigLabel, stageLabel, fullChainLabel, OUTCOME_LABEL, AXIS_NOTE, EXEC_NOTE, EXEC_METRICS, TC_CAP_NOTE,
-  EXEC_LABEL, AI_LABEL, UNKNOWN_REASON_LABEL, TIER_LABEL, CLAIMS_NOTE, CLASSIFY_NOTE, claimsText, tcInputLabel } from "../labels.js";
+  EXEC_LABEL, aiStateText, UNKNOWN_REASON_LABEL, TIER_LABEL, CLAIMS_NOTE, CLASSIFY_NOTE, claimsText, tcInputLabel } from "../labels.js";
 import { rawEventsSpl } from "../env.js";
 import { CisaBadge, CisaSection } from "./CisaBadge.jsx";
 import { ReactionBlock } from "./AiFidelity.jsx";
@@ -80,7 +80,7 @@ function Classification({ c }) {
         <div class="wp-cls-box" data-testid="session-execution">
           <div class="wp-small wp-muted">Execution</div>
           <div><b>{EXEC_LABEL[ex.primary] || ex.primary}</b>{ex.unknown_reason ? <span class="wp-small wp-muted"> ({UNKNOWN_REASON_LABEL[ex.unknown_reason] || ex.unknown_reason})</span> : ""}</div>
-          <div class="wp-small">{AI_LABEL[ex.ai] || ex.ai}</div>
+          <div class="wp-small">{aiStateText(ex.ai, ex.ai === "suspected" ? (ex.labels || []).find((l) => l.label === "ai_suspected")?.confidence : null, ex.react?.effect === "behaviour_only")}</div>
         </div>
       </div>
       {ex.labels?.map((l) => (

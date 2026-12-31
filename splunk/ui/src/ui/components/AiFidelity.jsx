@@ -7,7 +7,7 @@
 import { useContext } from "preact/hooks";
 import { Ctx } from "../app.jsx";
 import { Card, useAsync } from "./basic.jsx";
-import { AI_LABEL, REACT_SUB_LABEL, REACT_SUB_NOTE, REACT_NOTE, AIFID_TOOLING_LINE, AIFID_TOOLING_JOINED, CORR_LABEL, HIFI_FAMILY_SHORT, BLOCKLIST_LABEL, reactLines, sentence } from "../labels.js";
+import { aiStateText, REACT_SUB_LABEL, REACT_SUB_NOTE, REACT_NOTE, AIFID_TOOLING_LINE, AIFID_TOOLING_JOINED, CORR_LABEL, HIFI_FAMILY_SHORT, BLOCKLIST_LABEL, reactLines, sentence } from "../labels.js";
 import { MISSING_TEXT } from "../../engine/react.js";
 const MARK = { fired: "\u2713", not_fired: "\u2013", contra: "\u2715", missing: "?" };
 
@@ -21,9 +21,10 @@ export function StateItem({ state, word, label, text, note }) {
   );
 }
 
-/** "AI involvement unconfirmed · highest reachable from web logs: medium" */
+/** "AI involvement unconfirmed · highest reachable from web logs: medium",
+ * "AI assistance suspected (low, behaviour only) · ..." */
 export function aifHeader(x) {
-  const ai = `${AI_LABEL[x.ai] || x.ai}${x.confidence ? ` (${x.confidence})` : ""}`;
+  const ai = aiStateText(x.ai, x.confidence, x.ai === "suspected" && x.effect === "behaviour_only");
   return x.ceiling === "high" ? `${ai} \u00b7 recorded by host telemetry` : `${ai} \u00b7 highest reachable from web logs: medium`;
 }
 
@@ -98,6 +99,7 @@ export function ReactionBlock({ rx, corroborators = [] }) {
       {fam === "not_assessed" ? <div class="wp-small wp-muted">Not assessed{rx.reason ? `: ${MISSING_TEXT[rx.reason] || rx.reason}` : ""}.</div>
         : <ul class="wp-aif-list">{lines.map((l) => <StateItem key={l.id} state={l.state === "band" ? "not_fired" : l.state} word={l.word} label={l.label} note={REACT_SUB_NOTE[l.id]} text={l.text} />)}</ul>}
       {rx.effect === "raised" && <div class="wp-small" data-testid="session-react-raised">Raised to medium by the reaction pattern and {corroborators.length ? corroborators.map((c) => CORR_LABEL[c] || c).join(", ") : "an external corroborator"}.</div>}
+      {rx.effect === "behaviour_only" && <div class="wp-small" data-testid="session-react-alone">AI assistance suspected at low from this pattern alone (behaviour only): no external corroborator. Medium needs one.</div>}
       {rx.effect === "capped" && <div class="wp-small wp-muted">The reaction pattern would raise the AI confidence, but telemetry completeness caps it.</div>}
       <div class="wp-small wp-muted">Family: {fam.replace("_", " ")}; {REACT_NOTE}.</div>
     </div>

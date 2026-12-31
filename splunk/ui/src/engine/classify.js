@@ -269,7 +269,9 @@ export function execution(features, signals, cfg, { completeness = null, cx = nu
       evidence: items.map((t) => ({ k: "tooling", v: t.source })).slice(0, R.evidence_max) });
   }
   // the reaction-to-failures family (DESIGN.md 30): vetoed by an interactive or mixed behaviour
-  // primary; never a corroborator, it only raises a corroborated low to medium
+  // primary; never a corroborator (not counted in k). Mode "raise": alone it gives a
+  // behaviour-only low, with one corroborator it raises low to medium; "strict": only the raise;
+  // "off": no effect
   const rb = get(features, "react");
   const react = rb !== null && typeof rb === "object" && !Array.isArray(rb) ? clone(rb) : null;
   if (react !== null && reason === null && react.family !== "not_assessed") {
@@ -279,20 +281,24 @@ export function execution(features, signals, cfg, { completeness = null, cx = nu
       react.reason = "interactive";
     }
   }
-  const rf = react !== null && react.family === "fired" && cfg.ai_reaction_mode === "raise";
+  const mode = cfg.ai_reaction_mode;
+  const rf = react !== null && react.family === "fired" && (mode === "raise" || mode === "strict");
   const ad = labels.get("adaptive");
   if (ad && rank(ad.confidence) >= 2) {
     const cor = corroborators(cx, ja4Common, campaignAi, analyst, direct);
-    if (cor.length) {
-      let conf = cor.length >= 2 ? "medium" : "low";
+    const alone = rf && !cor.length && mode === "raise";
+    if (cor.length || alone) {
+      // behaviour only: never above react_alone_max (low)
+      let conf = alone ? R.react_alone_max : cor.length >= 2 ? "medium" : "low";
       const raised = rf && cor.length === 1;
       if (raised) conf = "medium";
       conf = cap(cap(conf, R.max_confidence.ai_suspected), c0);
       if (raised && react !== null) react.effect = conf === "medium" ? "raised" : "capped";
+      if (alone && react !== null) react.effect = "behaviour_only";
       const because = cor.map((c) => R.corroborator[c]);
       const evidence = cor.map((c) => ({ k: "corroborator", v: c }));
       if (rf) {
-        because.push(R.react_text.replaceAll("{signals}", firedSubs(react).map((k) => R.react_names[k]).join(", ")));
+        because.push((alone ? R.react_alone_text : R.react_text).replaceAll("{signals}", firedSubs(react).map((k) => R.react_names[k]).join(", ")));
         evidence.push({ k: "reaction", v: letters(react) });
       }
       labels.set("ai_suspected", { label: "ai_suspected", confidence: conf, score: cor.length, groups: [],
@@ -438,9 +444,12 @@ export function setAttack(c, verdict, signals) {
   cset(c, "statement", statement(t, cget(c, "execution")));
 }
 
-/** classify.llm_clamp */
+/** classify.llm_clamp: a behaviour-only "AI assistance suspected" (low from the reaction signals
+ * alone, no corroborator) supports no attribution either */
 export function llmClamp(c, summary) {
-  if ((cget(c, "execution") || {}).ai === "unconfirmed" && summary && LLM_RE.test(summary)) cset(c, "llm_note", R.llm_note);
+  const ex = cget(c, "execution") || {};
+  const weak = ex.ai === "unconfirmed" || (ex.ai === "suspected" && (ex.react || {}).effect === "behaviour_only");
+  if (weak && summary && LLM_RE.test(summary)) cset(c, "llm_note", R.llm_note);
   else if (c instanceof Map) c.delete("llm_note");
   else delete c.llm_note;
 }

@@ -163,7 +163,7 @@ test("High fidelity: preset, Why and AI fidelity columns, downloads equal Python
     assert.equal(await page.textContent('[data-testid="ips-why"]'), "telemetryweb");
     const whyTitle = await page.getAttribute('.wp-vt-row [role=cell]:has([data-testid="ips-why"])', "title");
     assert.match(whyTitle, /^Post-compromise telemetry: outcome confirmed by host telemetry on 1 session \(campaign K0020\)\nWeb attack evidence: likely malicious/);
-    assert.match(await page.textContent('[data-testid="ips-aifid"]'), /^unconfirmed · 3\/3 signals$/);
+    assert.match(await page.textContent('[data-testid="ips-aifid"]'), /^suspected · low, behaviour only$/);
     // the three downloads, byte for byte against the Python CLI (the run id is the page's in the lookup)
     const got = {};
     for (const f of ["csv", "txt", "lookup"]) {
@@ -197,9 +197,10 @@ test("High fidelity: preset, Why and AI fidelity columns, downloads equal Python
     // Investigate: the AI-fidelity card of the two adaptive addresses
     await search(page, "198.51.100.160");
     await page.waitForSelector('[data-testid="inv-aifid"]');
-    assert.equal(await page.textContent('[data-testid="aif-head"]'), "AI involvement unconfirmed \u00b7 highest reachable from web logs: medium");
+    assert.equal(await page.textContent('[data-testid="aif-head"]'), "AI assistance suspected (low, behaviour only) \u00b7 highest reachable from web logs: medium");
     assert.equal(await page.locator('[data-testid="inv-aifid"] [data-testid="aif-fired"]').count(), 3);
-    assert.match(await page.textContent('[data-testid="inv-aifid"]'), /fired.*Pause after failures: paused 1\.53 s/s);
+    assert.match(await page.textContent('[data-testid="inv-aifid"]'), /fired.*Pause after failures: median pause 2-4 s after 67 WAF blocks or 403s/s);
+    assert.match(await page.textContent('[data-testid="aif-next"]'), /^Next: medium needs one external corroborator, one of: /);
     assert.match(await page.textContent('[data-testid="inv-aifid"]'), /missing.*AI tooling recorded needs Defender process telemetry/s);
     assert.match(await page.textContent('[data-testid="aif-hifi"]'), /^High fidelity: Does not qualify: [01] of 2 families/);
     assert.match(await page.textContent('[data-testid="aif-note"]'), /^Observed client behaviour; not proof of AI involvement\.$/);
@@ -214,7 +215,8 @@ test("High fidelity: preset, Why and AI fidelity columns, downloads equal Python
     await VIEWS[2][1](page);
     const sr = await page.textContent('[data-testid="session-react"]');
     assert.match(sr, /Reaction to failures/);
-    assert.match(sr, /fired.*Pause after failures: Paused 0\.68 s \(median of the first 32, 74 WAF blocks or 403s/s);
+    assert.match(sr, /fired.*Pause after failures: Median pause 2\u20134 s \(74 WAF blocks or 403s/s);
+    assert.match(sr, /AI assistance suspected at low from this pattern alone \(behaviour only\)/);
     assert.match(sr, /Rephrased after a WAF block: Rephrased 16 of 35 blocked attempts on 5 routes/);
     assert.match(sr, /Followed an error: Added a new parameter after 6 of 6/);
     assert.match(sr, /not proof of AI involvement/);
@@ -222,7 +224,7 @@ test("High fidelity: preset, Why and AI fidelity columns, downloads equal Python
     // Overview: the reaction line opens Anomalies filtered to the sessions whose family fired
     await page.click("#tab-overview");
     await page.waitForSelector('[data-testid="cls-react"]');
-    assert.match(await page.textContent('[data-testid="cls-react"]'), /^Reaction pattern: \d+ of \d+ assessed sessions \(pause \d+, rephrase \d+, follow \d+\); raised AI suspicion in \d+/);
+    assert.match(await page.textContent('[data-testid="cls-react"]'), /^Reaction pattern: \d+ of \d+ assessed sessions \(pause \d+, rephrase \d+, follow \d+\); raised AI suspicion in \d+; AI suspected at low from behaviour only in 2 /);
     await page.click('[data-testid="cls-react-open"]');
     await page.waitForSelector('[data-testid="anom-react-chip"]');
 

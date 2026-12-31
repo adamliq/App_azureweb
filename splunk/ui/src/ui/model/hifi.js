@@ -8,6 +8,7 @@
 import { evaluate, exportHifi, fileName, familiesOf, FAMILIES, FAMILY_NAME } from "../../engine/hifi.js";
 import { reasons as aifidReasons } from "../../engine/aifid.js";
 import { hasAllowlist } from "./allowlist.js";
+import { BEHAVIOUR_ONLY } from "../labels.js";
 
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 const rowsOf = (r) => (isObj(r?.ips) && Array.isArray(r.ips.rows) ? r.ips.rows : null);
@@ -74,7 +75,9 @@ export function hifiExport(r, { format = "csv", run = "", ...opts } = {}) {
   return { name: fileName(format, run), mime: format === "txt" ? "text/plain" : "text/csv", text, count, format };
 }
 
-/** The address -> highest ai_suspected / ai_confirmed confidence of its ip: anomalies (memoised) */
+/** The address -> highest ai_suspected / ai_confirmed confidence of its ip: anomalies (memoised).
+ * A behaviour-only low (reaction signals alone, no external corroborator) reads "low, behaviour
+ * only"; a corroborated label of the same confidence wins. */
 const confMemo = new WeakMap();
 const RANK = { low: 1, medium: 2, high: 3 };
 export function aiConfOf(r) {
@@ -86,7 +89,10 @@ export function aiConfOf(r) {
     const ip = a.entity.slice(3).split("|")[0];
     for (const l of a.classification?.execution?.labels || []) {
       if (l?.label !== "ai_suspected" && l?.label !== "ai_confirmed") continue;
-      if ((RANK[l.confidence] || 0) > (RANK[m.get(ip)] || 0)) m.set(ip, l.confidence);
+      const alone = l.label === "ai_suspected" && a.classification?.execution?.react?.effect === "behaviour_only";
+      const cur = m.get(ip);
+      const rk = RANK[l.confidence] || 0, rc = RANK[String(cur || "").split(",")[0]] || 0;
+      if (rk > rc || (rk === rc && !alone && cur !== l.confidence)) m.set(ip, alone ? `${l.confidence}, ${BEHAVIOUR_ONLY}` : l.confidence);
     }
   }
   confMemo.set(r, m);

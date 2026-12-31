@@ -7,6 +7,7 @@
 // what would raise it. Pure: it reads the report only. Texts carry counts, seconds and shares: no
 // address, host, route or anything derived from a query value.
 
+import R from "./generated/classify_rules.json" with { type: "json" };
 import { num } from "./classify.js";
 import * as RX from "./react.js";
 import { pyRoundInt } from "./pyfmt.js";
@@ -15,15 +16,20 @@ import { cmpStr } from "./pystr.js";
 export const AIFID_VERSION = 1;
 export const CORROBORATORS = ["intel", "campaign", "analyst", "ja4"];
 export const NOTE = RX.NOTE;
+const oneOf = (ids) => ids.map((c) => R.corroborator[c]).join("; ");
+// the corroborators in the order the texts list them (the closest to the address first)
+const COR_LIST = oneOf(["intel", "campaign", "analyst", "ja4"]);
 export const NEXT = {
   confirmed: "the highest tier: host telemetry recorded the tool; it does not prove the whole activity was autonomous",
   no_adaptive: "an AI tier needs adaptive automation at medium or above on observed evidence first",
-  k0: "low needs one external corroborator: an attributed CISA address, AI tooling recorded on the campaign by host telemetry, or an analyst label",
-  k0_rf: "low needs one external corroborator (an attributed CISA address, host tooling on the campaign, or an analyst label); with the reaction pattern it would then be medium",
+  k0: "low needs one external corroborator, one of: " + COR_LIST,
+  k0_rf: "low needs one external corroborator; with the reaction pattern it would then be medium. One of: " + COR_LIST,
+  k0_alone: "medium needs one external corroborator, one of: " + COR_LIST,
   k1: "medium needs a second corroborator, or the reaction pattern (pause, rephrase, follow) on the same session",
   capped: "telemetry completeness caps the confidence; more complete logs (millisecond times, status, latency, WAF) would lift the cap",
   medium: "medium is the most web logs support; AI tooling recorded needs Defender process telemetry joined to the campaign",
 };
+export const EFFECTS = ["none", "raised", "capped", "behaviour_only"];
 const CONF_RANK = { low: 1, medium: 2, high: 3 };
 const rank = (c) => (c ? CONF_RANK[c] || 0 : 0);
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -38,9 +44,15 @@ const secs = (x) => (x !== null && x !== undefined ? num(x) + " s" : "n/a");
 function thinkText(t) {
   const pool = { block: "WAF blocks or 403s", error: "404s and other request errors", both: "failures" }[t.pool] || "failures";
   const n = t.n || 0;
-  const med = n <= 32 ? "median" : "median of the first 32";
-  let txt = `paused ${secs(t.median_s)} (${med}) after ${num(n)} ${pool}; ${pct(t.llm_share)} in 1-10 s; CV ${num(t.cv ?? null)}`;
-  if (t.ok_n) txt += `; ${pct(t.ok_fast_share)} of reactions to successes under 1 s`;
+  // the median over all reactions: exact while every reaction was sampled, else the histogram
+  // bin it falls in (consistent with the 1-10 s share beside it)
+  const lo = t.median_lo_s ?? null, hi = t.median_hi_s ?? null;
+  let med;
+  if (n <= RX.SAMPLES || lo === null) med = secs(t.median_s);
+  else if (hi === null) med = `over ${num(lo)} s`;
+  else med = `${num(lo)}-${num(hi)} s`;
+  let txt = `median pause ${med} after ${num(n)} ${pool}; ${pct(t.llm_share)} in 1-10 s; CV ${num(t.cv ?? null)}`;
+  if (t.ok_n) txt += `; under 1 s: ${pct(t.ok_fast_share)} of reactions to successes, ${pct(t.fail_fast_share ?? null)} after failures`;
   return txt;
 }
 
@@ -105,7 +117,7 @@ export function reasons(report, ip, cfg = null) {
   const cl = row !== null && isObj(row.classify) ? row.classify : {};
   const anoms = anomsOf(report, ip);
   const ai = cl.ai || "unconfirmed";
-  let conf = null, adaptive = null, raised = false, capped = false;
+  let conf = null, adaptive = null, raised = false, capped = false, alone = false;
   const present = [];
   for (const a of anoms) {
     const ex = isObj(a.classification) && isObj(a.classification.execution) ? a.classification.execution : {};
@@ -121,6 +133,7 @@ export function reasons(report, ip, cfg = null) {
     if (rx !== null) {
       raised = raised || rx.effect === "raised";
       capped = capped || rx.effect === "capped";
+      alone = alone || rx.effect === "behaviour_only";
     }
   }
   const best = bestOf(anoms);
@@ -175,13 +188,14 @@ export function reasons(report, ip, cfg = null) {
   let nxt;
   if (ai === "confirmed") nxt = NEXT.confirmed;
   else if (!met) nxt = NEXT.no_adaptive;
-  else if (!present.length) nxt = rfAny ? NEXT.k0_rf : NEXT.k0;
+  else if (!present.length) nxt = conf !== null ? NEXT.k0_alone : rfAny ? NEXT.k0_rf : NEXT.k0;
   else if (capped) nxt = NEXT.capped;
   else if (conf === "medium") nxt = NEXT.medium;
   else nxt = NEXT.k1;
   return { version: AIFID_VERSION, ip, ai, confidence: conf, ceiling: ai === "confirmed" ? "high" : "medium",
     fired, not_fired: notFired, contra,
     corroborators: { present: CORROBORATORS.filter((c) => present.includes(c)), absent: CORROBORATORS.filter((c) => !present.includes(c)) },
-    precondition: { adaptive, met }, raised, missing, next: nxt, note: NOTE,
+    precondition: { adaptive, met }, raised,
+    effect: raised ? "raised" : capped ? "capped" : alone ? "behaviour_only" : "none", missing, next: nxt, note: NOTE,
     sessions: { assessed: rxr !== null ? (rxr.sessions ?? 0) : 0, family: rxr !== null ? (rxr.family ?? 0) : 0 } };
 }

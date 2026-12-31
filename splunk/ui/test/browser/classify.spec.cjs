@@ -158,10 +158,13 @@ test("classification: parity with the report, the matrix filters Anomalies, forc
     await page.waitForFunction((n) => new RegExp(`^Sessions \\(${n}\\)`).test(document.querySelector("main h2, main .wp-card h2, main section h2")?.textContent || ""), cl.counts.matrix.cells[ri][ci].toLocaleString("en-US"), { timeout: 20000 });
     assert.equal(await page.inputValue('[data-testid="anom-tier"]'), cl.counts.matrix.rows[ri]);
     assert.equal(await page.inputValue('[data-testid="anom-exec"]'), cl.counts.matrix.cols[ci]);
-    // Investigate: the statement of the riskiest session, with AI involvement unconfirmed
+    // Investigate: the statement of the riskiest session: AI assistance suspected at low from the
+    // reaction signals alone (behaviour only), never recorded or confirmed from web logs
     await search(page, "203.0.113.150");
     await page.waitForSelector('[data-testid="inv-statement"]');
-    assert.match(await page.textContent('[data-testid="inv-statement"]'), /AI involvement unconfirmed/);
+    const st = await page.textContent('[data-testid="inv-statement"]');
+    assert.match(st, /AI assistance suspected \(low: failure-conditioned reaction pattern: .*; behaviour only, observed, not proof\)/);
+    assert.doesNotMatch(st, /recorded|confirmed/);
     // Settings: the thresholds and their basis
     await page.click("#tab-settings");
     await page.waitForSelector('[data-testid="cls-config"]');

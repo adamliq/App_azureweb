@@ -1243,7 +1243,7 @@ test("two-axis classification in the views' models: anomalies, filters, lookup, 
   assert.ok(lk.sessions.columns.cls.every((c) => c && c.tier && c.p));
   const s = summarise(lk.sessions.columns);
   assert.ok(s.exec.length > 0 && s.tier);
-  assert.match(s.statement.text, /AI involvement (unconfirmed|suspected|recorded)/);
+  assert.match(s.statement.text, /AI (involvement (unconfirmed|suspected|recorded)|assistance suspected)/);
   for (const key of ["attack", "exec"]) {
     const a = m.lookup({ query: "203.0.113.0/24", limit: 5000, sort: { key, dir: "asc" } }).sessions.columns.session_id;
     assert.equal(new Set(a).size, a.length);
@@ -1404,10 +1404,14 @@ test("AI-fidelity texts: engine corroborator labels, the pause median, the allow
   assert.equal(CORR_LABEL.intel, "CISA-listed address on the direct peer");
   assert.match(CORR_LABEL.ja4, /^CISA-listed TLS fingerprint \(JA4\)/);
   for (const v of Object.values(CORR_LABEL)) assert.doesNotMatch(v, /threat intel/i);
-  // the pause median: of the first 32 samples when there were more
-  const rx = (n) => ({ think: { state: "fired", pool: "block", n, median_s: 0.68, llm_share: 0.73, cv: 0.712 } });
-  assert.match(reactLines(rx(74))[0].text, /^Paused 0\.68 s \(median of the first 32, 74 WAF blocks or 403s;/);
-  assert.match(reactLines(rx(32))[0].text, /^Paused 0\.68 s \(median, 32 WAF blocks or 403s;/);
+  // the pause median: over all reactions; the histogram bin when there were more than the 32
+  // sampled, so it agrees with the 1-10 s share beside it (R-b)
+  const rx = (n, lo = 2, hi = 4) => ({ think: { state: "fired", pool: "block", n, median_s: 0.68, median_lo_s: lo, median_hi_s: hi, llm_share: 0.73, cv: 0.712 } });
+  assert.match(reactLines(rx(74))[0].text, /^Median pause 2\u20134 s \(74 WAF blocks or 403s;/);
+  assert.match(reactLines(rx(74, 60, null))[0].text, /^Median pause over 60 s \(74 WAF blocks or 403s;/);
+  assert.match(reactLines(rx(32))[0].text, /^Median pause 0\.68 s \(32 WAF blocks or 403s;/);
+  // an older report without the bin keeps the sampled median
+  assert.match(reactLines({ think: { state: "fired", pool: "block", n: 74, median_s: 0.68 } })[0].text, /^Median pause 0\.68 s/);
   // the High-fidelity note's allow-list sentence: only with an applied list, per mode
   const h = { available: true, n: 1, considered: 623, near: 33, min: 2, hidden: 0 };
   const head = "1 of 623 listed addresses have at least two independent strong signal families (33 have one).";
@@ -1476,8 +1480,13 @@ test("High fidelity and AI fidelity in the app: the preset, the columns, the exp
   assert.match(whyTitle(page.rows[0].hifi), /^Post-compromise telemetry: .*\nWeb attack evidence: .*\nNote: CISA hits in client-written categories \(string, ua\)/s);
   assert.match(whyTitle(page.rows[0].hifi), /IP list: on the IP list$/);
   const r160 = m.ipRow({ ip: "198.51.100.160" }).row;
-  assert.equal(aiFidelityCell(r160).text, "unconfirmed \u00b7 3/3 signals");
-  assert.match(aiFidelityCell(r160).title, /not proof of AI involvement$/);
+  // reaction signals alone: AI assistance suspected at low, behaviour only (never "recorded")
+  assert.equal(r160.classify.ai, "suspected");
+  const p160 = m.ips({ q: "198.51.100.160", limit: 5 }).rows[0];
+  assert.equal(p160.ai_conf, "low, behaviour only");
+  assert.equal(aiFidelityCell(p160, p160.ai_conf).text, "suspected \u00b7 low, behaviour only");
+  assert.match(aiFidelityCell(p160, p160.ai_conf).title, /^AI assistance suspected \(low, behaviour only\);.*not proof of AI involvement$/);
+  assert.doesNotMatch(aiFidelityCell(p160, p160.ai_conf).text, /recorded|confirmed/);
   assert.equal(aiFidelityCell({ classify: { ai: "suspected", react: { sessions: 1, fired: { think: 1 } } } }, "low").text, "suspected \u00b7 low");
   assert.equal(aiFidelityCell({ classify: { ai: "unconfirmed", react: { sessions: 0, fired: {} } } }).text, "\u2013");
   assert.equal(aiFidelityCell({ classify: { ai: "unconfirmed" } }), null);
@@ -1489,7 +1498,9 @@ test("High fidelity and AI fidelity in the app: the preset, the columns, the exp
   // Investigate's card
   const c160 = m.ipAiFidelity({ ip: "198.51.100.160" });
   assert.equal(c160.listed, true);
-  assert.equal(aifHeader(c160.reasons), "AI involvement unconfirmed \u00b7 highest reachable from web logs: medium");
+  assert.equal(c160.reasons.effect, "behaviour_only");
+  assert.equal(aifHeader(c160.reasons), "AI assistance suspected (low, behaviour only) \u00b7 highest reachable from web logs: medium");
+  assert.match(c160.reasons.next, /^medium needs one external corroborator, one of: /);
   assert.deepEqual(c160.reasons.fired.map((x) => x.id), ["think", "rephrase", "follow"]);
   assert.ok(c160.reasons.missing.some((x) => x.id === "no_host_telemetry"));
   assert.match(hifiLine(c160.hifi), /^Does not qualify: [01] of 2 families/);
@@ -1501,12 +1512,13 @@ test("High fidelity and AI fidelity in the app: the preset, the columns, the exp
   const a = r.anomalies.find((x) => x.entity === "ip:203.0.113.150" && x.classification?.execution?.react?.family === "fired");
   const lines = reactLines(a.classification.execution.react);
   assert.deepEqual(lines.map((l) => [l.id, l.word]), [["think", "fired"], ["rephrase", "fired"], ["follow", "fired"]]);
-  assert.match(lines[0].text, /^Paused 0\.68 s \(median of the first 32, 74 WAF blocks or 403s; 73% in 1\u201310 s; CV 0\.712\); 83% of 66 reactions to successes under 1 s$/);
+  assert.match(lines[0].text, /^Median pause 2\u20134 s \(74 WAF blocks or 403s; 73% in 1\u201310 s; CV 0\.712\); under 1 s: 83% of 66 reactions to successes, 27% after failures$/);
   assert.equal(lines[1].text, "Rephrased 16 of 35 blocked attempts on 5 routes (12 re-encodings, 0 replays)");
   assert.equal(lines[2].text, "Added a new parameter after 6 of 6 revisited request-shape errors (52 errors)");
   const IP = /\b\d{1,3}(?:\.\d{1,3}){3}\b/;
   for (const l of lines) assert.doesNotMatch(l.text, IP);
-  assert.equal(reactLine(r.classify.counts.react), `Reaction pattern: ${r.classify.counts.react.family} of ${r.classify.counts.react.assessed} assessed sessions (pause ${r.classify.counts.react.think}, rephrase ${r.classify.counts.react.rephrase}, follow ${r.classify.counts.react.follow}); raised AI suspicion in ${r.classify.counts.react.raised}`);
+  assert.equal(reactLine(r.classify.counts.react), `Reaction pattern: ${r.classify.counts.react.family} of ${r.classify.counts.react.assessed} assessed sessions (pause ${r.classify.counts.react.think}, rephrase ${r.classify.counts.react.rephrase}, follow ${r.classify.counts.react.follow}); raised AI suspicion in ${r.classify.counts.react.raised}; AI suspected at low from behaviour only in ${r.classify.counts.react.behaviour_only}`);
+  assert.equal(r.classify.counts.react.behaviour_only, 2);
   // the Overview link filters Anomalies to the sessions whose family fired
   const fired = m.anomalies({ filter: { react: "fired" }, limit: 5000 });
   assert.equal(fired.total, r.anomalies.filter((x) => x.classification?.execution?.react?.family === "fired").length);

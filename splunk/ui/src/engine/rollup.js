@@ -361,7 +361,8 @@ export const REACT_MISSING_MAX = 8;
  * packed reaction results (rxl / rxh, react.pack), in (start, entity) order. Counts only. */
 export function addressReact(ss) {
   const out = { sessions: 0, not_assessed: 0, family: 0, partial: 0, fired: { think: 0, rephrase: 0, follow: 0 },
-    contra: Object.fromEntries(RX.CONTRAS.map((c) => [c, 0])), best: null, missing: [], raised: 0 };
+    contra: Object.fromEntries(RX.CONTRAS.map((c) => [c, 0])), best: null, missing: [], raised: 0,
+    behaviour_only: 0 };
   const miss = new Set();
   let bestN = 0;
   for (const s of ss) {
@@ -381,6 +382,7 @@ export function addressReact(ss) {
     }
     for (const k of RX.contraOf(c)) out.contra[k]++;
     if (c.eff === "raised") out.raised++;
+    else if (c.eff === "behaviour_only") out.behaviour_only++;
     for (const m of c.miss) miss.add(m);
     if (n > bestN) {
       bestN = n;

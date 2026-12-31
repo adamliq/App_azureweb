@@ -366,8 +366,11 @@ test("search and targeting views have no overflow or overlap at 1280-1920 and 12
         await page.locator('.wp-vt[aria-label="Sessions of the search"] .wp-vt-row').first().click();
         await page.waitForTimeout(600);
         // the session's two-axis classification: the statement never attributes AI from web logs
-        assert.match(await page.textContent('[data-testid="session-statement"]'), /AI involvement unconfirmed\.$/);
-        assert.match(await page.textContent('[data-testid="session-execution"]'), /Adaptive automation/);
+        // (unconfirmed, or suspected at low from the reaction signals alone: behaviour only)
+        const st = await page.textContent('[data-testid="session-statement"]');
+        assert.match(st, /(AI involvement unconfirmed|; behaviour only, observed, not proof\))\.$/);
+        assert.doesNotMatch(st, /recorded|confirmed/);
+        assert.match(await page.textContent('[data-testid="session-execution"]'), /Adaptive automation|AI assistance suspected \(low, behaviour only\)$/);
         assertClean(await page.evaluate(measure), `investigate ${theme} ${key}`);
         await page.screenshot({ path: path.join(OUT, `search-investigate-${theme}-${key}.png`) });
         await search(page, "999.1.1.1");

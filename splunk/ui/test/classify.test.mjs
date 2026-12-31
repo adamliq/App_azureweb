@@ -191,7 +191,7 @@ test("classify rule vectors: labels, confidence, evidence, claims, statement and
     assert.equal(CL.tierVerdict(x.verdict, x.signals), x.tier_verdict);
   }
   for (const x of R.llm) {
-    const c = { execution: { ai: x.ai } };
+    const c = { execution: x.effect !== undefined ? { ai: x.ai, react: { effect: x.effect } } : { ai: x.ai } };
     CL.llmClamp(c, x.summary);
     assert.equal(c.llm_note ?? null, x.note, x.summary);
   }

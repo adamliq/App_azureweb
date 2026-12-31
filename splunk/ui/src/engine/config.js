@@ -255,14 +255,14 @@ export function checkCisa(authorized, suppress) {
   }
 }
 
-export const REACTION_MODES = ["raise", "off"];
+export const REACTION_MODES = ["raise", "strict", "off"];
 
 /** config.check_react: the reaction and High-fidelity settings (DESIGN.md 30) */
 export function checkReact(c) {
   if (!(0 < c.react_script_s && c.react_script_s < c.react_llm_max_s)) throw new Error("react_script_s must be > 0 and below react_llm_max_s");
   if (!(0 <= c.react_cv_min && c.react_cv_min < c.react_cv_max)) throw new Error("react_cv_min must be >= 0 and below react_cv_max");
   if (!(0 < c.react_backoff_lo && c.react_backoff_lo < c.react_backoff_hi)) throw new Error("react_backoff_lo must be > 0 and below react_backoff_hi");
-  for (const k of ["react_llm_share", "react_ok_fast_share", "react_rephrase_share", "react_follow_share"]) {
+  for (const k of ["react_llm_share", "react_ok_fast_share", "react_fast_gap", "react_rephrase_share", "react_follow_share"]) {
     if (!(0 <= c[k] && c[k] <= 1)) throw new Error(`${k} must be in [0, 1]`);
   }
   if (!REACTION_MODES.includes(c.ai_reaction_mode)) throw new Error(`ai_reaction_mode must be one of ${REACTION_MODES.join(", ")}`);
