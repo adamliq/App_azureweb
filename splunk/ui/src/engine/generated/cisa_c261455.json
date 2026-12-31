@@ -1,5 +1,5 @@
 {
- "digest": "fceb8a6c854a1e1c45fce076c183b0a754717feb26e6d02cb4ed3347b822f70e",
+ "digest": "aeb3d58b72982e77e7e6182464fec23bb9e7af479fa162b5c01a2b0451d75e57",
  "encoding": "wp-r18-v1",
  "prefix": "c261455",
  "table": {
@@ -41,6 +41,9 @@
     "1_fqebjlrx",
     "2_fqebjlrx"
    ]
+  ],
+  "compat_digests": [
+   "r52s773o2988qr9op75q1r17ors262902n5o836p125rps09p6r6n903p1n3orps"
   ],
   "condition": "2_fqebjlrx qan 1_fqebjlrx qan 0_fqebjlrx qan 9_fqebjlrx qan 8_fqebjlrx eb 7_fqebjlrx qan 6_fqebjlrx eb erugb_fqebjlrx eb favnzbq_fqebjlrx eb fcv_fqebjlrx eb 0qz_fqebjlrx eb 107nuf_fqebjlrx",
   "coverage": {
@@ -102,7 +105,8 @@
     "waf": "fyvngrq ,VEH"
    },
    "ja4": {
-    "afd": "qrttby reruj 9nWyff"
+    "afd": "qrttby reruj 9nWyff",
+    "agw": "qrttby reruj gavecertavS9NW"
    },
    "query / token": {
     "afd": "VEH",
@@ -279,6 +283,75 @@
      "cVgarvyp",
      "V",
      "p"
+    ]
+   ],
+   "agw": [
+    [
+     "veHgfrhdre",
+     "G",
+     ""
+    ],
+    [
+     "lerhDgfrhdre",
+     "G",
+     ""
+    ],
+    [
+     "fteNugvJveHgfrhdrEynavtveb",
+     "G",
+     ""
+    ],
+    [
+     "gartNerfh",
+     "G",
+     ""
+    ],
+    [
+     "gfbu",
+     "G",
+     ""
+    ],
+    [
+     "gfbUynavtveb",
+     "G",
+     ""
+    ],
+    [
+     "gavecertavS9NW",
+     "G",
+     ""
+    ],
+    [
+     "CVgarvyp",
+     "V",
+     "n"
+    ]
+   ],
+   "agwf": [
+    [
+     "veHgfrhdre",
+     "G",
+     ""
+    ],
+    [
+     "rznagfbu",
+     "G",
+     ""
+    ],
+    [
+     "fyvngrq",
+     "G",
+     ""
+    ],
+    [
+     "ngnQqryvngrq",
+     "G",
+     ""
+    ],
+    [
+     "cVgarvyp",
+     "V",
+     "n"
     ]
    ],
    "apim": [

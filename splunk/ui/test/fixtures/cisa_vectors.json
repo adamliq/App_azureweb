@@ -1977,6 +1977,6 @@
  "format": 1,
  "rule_sha256": "96969c4fa87c60628847d2c47c1352b588de9ca61674187b0eff39a9bf7a0767",
  "semantics": "slot = IR f29 (text ids + slot-only IP ids with @a, priority-capped at 64, sorted by id number); roles = engine IP-field roles (@a attributed, @c claimed); ioc = merged item field (@a > @c > mention per id); strength/qualifies per design_final.md 4.1/4.2 applied to one record",
- "table": "c261455@fceb8a6c854a",
- "table_digest": "fceb8a6c854a1e1c45fce076c183b0a754717feb26e6d02cb4ed3347b822f70e"
+ "table": "c261455@aeb3d58b7298",
+ "table_digest": "aeb3d58b72982e77e7e6182464fec23bb9e7af479fa162b5c01a2b0451d75e57"
 }

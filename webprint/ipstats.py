@@ -33,7 +33,7 @@ from . import cisa
 from . import classify as _classify
 from . import rollup
 from .classify_rules import MATRIX_COLS
-from .config import KILL_CHAIN, subnet_of
+from .config import AFD_ONLY_CATS, KILL_CHAIN, subnet_of
 from .parallel import read_run, write_run
 from .parser import parse_resource_id
 
@@ -58,8 +58,11 @@ RES_RG_CAP = 100              # totals.resources.resource_groups
 # resource type by provider (DESIGN.md 25.5); otherwise by the record category
 _RES_PROVIDER = {"microsoft.cdn/profiles": "frontdoor", "microsoft.network/frontdoors": "frontdoor",
                  "microsoft.network/frontdoorwebapplicationfirewallpolicies": "waf",
-                 "microsoft.apimanagement/service": "apim", "microsoft.web/sites": "appservice"}
-_RES_CAT = {"afd": "frontdoor", "waf": "frontdoor", "apim": "apim", "app": "appservice"}
+                 "microsoft.apimanagement/service": "apim", "microsoft.web/sites": "appservice",
+                 "microsoft.network/applicationgateways": "appgateway",
+                 "microsoft.network/applicationgatewaywebapplicationfirewallpolicies": "waf"}
+_RES_CAT = {"afd": "frontdoor", "waf": "frontdoor", "apim": "apim", "app": "appservice",
+            "agw": "appgateway", "agwf": "appgateway"}
 DUR_EDGES = (60, 600, 3600, 14400, 86400)
 REQ_EDGES = (10, 100, 1000, 10000)
 SPRAY_MIN_PATHS, SPRAY_MIN_PPM, SPRAY_MIN_HOSTS = 50, 10.0, 3
@@ -388,7 +391,7 @@ class IpAcc:
             if h == OTHER:
                 continue
             cat = ed.category
-            if cat == "afd" or cat == "waf":
+            if cat in AFD_ONLY_CATS:          # Front Door hosts (AGW hosts are in `hosts`)
                 if ed.ok > 0:
                     _add_small(self.afd, h)
             elif cat == "app":

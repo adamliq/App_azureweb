@@ -34,8 +34,8 @@ from datetime import datetime, timezone
 from functools import lru_cache
 from typing import TYPE_CHECKING, NamedTuple, Protocol
 
-from .config import APIM_KEY_ERRORS
-from .correlate import B_VIA_AFD, B_VIA_APIM, classifier
+from .config import AFD_ONLY_CATS, AGW_CATS, APIM_KEY_ERRORS
+from .correlate import B_VIA_AFD, B_VIA_AGW, B_VIA_APIM, B_VIA_PROXY, classifier
 from .enrich import net_key
 from .parser import WebRequest
 from .route import FLAG_BIT
@@ -86,6 +86,7 @@ def _names(kind: str, key: str) -> tuple[str, str]:
         what, _, res = key.partition("/")
         display = (f"Front-tier traffic to App Service {res}" if what == "app"
                    else f"API calls without a client identity ({res})" if what == "apim"
+                   else f"Proxied traffic to Application Gateway {res}" if what == "agw"
                    else f"Traffic to {res}")
     return _intern(f"{kind}:{key}"), _intern(display)
 
@@ -156,7 +157,7 @@ def views(r: WebRequest, cfg: "Config") -> list[View]:
     allow = f & B_ALLOW
     ip = ""                 # the client IP the primary view (or the ip copy) is about
     out: list[tuple[str, str]] = []      # (kind, key) of every view, primary first
-    if cat == "afd" or cat == "waf":
+    if cat in AFD_ONLY_CATS:
         ip = r.socket_ip or r.client_ip
         if r.socket_ip and r.client_ip and c.trusted is not None and c.trusted.contains(r.socket_ip):
             ip = r.client_ip
@@ -183,8 +184,16 @@ def views(r: WebRequest, cfg: "Config") -> list[View]:
             out.append(("ip", ip))
         else:
             out.append(("origin", "apim/" + r.resource))
+    elif cat in AGW_CATS:
+        # Application Gateway: clientIP is the TCP peer; a row from Front Door or a trusted
+        # proxy is about the gateway, never an attacker address (design 0.1.7 section 3.5)
+        if f & (B_VIA_AFD | B_VIA_PROXY) or allow or not r.client_ip:
+            out.append(("origin", "agw/" + (r.resource or r.host)))
+        else:
+            ip = r.client_ip
+            out.append(("ip", ip))
     else:   # app
-        if f & (B_VIA_AFD | B_VIA_APIM) or allow or not r.client_ip:
+        if f & (B_VIA_AFD | B_VIA_APIM | B_VIA_AGW) or allow or not r.client_ip:
             out.append(("origin", "app/" + r.resource))
         else:
             ip = r.client_ip

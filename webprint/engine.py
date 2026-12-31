@@ -1128,6 +1128,11 @@ def _detect(run, aggs_by_part, parts, work, state, batch, stats, window, n_reque
                     ("afd", "waf", "apim", "app", "mde_proc", "kv", "aad_audit", "aad_signin",
                      "graph")},
     }
+    # Application Gateway (0.1.7): listed when the run has its rows (a source not in the run
+    # reads "not in this run", never 0)
+    for s_ in ("agw", "agwf"):
+        if sources.get(s_):
+            report["sources"][s_] = int(sources[s_])
     enr.close()
     # report.cisa (DESIGN.md 26.6): the parse counters now, the sessions with ipstats.build
     report["cisa"] = cisa.report_base(cisa.for_cfg(cfg), report["parse_stats"])

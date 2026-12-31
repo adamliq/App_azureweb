@@ -755,7 +755,7 @@
  ],
  "ioc_key": "webprintCisa",
  "ioc_slot": 29,
- "ir": 3,
+ "ir": 4,
  "keep_headers": [
   "user-agent",
   "x-forwarded-for",
@@ -817,6 +817,67 @@
    ],
    "types": {
     "isreceivedfromclient": "bool",
+    "resourceid": "rid"
+   }
+  },
+  "agw": {
+   "category": "ApplicationGatewayAccessLog",
+   "fields": [
+    "time",
+    "resourceid",
+    "transactionid",
+    "httpmethod",
+    "httpversion",
+    "requesturi",
+    "requestquery",
+    "originalrequesturiwithargs",
+    "host",
+    "originalhost",
+    "useragent",
+    "clientip",
+    "httpstatus",
+    "serverstatus",
+    "receivedbytes",
+    "sentbytes",
+    "timetaken",
+    "sslprotocol",
+    "ja4fingerprint",
+    "error_info",
+    "errorinfo",
+    "wafmode",
+    "wafpolicyid",
+    "serverrouted",
+    "instanceid",
+    "listenername",
+    "webprintquerydigest"
+   ],
+   "types": {
+    "resourceid": "rid"
+   }
+  },
+  "agwf": {
+   "category": "ApplicationGatewayFirewallLog",
+   "fields": [
+    "time",
+    "resourceid",
+    "transactionid",
+    "clientip",
+    "requesturi",
+    "hostname",
+    "policyid",
+    "policyscope",
+    "rulesettype",
+    "rulesetversion",
+    "ruleid",
+    "rulegroup",
+    "action",
+    "details",
+    "detaileddata",
+    "details_data",
+    "webprintquerydigest"
+   ],
+   "types": {
+    "details": "agwdata",
     "resourceid": "rid"
    }
   },
@@ -909,6 +970,8 @@
   "afd",
   "waf",
   "apim",
-  "app"
+  "app",
+  "agw",
+  "agwf"
  ]
 }

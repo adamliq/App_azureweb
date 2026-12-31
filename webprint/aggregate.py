@@ -40,6 +40,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
 from .config import (
+    AFD_ONLY_CATS,
     APIM_KEY_ERRORS,
     APIM_TOKEN_ERRORS,
     BROWSERS,
@@ -916,7 +917,8 @@ class SessionAcc:
             iocr = 1
         rid = r.resource_id
         if rid:
-            k = self._rid(("afd|" if cat == "waf" else cat + "|") + rid, ts, s, blk, ok,
+            k = self._rid(("afd|" if cat == "waf" else "agw|" if cat == "agwf" else cat + "|")
+                          + rid, ts, s, blk, ok,
                           ok and fb > 0 and ts >= fb, False,
                           w is not None and w.matched and not blk, iocr)
             _ek(e, k)
@@ -1086,7 +1088,7 @@ class SessionAcc:
             self.oab += 1
         if self.addr:
             cat = r.category
-            if self.addr != (r.socket_ip if cat == "afd" or cat == "waf" else r.client_ip):
+            if self.addr != (r.socket_ip if cat in AFD_ONLY_CATS else r.client_ip):
                 self.fwd += 1
             self._rids(r, e, w, cat, s, ok, ts, ip)
         if ok:

@@ -61,6 +61,12 @@ STOP_TOKENS = frozenset({"status:2xx", "status:3xx", "route:GET /", "static", "c
 # Learned stop-lists never stop these: they carry the signal direction of the vector.
 NEVER_STOP_PREFIXES = ("sig:", "pillar:", "kind:", "waf:", "bot:")
 HARD_MOTIF_STOP = frozenset({"R", "R+", "F"})
+# 200-answer credential guessing (design 0.1.7 R33): POSTs to one login route, at least this
+# many, every one at most LOGIN_REPEAT_IV_MAX s apart on average, the largest answer at most
+# LOGIN_REPEAT_SIZE_PCT % of the mean
+LOGIN_REPEAT_MIN = 30
+LOGIN_REPEAT_IV_MAX = 10
+LOGIN_REPEAT_SIZE_PCT = 105
 MAX_TAGS_TOKENS = 10
 
 
@@ -896,6 +902,23 @@ def _edge_signals(c: _Ctx) -> None:
                   + (f"; {login_ok} succeeded" if login_ok else ""))
         if login_ok:
             s.tags.append("success")
+    elif attempts >= cfg.stuffing_min and not login_failed:
+        # design 0.1.7 R33: credential guessing against a sign-in that answers every failure
+        # with 200 - many POSTs to one login route at machine pace, every answer 2xx and of a
+        # near-constant size (no success-looking change). Status-inferred support for
+        # credential_stuffing; the response body is never logged.
+        for e in a.edges:
+            n = e.requests
+            if (e.host != OTHER and e.login and e.method == "POST" and n >= LOGIN_REPEAT_MIN
+                    and e.login_failed == 0 and e.s2xx * 10 >= n * 9
+                    and e.max_bytes_out * n * 100 <= e.bytes_out * LOGIN_REPEAT_SIZE_PCT
+                    and e.last - e.first <= LOGIN_REPEAT_IV_MAX * (n - 1)):
+                c.add("structure", "credential_stuffing", 2,
+                      f"{n} sign-in POSTs to {e.route} answered 2xx with a near-constant "
+                      "response size at machine pace: password guessing against a sign-in "
+                      "that answers failures with 200 (status-inferred)",
+                      tags=["login_post_repeat", _route_tag(e.method, e.route)])
+                break
     if idenum:
         e = idenum[0]
         tags = [_route_tag(e.method, e.route)]

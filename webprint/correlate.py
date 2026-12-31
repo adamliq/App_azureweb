@@ -13,6 +13,7 @@ Door has no client.
 | 3 | AFD <-> App Service | heuristic: origin host + path, a time window, the AFD backend range; nearest in time wins |
 | 4 | origin-direct | negative: who reached App Service (or APIM) without the front tier |
 | 5 | APIM -> App Service | heuristic, as 3, from the gateway VIPs |
+| 1x | Application Gateway access <-> firewall | exact, ``transactionId`` ("x:" keys, never meeting a Front Door "t:" key), 1:N, within ``join_ttl``; firewall rows with no access row become one ``waf_only`` request of category ``agwf``; an explicit Blocked / Detected action sets the mode, the access row's WAFMode fills the rest (design 0.1.7 R32) |
 
 The joins are written once, as functions over one **join group** (every item sharing a join key,
 in ``(ts, id)`` order), and driven three ways: by the JOIN stage of the parallel plan, by the
@@ -33,7 +34,10 @@ from functools import lru_cache
 from typing import TYPE_CHECKING, NamedTuple, Union
 
 from .config import (
+    AFD_ONLY_CATS,
+    AGW_CATS,
     HOSTILE_AFD_ERRORS,
+    HOSTILE_AGW_ERRORS,
     HOSTILE_APIM_ERRORS,
     VIEWSTATE_KEYS,
     NetClassifier,
@@ -57,10 +61,12 @@ B_XFF = FLAG_BIT["xff_spoof"]
 B_ALLOW = FLAG_BIT["allow"]
 B_SCANNER = FLAG_BIT["known_scanner"]
 B_VIEWSTATE = FLAG_BIT["aspnet:viewstate"]
+B_VIA_PROXY = FLAG_BIT["via_proxy"]
+B_VIA_AGW = FLAG_BIT["via_agw"]
 # aspnet indicators that are probing when they do not get a 2xx (section 7.3)
 B_ASPNET_PROBE = FLAG_BIT["aspnet:tilde"] | FLAG_BIT["aspnet:diag"] | FLAG_BIT["aspnet:bin"]
 _HOSTILE_STATUS = frozenset({401, 403, 405, 429})
-_HOSTILE_ERRORS = HOSTILE_APIM_ERRORS | HOSTILE_AFD_ERRORS
+_HOSTILE_ERRORS = HOSTILE_APIM_ERRORS | HOSTILE_AFD_ERRORS | HOSTILE_AGW_ERRORS
 
 # Heuristic joins: the origin request lies in [front.ts - latency - 5 s, front.ts + 2 s]; the
 # latency term is capped at LATENCY_CAP so the window (and the sweep's memory) is bounded.
@@ -123,7 +129,7 @@ def classifier(cidrs: tuple[str, ...]) -> NetClassifier | None:
 class _Ctx:
     """What the joins need from a Config, resolved once per config (classifiers, sets)."""
     __slots__ = ("cfg", "key", "afd", "vips", "trusted", "allow", "scanners", "behind", "ttl",
-                 "cisa", "sup")
+                 "cisa", "sup", "agw")
 
     def __init__(self, cfg: "Config", key: tuple) -> None:
         self.cfg = cfg
@@ -137,6 +143,7 @@ class _Ctx:
         self.ttl = float(cfg.join_ttl)
         self.cisa = cisa.for_cfg(cfg)
         self.sup = cisa.suppress_map(cfg.cisa_suppress) if cfg.cisa_suppress else None
+        self.agw = classifier(tuple(cfg.agw_subnets or ()))
 
 
 _CTX: dict[int, _Ctx] = {}
@@ -149,9 +156,10 @@ def _snapshot(cfg: "Config") -> tuple:
     # is noticed
     a, v, t, al, k = (cfg.afd_backend, cfg.apim_vips, cfg.trusted_proxies, cfg.allow_cidrs,
                       cfg.known_scanners)
-    cr, cs = cfg.cisa_rules, cfg.cisa_suppress
+    cr, cs, ag = cfg.cisa_rules, cfg.cisa_suppress, cfg.agw_subnets
     return (id(a), len(a), id(v), len(v), id(t), len(t), id(al), len(al), id(k), len(k),
-            cfg.apim_behind_afd, cfg.join_ttl, id(cr), len(cr), id(cs), len(cs))
+            cfg.apim_behind_afd, cfg.join_ttl, id(cr), len(cr), id(cs), len(cs), id(ag),
+            len(ag or ()))
 
 
 def ctx(cfg: "Config") -> _Ctx:
@@ -217,10 +225,14 @@ def join_key(r: Item) -> str:
     trackingReference (it can only become a WAF-only request); "b:<host>|<path>" for App
     Service rows forwarded by the front tier; "" when the request needs no join."""
     if type(r) is WafHit:
+        if r.src == "agwf":
+            return "x:" + r.tracking_ref if r.tracking_ref else "w:" + r.id
         return "t:" + r.tracking_ref if r.tracking_ref else "w:" + r.id
     cat = r.category
     if cat == "afd" or cat == "apim":
         return "t:" + r.tracking_ref if r.tracking_ref else ""
+    if cat == "agw":       # Application Gateway transactionId ("x:": never meets a "t:" key)
+        return "x:" + r.tracking_ref if r.tracking_ref else ""
     if cat == "app" and r.flags & (B_VIA_AFD | B_VIA_APIM):
         return b_key(r.host, r.path)
     return ""
@@ -257,16 +269,26 @@ def premark(r: WebRequest, cfg: "Config") -> WebRequest:
     f = r.flags
     cat = r.category
     cip = r.client_ip
-    if cat == "afd" or cat == "waf":
+    if cat in AFD_ONLY_CATS:
         sip = r.socket_ip
         if cip and sip and cip != sip and not _in(c.trusted, sip):
             f |= B_XFF
+    elif cat in AGW_CATS:
+        # clientIP is the TCP peer: behind Front Door or another proxy it is that proxy, and
+        # the access log has no X-Forwarded-For (design 0.1.7 section 3.5)
+        if cip:
+            if _in(c.afd, cip):
+                f |= B_VIA_AFD
+            elif _in(c.trusted, cip):
+                f |= B_VIA_PROXY
     elif cat == "app":
         if cip:
             if _in(c.afd, cip):
                 f |= B_VIA_AFD
             elif _in(c.vips, cip):
                 f |= B_VIA_APIM
+            elif _in(c.agw, cip):
+                f |= B_VIA_AGW
             elif not (f & B_ALLOW or _in(c.trusted, cip) or _in(c.allow, cip)):
                 f |= B_DIRECT
     xff = r.xff
@@ -362,12 +384,29 @@ def _waf_only(hits: Sequence[WafHit], cfg: "Config") -> WebRequest:
     if bits & B_STATIC:
         ids = ()
     rid = "wafonly|" + (h0.tracking_ref or h0.id)
-    r = WebRequest(rid, "waf", h0.ts, h0.resource, h0.host, "-", h0.path, route, h0.query_keys,
+    r = WebRequest(rid, h0.src, h0.ts, h0.resource, h0.host, "-", h0.path, route, h0.query_keys,
                    ids, 403 if v.blocked else 0, client_ip=h0.client_ip, socket_ip=h0.socket_ip,
                    tracking_ref=h0.tracking_ref, waf=v, flags=bits | B_WAF_ONLY, sensitive=family,
                    resource_id=h0.resource_id, ioc=cisa.merge("", _hits_ioc(hits)),
                    pshape=h0.pshape, penc=h0.penc)
     return finalize(premark(r, cfg))
+
+
+def _agw_modes(hits: Sequence[WafHit], mode: str, stats: Counter) -> list[WafHit]:
+    """Application Gateway firewall rows with their mode (design 0.1.7 R32): an explicit
+    action wins (Blocked = prevention, Detected = detection: AGW supports per-site and per-URI
+    policies); the access row's WAFMode fills the mode of Matched, Allowed and other rows only.
+    A disagreement is counted agw_mode_conflict."""
+    if not mode:
+        return list(hits)
+    out = []
+    for h in hits:
+        if not h.mode:
+            h = h._replace(mode=mode)
+        elif h.mode != mode:
+            stats["agw_mode_conflict"] += 1
+        out.append(h)
+    return out
 
 
 def join_t_group(items: Sequence[Item], cfg: "Config", stats: Counter) -> list[WebRequest]:
@@ -388,7 +427,7 @@ def join_t_group(items: Sequence[Item], cfg: "Config", stats: Counter) -> list[W
         prev = it.id
         if type(it) is WafHit:
             hits.append(it)
-        elif it.category == "afd":
+        elif it.category == "afd" or it.category == "agw":
             afd.append(it)
         else:
             apim.append(it)
@@ -400,6 +439,9 @@ def join_t_group(items: Sequence[Item], cfg: "Config", stats: Counter) -> list[W
             ttl = c.ttl
             near = [h for h in hits if abs(h.ts - access.ts) <= ttl]
             far = [h for h in hits if abs(h.ts - access.ts) > ttl]
+            if near and access.category == "agw":
+                near = _agw_modes(near, access.waf_mode, stats)
+                stats["agw_join"] += 1
             if near:
                 v = verdict(near)
                 hio = _hits_ioc(near)
@@ -430,7 +472,7 @@ def join_t_group(items: Sequence[Item], cfg: "Config", stats: Counter) -> list[W
                 # one request seen by Front Door and APIM: the access row carries the APIM
                 # row's ids too (ip: sessions count the request once, aggregate.SessionAcc)
                 afd[0] = afd[0]._replace(ioc=cisa.merge(afd[0].ioc, aio))
-        out.extend(finalize(a) for a in afd)
+        out.extend(finalize(a._replace(waf_mode="") if a.waf_mode else a) for a in afd)
     elif apim and c.behind:
         # X-Azure-Ref logged but no Front Door row: not reached through Front Door after all
         fixed = []
@@ -649,7 +691,7 @@ def correlate(items: Iterable[Item], cfg: "Config", stats: Counter | None = None
 def rid2_target(r: WebRequest) -> bool:
     """A Front Door row joined exactly to an APIM request (join 2), which can carry the
     backend that APIM request reached as origin_rid2 (DESIGN.md 27.3)."""
-    return (r.category == "afd" or r.category == "waf") and r.origin_rid.startswith("apim|")
+    return r.category in AFD_ONLY_CATS and r.origin_rid.startswith("apim|")
 
 
 def apply_patch(r: WebRequest, p: Patch) -> WebRequest:

@@ -58,10 +58,11 @@ from pathlib import Path
 from typing import Iterable, Iterator, Sequence
 
 from . import __version__, cisa, jsonio, parser
-from .config import (APP_CRED_OPS, CATEGORY_ALIASES, EXTRA_CATEGORY_ALIASES, KV_READ_OPS,
+from .config import (AFD_ONLY_CATS, APP_CRED_OPS, CATEGORY_ALIASES, EXTRA_CATEGORY_ALIASES, KV_READ_OPS,
                      PRIV_OPS, extra_category, web_category)
 
-IR_VERSION = 3               # 3: slot f29 carries the CISA indicator cell (DESIGN.md 26.3);
+IR_VERSION = 4               # 4: Application Gateway categories agw / agwf (design 0.1.7 3.6);
+                             # 3: slot f29 carries the CISA indicator cell (DESIGN.md 26.3);
                              # 2: the web resourceid slot carries the whole id (lower-cased);
                              #   version 1 carried its last segment and still reads the same
 NSLOTS = 30                                    # f00..f29: the widest category (afd) has 29
@@ -74,7 +75,7 @@ HEADER = ("cat",) + SLOT_NAMES
 SENTINEL = "~end"
 DROP = "~drop"
 
-WEB_CATS = ("afd", "waf", "apim", "app")
+WEB_CATS = ("afd", "waf", "apim", "app", "agw", "agwf")
 EXTRA_SOURCES = ("mde_proc", "kv", "aad_audit", "aad_signin", "graph")
 
 # == parser._FIELDS (tests/test_ir.py asserts it): a parser change that adds a field fails the
@@ -97,23 +98,36 @@ WEB_FIELDS: dict[str, tuple[str, ...]] = {
     "app": ("time", "resourceid", "cip", "cshost", "csmethod", "csuristem", "csuriquery",
             "scstatus", "scsubstatus", "timetaken", "csbytes", "scbytes", "useragent", "referer",
             "csusername", "result", "computername", "sport", "webprintquerydigest"),
+    "agw": ("time", "resourceid", "transactionid", "httpmethod", "httpversion", "requesturi",
+            "requestquery", "originalrequesturiwithargs", "host", "originalhost", "useragent",
+            "clientip", "httpstatus", "serverstatus", "receivedbytes", "sentbytes", "timetaken",
+            "sslprotocol", "ja4fingerprint", "error_info", "errorinfo", "wafmode", "wafpolicyid",
+            "serverrouted", "instanceid", "listenername", "webprintquerydigest"),
+    "agwf": ("time", "resourceid", "transactionid", "clientip", "requesturi", "hostname",
+             "policyid", "policyscope", "rulesettype", "rulesetversion", "ruleid", "rulegroup",
+             "action", "details", "detaileddata", "details_data", "webprintquerydigest"),
 }
 WEB_TYPES: dict[str, dict[str, str]] = {
     "afd": {"resourceid": "rid", "isreceivedfromclient": "bool"},
     "waf": {"resourceid": "rid", "details": "matches"},
     "apim": {"resourceid": "rid", "requestheaders": "headers", "lasterror": "lasterror"},
     "app": {"resourceid": "rid"},
+    "agw": {"resourceid": "rid"},
+    # agwdata: only details.data (the matched data, redacted by the parser) leaves Splunk; the
+    # message, file and line do not (review R8)
+    "agwf": {"resourceid": "rid", "details": "agwdata"},
 }
 # The record category written back by row_to_record (any spelling CATEGORY_ALIASES maps works).
 CATEGORY_NAME = {"afd": "FrontDoorAccessLog", "waf": "FrontDoorWebApplicationFirewallLog",
                  "apim": "GatewayLogs", "app": "AppServiceHTTPLogs",
+                 "agw": "ApplicationGatewayAccessLog", "agwf": "ApplicationGatewayFirewallLog",
                  "mde_proc": "AdvancedHunting-DeviceProcessEvents", "kv": "AuditEvent",
                  "aad_audit": "AuditLogs", "aad_signin": "SignInLogs",
                  "graph": "MicrosoftGraphActivityLogs"}
 # Log Analytics spellings the parser maps to a canonical field (parser._canon): exact names
 # (TimeGenerated, _ResourceId) and the AzureDiagnostics type suffixes. A real key of the
 # canonical name wins over these.
-WEB_ALIASES = {"time": ("timegenerated",), "resourceid": ("_resourceid",)}
+WEB_ALIASES = {"time": ("timegenerated", "timestamp"), "resourceid": ("_resourceid",)}
 LA_SUFFIXES = ("_s", "_d", "_b", "_g")
 KEEP_HEADERS = ("user-agent", "x-forwarded-for", "x-azure-ref", "referer")
 
@@ -294,6 +308,14 @@ def _reduce_matches(v) -> str:
     return cell(_coalesce_get(d, "matches", "Matches"))
 
 
+def _reduce_agwdata(v) -> str:
+    """details.data of an Application Gateway firewall row (a string), '' when none."""
+    d = _maybe_json(v)
+    if not isinstance(d, dict):
+        return ""
+    return cell(_coalesce_get(d, "data", "Data"))
+
+
 def _reduce_lasterror(v) -> str:
     if v is None:
         return ""
@@ -321,6 +343,7 @@ def _reduce_rid(v) -> str:
 
 
 _REDUCERS = {"rid": _reduce_rid, "headers": _reduce_headers, "matches": _reduce_matches,
+             "agwdata": _reduce_agwdata,
              "lasterror": _reduce_lasterror, "targets": _reduce_targets}
 
 
@@ -458,6 +481,8 @@ def _decode(t: str, s: str):
         return s
     if t == "bool":
         return _BOOLS.get(s.lower(), s)
+    if t == "agwdata":
+        return {"data": s}
     try:
         v = jsonio.loads(s)
     except ValueError:
@@ -840,7 +865,7 @@ def _cisa_web_value(src: str, path: str) -> tuple[list[str], list[str]]:
                         f'mvmap(wp_hl, if({_spl_in("lower(" + nm + ")", names)}, {sstr(vl)}, '
                         'null()))'])
         return ["wp_hk", f"mvmap(wp_hl, {sstr(nm)})"] + out[0], out[1]
-    if src == "waf" and path == "details":
+    if src in ("waf", "agwf") and path == "details":
         return ["wp_t1"], []
     if src == "apim" and path == "lastError":
         return ["wp_t2"], []
@@ -894,7 +919,7 @@ def spl(table: dict | None = None) -> dict[str, str]:
            "wp_rk=json_array_to_mv(json_keys(wp_rec)) "
            "| eval wp_pl=mvmap(wp_pk, lower(wp_pk)), wp_rl=mvmap(wp_rk, lower(wp_rk))")
     # typed raw values first (wp_t1: WAF details / APIM request headers; wp_t2: APIM lastError)
-    t1 = _spl_case([('cat=="waf"', _spl_web_value("details")),
+    t1 = _spl_case([('cat=="waf" OR cat=="agwf"', _spl_web_value("details")),
                     ('cat=="apim"', _spl_web_value("requestheaders"))])
     t2 = _spl_case([('cat=="apim"', _spl_web_value("lasterror"))])
     typed = (f"eval wp_t1={t1}, wp_t2={t2} "
@@ -914,6 +939,8 @@ def spl(table: dict | None = None) -> dict[str, str]:
             return f'lower({_spl_web_value(f)})'
         if t == "matches":
             return 'coalesce(json_extract(wp_t1, "matches"), json_extract(wp_t1, "Matches"))'
+        if t == "agwdata":
+            return 'coalesce(json_extract(wp_t1, "data"), json_extract(wp_t1, "Data"))'
         if t == "headers":
             return 'if(isnull(wp_hp), null(), "[" . mvjoin(wp_hp, ",") . "]")'
         if t == "lasterror":
@@ -1030,6 +1057,7 @@ def spl(table: dict | None = None) -> dict[str, str]:
     m["webprint_skew"] = (
         "`webprint_base` `webprint_web_terms` | `webprint_records` | head 5000 "
         '| eval wp_t=coalesce(json_extract(wp_rec, "time"), json_extract(wp_rec, "TimeGenerated"), '
+        'json_extract(wp_rec, "timeStamp"), '
         'json_extract(json_extract(wp_rec, "properties"), "time")) '
         '| eval lag=_time - strptime(substr(wp_t, 1, 19), "%Y-%m-%dT%H:%M:%S") '
         "| stats count p1(lag) as p01 p99(lag) as p99 max(lag) as max min(lag) as min")
@@ -1048,7 +1076,8 @@ def _ctx_macros() -> dict[str, str]:
 # The candidate client addresses of a projected web row (splunk/DESIGN.md 22.3): SPL keeps a
 # web row when any of them is in a target CIDR (a superset; the engine then decides exactly).
 TARGET_IP_FIELDS = {"afd": ("clientip", "socketip"), "waf": ("clientip", "socketip"),
-                    "apim": ("calleripaddress",), "app": ("cip",)}
+                    "apim": ("calleripaddress",), "app": ("cip",), "agw": ("clientip",),
+                    "agwf": ("clientip",)}
 TARGET_XFF = ("apim", "requestheaders")
 TARGET_CIDR_RE = re.compile(r"(?:[0-9.]+/\d{1,2}|[0-9a-f:]+/\d{1,3})", re.ASCII)
 _XFF_RE = re.compile(r'\[[ \t\n\v\f\r]*"x-forwarded-for"[ \t\n\v\f\r]*,[ \t\n\v\f\r]*"([^"]*)"',
@@ -1357,7 +1386,7 @@ def _wr(i: int, cat: str, ts: float, ip: str, **kw):
     d = {"host": "portal.contoso-shop.test", "method": "GET", "path": "/", "route": "/",
          "status": 200, "resource": "contoso-fd"}
     d.update(kw)
-    if cat in ("afd", "waf"):
+    if cat in AFD_ONLY_CATS:
         d.setdefault("socket_ip", ip)
         d.setdefault("client_ip", ip)
     else:

@@ -32,6 +32,7 @@
  "PREFIXES": [
   "FD",
   "WAF",
+  "AGW",
   "APIM",
   "APP",
   "COR",
@@ -275,20 +276,27 @@
   "afd",
   "waf",
   "apim",
-  "app"
+  "app",
+  "agw",
+  "agwf"
  ],
  "_ALL": [
   "afd",
   "waf",
   "apim",
-  "app"
+  "app",
+  "agw",
+  "agwf"
  ],
  "_FRONT": [
   "afd",
-  "waf"
+  "waf",
+  "agw",
+  "agwf"
  ],
  "_HEAD": {
   "AAD": "Entra ID audit and sign-in logs (optional)",
+  "AGW": "Application Gateway access and firewall logs",
   "APIM": "API Management gateway log",
   "APP": "App Service HTTP log",
   "CISA": "CISA ARTEX rule indicators (Sigma 261455, vendored)",
@@ -297,7 +305,7 @@
   "GRAPH": "Microsoft Graph activity logs (optional)",
   "KV": "Key Vault audit events (optional)",
   "MDE": "Defender XDR process events (optional)",
-  "WAF": "Front Door WAF log",
+  "WAF": "Front Door and Application Gateway WAF log",
   "WEB": "Behaviour over any web category"
  },
  "_MARK": {

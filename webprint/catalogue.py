@@ -4,7 +4,8 @@ Every signal in a report carries catalogue ids (`catalogue` on each signal, on e
 pattern and in the analysis), so a finding can be matched with a detection written elsewhere
 (a Splunk search, a Sentinel rule) and coverage can be stated honestly.
 
-Prefixes: `FD-` Front Door access log, `WAF-` the Front Door WAF log, `APIM-` API Management
+Prefixes: `FD-` Front Door access log, `WAF-` the Front Door / Application Gateway WAF log,
+`AGW-` Application Gateway, `APIM-` API Management
 gateway log, `APP-` App Service HTTP log, `COR-` correlation across sources, `WEB-` behaviour
 over any web category, and for the optional extra sources `MDE-` Defender XDR, `KV-` Key
 Vault, `AAD-` Entra ID, `GRAPH-` Microsoft Graph activity, and `CISA-` the vendored CISA rule
@@ -27,9 +28,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Sequence
 
-WEB_SOURCES = ("afd", "waf", "apim", "app")
+WEB_SOURCES = ("afd", "waf", "apim", "app", "agw", "agwf")
 EXTRA_SOURCES = ("mde_proc", "kv", "aad_audit", "aad_signin", "graph")
-PREFIXES = ("FD", "WAF", "APIM", "APP", "COR", "WEB", "MDE", "KV", "AAD", "GRAPH", "CISA")
+PREFIXES = ("FD", "WAF", "AGW", "APIM", "APP", "COR", "WEB", "MDE", "KV", "AAD", "GRAPH", "CISA")
 COVERAGE_STATES = ("covered", "partial", "gap")
 
 
@@ -44,7 +45,7 @@ class Rule:
 
 
 _ALL = WEB_SOURCES
-_FRONT = ("afd", "waf")
+_FRONT = ("afd", "waf", "agw", "agwf")
 
 
 def _r(id_: str, title: str, sources: tuple[str, ...], signals: tuple[str, ...] = (),
@@ -78,7 +79,7 @@ _RULE_LIST: tuple[Rule, ...] = (
     _r("WEB-019", "Sensitive file or admin path probing (.git, .env, web.config ...)", _ALL,
        ("sensitive_route_probe",)),
     _r("WEB-020", "One route swept across many hosts", _ALL, ("host_sweep",)),
-    _r("WEB-021", "Credential stuffing against a login route", ("afd", "waf", "app"), ("credential_stuffing",)),
+    _r("WEB-021", "Credential stuffing against a login route", ("afd", "waf", "app", "agw", "agwf"), ("credential_stuffing",)),
     _r("WEB-022", "Object-id enumeration (BOLA / IDOR)", _ALL, ("id_enumeration",)),
     _r("WEB-023", "Unusually large responses (bulk collection)", _ALL, ("large_response",)),
     _r("WEB-024", "Unusually large uploads", _ALL, ("large_upload",)),
@@ -109,10 +110,16 @@ _RULE_LIST: tuple[Rule, ...] = (
     _r("FD-010", "Session hijacking by cookie replay", ("afd",), coverage="gap",
        note="cookies are never kept (redacted at parse time)"),
     # --- WAF ----------------------------------------------------------------------------------
-    _r("WAF-001", "WAF attack rule matched (SQLi, XSS, LFI, RCE ...)", ("waf",), ("waf_attack",)),
-    _r("WAF-002", "WAF match that was not blocked and reached the origin", ("waf",), ("waf_bypass_success",)),
-    _r("WAF-003", "Many rules of one WAF rule group (payload tuning)", ("waf",), ("waf_rule_family_spread",)),
-    _r("WAF-004", "Bot Manager: bad bot, failed JS challenge or unknown bot", ("waf",), ("bot_manager",)),
+    _r("WAF-001", "WAF attack rule matched (SQLi, XSS, LFI, RCE ...)", ("waf", "agwf"), ("waf_attack",)),
+    _r("WAF-002", "WAF match that was not blocked and reached the origin", ("waf", "agwf"), ("waf_bypass_success",)),
+    _r("WAF-003", "Many rules of one WAF rule group (payload tuning)", ("waf", "agwf"), ("waf_rule_family_spread",)),
+    _r("WAF-004", "Bot Manager: bad bot, failed JS challenge or unknown bot", ("waf", "agwf"), ("bot_manager",)),
+    # --- Application Gateway (0.1.7) --------------------------------------------------------
+    _r("AGW-001", "Application Gateway WAF in Detection mode: attack matches not blocked",
+       ("agw", "agwf"),
+       note="implemented by waf_bypass_success (WAF-002) on Application Gateway rows: a "
+            "Detected row is the anomaly decision that would have blocked; Detection mode never "
+            "blocks, so the origin's answer decides (status-inferred)"),
     # --- API Management ---------------------------------------------------------------------
     _r("APIM-001", "API operation never used by this entity", ("apim",), ("novel_api_operation",)),
     _r("APIM-002", "Subscription key guessing (invalid / missing key errors)", ("apim",), ("api_key_guessing",)),
@@ -293,7 +300,9 @@ def coverage_counts() -> dict[str, int]:
 
 
 _HEAD = {"WEB": "Behaviour over any web category", "FD": "Front Door access log",
-         "WAF": "Front Door WAF log", "APIM": "API Management gateway log",
+         "WAF": "Front Door and Application Gateway WAF log",
+         "AGW": "Application Gateway access and firewall logs",
+         "APIM": "API Management gateway log",
          "APP": "App Service HTTP log", "COR": "Correlation across sources",
          "MDE": "Defender XDR process events (optional)", "KV": "Key Vault audit events (optional)",
          "AAD": "Entra ID audit and sign-in logs (optional)",

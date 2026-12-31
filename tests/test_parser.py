@@ -268,7 +268,8 @@ def test_flag_vocabulary():
     assert len(FLAGS) == len(set(FLAGS))
     expected = {"static", "secret", "login", "write", "script", "double_encoded",
                 "health_probe", "edge_shield", "waf_only", "via_afd", "via_apim", "direct",
-                "xff_spoof", "hostile", "sni_mismatch", "allow", "known_scanner"}
+                "xff_spoof", "hostile", "sni_mismatch", "allow", "known_scanner", "via_proxy",
+                "via_agw"}
     expected |= {f"payload:{k}" for k in ("traversal", "sqli", "xss", "jndi", "cmd", "ssrf")}
     expected |= {f"aspnet:{k}" for k in ("tilde", "axd", "diag", "wsdl", "bin", "viewstate")}
     assert set(FLAGS) == expected

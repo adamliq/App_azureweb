@@ -444,8 +444,9 @@ def test_js_vectors_are_current():
 # ------------------------------------------------------------------- targeted runs (22.3)
 
 # sha256 of the expansion of `webprint_ir_web` (the text before the macro was split in two,
-# with the IR 2 resourceid slot: lower(...) of the whole id instead of its last segment)
-WEB_EXPANSION_SHA256 = "57c4499a6f864245b7efa7acfd5454bcc60d967689febab5b86fea72d069b5df"
+# with the IR 2 resourceid slot: lower(...) of the whole id instead of its last segment; IR 4:
+# the Application Gateway categories agw / agwf in the category case, the slots and wp_t1)
+WEB_EXPANSION_SHA256 = "3c35508597dc9aa7a6cee4a5337ce7f60d99341776a083cc8b1ff9767788aaf5"
 
 
 def test_split_web_macro_expands_to_the_same_text():

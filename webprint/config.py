@@ -33,8 +33,21 @@ CATEGORY_ALIASES: dict[str, str] = {          # lower-cased record "category" ->
     "apimanagementgatewaylogs": "apim",       # Log Analytics table name (the 'Type' column)
     "appservicehttplogs": "app",
     "httplogs": "app",                        # legacy alias [unverified]
+    # Azure Application Gateway (0.1.7): the Event Hub / AzureDiagnostics categories and the
+    # resource-specific Log Analytics tables (the 'Type' column)
+    "applicationgatewayaccesslog": "agw",
+    "agwaccesslogs": "agw",
+    "applicationgatewayfirewalllog": "agwf",
+    "agwfirewalllogs": "agwf",
 }
-WEB_CATEGORIES: tuple[str, ...] = ("afd", "waf", "apim", "app")
+WEB_CATEGORIES: tuple[str, ...] = ("afd", "waf", "apim", "app", "agw", "agwf")
+# Front-tier semantics (WAF verdict, Bot Manager, waf_* signals, WAF catalogue rows): Front
+# Door and Application Gateway. AFD-only facts (socket IP, edge shield, POP, SNI, XFF
+# spoofing, the AFD-APIM join, cache busting) use AFD_ONLY_CATS (design 0.1.7 R40).
+_WEB_CATEGORIES_016 = ("afd", "waf", "apim", "app")     # the default before 0.1.7
+FRONT_CATS: tuple[str, ...] = ("afd", "waf", "agw", "agwf")
+AFD_ONLY_CATS: tuple[str, ...] = ("afd", "waf")
+AGW_CATS: tuple[str, ...] = ("agw", "agwf")
 
 STATIC_EXT = frozenset({".js", ".mjs", ".css", ".map", ".png", ".jpg", ".jpeg", ".gif", ".svg",
                         ".webp", ".ico", ".woff", ".woff2", ".ttf", ".eot", ".otf", ".mp4",
@@ -88,6 +101,10 @@ APIM_QUOTA_ERRORS = frozenset({"RateLimitExceeded", "QuotaExceeded"})
 HOSTILE_APIM_ERRORS = APIM_KEY_ERRORS | APIM_TOKEN_ERRORS | APIM_QUOTA_ERRORS | {
     "OperationNotFound", "IpAddressBlocked"}
 HOSTILE_AFD_ERRORS = frozenset({"InvalidRequest", "RestrictedIP", "ClientGeoBlocked"})
+# Application Gateway error_info values a well-formed client does not cause
+HOSTILE_AGW_ERRORS = frozenset({"ERRORINFO_INVALID_METHOD", "ERRORINFO_INVALID_REQUEST_URI",
+                                "ERRORINFO_REQUEST_URI_INVALID", "ERRORINFO_REQUEST_URI_TOO_LARGE",
+                                "ERRORINFO_INVALID_HEADER"})
 ORIGIN_AFD_ERRORS_PREFIX = "Origin"          # OriginTimeout, OriginConnectionRefused, ...
 
 # User agents. SCRIPTED_UA is entraprint's pattern verbatim (HTTP libraries and SDKs (including
@@ -538,6 +555,8 @@ class Config:
     fronted_sites: list[str] = field(default_factory=list)    # App Service sites that must only be
                                                               #   reached through Front Door / APIM
     apim_behind_afd: bool = False     # APIM callers outside afd_backend are origin-direct
+    agw_subnets: list[str] = field(default_factory=list)  # App Service callers in these are the
+                                      #   Application Gateway (origin view, never an attacker IP)
     shared_subscriptions: list[str] = field(default_factory=lambda: list(SHARED_SUBSCRIPTIONS))
     sensitive_routes: list[str] = field(default_factory=list)  # extra regexes (family "custom")
     login_routes: list[str] = field(default_factory=list)      # extra regexes
@@ -781,6 +800,11 @@ class Config:
     def from_dict(cls, d: dict) -> "Config":
         """Unknown keys are ignored, so state files written by other versions still load."""
         known = {k: v for k, v in (d or {}).items() if k in cls.__dataclass_fields__}
+        cats = known.get("categories")
+        if isinstance(cats, list) and list(cats) == list(_WEB_CATEGORIES_016):
+            # a state or config written before 0.1.7 with the then default web categories:
+            # Application Gateway rows are read too (an explicit narrower list is kept)
+            known["categories"] = list(WEB_CATEGORIES)
         return cls(**known)
 
     def __post_init__(self) -> None:

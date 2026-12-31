@@ -791,9 +791,10 @@ def build_view(agg: "SessionAgg", fp: "Fingerprint", cfg: Config) -> PatternView
     if a.agent_ua:
         uab |= UA_CLASS_BIT["agent"]
     obs = 0
-    if a.waf_groups or a.waf_modes or a.bots or a.categories.get("waf"):
+    if a.waf_groups or a.waf_modes or a.bots or a.categories.get("waf") \
+            or a.categories.get("agwf"):
         obs |= OBS_WAF
-    if a.categories.get("afd") or a.categories.get("app"):
+    if a.categories.get("afd") or a.categories.get("app") or a.categories.get("agw"):
         obs |= OBS_LOGIN
     if a.categories.get("apim"):
         obs |= OBS_APIM

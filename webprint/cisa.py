@@ -39,7 +39,7 @@ TIER = {"high": 0, "medium": 1, "low": 2}
 RANK = {"strong": 3, "medium": 2, "weak": 1, "": 0}
 STRENGTHS = ("strong", "medium", "weak")
 CONF_IDX = {"high": 0, "medium": 1, "low": 2}
-WEB = ("afd", "waf", "apim", "app")
+WEB = ("afd", "waf", "apim", "app", "agw", "agwf")
 
 _HEX = frozenset("0123456789abcdef")
 _DIG = frozenset("0123456789")
@@ -264,6 +264,8 @@ class Matcher:
         self.prefix = t["prefix"]
         self.digest = t["digest"]
         self.tag = f"{self.prefix}@{self.digest[:12]}"
+        # earlier revisions whose stored cells keep their ids (compile.COMPAT_DIGESTS)
+        self.compat = frozenset(d[:12] for d in t.get("compat_digests", ()))
         self.max_ids = t["max_ids"]
         self.cache_max = t["cache_max_len"]
         self.ind = {i["id"]: i for i in t["indicators"]}
@@ -351,7 +353,7 @@ class Matcher:
         ips: list = []
         sips: list = []
         lookup = self._lookup
-        for path, top, first, rest, cls, role in self._fplan[src]:
+        for path, top, first, rest, cls, role in self._fplan.get(src, ()):
             if path == "@hdr" or path == "@xff":
                 h = self._lookup(rec, p, "requestheaders", shp)
                 for n, v in _headers(h):
@@ -643,7 +645,8 @@ class Matcher:
         m = CELL_RE.match(stored)
         if not m:
             return "", "bad"
-        if m.group(1) != self.prefix or m.group(2) != self.digest[:12]:
+        if m.group(1) != self.prefix or (m.group(2) != self.digest[:12]
+                                         and m.group(2) not in self.compat):
             return "", "digest"
         ids = [x for x in m.group(3).split(";") if x.split("@", 1)[0] in self.ind]
         ids = sorted(dict.fromkeys(ids), key=idnum)
@@ -1201,7 +1204,8 @@ def ip_row(x: dict | None) -> dict | None:
 
 
 
-SOURCES = ("afd", "waf", "apim", "app", "mde_proc", "kv", "aad_audit", "aad_signin", "graph")
+SOURCES = ("afd", "waf", "apim", "app", "agw", "agwf", "mde_proc", "kv", "aad_audit",
+           "aad_signin", "graph")
 INDICATORS_MAX = 500
 
 # Categories the client writes into request text (DESIGN.md 13.14): a hit on them alone is

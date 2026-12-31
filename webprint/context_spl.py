@@ -736,7 +736,8 @@ def macros() -> dict[str, str]:
                 f'"^(\\d+\\.\\d+\\.\\d+\\.\\d+):\\d+$", "\\1"))']
 
     web = ["`webprint_ir_web_pre`",
-           'eval wp_cl=case(cat=="afd" OR cat=="waf", ' + _spl_web_value("clientip") +
+           'eval wp_cl=case(cat=="afd" OR cat=="waf" OR cat=="agw" OR cat=="agwf", ' +
+           _spl_web_value("clientip") +
            ', cat=="apim", ' + _spl_web_value("calleripaddress") + ', cat=="app", ' +
            _spl_web_value("cip") + ")",
            'eval wp_so=if(cat=="afd" OR cat=="waf", ' + _spl_web_value("socketip") + ", null())",

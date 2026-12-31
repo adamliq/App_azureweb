@@ -69,6 +69,12 @@ FIELDS = {
     "app": [["csUriStem", "T", ""], ["csUriQuery", "T", ""], ["csHost", "T", ""],
             ["userAgent", "T", ""], ["referer", "T", ""], ["csUsername", "T", ""],
             ["cookie", "O", ""], ["cIp", "I", "a"]],
+    # Application Gateway (design 0.1.7 section 3.6): clientIP is the TCP peer (attributed)
+    "agw": [["requestUri", "T", ""], ["requestQuery", "T", ""],
+            ["originalRequestUriWithArgs", "T", ""], ["userAgent", "T", ""], ["host", "T", ""],
+            ["originalHost", "T", ""], ["JA4Fingerprint", "T", ""], ["clientIP", "I", "a"]],
+    "agwf": [["requestUri", "T", ""], ["hostname", "T", ""], ["details", "T", ""],
+             ["detailedData", "T", ""], ["clientIp", "I", "a"]],
     "aad_signin": [["userPrincipalName", "T", ""], ["userDisplayName", "T", ""],
                    ["userAgent", "T", ""], ["appDisplayName", "T", ""],
                    ["servicePrincipalName", "T", ""], ["resourceDisplayName", "T", ""],
@@ -129,8 +135,11 @@ COVERAGE = {
     "tool / banner / repo / file / cmdline / string": {
         s: "text fields" for s in ("afd", "waf", "apim", "app", "aad_signin", "aad_audit", "kv",
                                    "graph", "mde_proc")},
-    "ja4": {"afd": "sslJa4 where logged"},
+    "ja4": {"afd": "sslJa4 where logged", "agw": "JA4Fingerprint where logged"},
 }
+# Earlier digests of the same rule whose stored cells (sink archives, IR files) stay valid: a
+# recompile that only adds sources keeps every id and needle (design 0.1.7 D8). 0.1.6:
+COMPAT_DIGESTS = ["fceb8a6c854a1e1c45fce076c183b0a754717feb26e6d02cb4ed3347b822f70e"]
 NOT_OBSERVABLE = [
     "mmh3 favicon hashes: computed over console responses; no request log carries them.",
     "git commit SHAs: matched only if they appear in a URL or command line.",
@@ -318,7 +327,8 @@ def compile_rule(rule_bytes: bytes, provenance: dict, overrides: list | None,
          "cache_max_len": CACHE_MAX, "indicators": inds, "ipset": {"v4": v4, "v6": v6},
          "retired": retired, "fields": FIELDS, "headers_text": HEADERS_TEXT,
          "headers_opaque": HEADERS_OPAQUE, "host_sources": HOST_SOURCES,
-         "coverage": COVERAGE, "not_observable": NOT_OBSERVABLE}
+         "coverage": COVERAGE, "not_observable": NOT_OBSERVABLE,
+         "compat_digests": list(COMPAT_DIGESTS)}
     t["digest"] = hashlib.sha256(canon(t).encode("utf-8")).hexdigest()
     return t
 

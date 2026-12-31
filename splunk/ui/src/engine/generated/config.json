@@ -171,6 +171,12 @@
    "type": "bool"
   },
   {
+   "default": [],
+   "exec": false,
+   "name": "agw_subnets",
+   "type": "list"
+  },
+  {
    "default": [
     "unlimited",
     "master"
@@ -196,7 +202,9 @@
     "afd",
     "waf",
     "apim",
-    "app"
+    "app",
+    "agw",
+    "agwf"
    ],
    "exec": false,
    "name": "categories",

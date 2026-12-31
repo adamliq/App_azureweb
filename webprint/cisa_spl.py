@@ -319,8 +319,9 @@ def _finish(m, srcs, with_s: bool) -> list[str]:
 def web_block(m, value) -> str:
     """webprint_cisa_web. value(src, path) -> [SPL expressions] of a T/O field."""
     from .cisa import WEB
-    ct, co = _texts(m, value, WEB)
-    steps = [f"eval wp_ct={ct}, wp_co={co}", "`webprint_cisa_core`"] + _finish(m, WEB, False)
+    web = [s for s in WEB if s in m.fields]
+    ct, co = _texts(m, value, web)
+    steps = [f"eval wp_ct={ct}, wp_co={co}", "`webprint_cisa_core`"] + _finish(m, web, False)
     steps.append("fields - wp_ct wp_co wp_g wp_b* wp_o* wp_h wp_k* wp_cs")
     return " | ".join(steps)
 

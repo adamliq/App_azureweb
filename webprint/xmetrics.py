@@ -36,7 +36,7 @@ from array import array
 from heapq import heappop, heappush
 from typing import TYPE_CHECKING
 
-from .config import BROWSERS, STEP_SYMBOLS, Config
+from .config import BROWSERS, FRONT_CATS, STEP_SYMBOLS, Config
 from .route import FLAG_BIT, PAYLOAD_MASK, route_family
 from .sketch import hash32, hash32_raw
 from .waf import ATTACK_GROUPS
@@ -137,6 +137,13 @@ def count_fields(stats, r: "WebRequest") -> None:
         stats["f_bot"] += 1
     if r.pshape:
         stats["f_pshape"] += 1
+    cat = r.category
+    if cat == "agw" or cat == "agwf":
+        # Application Gateway logs whole seconds (design 0.1.7 section 3.7): its share of
+        # sub-second timestamps, shown apart on the data card
+        stats["f_agw"] += 1
+        if ts != int(ts):
+            stats["f_ms_ts_agw"] += 1
 
 
 COMPACT = 1024           # a window list drops its expired head once it is this long
@@ -1115,9 +1122,10 @@ def completeness(met: dict | None, front: bool, ctx: dict) -> dict:
 
 
 def is_front(features: dict) -> bool:
-    """The session has Front Door or WAF requests (the inputs WAF, Bot Manager and JA4 apply)."""
+    """The session has Front Door, Application Gateway or WAF requests (the inputs WAF, Bot
+    Manager and JA4 apply)."""
     cats = features.get("categories") or {}
-    return "afd" in cats or "waf" in cats
+    return any(c in cats for c in FRONT_CATS)
 
 
 def run_context(parse_stats: dict, sources: dict) -> dict:
@@ -1125,7 +1133,8 @@ def run_context(parse_stats: dict, sources: dict) -> dict:
     Manager rows. WAF records joined to Front Door requests are counted under `afd` in
     `sources`, so the parsed WAF record counter (parse_stats `waf`) is read too."""
     return {"referer": bool(parse_stats.get("f_referer")),
-            "waf": bool(parse_stats.get("waf") or sources.get("waf")),
+            "waf": bool(parse_stats.get("waf") or sources.get("waf") or parse_stats.get("agwf")
+                         or sources.get("agwf")),
             "bot": bool(parse_stats.get("f_bot"))}
 
 

@@ -177,6 +177,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--gzip", action="store_true")
     p.add_argument("--workers", type=int, default=1)
     p.add_argument("--no-plant", action="store_true")
+    p.add_argument("--scenario", choices=("estate", "agw-artex"), default="estate",
+                   help="estate (default): the Front Door / APIM / App Service estate; "
+                        "agw-artex: the synthetic Application Gateway scenario (0.1.7)")
 
     p = sub.add_parser("consume", help="Event Hub → redacted hourly JSONL files")
     _consume_flags(p)
@@ -264,6 +267,23 @@ def build_parser() -> argparse.ArgumentParser:
         _config_flags(p, entity_alias=False)
         if name == "show":
             _pattern_flags(p)
+
+    p = sub.add_parser("eval-dataset",
+                       help="local evaluation on Application Gateway logs you obtained "
+                            "(aggregates only; nothing is copied or kept)")
+    p.add_argument("--agw-access", action="append", metavar="PATH", required=True,
+                   help="AGWAccessLogs / ApplicationGatewayAccessLog file (repeatable)")
+    p.add_argument("--agw-firewall", action="append", metavar="PATH", default=[],
+                   help="AGWFirewallLogs / ApplicationGatewayFirewallLog file (repeatable)")
+    p.add_argument("--extra", action="append", metavar="PATH", default=[],
+                   help="other diagnostic files of the same estate (repeatable)")
+    p.add_argument("--ip", help="the address whose reaction sub-signals are printed "
+                                "(default: the top one)")
+    p.add_argument("--config", help="a Config overlay (JSON)")
+    p.add_argument("--json", dest="json_out", action="store_true",
+                   help="print the aggregates as JSON (the default output)")
+    p.add_argument("--out", help="also write the aggregates here (never inside the "
+                                 "repository or ~/.webprint)")
 
     p = sub.add_parser("catalogue", help="the detection catalogue as Markdown")
     p.add_argument("--out")
@@ -513,6 +533,12 @@ def _load_state(args, with_flags: bool = True):
 
 def cmd_synth(args) -> int:
     from . import synth
+    if args.scenario == "agw-artex":
+        from . import synth_agw
+        seed = synth_agw.SEED if args.seed == 7 else args.seed
+        for k, v in sorted(synth_agw.generate(args.out, seed=seed).items()):
+            print(f"{k}: {v}")
+        return EXIT_OK
     if args.scale:
         days = 2 if args.days == 10 else args.days      # --scale defaults to two days
         paths = synth.generate_scale(args.out, records=args.records, days=days, seed=args.seed,
@@ -1453,7 +1479,15 @@ def cmd_bench(args) -> int:
     return EXIT_OK if res.get("digests_equal", True) else EXIT_ERROR
 
 
-COMMANDS = {"synth": cmd_synth, "consume": cmd_consume, "watch": cmd_watch,
+def cmd_eval_dataset(args) -> int:
+    from . import evaldataset
+    try:
+        return evaldataset.main(args)
+    except ValueError as e:
+        raise UsageError(str(e)) from None
+
+
+COMMANDS = {"synth": cmd_synth, "eval-dataset": cmd_eval_dataset, "consume": cmd_consume, "watch": cmd_watch,
             "baseline": cmd_baseline, "tune": cmd_tune, "detect": cmd_detect, "show": cmd_show,
             "export": cmd_export, "graph": cmd_graph, "catalogue": cmd_catalogue,
             "patterns": cmd_patterns, "bench": cmd_bench, "allowlist": cmd_allowlist,

@@ -212,7 +212,9 @@ def reasons(report: Mapping, ip: str, cfg=None) -> dict:
     elif rxr is not None:
         codes += list(rxr.get("missing") or ())
     ps = report.get("parse_stats") or {}
-    waf_rows = int(ps.get("waf") or 0) + int((report.get("sources") or {}).get("waf") or 0)
+    srcs = report.get("sources") or {}
+    waf_rows = (int(ps.get("waf") or 0) + int(srcs.get("waf") or 0) + int(ps.get("agwf") or 0)
+                + int(srcs.get("agwf") or 0))
     waf = (row or {}).get("waf") if isinstance((row or {}).get("waf"), dict) else {}
     st = (row or {}).get("status") if isinstance((row or {}).get("status"), dict) else {}
     if not waf_rows or (not any(v for v in waf.values() if isinstance(v, (int, float)))

@@ -26,3 +26,4 @@ packages = ["webprint", "webprint.rules", "webprint.rules.compiled"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["airds: the local AIR-DS-2026-001 evaluation (skipped unless WEBPRINT_AIRDS is set)"]

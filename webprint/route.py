@@ -55,6 +55,8 @@ FLAGS: tuple[str, ...] = (
     *(f"aspnet:{k}" for k in ASPNET_KINDS),
     "health_probe", "edge_shield", "waf_only", "via_afd", "via_apim", "direct", "xff_spoof",
     "hostile", "sni_mismatch", "allow", "known_scanner",
+    "via_proxy", "via_agw",       # 0.1.7: an Application Gateway row from a trusted proxy; an
+                                  #   App Service row from agw_subnets (design 3.5)
 )
 FLAG_BIT: dict[str, int] = {name: 1 << i for i, name in enumerate(FLAGS)}
 PAYLOAD_MASK = 0

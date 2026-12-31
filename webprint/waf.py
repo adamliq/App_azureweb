@@ -54,6 +54,8 @@ class WafHit(NamedTuple):
     ioc: str = ""              # CISA rule indicator ids of the row (cisa.py; DESIGN.md 26)
     pshape: int = 0            # payload shape hashes of the requestUri query (route.payload_shape)
     penc: int = 0
+    src: str = "waf"           # the source category: "waf" (Front Door) | "agwf" (Application
+                               #   Gateway); a WAF-only request takes it as its category
 
 
 class WafVerdict(NamedTuple):
@@ -85,6 +87,7 @@ DRS_GROUPS = frozenset({
     "MS-ThreatIntel-CVEs", "BLOCKING"})
 # Every DRS group except the anomaly decision row and method enforcement.
 ATTACK_GROUPS = DRS_GROUPS - {"BLOCKING", "METHOD-ENFORCEMENT"}
+_DRS_UPPER = {g.upper(): g for g in DRS_GROUPS}
 _BOT_CLASS = {"BadBots": "bad", "UnknownBots": "unknown", "GoodBots": "good"}
 _BOT_RANK = {"": 0, "good": 1, "unknown": 2, "bad": 3}
 
@@ -116,6 +119,94 @@ def parse_rule_name(name: str) -> tuple[str, str, str, str]:
                         return (ruleset, _intern(parts[vi]), _intern(group), _intern(parts[-1]))
                     break
     return ("Custom", "", "custom", _intern(name))
+
+
+# Application Gateway firewall rows carry the rule set, its version and the rule id in separate
+# columns, and the rule group only in AzureDiagnostics v1 rows: the group of a CRS / DRS rule
+# id comes from its first three digits (design 0.1.7 section 3.3). Exported to the JS twin.
+AGW_GROUPS = {"911": "METHOD-ENFORCEMENT", "913": "SCANNER-DETECTION",
+              "920": "PROTOCOL-ENFORCEMENT", "921": "PROTOCOL-ATTACK", "930": "LFI",
+              "931": "RFI", "932": "RCE", "933": "PHP", "934": "NODEJS", "941": "XSS",
+              "942": "SQLI", "943": "SESSION-FIXATION", "944": "JAVA", "949": "BLOCKING",
+              "980": "BLOCKING"}
+AGW_MS_GROUPS = {"99001": "MS-ThreatIntel-CVEs", "99005": "MS-ThreatIntel-WebShells",
+                 "99030": "MS-ThreatIntel-AppSec", "99031": "MS-ThreatIntel-SQLI"}
+AGW_GENERAL = ("200002", "200003", "200004")
+AGW_BOT_GROUPS = {"1": "BadBots", "2": "GoodBots", "3": "UnknownBots"}
+# Application Gateway actions -> (normalised action, mode it implies). Detected is written
+# only in Detection mode (the anomaly decision that would have blocked), Blocked only in
+# Prevention mode.
+AGW_ACTIONS = {"matched": ("anomalyscoring", ""), "detected": ("block", "detection"),
+               "blocked": ("block", "prevention"), "allowed": ("allow", "")}
+
+
+@lru_cache(maxsize=WAF_CACHE)
+def agw_ruleset(rs: str) -> str:
+    """Microsoft_DefaultRuleSet -> DRS; OWASP / OWASP_CRS -> CRS; Microsoft_BotManagerRuleSet
+    -> BotManager; anything else (empty, NA, a custom rule) -> Custom."""
+    k = (rs or "").strip().lower().replace(" ", "")
+    if k.endswith("defaultruleset"):
+        return "DRS"
+    if k.startswith("owasp"):
+        return "CRS"
+    if k.endswith("botmanagerruleset"):
+        return "BotManager"
+    return "Custom"
+
+
+@lru_cache(maxsize=WAF_CACHE)
+def agw_rule(ruleset_type: str, version: str, rule_id: str, rule_group: str) -> tuple:
+    """(ruleset, version, group, rule_id, raw rule, known) of an Application Gateway firewall
+    row. The group is ruleGroup when logged (normalised as parse_rule_name does), else from the
+    rule id (AGW_GROUPS, the Microsoft threat-intel prefixes, Bot Manager classes); an id no
+    table knows gets GENERAL and known=False. The raw rule reads like a Front Door rule name
+    ('DRS-2.1-SQLI-942100'), so catalogue texts and rule keys are shared."""
+    rs = agw_ruleset(ruleset_type)
+    rid = (rule_id or "").strip()
+    ver = (version or "").strip()
+    if rs == "Custom":
+        name = rid or (rule_group or "").strip()
+        return ("Custom", "", "custom", _intern(name), _intern(name), True)
+    grp = (rule_group or "").strip()
+    known = True
+    if grp:
+        g = grp.upper().replace("_", "-")
+        if g.startswith("REQUEST-") and g.count("-") >= 2:
+            g = "-".join(g.split("-")[2:])        # REQUEST-942-APPLICATION-ATTACK-SQLI
+            g = g.replace("APPLICATION-ATTACK-", "")
+        if g in _DRS_UPPER:
+            grp = _DRS_UPPER[g]
+        elif grp.lower() in ("badbots", "goodbots", "unknownbots"):
+            grp = {"badbots": "BadBots", "goodbots": "GoodBots",
+                   "unknownbots": "UnknownBots"}[grp.lower()]
+        else:
+            grp = ""
+    if not grp:
+        if rs == "BotManager":
+            digits = rid[3:] if rid.lower().startswith("bot") else rid
+            grp = AGW_BOT_GROUPS.get(digits[:1], "")
+            if not grp:
+                grp, known = "UnknownBots", False
+        elif len(rid) == 8 and rid[:5] in AGW_MS_GROUPS:
+            grp = AGW_MS_GROUPS[rid[:5]]
+        elif rid in AGW_GENERAL:
+            grp = "GENERAL"
+        elif len(rid) == 6 and rid[:3] in AGW_GROUPS:
+            grp = AGW_GROUPS[rid[:3]]
+        else:
+            grp, known = "GENERAL", False
+    raw = f"{rs}-{ver}-{grp}-{rid}"
+    return (rs, _intern(ver), _intern(grp), _intern(rid), _intern(raw), known)
+
+
+@lru_cache(maxsize=WAF_CACHE)
+def agw_action(a: str) -> tuple[str, str]:
+    """(normalised action, implied mode) of an Application Gateway firewall action."""
+    k = (a or "").strip().lower().replace(" ", "").replace("_", "")
+    hit = AGW_ACTIONS.get(k)
+    if hit is not None:
+        return hit
+    return normalise_action(a), ""
 
 
 @lru_cache(maxsize=WAF_CACHE)
@@ -211,7 +302,7 @@ def _attack_row(ruleset: str, group: str, action: str) -> bool:
     exploit stage or attack_seen)."""
     if action in BENIGN_ACTIONS:
         return False
-    if ruleset == "DRS" or group == "BadBots":
+    if ruleset == "DRS" or ruleset == "CRS" or group == "BadBots":
         return True
     if group == "GoodBots":
         return False
@@ -219,7 +310,11 @@ def _attack_row(ruleset: str, group: str, action: str) -> bool:
 
 
 def verdict(hits: Sequence[WafHit]) -> WafVerdict:
-    """Fold the WAF rows of one trackingReference into one verdict."""
+    """Fold the WAF rows of one trackingReference into one verdict. A block row blocks when its
+    own mode is prevention, or when it has no mode and another row says prevention; a block
+    row in detection mode (Front Door's detection-mode Block, Application Gateway's Detected)
+    never blocks (design 0.1.7 R32). With one policy mode per request (Front Door) this is
+    `has_block and mode == "prevention"`."""
     rules: set[str] = set()
     groups: set[str] = set()
     actions: set[str] = set()
@@ -229,6 +324,7 @@ def verdict(hits: Sequence[WafHit]) -> WafVerdict:
     bot = ""
     matched = False
     has_block = False
+    block_modes = 0          # 1: a block row with mode "", 2: prevention, 4: detection
     challenge = {"block": False, "pass": False, "issued": False}
     for h in hits:
         rules.add(h.rule_id)
@@ -246,6 +342,7 @@ def verdict(hits: Sequence[WafHit]) -> WafVerdict:
             matched = True
         if a == "block":
             has_block = True
+            block_modes |= 2 if h.mode == "prevention" else 4 if h.mode == "detection" else 1
         elif a == "jschallengeblock":
             challenge["block"] = True
         elif a in ("jschallengepass", "jschallengevalid"):
@@ -258,6 +355,8 @@ def verdict(hits: Sequence[WafHit]) -> WafVerdict:
           else "issued" if challenge["issued"] else "")
     return WafVerdict(
         rules=tuple(sorted(rules)), groups=tuple(sorted(groups)), actions=tuple(sorted(actions)),
-        final_action=final, mode=mode, blocked=has_block and mode == "prevention", matched=matched,
+        final_action=final, mode=mode,
+        blocked=bool(block_modes & 2 or (block_modes & 1 and mode == "prevention")),
+        matched=matched,
         bot=bot, challenge=ch, custom=tuple(sorted(custom)),
         match_vars=tuple(sorted(mvars)[:MAX_MATCH_VARS]))

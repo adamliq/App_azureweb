@@ -1,7 +1,8 @@
 """Azure web diagnostic records -> WebRequest / WafHit (and, for extra sources, ExtraEvent).
 
-Diagnostic settings deliver the four web categories to Event Hub in several shapes, and the
-parser accepts all of them:
+Diagnostic settings deliver the web categories (Front Door access and WAF, API Management,
+App Service, and since 0.1.7 Application Gateway access and firewall logs) to Event Hub in
+several shapes, and the parser accepts all of them:
 
 * bodies: ``{"records": [...]}`` (what Event Hub carries), ``{"value": [...]}``, a bare JSON
   array (the user's sample), a single record, or NDJSON;
@@ -31,6 +32,7 @@ from __future__ import annotations
 
 import hashlib
 import ipaddress
+import re
 import sys
 from collections import Counter
 from datetime import datetime, timezone
@@ -39,13 +41,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Iterable, Iterator, NamedTuple, Union
 
 from . import cisa, jsonio
-from .config import (NetClassifier, extra_category, strip_ip_port, ua_family,
+from .config import (AGW_CATS, NetClassifier, extra_category, strip_ip_port, ua_family,
                      ua_family_not_probe, w3c_ua, web_category)
 from .route import (FLAG_BIT, FLAGS, PAYLOAD_KINDS, api_route, classify, normalise_path,  # noqa: F401
                     payload_shape3, query_keys, redact_query, redact_raw_path, redact_url, redacted_path,
                     split_url, strip_port, template)
-from .waf import (MAX_MATCH_VARS, WafHit, WafVerdict, normalise_action, normalise_mode,
-                  parse_rule_name, redact_match_value)
+from .waf import (MAX_MATCH_VARS, WafHit, WafVerdict, agw_action, agw_rule, normalise_action,
+                  normalise_mode, parse_rule_name, redact_match_value)
 
 if TYPE_CHECKING:  # pragma: no cover
     from .config import Config
@@ -138,6 +140,8 @@ class WebRequest(NamedTuple):
                                 #   Front Door row (correlate, DESIGN.md 27.3)
     pshape: int = 0             # payload shape hashes of the query's class strings, computed
     penc: int = 0               #   before redaction (route.payload_shape; DESIGN.md 30); 0 = none
+    waf_mode: str = ""          # Application Gateway access rows: the logged WAFMode
+                                #   ("detection" | "prevention" | ""), read by the join (correlate)
 
     @property
     def status_class(self) -> str:
@@ -463,13 +467,27 @@ _FIELDS: dict[str, tuple[str, ...]] = {
     "app": ("time", "resourceid", "cip", "cshost", "csmethod", "csuristem", "csuriquery",
             "scstatus", "scsubstatus", "timetaken", "csbytes", "scbytes", "useragent", "referer",
             "csusername", "result", "computername", "sport", QDIGEST),
+    # Application Gateway access log (design 0.1.7 section 3.2): Event Hub / AzureDiagnostics
+    # ApplicationGatewayAccessLog and the Log Analytics table AGWAccessLogs
+    "agw": ("time", "resourceid", "transactionid", "httpmethod", "httpversion", "requesturi",
+            "requestquery", "originalrequesturiwithargs", "host", "originalhost", "useragent",
+            "clientip", "httpstatus", "serverstatus", "receivedbytes", "sentbytes", "timetaken",
+            "sslprotocol", "ja4fingerprint", "error_info", "errorinfo", "wafmode", "wafpolicyid",
+            "serverrouted", "instanceid", "listenername", QDIGEST),
+    # Application Gateway firewall log (3.3): ApplicationGatewayFirewallLog / AGWFirewallLogs.
+    # message is never read (it quotes the matched value, review R8); the matched data is
+    # read only to be redacted here
+    "agwf": ("time", "resourceid", "transactionid", "clientip", "requesturi", "hostname",
+             "policyid", "policyscope", "rulesettype", "rulesetversion", "ruleid", "rulegroup",
+             "action", "details", "detaileddata", "details_data", QDIGEST),
 }
 _FIELDS["afd"] += (QDIGEST,)
 _FIELDS["apim"] += (QDIGEST,)
 
 # Log Analytics spellings of the same fields: resource-specific tables write TimeGenerated and
 # _ResourceId; AzureDiagnostics adds a type suffix to every column (clientIp_s, timeTaken_d).
-_LA_ALIASES = {"timegenerated": "time", "_resourceid": "resourceid"}
+_LA_ALIASES = {"timegenerated": "time", "_resourceid": "resourceid",
+               "timestamp": "time"}     # Application Gateway's Event Hub shape (timeStamp)
 _LA_SUFFIXES = ("_s", "_d", "_b", "_g")
 
 
@@ -978,7 +996,205 @@ def _app(rec, props, ctx: _Ctx, stats, keep: bool):
         pshape=ps, penc=pe)
 
 
-_NORMALISERS = {"afd": _afd, "waf": _waf, "apim": _apim, "app": _app}
+_AGW_NO_ERROR = frozenset({"", "ERRORINFO_NO_ERROR", "NoError"})
+_AGW_LOOPBACK = frozenset({"127.0.0.1", "::1"})
+
+
+def _agw_query(uri: str, rquery: str, orig: str) -> str:
+    """The raw query of an Application Gateway access row: requestQuery when logged, else the
+    part after '?' of originalRequestUriWithArgs, else of requestUri (AzureDiagnostics v1)."""
+    if rquery:
+        return rquery[1:] if rquery[0] == "?" else rquery
+    if orig:
+        q = split_url(orig)[2]
+        if q:
+            return q
+    return split_url(uri)[2] if uri else ""
+
+
+def _agw(rec, props, ctx: _Ctx, stats, keep: bool):
+    (time_s, rid, txid, method, httpver, uri, rquery, orig, host_s, ohost, ua, cip, status_raw,
+     sstatus, recvb, sentb, taken, sslproto, ja4, err1, err2, wmode, wpol, routed, _inst,
+     _listener, qd) = _read("agw", rec, props)
+    uri, orig = _str(uri), _str(orig)
+    method = _upper(method) if type(method) is str and method else ""
+    if not method and not uri and not orig:
+        stats["agw_l4"] += 1                     # a layer-4 (TCP / TLS proxy) row
+        return None
+    cip = strip_ip_port(_str(cip))
+    flags = 0
+    if cip in _AGW_LOOPBACK:
+        stats["agw_internal"] += 1               # the gateway's own security process
+        if not keep:
+            return None
+        flags |= B_PROBE
+    ua = ua if type(ua) is str else ""
+    fam = ua_family(ua)
+    if fam == "healthprobe":
+        fam, probe = _probe_check(fam, ua, ctx, cip, stats)
+        if probe:
+            if not keep:
+                return None
+            flags |= B_PROBE
+    ts = parse_time(time_s)
+    if ts is None:
+        stats["bad_time"] += 1
+        return None
+    host_hint = _str(ohost) or _str(host_s)
+    _, rawp, _ = split_url(uri or orig)
+    host = strip_port(host_hint) if host_hint else split_url(orig or uri)[0]
+    path, _ = normalise_path(rawp)
+    rawq = _agw_query(uri, _str(rquery), orig)
+    if not host and not uri and not orig:
+        stats["bad_record"] += 1
+        return None
+    if cip and ctx.allow is not None and ctx.allow.contains(cip):
+        flags |= B_ALLOW
+    route, ids, qk, bits, family, spath = _web(method, path, rawq, ctx.cfg)
+    status = _int(status_raw)
+    ss = _str(sstatus)
+    ostatus = _int(ss, -1) if ss else -1
+    err = _str(err1) or _str(err2)
+    err = "" if err in _AGW_NO_ERROR else _istr(err)
+    routed_s = _str(routed)
+    bh = strip_ip_port(routed_s.split(",", 1)[0].strip()) if routed_s else ""
+    mode = normalise_mode(_str(wmode))
+    if mode == "detection":
+        stats["waf_mode_detection"] += 1
+    txid = _lower(_str(txid)) if txid else ""
+    ps, pe = _pshape(path, rawq, qd, stats)
+    if txid:
+        rid_ = "agw|" + txid
+    else:
+        rid_ = "agw|" + _sha(time_s, cip, host, method, spath, _qdigest(qd, rawq),
+                             _str(status_raw), ua, _str(recvb), _str(sentb), _str(taken))
+    return WebRequest(
+        rid_, "agw", ts, _resource(_str(rid)), host, method, spath, route, qk, ids, status, "",
+        err, "", None, _int(recvb), _int(sentb), _float(taken) * 1000.0, w3c_ua(ua)[:MAX_UA],
+        fam, cip, "", "", txid, "", "", bool(routed_s), ostatus if ostatus >= 0 else None, "",
+        http_version(_str(httpver)) if httpver else "",
+        tls_version(_str(sslproto)) if sslproto else "", _istr(_str(ja4)) if ja4 else "", "",
+        "", "", "", "", "", "", "", "", bh, "", "", None, flags | bits, family,
+        resource_id=_resource_id(_str(rid)), pshape=ps, penc=pe, waf_mode=mode)
+
+
+# "<data> found within [VAR:name:value]" (Log Analytics DetailedData) and "Matched Data: <x>
+# found within VAR:name: <y>" (older text): the variable and its name; the value is never kept
+_AGW_WITHIN = re.compile(r"found within \[?([A-Z_]{2,40})(?::([A-Za-z0-9_.-]{1,64})(?=[:\]\s]|$))?",
+                         re.ASCII)
+# collections whose second part is a name (a parameter, header or cookie); for any other
+# collection the text after the colon is the matched value itself and is never kept
+_AGW_NAMED = frozenset({"ARGS", "ARGS_GET", "ARGS_POST", "ARGS_JSON", "REQUEST_HEADERS",
+                        "REQUEST_COOKIES", "FILES", "XML", "TX"})
+_AGW_MATCHED = "matched data:"
+
+
+def _agw_match(data) -> tuple[str, str] | None:
+    """(match variable, redacted matched value) of an Application Gateway matched-data text;
+    None when there is none. The value is redacted here (redact_match_value): a password-like
+    variable gives '***', an attack value its fixed exemplar or shape."""
+    s = data if type(data) is str else ""
+    if not s:
+        return None
+    m = _AGW_WITHIN.search(s)
+    if m is None:
+        var, head = "", s
+    else:
+        var = m.group(1) + (":" + m.group(2) if m.group(2) and m.group(1) in _AGW_NAMED
+                            else "")
+        head = s[:m.start()]
+    head = head.strip()
+    if head[:len(_AGW_MATCHED)].lower() == _AGW_MATCHED:
+        head = head[len(_AGW_MATCHED):].strip()
+    var = var[:MAX_MATCH_NAME]
+    return _intern(var), redact_match_value(_agw_var(var), head)
+
+
+# ModSecurity collections -> the Front Door match-variable names redact_match_value knows
+# (ARGS is the *value* of a parameter, never a query string)
+_AGW_VARS = {"ARGS": "QueryParamValue", "ARGS_GET": "QueryParamValue",
+             "ARGS_POST": "PostParamValue", "ARGS_JSON": "PostParamValue",
+             "REQUEST_HEADERS": "RequestHeader", "REQUEST_COOKIES": "CookieValue",
+             "REQUEST_COOKIES_NAMES": "CookieValue", "REQUEST_BODY": "RequestBody",
+             "XML": "RequestBody", "JSON": "RequestBody", "FILES": "RequestBody",
+             "FILES_NAMES": "RequestBody", "REQUEST_FILENAME": "RequestUri",
+             "REQUEST_BASENAME": "RequestUri",
+             # the matched part of a whole URI or request line may come from the query: its
+             # exemplar or shape only, never kept as a path
+             "REQUEST_URI": "UriText", "REQUEST_URI_RAW": "UriText", "REQUEST_LINE": "UriText",
+             "QUERY_STRING": "UriText"}
+
+
+def _agw_var(var: str) -> str:
+    """The redaction name of an Application Gateway match variable ('ARGS:password' ->
+    'QueryParamValue:password', so a password-like name gives '***')."""
+    if not var:
+        return "data"
+    col, sep, name = var.partition(":")
+    fd = _AGW_VARS.get(col.upper())
+    if fd is None:
+        return var
+    return fd + sep + name
+
+
+def redact_agw_data(data) -> str:
+    """The sink form of an Application Gateway matched-data text: the variable kept, the value
+    replaced by its redacted form (design 0.1.7 section 3.3)."""
+    m = _agw_match(data)
+    if m is None:
+        return ""
+    var, val = m
+    return f"{val} found within [{var}]" if var else val
+
+
+def _agwf(rec, props, ctx: _Ctx, stats, keep: bool):
+    (time_s, rid, txid, cip, uri, host_hint, policy, _scope, rstype, rsver, ruleid, rgroup,
+     action, details, ddata, ddata2, _qd) = _read("agwf", rec, props)
+    cip = strip_ip_port(_str(cip))
+    if ctx.allow is not None and ctx.allow.contains(cip):
+        stats["allow_rejected"] += 1
+        return None
+    ts = parse_time(time_s)
+    if ts is None:
+        stats["bad_time"] += 1
+        return None
+    uri = _str(uri)
+    host, path, rawq, _ = _url_parts(uri, _str(host_hint))
+    if not host and not uri:
+        stats["bad_record"] += 1
+        return None
+    ruleset, version, group, rule_id, rule, known = agw_rule(
+        _str(rstype), _str(rsver), _str(ruleid), _str(rgroup))
+    if not known:
+        stats["agwf_unknown_rule"] += 1
+    act, mode = agw_action(_str(action))
+    if isinstance(details, str) and details:
+        try:
+            details = jsonio.loads(details)
+        except ValueError:
+            details = None
+    data = None
+    if isinstance(details, dict):
+        data = details.get("data", details.get("Data"))
+    if not data:
+        data = ddata if ddata else ddata2
+    m = _agw_match(data)
+    names: tuple = ()
+    values: tuple = ()
+    if m is not None:
+        names, values = (m[0],), (m[1],)
+    txid = _lower(_str(txid)) if txid else ""
+    ps, pe = _pshape(path, rawq, None, _SINK)    # counted on the access rows only
+    hid = (f"agwf|{txid}|{rule_id}|{act}" if txid
+           else "agwf|" + _sha(time_s, cip, host, redacted_path(path), rule, act))
+    return WafHit(hid, ts, txid, _resource(_str(rid)), _istr(_str(policy)), mode, rule,
+                  ruleset, version, group, rule_id, act, host, redacted_path(path),
+                  query_keys(rawq), cip, "", names, values, _resource_id(_str(rid)), pshape=ps,
+                  penc=pe, src="agwf")
+
+
+_NORMALISERS = {"afd": _afd, "waf": _waf, "apim": _apim, "app": _app, "agw": _agw,
+                "agwf": _agwf}
 _SINK: Counter = Counter()     # counts nobody asked for (a fixed set of keys, so bounded)
 
 
@@ -1048,21 +1264,33 @@ _KEEP: dict[str, frozenset[str]] = {
         "backendprotocol", "backendtime", "clienttime", "cachetime", "isrequestsuccess",
         "operationname", "region", "workspaceid", "errors", "deploymentversion"}),
     "app": frozenset(set(_FIELDS["app"]) | {"scwin32status", "sport", "category"}),
+    "agw": frozenset(set(_FIELDS["agw"]) | {
+        "clientport", "sslenabled", "sslcipher", "serverresponselatency", "clientresponsetime",
+        "wafevaluationtime", "backendsettingname", "rulename", "operationname", "category"}),
+    "agwf": frozenset(set(_FIELDS["agwf"]) | {
+        "instanceid", "policyscopename", "engine", "site", "operationname", "category"}),
 }
 _KEEP_FLAT = {c: k | _ENVELOPE for c, k in _KEEP.items()}   # a flat record: one level
 _ACT_URL, _ACT_HOST, _ACT_QUERY, _ACT_STEM, _ACT_HEADERS, _ACT_LASTERR, _ACT_ERRORS, \
-    _ACT_DETAILS, _ACT_KEEP = range(9)
+    _ACT_DETAILS, _ACT_KEEP, _ACT_AGWDATA, _ACT_AGWDETAILS = range(11)
 _ACTIONS = {"requesturi": _ACT_URL, "originurl": _ACT_URL, "url": _ACT_URL,
             "backendurl": _ACT_URL, "referer": _ACT_HOST, "referrer": _ACT_HOST,
             "csuriquery": _ACT_QUERY, "csuristem": _ACT_STEM, "requestheaders": _ACT_HEADERS,
             "responseheaders": _ACT_HEADERS, "backendrequestheaders": _ACT_HEADERS,
             "backendresponseheaders": _ACT_HEADERS, "lasterror": _ACT_LASTERR,
-            "errors": _ACT_ERRORS, "details": _ACT_DETAILS}
+            "errors": _ACT_ERRORS, "details": _ACT_DETAILS,
+            # Application Gateway (design 0.1.7 section 3.3, review R9)
+            "requestquery": _ACT_QUERY, "originalrequesturiwithargs": _ACT_URL,
+            "detaileddata": _ACT_AGWDATA, "details_data": _ACT_AGWDATA}
+# Per-category overrides: the Application Gateway firewall details object is {message, data,
+# file, line}: the message is dropped and the matched data redacted.
+_CAT_ACTIONS = {"agwf": {**_ACTIONS, "details": _ACT_AGWDETAILS}}
 
 
 @lru_cache(maxsize=SHAPE_CACHE)
-def _redact_plan(keep_set: frozenset, keys: tuple) -> tuple[tuple[str, int], ...]:
+def _redact_plan(keep_set: frozenset, keys: tuple, cat: str = "") -> tuple[tuple[str, int], ...]:
     """(actual key, action) for every key of one level that survives redaction."""
+    actions = _CAT_ACTIONS.get(cat, _ACTIONS)
     out = []
     for k in keys:
         if type(k) is not str:
@@ -1072,12 +1300,12 @@ def _redact_plan(keep_set: frozenset, keys: tuple) -> tuple[tuple[str, int], ...
             kl = _canon(kl)          # a Log Analytics spelling (clientIp_s, TimeGenerated)
             if not kl or kl not in keep_set:
                 continue
-        out.append((k, _ACTIONS.get(kl, _ACT_KEEP)))
+        out.append((k, actions.get(kl, _ACT_KEEP)))
     return tuple(out)
 
 
-_QUERY_FIELD = {"afd": "requesturi", "apim": "url", "app": "csuriquery"}
-_ID_FIELD = {"afd": "trackingreference", "apim": "correlationid"}
+_QUERY_FIELD = {"afd": "requesturi", "apim": "url", "app": "csuriquery", "agw": "requestquery"}
+_ID_FIELD = {"afd": "trackingreference", "apim": "correlationid", "agw": "transactionid"}
 
 
 @lru_cache(maxsize=SHAPE_CACHE)
@@ -1112,10 +1340,16 @@ def _store_qdigest(cat: str, rec: dict, props: dict, out_level: dict,
     q = props.get(qp)
     if q is None:
         q = rec.get(qt)
-    if q is None:
+    if q is None and cat != "agw":
         return
     q = _str(q)
-    rawq = q if cat == "app" else (split_url(q)[2] if q else "")
+    if cat == "agw":                 # requestQuery, else the URL fields (parser._agw_query)
+        vals = _read("agw", rec, props)
+        fi = _FIELDS["agw"]
+        rawq = _agw_query(_str(vals[fi.index("requesturi")]), q,
+                          _str(vals[fi.index("originalrequesturiwithargs")]))
+    else:
+        rawq = q if cat == "app" else (split_url(q)[2] if q else "")
     d = _qdigest(None, rawq)
     if d:
         out_level[QDIGEST_KEY] = d
@@ -1179,6 +1413,24 @@ def _redact_details(d):
     return out
 
 
+def _redact_agw_details(d):
+    """{message, data, file, line} of an Application Gateway firewall row -> {data} redacted
+    (redact_agw_data); the message, which quotes the matched value, and the rule file and line
+    are dropped."""
+    if isinstance(d, str):
+        try:
+            d = jsonio.loads(d)
+        except ValueError:
+            return {}
+    if not isinstance(d, dict):
+        return {}
+    out = {}
+    for k, v in d.items():
+        if type(k) is str and k.lower() == "data" and isinstance(v, str):
+            out[k] = redact_agw_data(v)
+    return out
+
+
 def _apply(action: int, v):
     if action == _ACT_KEEP or v is None:
         return v
@@ -1198,12 +1450,18 @@ def _apply(action: int, v):
         return [_no_message(e) for e in v] if isinstance(v, list) else None
     if action == _ACT_DETAILS:
         return _redact_details(v)
+    if action == _ACT_AGWDATA:
+        return redact_agw_data(v) if isinstance(v, str) else None
+    if action == _ACT_AGWDETAILS:
+        return _redact_agw_details(v)
     return v
 
 
-def _redact_level(d: dict, keep_set: frozenset, keys: tuple | None = None) -> dict:
+def _redact_level(d: dict, keep_set: frozenset, keys: tuple | None = None,
+                  cat: str = "") -> dict:
     return {k: _apply(a, d[k]) for k, a in _redact_plan(keep_set,
-                                                        tuple(d) if keys is None else keys)}
+                                                        tuple(d) if keys is None else keys,
+                                                        cat)}
 
 
 def redact_record(rec: dict, cfg: "Config | None" = None) -> dict:
@@ -1247,11 +1505,11 @@ def _redact_web(rec: dict, cat: str) -> dict:
             top, pk = tuple(rec), tuple(p)
             out = _redact_level(rec, _ENVELOPE, top)
             pr = out["properties" if "properties" in rec else "Properties"] = \
-                _redact_level(p, keep, pk)
+                _redact_level(p, keep, pk, cat)
             _store_qdigest(cat, rec, p, pr, top, pk)
             return out
         pk = tuple(rec)
-        out = _redact_level(rec, _KEEP_FLAT[cat], pk)        # flat record
+        out = _redact_level(rec, _KEEP_FLAT[cat], pk, cat)   # flat record
         _store_qdigest(cat, rec, rec, out, (), pk)
         return out
 
