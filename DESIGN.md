@@ -3880,7 +3880,8 @@ everything below is additive. The rules follow from what web logs can and cannot
   telemetry (a Defender `mde_proc` tool artefact joined to the campaign at high confidence: a hash
   or command line); `ai_suspected` needs adaptive automation at medium or above **plus** a
   corroborator that is not a claim (an attributed CISA address that is neither shared nor
-  claimed, campaign tooling, an analyst label), and is capped at medium;
+  claimed, campaign tooling, an analyst label), and is capped at medium. The reaction-to-failures
+  family raises a corroborated low to medium; it is never a corroborator itself (section 30);
 * user agents, referers, AI-like wording and prompt-injection text are written by the client.
   They are listed under `claims[]` with the note "client-written; not attribution evidence" and
   never set an execution tier (they can move `scripted`/`interactive` by at most one weight-1
@@ -3903,7 +3904,8 @@ and active time, requests in flight (`conc_max`, `conc_share`, needs latency), n
 minute (`disc_rate`), parameters, the 9 x 6 reaction matrix (trigger class x next step:
 `rca_dep_max`, `rca_classes`, `rca_branching`), recovery after a failure (`recover_classes`), the
 first rate limit / challenge / block and what followed (`post_limit`), known-route share and
-targeting against the baseline's route popularity. Route families come from `route.route_family`.
+targeting against the baseline's route popularity, and (`xm.react`, `XM_VERSION` 2) the reaction
+to failures: pause, rephrase and follow (section 30). Route families come from `route.route_family`.
 Payload contents, state handling, JavaScript execution, link following, application
 authorisation, MFA outcome and field names are **not measurable** from these logs (bodies, query
 values and cookies are redacted at parse time); they are listed in `report.classify.telemetry`.
@@ -4105,6 +4107,12 @@ percentage".
   and `analyse_all` fills the verdict-dependent fields (`ipstats.finish`). Rows list the Azure
   resources each address reached and `totals.resources` the per-resource, subscription and
   resource-group tables (section 25.5).
+* Reaction to failures and High fidelity (section 30): `anomalies[].classification.execution.react`
+  (the three sub-signals, family, `effect`, note), `report.classify.counts.react`, the `react_*`,
+  `ai_reaction_mode` and `hifi_*` constants in `report.classify.config`, the `payload_shape` and
+  `preredacted` field shares in `report.classify.telemetry`, `parse_stats.f_pshape` and
+  `f_q_preredacted`, `ips.rows[].classify.react` (IPS v5), and `report.hifi` only with
+  `detect --hifi`. No shape hash, sample or route hash reaches the report.
 
 ---
 
@@ -4733,6 +4741,17 @@ SCENARIOS and BENIGN for another number of baseline days (dates move with it).
 The small estate's `Writer` keeps its records in a list (about 100k); that is fine for tests
 and the README, and it is the reference for shapes. Large data comes from the scale mode below.
 
+**Reaction to failures (section 30).** The ARTEX probe phase (`artex_probe`, `s_artex_full`)
+uses a per-route generator of rephrasings built from fragments (no literal payloads), with
+1–10 s pauses after blocks and sub-second reactions after successes; every main-`rng` draw is
+kept so later scenarios do not shift (new randomness comes from sub-streams). Six look-alikes
+test the false positives: `fp_backoff_client` (identical retries with exponential backoff and a
+changing timestamp parameter), `fp_jitter_bot` (a uniform 1–10 s sleep after every request and
+one payload list replayed on every route), `fp_human_pentest` (a person testing by hand),
+`fp_repeater_human` (Burp-Repeater style; the documented gap), `fp_waf_fp_user` (an apostrophe
+retyped on two forms) and `fp_nat_office` (three browsers behind one address).
+`expected.json` carries `react`, `not_react` and `react_contra` per entry.
+
 ### 18.5 Scale mode (`synth --scale`)
 
 The benchmark (section 2.8) and anyone sizing a deployment need millions of realistic records
@@ -4898,6 +4917,13 @@ overrides) in attacker-written strings are shown as `\xNN` / `\uNNNN` escapes, s
 path cannot drive the analyst's terminal. (Paths have control characters removed at parse time
 as well.)
 
+**Threat IPs (`ips`, section 30).** `webprint ips --report R` prints the top Threat IPs;
+`--high-fidelity` keeps the addresses with two or more independent evidence families and adds
+the reasons; `--format csv|txt|lookup|json` writes the exports; `--ip IP --ai-fidelity` prints
+one address's AI-fidelity reason list. `detect` prints one "High-fidelity IPs" line after the top
+threat IPs, `--hifi` embeds `report.hifi`, and `--ai-reaction-mode raise|off` sets
+`ai_reaction_mode`.
+
 **Exit codes:**
 
 | Code | Meaning |
@@ -4958,6 +4984,18 @@ and `test_sketch.py` by `test_patterns.py`. Not covered anywhere yet: `test_benc
 compared, in `test_jsonio.py`), and clean-up of the spill directory after a worker exception.
 Spill runs and merges are covered by `test_engine.py` (`test_spill_runs_and_merges_equal_sorting`)
 and `test_perf.py` (tiny `spill_records` and frames give the default aggregates).
+
+Reaction to failures and High fidelity (section 30): `tests/test_react.py` (26 hand-built
+streams from `webprint.rvectors`, among them the planner, fixed and jittered sleeps, backoff,
+fuzzer replay, re-encoding only, pre-redacted input with and without a WAF rule shift, parameter
+mining, a non-superset follow, only 401s, `multi_client`, an `origin:` session and a WAF false
+positive on a name; character-class shapes where wording never survives; the bounded `RAcc`;
+the packed form; texts without values; the ladder raising low to medium only, never above, with
+mode `off` changing nothing; scores, verdicts and campaigns unchanged; the prompt withholding the
+details), `tests/test_hifi.py` (the families, the block-list exclusions of R17, safe cells,
+template reasons, the shared intel rules, the AI-fidelity reason lists, the CLI),
+`test_end_to_end.py` (the synth expectations) and the parity vectors
+`generated/react_vectors.json` and `hifi_vectors.json`.
 
 ---
 
@@ -5047,6 +5085,18 @@ and `test_perf.py` (tiny `spill_records` and frames give the default aggregates)
   falls back to the mutation, stage and campaign evidence, and below that to OUTLIER alone.
 * **The Claude analyst** sends fingerprints (IPs, hosts, routes, UA strings) to Anthropic when
   enabled. It is off by default.
+
+* **Reaction to failures is approximated** (section 30). No response body is logged, so "tried
+  the parameter the 400 named" is a parameter-name superset change after a request-shape error.
+  Rephrasing rests on a character-class shape: two different payloads with the same shape count
+  as one, and a one-character punctuation change counts as a rephrase (the WAF rule shift is a
+  second, payload-free basis). An agent that pauses the same after every response is missed by
+  design; a person with a playbook can fall inside the 1–10 s band (the Burp-Repeater
+  look-alike of the demo does, with no AI tier). Whether `time` is a request's start or end is
+  [unverified]. The floors are not tuned.
+* **High-fidelity independence is by data path.** A threat-intelligence feed that re-ingests
+  CISA advisories is counted once (one `listed` family); other shared upstream sources are not
+  detected.
 
 ---
 
@@ -5487,6 +5537,10 @@ Cost (`webprint bench --input` on the same 1M-record scale estate, 2 days, befor
 So the design target (under 5% of detect) holds for the work itself; wall-clock differences of
 single bench runs are within this machine's noise. Memory stays bounded as designed: the
 parent holds the kept partials only.
+
+**IPS v5** (section 30): `rows[].classify.react`, the address's folded reaction-to-failures
+results (sessions assessed and not, family and partial counts, fired and contra counts, the best
+session, at most 8 missing codes, raised). It is read from the packed words on the lives.
 
 ### 25.5 Azure resources
 
@@ -6426,6 +6480,12 @@ conflict. A marked row without anomalies keeps its badge and is never moved or h
 | `ips.attack_types`, `ips.assets` | the row left out | included |
 | `ips.totals` traffic counts, `report.assets`, `report.classify`, `report.cisa`, `report.context` | unchanged | unchanged |
 
+**High fidelity reuses these rules** (section 30): its `listed` family reads threat
+intelligence through `allowlist.intel_reasons`, the same function as the `threat_intel` and
+`splunk_ti` conflicts, so the two features cannot disagree. Suppressed rows are hidden from the
+High-fidelity list as from the ranking, conflicts are shown with their mark, and no allow-listed
+address is ever written to the block-list export.
+
 ### 29.6 Report keys (additive; none exists without a list)
 
 `report.allowlist` = `{version, digest, entries, active, expired, evaluated_at, expired_hits,
@@ -6464,3 +6524,254 @@ which also checks the prototype-pollution cases and the limits. `test_js_parity.
 `tests/fixtures/allowlist/demo.csv` (the pentest known scanner and the synthetic scanner
 suppressed, the ARTEX attacker a conflict, `MONITOR_NET` matching nothing, one entry expired the
 day before the window end) through both engines, byte-identical.
+
+---
+
+## 30. Reaction to failures, AI fidelity and High-fidelity Threat IPs (`react.py`, `aifid.py`, `hifi.py`)
+
+Three additions, built on 2026-12-31 without a version bump (the package stays 0.1.5):
+
+* **Reaction to failures**: how a session reacts when something fails. The pause after errors
+  and blocks, retries rewritten in meaning after a WAF block, and requests that follow a
+  request-shape error. Together they can raise *AI assistance suspected* from low to medium.
+  They are observed behaviour, never proof, and the medium cap stays.
+* **AI fidelity**: a per-address reason list. It shows which of those signals fired and with
+  which values, which did not or were contradicted, which data was missing, the ceiling and
+  what would raise it.
+* **High fidelity**: a Threat IPs preset and export. It keeps the addresses with at least two
+  independent strong evidence families, and each row says why it qualifies.
+
+The rules of 13.14 hold unchanged. The execution assessment never changes a score, verdict,
+attack tier, ranking or campaign. User agents, AI-like wording and prompt text are claims and
+never read as evidence. `interactive` and `ai_suspected` are capped at medium. AI tooling
+recorded needs host telemetry. Unknown is shown with its reason, and telemetry completeness
+caps confidence. High fidelity is a view and a file: it changes nothing in the report.
+
+### 30.1 What the logs can show
+
+| Need | In the logs | Consequence |
+|---|---|---|
+| Timestamp resolution | AFD, WAF, APIM and App Service `time` have 100 ns digits; `XAcc` already records `res: ms \| 1s` | 1-second data, or a session with more than 30 % whole-second reaction pairs, gives `missing: coarse_ts` for the pause |
+| Duration of the failing request | AFD `timeTaken` (s), App Service `TimeTaken` and APIM `TotalTime` (ms), parsed to `latency_ms` | The pause is measured from the failing request's end (`ts + latency`), else from its start (`no_latency`). Pairs whose latencies exceed `react_lat_ambig_s` (0.5 s) are ambiguous, since whether `time` is a start or an end is [unverified]; above 30 % the pause is `missing: latency_ambiguous` |
+| WAF detail | rule set, group, rule id, action, mode | A rule-id shift within a group is seen without any payload |
+| Query values | redacted at parse time | Only two 32-bit hashes of character-class strings survive (30.2) |
+| Response body (the 400's message) | never logged | "Tried the parameter the 400 named" is approximated by a parameter-name superset change on the same route after a request-shape error |
+| POST body field names | redacted | `missing: body_only` |
+| Input redacted before ingestion (sink files) | no values | `pshape = penc = 0`, `parse_stats.f_q_preredacted`; rephrase `missing: pre_redacted` unless the WAF rule shift alone qualifies |
+
+### 30.2 Pre-redaction payload shape (`route.payload_shape`, `route.js` `payloadShape3`)
+
+The parser calls `payload_shape(path, rawq)` in `_web` and `_waf` while the raw query still
+exists. WAF rows carry the result in `WafHit`, `correlate` copies it onto `waf_only` requests,
+and `WebRequest` gains `pshape` and `penc` as its last two fields.
+
+* **pshape**: each value is decoded with the existing `_decoded` chain, lower-cased in ASCII,
+  with SQL comments collapsed. Each character is mapped to a class (`a`, `9`, `_`, punctuation
+  as itself, `u`), runs are collapsed, and the result is hashed with the parameter names
+  (`hash32_raw`, uncached).
+* **penc**: the same class map over the *undecoded* query, with `%` and `+` kept as punctuation
+  (review R1). Re-encoding, re-ordering and case changes change `penc` but not `pshape`; a
+  value-only change in the same classes changes neither (counted `identical`, the conservative
+  side).
+* A query already redacted upstream (the `webprintquerydigest` marker, or every value empty or
+  exactly the `PAYLOAD_EXEMPLAR` fixed point of `redact_query`) gives `(0, 0)` and counts
+  `f_q_preredacted` (R2). Zero shapes count `noshape`, never `identical`, `repeated` or
+  `replayed`.
+* Neither engine hashes raw text, and nothing raw enters a memoised function except the bounded
+  shape memo (4 096 entries, queries of at most 512 code points). Only the two integers are
+  kept. They live in `xm` and in memory, never in the report, and never reach the LLM analyst.
+
+### 30.3 Measurement (`xmetrics.XAcc`, `RAcc`)
+
+`RAcc` is allocated on a session's first failure. It is fixed in size: two pools with 10-bin
+histograms and Welford triples, the first 32 samples (display only), a backoff tracker, a
+32-entry shape table (`array('I')` / `Uint32Array`, hash 0 remapped to 1), route and follow
+rings of 8, and the counters. `XAcc.finish` writes the compact `xm["react"]` and `XM_VERSION`
+goes to 2; a version-1 aggregate gives `missing: older_aggregate`. Histogram bins (s): `[0,.25)
+[.25,.5) [.5,1) [1,2) [2,4) [4,7) [7,10] (10,20) [20,60) [60,inf)`. The band edges 1 s and 10 s
+are bin edges, so decisions on the histogram are exact (R5).
+
+* **T, pause after failures.** The `block` pool is WAF blocks plus 403s; the `error` pool is 404s,
+  other 4xx and APIM key errors. Excluded triggers: 401 (NTLM answers in milliseconds, a Basic
+  prompt is a person typing), failed logins, 429, 5xx and challenges (R9). A sample is the time
+  from the failing request's end to the next request. Overlapping requests and identical retries
+  (same host, route, method, query names, double-encoding flag and `pshape`: R3) are discarded
+  and counted. Reactions to 2xx/3xx go into `ok_hist` for the contrast. The reaction matrix and
+  `R_RETRY` are unchanged.
+* **P, rephrased after a WAF block.** Only attack-to-attack pairs count: both requests carry a
+  `payload:*` kind, or for WAF-only requests an attack rule group (R11). The next attack within
+  120 s on the same route family is `identical` (same `penc`), `reencoded` (same `pshape`),
+  `switched` (disjoint kinds or groups), `replayed` (shape seen on another route, or a rule set
+  seen on another route), `repeated` (shape seen on this route) or `rephrased`. A shared group
+  with a different rule-id set counts `rule_shift`.
+* **F, followed an error.** A request-shape error is 400, 405, 411, 412, 415 or 422, or an APIM
+  row with `error_source` in `react_apim_validation` [unverified names]. 404 is excluded. The
+  next request on the same route with the same method *follows* when its names are a superset of
+  the failing request's names plus 1–3 names new on the route (R12; the ring keeps a reference
+  to the interned `query_keys` tuple). Requests after successes that add 4 or more new names
+  count toward the **mining** contra (Arjun-like tools).
+
+Memory (R14): the batch sessionizer keeps one open session per REDUCE partition, so `estimate`
+charges `P x MEM.react` (4 400 B, measured 4 218 B) in `parts.fixed`, not per session. A
+finished session keeps two packed uint32 words on the live columns (`rxl`, `rxh`); the full
+block is kept only for reported anomalies. `runspill.js` `SPILL_VERSION` is 2.
+
+### 30.4 Evaluation (`react.evaluate`, `engine/react.js`)
+
+`evaluate` runs inside `xmetrics.metrics(agg, cfg)` and writes the derived block to
+`features["react"]` (R4). It is pure and uses comparisons, integer sums, `+ - * /`, `sqrt` and
+`round`.
+
+**Scope (R8).** `origin:` and `net:` sessions are `not_assessed: shared_identity`, verified good
+bots `not_assessed: good_bot`. A session with two browser UA families, or two JA4 values while
+its main family is a browser, each with at least 10 % of its requests, is `missing:
+multi_client` (NAT, CGNAT, a proxy). Sessions the execution axis cannot assess are
+`not_assessed` with that reason.
+
+**T.** It is evaluated on the `block` pool when that pool has `react_min_n` (6) samples, else on
+both pools merged (R10). In order: `coarse_ts`, `concurrent`, `few_failures`,
+`latency_ambiguous`, then the contras: `backoff`, `script` (bins 0..2 hold more than half),
+`fixed` (CV below 0.15), `human` (bins 7..9 hold at least half, or CV above 0.9 with at least
+30 % of samples in them). A contra in any pool with enough samples vetoes, except the error pool's
+machine-speed answer to 404s when the block pool is evaluated: every scan tool, a planner's
+included, walks through 404s at machine speed. Then the band: at least 60 % of samples in 1–10 s
+with CV in [0.15, 0.9]. It **fires** only with the failure contrast: at least half of the
+reactions to successes under a second, or the failure median bin at least twice the success
+median bin's upper edge. Otherwise the state is `band` ("pauses after successes too", or
+`few_successes`).
+
+**P.** `few_blocks`; `contra: replay` when replays are at least half of the shaped pairs;
+`pre_redacted` / `no_payload` when 80 % or more of the pairs have no shape (then it fires on
+`rule_shift >= 4` over 2 or more routes, basis `waf_rule_shift`). It fires on at least 4
+rephrasings over 2 or more routes making up at least 40 % of the comparable pairs.
+
+**F.** `contra: mining`; `no_shape_errors`; `body_only`. It fires on at least 2 follows making up
+at least 30 % of the revisited errors.
+
+**Family.** It fires on two of the three with no contra. `partial` (one fired, no contra) is
+descriptive only. In `classify.execution`, an `interactive` or `mixed` behaviour primary turns
+the family into `contra: interactive`.
+
+### 30.5 The ladder (`classify.execution`)
+
+The corroborators are unchanged: `intel` (an attributed, non-shared, non-claimed CISA address),
+`campaign` (host tooling), `analyst` and `ja4`. With `k` corroborators, adaptive at medium or
+above on observed evidence, and `rf` the family fired (`ai_reaction_mode = "raise"`):
+
+| case | result |
+|---|---|
+| k = 0 | no `ai_suspected`, whether or not the family fired. The reason list says "reaction signals fired; no external corroborator, so no AI tier" |
+| k = 1, rf false | low |
+| k = 1, rf true | **medium** (`react.effect = "raised"`) |
+| k >= 2 | medium (`rf` listed as more evidence) |
+
+The result is then capped by `max_confidence["ai_suspected"]` (medium; R6, now applied in both
+engines) and by telemetry completeness (`effect = "capped"` when that stops a raise). The
+reaction is never a corroborator and never counted in k (R7). The `because` line reads
+"failure-conditioned reaction pattern: {signals}; observed behaviour, not proof", and the
+evidence item is `{"k": "reaction", "v": "T+P+F"}` (letters only). `ai_reaction_mode = "off"`
+keeps the measurements and the evidence and has no effect on labels. `RULES_VERSION` and
+`CLASSIFY_VERSION` are 2.
+
+The LLM analyst never sees the block: prompt building drops `features["react"]`, drops the
+reaction evidence item and replaces the reaction line in `because` and `statement` with
+"behavioural reaction evidence (details withheld)". The confidence word reaches the prompt.
+
+### 30.6 Per-address results (`ips.rows[].classify.react`, IPS v5)
+
+`ipstats.build` reads the packed words from the lives and `rollup.address` folds them in
+`(start, entity)` order into `{sessions, not_assessed, family, partial, fired {think, rephrase,
+follow}, contra {...}, best {sid, think_median_s, think_n, rephrased, follows}, missing (at most 8
+codes), raised}`. `IPS_VERSION` is 5. `report.classify.counts.react` counts the same over all
+sessions.
+
+**AI fidelity** (`aifid.reasons(report, ip)`, `engine/aifid.js`): the state (`unconfirmed`,
+`suspected`, `confirmed`) and confidence, the ceiling (medium from web logs; high only through
+host tooling), `fired`, `not_fired`, `contra` and `missing` with fixed text templates (counts,
+seconds and shares only; no address and nothing derived from a value), the corroborators present
+and absent, the `adaptive` precondition, `raised`, the next step and the note "observed client
+behaviour; not proof of AI involvement". Missing codes form a closed list: `coarse_ts`,
+`concurrent`, `few_failures`, `few_successes`, `latency_ambiguous`, `no_latency`,
+`pre_redacted`, `no_payload`, `few_blocks`, `no_shape_errors`, `body_only`, `older_aggregate`,
+`not_assessable`, `multi_client`, `shared_identity`, `good_bot`, `no_waf`, `no_host_telemetry`,
+`no_external_corroborator`.
+
+### 30.7 High fidelity (`hifi.evaluate`, `engine/hifi.js`)
+
+A pure function of the report (and an optional threat list): `{version: 1, rows, near,
+considered, truncated, caveats}`. Three families (R15), each piece of evidence feeding at most
+one:
+
+| family | strong when | never counts |
+|---|---|---|
+| `listed` | CISA hits in category `ip` (attributed, not shared egress, not authorized) or `ja4` (high or medium, not a common JA4), with the strength recomputed over those categories only; or threat intelligence through `allowlist.intel_reasons` (static `threat_ips`, WEB-031, Splunk `ip_intel`, ES threat activity), the same rules as the allow-list's conflicts (29.5) | every other CISA category: client-written request text, the same evidence as the web family and the kill chain's web stages |
+| `telemetry` | an anomaly of this address with `outcome.level == "confirmed"` | `full_chain_observed` alone (per campaign; context only), any status code |
+| `web` | `tier_signals` over the address's attack signals without `cisa_ioc`, `threat_intel_ip`, `agent_ua`, `scanner_ua` and `stage_progression` is high, with at least `hifi_web_min_signals` (2) distinct kinds, and the row's verdict is likely malicious | the verdict alone |
+
+A row qualifies with `hifi_min_families` (2). CISA and threat intelligence are one family
+because ES feeds re-ingest CISA advisories and `ip_intel` comes back as WEB-031. A full kill
+chain and a confirmed outcome rest on the same backend episode, so they are one family too. The
+AI state is never a family; it is shown for information.
+
+Allow-list (29): rows suppressed by the allow-list are hidden as in the ranking, rows in
+conflict are shown with their mark, and `--allowlisted show` / the toggle shows the rest last.
+Order: family count, then `max_risk`, then requests (descending; None last, R16), then the
+numeric address order of `allowlist.keyOf`.
+
+**Exports** (`hifi.export(rows, fmt, meta)`, `exportHifi`), byte-identical in both engines:
+
+| format | file | content |
+|---|---|---|
+| `csv` | `<run>.hifi_ips.csv` | `ip,families,family_count,reasons,verdict,attack_tier,max_risk,requests,first_seen,last_seen,campaigns,allowlist,ai_state,ai_signals,blocklist`; ISO times; CRLF |
+| `txt` | `<run>.hifi_ips.txt` | one address a line, LF, numeric order. Only single global addresses in canonical form; never trusted proxies, `allow_cidrs`, AFD backends, allow-listed rows (even in conflict, even when shown), shared egress or `multi_client` / shared rows (R17). The CSV's `blocklist` column says `yes` or the reason code |
+| `lookup` | `webprint_hifi_ips.csv` | `ip,webprint_hifi,webprint_families,webprint_family_count,webprint_reason,webprint_verdict,webprint_attack_tier,webprint_max_risk,webprint_first_seen,webprint_last_seen,webprint_run,webprint_generated`; epoch seconds (floored); `webprint_generated` is the window end, never the clock; CRLF |
+
+Every cell goes through `csv_cell` / `csvCell` (formula-escaped, control characters stripped,
+at most 512 chars). Reasons are fixed templates whose only variables are numbers and ids
+matching `[A-Za-z0-9_.:-]{1,64}`: no notable titles, feed text, analyst summary, user agents,
+hosts, routes, paths or user names. The app writes nothing to Splunk; the lookup is a file the
+user uploads. It must not be registered as a threat-intelligence source, because the next run's
+`listed` family would then be circular.
+
+### 30.8 Command line
+
+* `webprint ips --report R [--high-fidelity] [--format table|csv|txt|lookup|json] [--out F]
+  [--threat-ips F] [--allowlisted hide|show] [--allowlist F] [--ip IP --ai-fidelity] [--limit N]
+  [--config C]`.
+* `detect` prints "High-fidelity IPs: N ..." after the top threat IPs; `detect --hifi` embeds
+  `report.hifi`; `--ai-reaction-mode raise|off`.
+* Config (echoed in `report.classify.config`, exported to `generated/config.json`):
+  `react_min_n` 6, `react_script_s` 1.0, `react_llm_max_s` 10.0, `react_llm_share` 0.6,
+  `react_cv_min` 0.15, `react_cv_max` 0.9, `react_ok_min` 5, `react_ok_fast_share` 0.5,
+  `react_contrast` 2.0, `react_lat_ambig_s` 0.5, `react_backoff_lo` / `_hi` 1.6 / 2.4,
+  `react_rephrase_window_s` 120, `react_rephrase_min` 4, `react_rephrase_share` 0.4,
+  `react_follow_window_s` 120, `react_follow_new_max` 3, `react_follow_min` 2,
+  `react_follow_share` 0.3, `react_mining_min` 10, `react_apim_validation`,
+  `ai_reaction_mode` "raise", `hifi_min_families` 2, `hifi_web_min_signals` 2, `hifi_in_report`
+  false. All are floors (`thresholds_basis: "floors"`), not tuned on the baseline.
+
+### 30.9 As built (2026-12-31)
+
+* Stage A (Python engine, synth, tests), B (JS twin and parity, splunk/PARITY.md), C (UI and
+  exports, splunk/DESIGN.md 28) and D (documentation and screenshots 44–47).
+* Deviations from the first design, all from its review: `penc` hashes the raw-form class
+  string, not raw text (R1); the retry rule of the reaction matrix is unchanged (R3); the
+  `corroborate` mode and `ai_reaction_alone_max` were removed (R7), so the modes are
+  `raise | off`; High fidelity has three families instead of four, with `hifi_merge_intel`
+  removed (R15); `MEM.react` is 4 400 B charged per partition, not 1 200 B per session (R14).
+* Not in the design: the T contra veto ignores the error pool's sub-second answers to 404s when
+  the block pool is the one evaluated, and `multi_client` needs two *browser* families (a tool
+  chain that switches clients is one actor and stays assessed).
+* Demo (synth seed 7): the family fires on `203.0.113.150` and `198.51.100.160` (the planner)
+  and on `192.0.2.45`, the Burp-Repeater look-alike (`fp_repeater_human`, pause and follow), a
+  documented gap: it has no corroborator and no adaptive label, so no AI tier.
+  `fp_human_pentest` is `contra: human`, `fp_backoff_client` `contra: interactive`,
+  `fp_jitter_bot` `contra: replay`, `fp_nat_office` `missing: multi_client`, and
+  `fp_waf_fp_user` is not assessable (too few requests) and never counts as rephrasing. No demo session is raised (no
+  corroborator), so both planner addresses read "AI involvement unconfirmed". One address
+  qualifies for High fidelity, `203.0.113.150` (telemetry and web; its CISA hits are `string`
+  and `ua`, not counted), and 33 have one family.
+* Tests: `tests/test_react.py`, `test_hifi.py` (with the R20 cases),
+  `test_end_to_end.py` (the synth expectations), `test_js_parity.py` (`test_hifi_exports_identical`
+  and the demo reports), `splunk/ui/test/react.test.mjs`, `hifi.test.mjs`, `ui.test.mjs` and the
+  browser spec `hifi.spec.cjs`. Screenshots: `splunk/ui/test/browser/shots_hifi.cjs`.

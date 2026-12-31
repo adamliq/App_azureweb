@@ -1317,6 +1317,7 @@ Long operations run as **jobs** (one at a time per baseline); quick methods run 
 | `exportRun` | job | `{format: "json"|"csv"|"jsonl"|"canonical", as?: "text"|"blob"|"sha256"}` (CSV formula-escaped; `as` additive: "blob" streams json, jsonl and canonical into a Blob, "sha256" digests the canonical report in the worker; the bytes are the same as "text", PERFORMANCE.md "Memory guard") |
 | `importFiles` | job | IR, raw logs, state tar, report |
 | `clear` | quick | `{scope: "runs"|"jobs"|"baseline"|"all"}` |
+| `ipsHifi` / `ipsHifiExport` / `ipAiFidelity` | quick (view) | `{allowlisted}` → the High-fidelity selection and summary; `{format: "csv"|"txt"|"lookup", allowlisted}` → `{name, mime, text}` (engine bytes, run id in the name only); `{ip}` → the AI-fidelity reason list (section 28) |
 
 Events: `progress`, `log`, `capsChanged` (device lost, rung change), `stateChanged` (another
 tab), `job` (job state), `memory` (ledger, every 2 s while a job runs).
@@ -1335,6 +1336,11 @@ sources come from `engine/generated/*.json`, so the UI and the engine never disa
 Header pills: data source (Splunk / demo / files), baseline name and version, the current run,
 the compute rung (`WebGPU`, `WASM ×7`, `JS ×7`, `single`, `page`), storage (`OPFS`, `IndexedDB`,
 `memory`), and warnings (ESM banner, insecure context, InPrivate quota, sleeping-tab resume).
+
+Reaction to failures, AI fidelity and High fidelity (section 28) add a line to the Overview's
+Classification card, the "Reaction to failures" block to the Anomalies session panel, the AI
+fidelity card to Investigate, and the High fidelity preset, Why and AI fidelity columns and the
+exports to Threat IPs.
 
 ### 13.1 Overview
 
@@ -1702,6 +1708,7 @@ served by a tiny static server that can add headers). Chromium flags for WebGPU:
 | `esm.spec.cjs` | C | `--js-flags=--jitless` → JIT probe fails → ESM banner shown (Edge UA string set), results unchanged |
 | `ui.spec.cjs` | D | every view renders on the demo run with no page errors and no long animation frame over 100 ms while idle; virtual table scrolls 100 000 rows; screenshots of every view (light and dark) into `test/browser/out/` |
 | `demo.spec.cjs` | D | `docs/demo/index.html` boots, runs, shows the parity badge "identical to the Python engine" |
+| `hifi.spec.cjs` | 28 | the High fidelity preset (note, Why and AI fidelity columns), the three downloads byte-equal to the Python CLI's, the AI-fidelity card of 198.51.100.160 and 203.0.113.150, the session panel's reaction lines, the Overview link, keyboard-only use, zero qualifying rows, light / dark / forced colours at 1280–1920 and 125 %, contrast, no address in toasts or `localStorage` (section 28.5) |
 
 ### 16.5 Python-side tests added
 
@@ -3114,6 +3121,9 @@ The baseline was built from the e2e baseline IR, the threshold was tuned, and th
 
 ### 23.10 The Threat IPs tab (`views/ips.jsx`)
 
+The **High fidelity** preset of the Show control, its Why and AI fidelity columns and its three
+exports are described in section 28.
+
 `TABS` gains `["ips", "Threat IPs"]` after `campaigns`, with hash `#ips`. The view uses the
 existing shell, `Card`, `Tile`, `Seg`, `VirtualTable`, `Sparkline` and `Chart`, and the colour
 roles of `charts.jsx`:
@@ -3806,3 +3816,70 @@ reload with no address in web storage or engine events); `test/browser/allowlist
 (the "What to allow-list" group ARIA, focus back to a usable control after Paste preview and
 Clear all, a time-of-day expiry kept by Edit, a cleared date refused, two files dropped at once,
 the Overview and Graph toggles).
+
+---
+
+## 28. AI fidelity and the High-fidelity preset in the app
+
+The browser side of DESIGN.md section 30: the engine twins (`engine/react.js`, `aifid.js`,
+`hifi.js`) produce the same bytes as Python (splunk/PARITY.md), and this section covers how the
+app shows them. Nothing here changes a score, verdict, ranking or campaign, and nothing is
+written to Splunk.
+
+### 28.1 Model and RPC
+
+* `ui/model/hifi.js`: `hifiOf` (the engine's `evaluate`, memoised per report, threat list,
+  network lists and the report's allow-list and context blocks), `hifiSummary`, `hifiExport`
+  (csv, txt and lookup with the engine's bytes; the run id appears in the file names only),
+  `aiConfOf` and `ipAiFidelity` (the engine's `aifid.reasons` plus the address's families).
+* `ui/model/report.js`: `ipsHifi`, `ipsHifiExport` and `ipAiFidelity`, served as worker view
+  methods (section 12). There is no REST endpoint.
+* `ui/model/ips.js`: the Show filter `hifi` (AND with the text, attack, resource and ES filters
+  and the allow-list toggle; suppressed rows stay hidden as everywhere), rows that carry their
+  families, reasons and block-list reason under the preset, and the sort keys `aifid` and
+  `hifi`. The anomalies filter gains `react: "fired"`.
+* Engine runs pass `trusted_proxies`, `allow_cidrs` and `afd_backend` to the block-list
+  exclusions.
+
+### 28.2 Views
+
+| Where | What |
+|---|---|
+| Threat IPs | *High fidelity* in the Show control (a pressed-button group). Under it: the note "N of M listed addresses have at least two independent strong signal families (K have one). Allow-listed addresses without a conflict are hidden."; *Export* buttons CSV, IP list (.txt) and Splunk lookup (.csv), disabled with the title "no address qualifies" when none does; the disclosures *Why each address qualifies* (address, family chips, block-list status, reason lines, notes) and *How High fidelity is chosen* (the families and caveats). The **Why (High fidelity)** column shows family chips (word and border, never colour alone) with the reasons in the cell title. The **AI fidelity** column ("unconfirmed · 3/3 signals", "suspected · low", or a dash) appears in every filter when the rows carry `classify.react`; a report from an older engine shows "Reaction evidence not in this report (older engine)". Toasts give a count only ("Exported 1 address") |
+| Investigate | the **AI fidelity** card after the classification summary: the state and ceiling ("AI involvement unconfirmed · highest reachable from web logs: medium"), three lists *Fired*, *Not fired or contradicted* and *Missing data*, each item with a state mark (✓ fired, ? missing, ...) and the measured values, the corroborators (not claims) and the adaptive precondition, the next step, "AI tooling recorded needs host telemetry (Defender) joined to the campaign", the High fidelity line ("Qualifies: telemetry, web" or "Does not qualify: 1 of 2 families (web)") with the reasons, and the note "observed client behaviour; not proof of AI involvement" |
+| Anomalies session panel | *Reaction to failures* in the Classification section: three evidence lines (Pause after failures, Rephrased after a WAF block, Followed an error) with state words and values, "Raised to medium by the reaction pattern and {corroborator}" when the effect is raised, the capped line, and "Family: {state}; observed client behaviour; not proof of AI involvement" |
+| Overview | in the Classification card: "Reaction pattern: N of M assessed sessions (pause n, rephrase n, follow n); raised AI suspicion in k", with *show them in Anomalies* (the `react: "fired"` filter) |
+| Settings | the classification thresholds table lists the `react_*`, `ai_reaction_mode` and `hifi_*` constants of the open run with their basis (fixed floors) |
+
+Wording: the label is "Pause after failures"; "LLM-like pause band (1–10 s)" appears only in
+explanations, next to "people pause longer and less regularly; scripts react in under a second".
+Styles use existing CSS variables, chips and state marks keep a border in forced colours, and
+there is no inline script or new inline style beyond the existing pattern.
+
+### 28.3 Exports and the lookup
+
+The downloads go through `download.js` as Blobs. The CSV and the lookup are CRLF and every cell
+is formula-escaped; the IP list is LF and holds only single global addresses that are not
+trusted, allow-listed (even in conflict), shared egress or shared by several clients. The lookup
+is a file the user uploads (Settings → Lookups → Lookup table files); the app makes no REST call
+and runs no `outputlookup`. splunk/README tells users not to register it as a
+threat-intelligence source, because the next run would count it as a listing.
+
+### 28.4 Privacy, memory and AppInspect
+
+* Toasts, progress events, breadcrumbs and `localStorage` hold no address: the preset state is
+  not persisted beyond the tab, and toasts give counts only.
+* The shape hashes and samples never reach the page: the report carries only the derived block.
+* Memory: `MEM.react` (4 400 B) is charged per REDUCE partition in `parts.fixed`
+  (PERFORMANCE.md); the High-fidelity selection is memoised per report and holds at most the
+  listed rows (up to 4 500).
+* No `eval`, `new Function`, inline script or new REST endpoint; `av_scan.mjs` (default, `--demo`
+  and `--repo`) passes, and synthetic payloads in tests are built from fragments.
+
+### 28.5 Tests
+
+`test/ui.test.mjs` and `test/allowlist_ui.test.mjs` (the preset, the columns, the exports, the
+card, the session lines, an allow-list conflict never on the IP list), `test/hifi.test.mjs` and
+`test/react.test.mjs` (the engine vectors), and the browser spec `test/browser/hifi.spec.cjs`
+(section 16.4). Screenshots 44–47 come from `test/browser/shots_hifi.cjs` (1400 x 1000 at device
+scale 2, written to `splunk/app/screenshot-*.png` and copied to `screenshots/`).

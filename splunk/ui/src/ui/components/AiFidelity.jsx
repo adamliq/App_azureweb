@@ -94,7 +94,7 @@ export function ReactionBlock({ rx, corroborators = [] }) {
         : <ul class="wp-aif-list">{lines.map((l) => <StateItem key={l.id} state={l.state === "band" ? "not_fired" : l.state} word={l.word} label={l.label} note={REACT_SUB_NOTE[l.id]} text={l.text} />)}</ul>}
       {rx.effect === "raised" && <div class="wp-small" data-testid="session-react-raised">Raised to medium by the reaction pattern and {corroborators.length ? corroborators.map((c) => CORR_LABEL[c] || c).join(", ") : "an external corroborator"}.</div>}
       {rx.effect === "capped" && <div class="wp-small wp-muted">The reaction pattern would raise the AI confidence, but telemetry completeness caps it.</div>}
-      <div class="wp-small wp-muted">Family: {fam.replace("_", " ")}. {REACT_NOTE}.</div>
+      <div class="wp-small wp-muted">Family: {fam.replace("_", " ")}; {REACT_NOTE}.</div>
     </div>
   );
 }

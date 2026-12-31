@@ -73,6 +73,33 @@ assessed (too few requests, no status, incomplete telemetry, conflicting indicat
 confidence. The Overview shows the attack-by-execution matrix (a cell filters Anomalies), the
 unknown share among medium and high attacks and the completeness of each log field.
 
+**Reaction to failures** (DESIGN.md 30) is a measured pattern of how a client reacts when
+something fails. It has three sub-signals:
+
+* **Pause after failures**: after WAF blocks and 403s (else 404s and other 4xx), most pauses fall
+  in 1–10 s with moderate variation, while the same client reacts in under a second after
+  successes. Scripts react in under a second either way. People pause longer and less
+  regularly. The 1–10 s band is the "model is thinking" loop of an AI agent.
+* **Rephrased after a WAF block**: the next attack on the route has a new shape, not just a
+  re-encoding, a re-ordering or a payload already tried on another route.
+* **Followed an error**: after a request-shape error (400, 405, 411, 412, 415, 422 or an APIM
+  validation error), the next request on the route keeps its parameters and adds 1–3 new names.
+  The logs carry no response body, so "tried the parameter the 400 named" is approximated this
+  way.
+
+The family fires on two of the three with no contra: backoff, a fixed sleep, script or human
+pauses, payload replay, parameter mining, or an interactive or mixed primary. It is observed
+behaviour, never proof. It only raises an *AI assistance suspected* that is already
+corroborated (an attributed CISA address, campaign tooling, an analyst label or a known JA4)
+from low to medium. It never creates one, never goes above medium, and never changes a score,
+verdict or campaign. It needs millisecond timestamps (1-second data gives "missing: coarse
+timestamps"), `timeTaken` for the pause after the failing request ends, and the WAF log for the
+rephrase. Query values are reduced to a non-reversible character-class shape at parse time,
+before redaction; the shape is never stored in the report and never sent to the LLM analyst.
+Each address has an **AI fidelity** reason list: which signals fired with their values, which
+did not or were contradicted, which data was missing, the ceiling (medium from web logs; AI
+tooling recorded only with host telemetry) and what would raise it.
+
 Each finding then gets a context-aware triage, heuristic by default. Secrets and personal data
 (cookies, bodies, subscription keys, query values, password-like WAF match values) are removed
 at parse time and never stored. See **[DESIGN.md](DESIGN.md)** for the full design, and
@@ -149,6 +176,10 @@ engine's byte for byte. Click an image for full size. To try it yourself, open t
 | [![IP allow-list in Settings](screenshots/40-allowlist-settings.png)](screenshots/40-allowlist-settings.png) | [![Allow-list import preview](screenshots/41-allowlist-import.png)](screenshots/41-allowlist-import.png) |
 | **Allow-listed in Threat IPs**: *Show allow-listed (2)* on: `198.51.100.23` stays in the table, greyed at the end, its verdict kept and marked *Allow-listed* (action *Remove...*); the note counts what is hidden by default and the conflict banner names `203.0.113.150` | **CISA conflict banner** (Overview): the ARTEX address is allow-listed but hits a CISA indicator and a full kill chain, so it is never hidden: the red banner names it (a link to Investigate) and the Likely malicious tile says "2 allow-listed hidden" |
 | [![Allow-listed in Threat IPs](screenshots/42-allowlist-threat-ips.png)](screenshots/42-allowlist-threat-ips.png) | [![Allow-list conflict banner](screenshots/43-allowlist-conflict.png)](screenshots/43-allowlist-conflict.png) |
+| **High fidelity in Threat IPs** (section E): the preset keeps the addresses with two or more independent evidence families: "1 of 623 listed addresses ... (33 have one)"; `203.0.113.150` with *telemetry* and *web* in the Why column, the reasons open (its CISA hits are client-written, not counted as a listing), the exports CSV, IP list and Splunk lookup, and the AI fidelity column (AI involvement unconfirmed, 3 of 3 reaction signals) | **AI fidelity in Investigate**: the reason list of `198.51.100.160`: pause, rephrase and follow fired with their values; missing: host telemetry and an external corroborator, so no AI tier; ceiling medium from web logs; the next step; High fidelity: does not qualify (web only) |
+| [![High fidelity in Threat IPs](screenshots/44-threat-ips-high-fidelity.png)](screenshots/44-threat-ips-high-fidelity.png) | [![AI fidelity in Investigate](screenshots/45-investigate-ai-fidelity.png)](screenshots/45-investigate-ai-fidelity.png) |
+| **Reaction to failures in a session**: the ARTEX session of `203.0.113.150` in Anomalies: three evidence lines with their state words (paused after 74 WAF blocks or 403s and under a second after successes, rephrased 16 of 35 blocked attempts on 5 routes, added a new parameter after 6 of 6 request-shape errors) and "observed client behaviour; not proof of AI involvement"; AI involvement unconfirmed | **High fidelity, dark**: the same preset in the dark theme; family chips carry a word and a border, never colour alone |
+| [![Reaction to failures in a session](screenshots/46-anomalies-reaction.png)](screenshots/46-anomalies-reaction.png) | [![High fidelity, dark](screenshots/47-threat-ips-high-fidelity-dark.png)](screenshots/47-threat-ips-high-fidelity-dark.png) |
 
 ## Overview
 
@@ -406,6 +437,69 @@ CSV. The link (`#ips?tl=<ip>`) reopens it, and only an exact, valid address is a
 from before this version show a lower bound from the sessions they hold, marked "≥".
 
 [![The time lapse drawer of 203.0.113.150 over Threat IPs](screenshots/37-threat-ips-timelapse.png)](screenshots/37-threat-ips-timelapse.png)
+
+**High fidelity.** The *High fidelity* preset in the **Show** control keeps the addresses with
+at least two independent strong evidence families (DESIGN.md 30). Each piece of evidence
+feeds at most one family:
+
+| Family | Strong when | Never counts |
+|---|---|---|
+| `listed` (external listing) | a CISA hit on the connecting address (category `ip`, attributed, not shared egress, not authorized) or on a JA4 fingerprint (high or medium confidence), or threat intelligence: the static threat list, WEB-031, Splunk `ip_intel`, ES threat activity (the same rules as the allow-list conflicts) | CISA hits in client-written categories (user agent, string, query, header, tool, ...): they are the same request text as the web evidence |
+| `telemetry` (post-compromise) | one of the address's own anomalies has an outcome confirmed by host telemetry | a full kill chain alone (campaign context), any status code |
+| `web` (web attack evidence) | high attack tier from at least 2 distinct attack signals that are not claims, CISA, threat intel or kill-chain derived, and verdict likely malicious | the verdict alone, user agents |
+
+A note gives "N of M listed addresses have at least two independent strong signal families (K
+have one)". The **Why** column shows the families as chips, with the reason lines in the cell's
+title and in *Why each address qualifies*; *How High fidelity is chosen* lists the rules and
+caveats. Allow-listed addresses without a conflict stay hidden, as in the ranking. The preset
+combines with the text, attack, resource and ES filters. The AI state is shown in the **AI
+fidelity** column for information and is never a selection criterion. The demo run has one
+High-fidelity address, `203.0.113.150` (telemetry and web; its CISA hits are a string and a
+user agent, so they are not counted as a listing), and 33 with one family.
+
+Three exports (a file download; the app writes nothing to Splunk):
+
+* **CSV** (`<run>.hifi_ips.csv`): the address, families, reasons, verdict, attack tier, risk,
+  requests, first and last seen, campaigns, allow-list mark, AI state (information only) and a
+  `blocklist` column (`yes` or why the address is kept off the IP list).
+* **IP list (.txt)** (`<run>.hifi_ips.txt`): one address a line, block-list ready. It never
+  holds private, loopback, CGNAT or other non-global addresses, trusted proxies, allow-listed
+  ranges, probe sources, shared egress or shared (NAT) addresses, or any allow-listed address,
+  even one in conflict.
+* **Splunk lookup (.csv)** (`webprint_hifi_ips.csv`): `ip`, `webprint_hifi`,
+  `webprint_families`, `webprint_reason`, `webprint_verdict`, `webprint_first_seen` and
+  `webprint_last_seen` (epoch seconds) and more. Upload it under **Settings → Lookups → Lookup
+  table files**, then for example:
+
+  ```
+  `webprint_index` `webprint_sourcetype`
+  | spath output=client_ip path=properties.clientIp
+  | lookup webprint_hifi_ips.csv ip AS client_ip OUTPUT webprint_reason webprint_families
+  | where isnotnull(webprint_reason)
+  | stats count BY client_ip webprint_families webprint_reason
+  ```
+
+  Do not register it as an ES threat-intelligence source: the next run would count it as a
+  listing.
+
+[![Threat IPs with the High fidelity preset](screenshots/44-threat-ips-high-fidelity.png)](screenshots/44-threat-ips-high-fidelity.png)
+
+The **AI fidelity** card in Investigate is the per-address reason list: the state and ceiling
+("AI involvement unconfirmed · highest reachable from web logs: medium"), then *Fired*, *Not
+fired or contradicted* and *Missing data*, each item with a state word, the corroborators, the
+`adaptive` precondition, the next step and the High fidelity line. The Anomalies session panel
+has the same evidence for one session under *Reaction to failures*.
+
+[![The AI fidelity card of 198.51.100.160](screenshots/45-investigate-ai-fidelity.png)](screenshots/45-investigate-ai-fidelity.png)
+
+From the command line:
+
+```
+webprint ips --report live.report.json --high-fidelity
+webprint ips --report live.report.json --high-fidelity --format txt --out block.txt
+webprint ips --report live.report.json --high-fidelity --format lookup --out webprint_hifi_ips.csv
+webprint ips --report live.report.json --ip 198.51.100.160 --ai-fidelity
+```
 
 ### F. Asset engagement
 
@@ -932,6 +1026,9 @@ webprint rules     compile | check | list [--json] | show ID | vectors [--write]
 webprint allowlist check FILE... [--config C] [--window-end T] | export FILE... --to csv|txt|json
                    | apply --report IN --allowlist FILE... --out OUT | diff OLD NEW
                                                               the IP allow-list (section I)
+webprint ips       --report FILE [--high-fidelity] [--format table|csv|txt|lookup|json] [--out F]
+                   [--threat-ips F] [--allowlisted hide|show] [--allowlist F] [--ip IP --ai-fidelity]
+                                                              Threat IPs, High fidelity, AI fidelity
 ```
 
 Commands that read logs also take:
@@ -951,6 +1048,9 @@ Commands that read logs also take:
 * **IP allow-list** (`detect`, `watch`): `--allowlist FILE` (repeatable; CSV, text or JSON)
   hides the findings of trusted addresses from verdicts, rankings and the exit code, except
   conflicts (CISA, threat intel, a full kill chain);
+* **reaction to failures** (`detect`): `--ai-reaction-mode raise|off` (default `raise`: the
+  pattern raises a corroborated *AI assistance suspected* from low to medium; `off`: measured
+  and shown, no effect) and `--hifi` (embed the High-fidelity selection as `report.hifi`);
 * **CISA indicators**: `--no-cisa` turns off matching of the vendored CISA rule 261455 (ARTEX,
   TLP:CLEAR); the config fields `cisa_authorized` (`[{"cidr": ..., "identity": ..., "ua": ...,
   "until": ...}]`, a cidr or identity is required) and `cisa_suppress` (`[{"id":
@@ -1023,3 +1123,9 @@ The main gaps are below; DESIGN.md, section 21, has the full list.
   OUTLIERs with a risk of 0, and as an emerging archetype, until they are learnt.
 * **Bodies, cookies and query values are never kept.** Injection in POST bodies and cookie
   replay show only through WAF match variables and their effects.
+* **Reaction to failures is approximated.** Access logs carry no response body, so "tried the
+  parameter the 400 named" is a parameter-name change on the same route after a request-shape
+  error. Rephrasing is compared on a character-class shape: two different payloads with the
+  same shape count as one. An agent that pauses the same after every response, successes
+  included, is missed by design (the failure contrast keeps scanners with a jittered sleep out).
+  The thresholds are floors, not tuned on a baseline.

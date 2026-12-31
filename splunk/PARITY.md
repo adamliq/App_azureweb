@@ -21,14 +21,15 @@ heuristic analyst. The full report matches, pattern blocks included, and so does
 | Second estate (synth seed 3, 4 days) in 9 variants: default, `ip+ua` entities, `learn`, patterns off, and each pattern layer turned off in turn (library, motifs, archetypes, campaigns, extras) | `test_estate3_variant[...]` (9) | pass |
 | Python behaviours (5.4): float text, `int()`/`float()` of text, code-point order, regex, URL decoding, hashes, time, MT19937, `fsum`, numpy pairwise sums | `splunk/ui/test/py.test.mjs` against `generated/vectors.json` | pass |
 | Engine units: routes, library version, a keep-all pattern match against Python, campaign band keys and kill chains, archetype constants and fit determinism, config checks, gzip input, the host session end to end on the demo | `splunk/ui/test/engine.test.mjs` | pass |
+| Reaction to failures, AI fidelity and High fidelity (DESIGN.md 30): reaction streams, packs and payload shapes; the High-fidelity selection, exports and reason lists; the demo's exports JS against Python | `test/react.test.mjs`, `test/hifi.test.mjs`, `test_hifi_exports_identical` (section below) | pass |
 
 `pytest tests/test_js_parity.py`: 17 passed, about 150 s. Node needs version 22 or later;
 without it the parity tests skip. On the demo, the JS flow takes about 11 s and Python takes
 about 23 s.
 
 The canonical report sha256 of the demo is
-`6bbae5619e19fd31a237a8029ddc53cc11e74fcdf8ffd3e4f63c4d3795d369e8`, the value in the demo
-manifest (regenerated 2026-12-25 for `report.ips` version 4, the per-IP time lapse).
+`86e1a6df2753b547e2d50f1619176eaee71f9669380c34a7c3574a002329e0de`, the value in the demo
+manifest (regenerated 2026-12-31 for the reaction to failures, `report.ips` version 5).
 
 ## In Splunk, on every compute rung (integration, 2026-12-17)
 
@@ -498,7 +499,13 @@ places. No difference has been seen on either estate.
   tables, the pattern library, the catalogue, and the test vectors. The vectors now include
   `sums`: builtin `sum`, `math.fsum`, `np.sum` and `np.add.reduceat` for 14 lengths, so the JS
   summation order is tested directly.
-* No existing `webprint/*.py` file was changed. No determinism fix (5.6) was needed. The BLAS
+* Reaction to failures (DESIGN.md 30, 2026-12-31): new `webprint/react.py`, `aifid.py`,
+  `hifi.py`, `rvectors.py` and `hvectors.py` (the vectors); `route.payload_shape3` and
+  `sketch.hash32_raw` (uncached); `allowlist.intel_reasons`, `_key` shared with `hifi` (the
+  allow-list's own conflict output is unchanged). The reaction matrix and `R_RETRY` are
+  unchanged (review R3), and the `params` loop counts new names where it already tests
+  membership, with no order change (R12).
+* Before that, no existing `webprint/*.py` file was changed. No determinism fix (5.6) was needed. The BLAS
   product in `archetypes._stable_ids` matched an ordered float64 loop on every estate, so the
   JS side uses an ordered loop and Python keeps `@`.
 

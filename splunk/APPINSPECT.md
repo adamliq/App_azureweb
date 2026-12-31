@@ -184,6 +184,13 @@ below remove the most likely heuristic triggers anyway, and keep them out with a
   is scanned as a whole. `test/av_scan.test.mjs` runs the repo profile, so `npm test` fails when
   a trigger string lands in the checkout; build trigger strings a test needs at runtime (joined
   from parts, or wp-r18 encoded as that test does).
+- **Synthetic attack payloads are assembled from fragments** (extended 2026-12-31, DESIGN.md 30).
+  The ARTEX probe's per-route rephrasings and the look-alike actors in `webprint/synth.py`, the
+  reaction and payload-shape vectors (`webprint/rvectors.py`, `generated/react_vectors.json`)
+  and the tests build every injection-like string at run time from short parts; no literal
+  payload is written to a source file. The generated vector file holds the assembled test
+  queries as data; it and the demo data are covered by the default, `--demo` and `--repo`
+  profiles, which pass.
 - **Justified as they are.** `default/macros.conf` keeps the CISA values in plaintext: Splunk's
   `match()` needs the literal regex at search time, and a lookup would need `lookups/`, which the
   package layout forbids; `.conf` files are inert data. The inline base64 WebAssembly (DESIGN.md

@@ -298,6 +298,57 @@ ASN appear only when a MaxMind database is configured.
 
 ![The time lapse card in its Table view](app/screenshot-ip-timelapse-table.png)
 
+**High fidelity.** *High fidelity* in the Show control keeps the addresses with at least two
+independent strong evidence families (DESIGN.md 30): **listed** (a CISA hit on the connecting
+address or a JA4 fingerprint, or threat intelligence: the static threat list, WEB-031, Splunk
+`ip_intel`, ES threat activity), **telemetry** (an outcome confirmed by host telemetry on one of
+the address's own sessions) and **web** (high-tier attack signals that are not client claims,
+verdict likely malicious). CISA hits in client-written categories (user agent, string, query,
+...) never count as a listing, a full kill chain alone is context, and the AI state is never a
+selection criterion. The note says how many listed addresses qualify and how many have one
+family; the **Why** column shows the families (reasons in the cell title and under *Why each
+address qualifies*). Allow-listed addresses without a conflict stay hidden. The **AI fidelity**
+column shows each address's AI state and how many reaction-to-failures signals fired; the
+Investigate **AI fidelity** card has the full reason list (fired, not fired or contradicted,
+missing data, ceiling, next step), and the Anomalies session panel shows the session's
+*Reaction to failures* lines. They are observed client behaviour, not proof of AI involvement:
+the pattern only raises an already corroborated *AI assistance suspected* from low to medium.
+
+Three exports. Each is a file download; the app writes nothing to Splunk:
+
+* **CSV**: every qualifying address with its families, reasons, verdict, tier, risk, times,
+  campaigns, allow-list mark, AI state (information only) and whether it is on the IP list.
+* **IP list (.txt)**: one address a line, ready for a firewall or a Front Door custom rule. It
+  leaves out non-global, trusted, allow-listed (even in conflict), shared-egress and shared (NAT)
+  addresses.
+* **Splunk lookup (.csv)**, `webprint_hifi_ips.csv`. To use it:
+  1. *Settings > Lookups > Lookup table files > New Lookup Table File*, app **webprint** (or
+     your search app), upload the file, destination name `webprint_hifi_ips.csv`;
+  2. set its permissions (the app or global) so your searches can read it;
+  3. search with it, for example:
+
+     ```
+     `webprint_index` `webprint_sourcetype`
+     | spath output=client_ip path=properties.clientIp
+     | lookup webprint_hifi_ips.csv ip AS client_ip OUTPUT webprint_reason webprint_families
+     | where isnotnull(webprint_reason)
+     | stats count BY client_ip webprint_families webprint_reason
+     ```
+
+     or `| inputlookup webprint_hifi_ips.csv`. `webprint_first_seen` and `webprint_last_seen`
+     are epoch seconds (`| eval first=strftime(webprint_first_seen, "%F %T")`).
+
+  Do not register the lookup as an Enterprise Security threat-intelligence source: the next run
+  would read it back as a listing and the family would be circular.
+
+![Threat IPs with the High fidelity preset: 203.0.113.150 with telemetry and web](app/screenshot-threat-ips-high-fidelity.png)
+
+![Investigate: the AI fidelity card of 198.51.100.160](app/screenshot-investigate-ai-fidelity.png)
+
+![Anomalies: Reaction to failures in the ARTEX session's panel](app/screenshot-anomalies-reaction.png)
+
+![The High fidelity preset in the dark theme](app/screenshot-threat-ips-high-fidelity-dark.png)
+
 ### CISA ARTEX indicators
 
 The app carries CISA's Sigma rule 261455 r1v1 for the ARTEX framework (TLP:CLEAR) as a compiled
