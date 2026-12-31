@@ -479,6 +479,24 @@ in Node with every ring full, above the design's 1 200 B, which counted the buff
 partition; `memBase` passes `partitions`), not per session. `runspill.js` SPILL_VERSION 2 (the
 lives carry the packed words). The other constants were not re-measured in this stage.
 
+Behaviour-only low (user decision 2026-12-31, DESIGN.md 30.5): `classify.js` `ai_reaction_mode`
+is `raise | strict | off` (`config.js` `REACTION_MODES`); in `raise` a fired family alone on an
+adaptive session (medium or above, no interactive or mixed veto) gives `ai_suspected` at
+`classify_rules.json` `react_alone_max` ("low"), score 0, evidence `{k: "reaction"}`, because
+`react_alone_text`, `react.effect` "behaviour_only" (packed effect 3); `strict` is the previous
+behaviour. `llmClamp` adds its note for a behaviour-only suspicion too. `react.js`: the first
+pause-contrast branch also needs the failure median bin above the success median bin and the
+sub-second share gap `react_fast_gap` (0.3), tested in integers as `fast*n - ffast*okN >=
+gap*okN*n` so both engines decide the same on the boundary; `think` gains `median_lo_s`,
+`median_hi_s` and `fail_fast_share` in Python's key order; `tally` and `rollup.addressReact`
+count `behaviour_only`; the config echo lists `react_fast_gap` after `react_ok_fast_share`.
+`aifid.js`: `EFFECTS`, the `effect` field, `NEXT` k0 / k0_rf / k0_alone built from the rule
+table's corroborator texts, and the pause line with the bin median beyond 32 reactions.
+Vectors: `react_vectors.json` (`outcome_blind_cadence`), `hifi_vectors.json` (`aifid_k0_alone`),
+`classify_vectors.json` (`llm` cases with an `effect`); the demo sha, O6′, the flood and T-MEM
+goldens were regenerated, the T-MEM canonical report differing from the previous build only by
+the added fields.
+
 Golden changes in this stage: the demo with `report_max_anomalies = 7` (`engine.test.mjs`)
 `54022b89...` -> `f6030bcb...` (471 flagged, 464 cut; computed by `webprint.ir.run` with the same
 config, and the JS engine gives the same bytes); T-MEM 100k `8e8fa459...` -> `5bb288c1...`, flood

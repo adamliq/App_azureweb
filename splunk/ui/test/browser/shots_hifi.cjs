@@ -39,6 +39,16 @@ async function hifiPreset(page) {
   await page.waitForSelector('[data-testid="ips-why"]');
   await page.click('[data-testid="ips-hifi-reasons"] summary');
   await page.waitForSelector('[data-testid="ips-hifi-reasons"] [data-testid="ips-why-list"]');
+  // scroll the table until the AI fidelity column is whole at its right edge (the address
+  // columns stay pinned)
+  await page.evaluate(() => {
+    const vt = document.querySelector('[data-testid="ips-view"] .wp-vt');
+    const h = vt && [...vt.querySelectorAll('.wp-vt-head [role="columnheader"], .wp-vt-head > div')].find((el) => el.textContent.trim().startsWith("AI fidelity"));
+    if (!h) return;
+    const over = h.getBoundingClientRect().right - vt.getBoundingClientRect().right + 16;
+    if (over > 0) vt.scrollLeft += over;
+  });
+  await page.waitForTimeout(200);
   // the preset note, the exports and the table's toolbar near the top
   await page.locator('[data-testid="ips-hifi-note"]').evaluate((el) => window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 220));
 }

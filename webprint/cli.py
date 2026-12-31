@@ -1005,6 +1005,10 @@ def _full_chain_label(kc: dict) -> str:
 _BASIS_MARK = {"corroborated": "corroborated", "inferred": "status-inferred", "attempt": "attempt"}
 
 
+_CAMPAIGN_AI = {"unconfirmed": "AI unconfirmed", "suspected": "AI suspected",
+                "confirmed": "AI tooling recorded"}
+
+
 def _print_kill_chain(cl: dict, kc: dict, out) -> None:
     """One line per stage, in order of its offset from the campaign's first hostile request,
     with the joined extra-source evidence for the stages beyond the web logs and the basis of
@@ -1013,7 +1017,9 @@ def _print_kill_chain(cl: dict, kc: dict, out) -> None:
     if kc.get("machine_speed"):
         flags.append("machine speed")
     if cl.get("agentic"):
-        flags.append("adaptive automation, AI unconfirmed")
+        # the campaign's AI state (a summary of its member sessions' labels), never stronger
+        ai = (cl.get("classification") or {}).get("ai") or "unconfirmed"
+        flags.append("adaptive automation, " + _CAMPAIGN_AI.get(ai, "AI unconfirmed"))
     print(f"\nCampaign {cl['id']} kill chain ({', '.join(flags)}; "
           f"{kc.get('elapsed_s', 0) / 60:.0f} min end to end; "
           f"{', '.join(cl.get('sample_entities', [])[:3])}):", file=out)

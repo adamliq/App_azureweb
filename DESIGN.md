@@ -3881,7 +3881,12 @@ everything below is additive. The rules follow from what web logs can and cannot
   or command line); `ai_suspected` needs adaptive automation at medium or above **plus** a
   corroborator that is not a claim (an attributed CISA address that is neither shared nor
   claimed, campaign tooling, an analyst label), and is capped at medium. The reaction-to-failures
-  family raises a corroborated low to medium; it is never a corroborator itself (section 30);
+  family raises a corroborated low to medium; it is never a corroborator itself (section 30).
+  *Superseded 2026-12-31 (user decision, section 30.5):* in the default `ai_reaction_mode`
+  "raise", the fired family on an adaptive session (medium or above, not vetoed as interactive
+  or mixed) also gives `ai_suspected` at **low** without a corroborator, marked "behaviour only".
+  Behaviour alone supports only low; medium still needs an external corroborator, and
+  `ai_reaction_mode` "strict" restores the rule above (no label without a corroborator);
 * user agents, referers, AI-like wording and prompt-injection text are written by the client.
   They are listed under `claims[]` with the note "client-written; not attribution evidence" and
   never set an execution tier (they can move `scripted`/`interactive` by at most one weight-1
@@ -4921,7 +4926,7 @@ as well.)
 `--high-fidelity` keeps the addresses with two or more independent evidence families and adds
 the reasons; `--format csv|txt|lookup|json` writes the exports; `--ip IP --ai-fidelity` prints
 one address's AI-fidelity reason list. `detect` prints one "High-fidelity IPs" line after the top
-threat IPs, `--hifi` embeds `report.hifi`, and `--ai-reaction-mode raise|off` sets
+threat IPs, `--hifi` embeds `report.hifi`, and `--ai-reaction-mode raise|strict|off` sets
 `ai_reaction_mode`.
 
 **Exit codes:**
@@ -6533,18 +6538,21 @@ Three additions, built on 2026-12-31 without a version bump (the package stays 0
 
 * **Reaction to failures**: how a session reacts when something fails. The pause after errors
   and blocks, retries rewritten in meaning after a WAF block, and requests that follow a
-  request-shape error. Together they can raise *AI assistance suspected* from low to medium.
-  They are observed behaviour, never proof, and the medium cap stays.
+  request-shape error. Together they can raise *AI assistance suspected* from low to medium,
+  and on their own (adaptive automation at medium or above, no corroborator) they give it at
+  low, marked "behaviour only". They are observed behaviour, never proof, and the medium cap
+  stays.
 * **AI fidelity**: a per-address reason list. It shows which of those signals fired and with
   which values, which did not or were contradicted, which data was missing, the ceiling and
   what would raise it.
 * **High fidelity**: a Threat IPs preset and export. It keeps the addresses with at least two
   independent strong evidence families, and each row says why it qualifies.
 
-The rules of 13.14 hold unchanged. The execution assessment never changes a score, verdict,
-attack tier, ranking or campaign. User agents, AI-like wording and prompt text are claims and
-never read as evidence. `interactive` and `ai_suspected` are capped at medium. AI tooling
-recorded needs host telemetry. Unknown is shown with its reason, and telemetry completeness
+The rules of 13.14 hold, except that behaviour alone now supports *AI assistance suspected* at
+low (30.5; the 13.14 corroborator rule still holds for medium). The execution assessment never
+changes a score, verdict, attack tier, ranking or campaign. User agents, AI-like wording and
+prompt text are claims and never read as evidence. `interactive` and `ai_suspected` are capped
+at medium. AI tooling recorded needs host telemetry. Unknown is shown with its reason, and telemetry completeness
 caps confidence. High fidelity is a view and a file: it changes nothing in the report.
 
 ### 30.1 What the logs can show
@@ -6643,10 +6651,19 @@ both pools merged (R10). In order: `coarse_ts`, `concurrent`, `few_failures`,
 30 % of samples in them). A contra in any pool with enough samples vetoes, except the error pool's
 machine-speed answer to 404s when the block pool is evaluated: every scan tool, a planner's
 included, walks through 404s at machine speed. Then the band: at least 60 % of samples in 1–10 s
-with CV in [0.15, 0.9]. It **fires** only with the failure contrast: at least half of the
-reactions to successes under a second, or the failure median bin at least twice the success
-median bin's upper edge. Otherwise the state is `band` ("pauses after successes too", or
-`few_successes`).
+with CV in [0.15, 0.9]. It **fires** only with the failure contrast, which needs pauses after
+failures that are actually slower than after successes. Either: at least half of the reactions
+to successes are under a second (`react_ok_fast_share`), **and** the failure median bin is above
+the success median bin, **and** the successes' sub-second share exceeds the failures' by at least
+`react_fast_gap` (0.3; integer form `fast*n - ffast*ok_n >= gap*ok_n*n`); or the failure median
+bin is at least `react_contrast` (2) times the success median bin's upper edge. Otherwise the
+state is `band` ("pauses after successes too", or `few_successes`). The gap check (review
+residual R-a) keeps an outcome-blind ~1 s cadence from firing: the demo flood bot
+`185.220.113.107` (`sleep uniform(0.5, 1.5)`) has 58 % of its reactions to successes and 40 % of
+those to failures under a second, a gap of 0.18, so it stays `band`; the ARTEX sessions have
+gaps of 0.56 and 0.69. `think` carries `median_s` (the median of the first 32 samples),
+`median_lo_s` / `median_hi_s` (the histogram bin holding the median over all reactions) and
+`fail_fast_share`.
 
 **P.** `few_blocks`; `contra: replay` when replays are at least half of the shaped pairs;
 `pre_redacted` / `no_payload` when 80 % or more of the pairs have no shape (then it fires on
@@ -6664,41 +6681,67 @@ the family into `contra: interactive`.
 
 The corroborators are unchanged: `intel` (an attributed, non-shared, non-claimed CISA address),
 `campaign` (host tooling), `analyst` and `ja4`. With `k` corroborators, adaptive at medium or
-above on observed evidence, and `rf` the family fired (`ai_reaction_mode = "raise"`):
+above on observed evidence and no interactive or mixed veto, and `rf` the family fired
+(`ai_reaction_mode = "raise"`, the default):
 
 | case | result |
 |---|---|
-| k = 0 | no `ai_suspected`, whether or not the family fired. The reason list says "reaction signals fired; no external corroborator, so no AI tier" |
+| k = 0, rf false | no `ai_suspected` |
+| k = 0, rf true | **low**, "behaviour only" (`react.effect = "behaviour_only"`, score 0, evidence `{"k": "reaction"}` only) |
 | k = 1, rf false | low |
 | k = 1, rf true | **medium** (`react.effect = "raised"`) |
 | k >= 2 | medium (`rf` listed as more evidence) |
 
-The result is then capped by `max_confidence["ai_suspected"]` (medium; R6, now applied in both
+The row k = 0, rf true is a user decision of 2026-12-31. It supersedes the first design ("no
+`ai_suspected` without an external corroborator") and the 13.14 rule for low: behaviour alone
+supports only **low**, fixed by the rule-table constant `react_alone_max` ("low", not a
+setting), and medium still needs an external corroborator. Adaptive automation below medium, or
+an interactive or mixed primary (the family is then `contra: interactive`), gives no label.
+
+The result is then capped by `max_confidence["ai_suspected"]` (medium; R6, applied in both
 engines) and by telemetry completeness (`effect = "capped"` when that stops a raise). The
 reaction is never a corroborator and never counted in k (R7). The `because` line reads
-"failure-conditioned reaction pattern: {signals}; observed behaviour, not proof", and the
-evidence item is `{"k": "reaction", "v": "T+P+F"}` (letters only). `ai_reaction_mode = "off"`
-keeps the measurements and the evidence and has no effect on labels. `RULES_VERSION` and
-`CLASSIFY_VERSION` are 2.
+"failure-conditioned reaction pattern: {signals}; observed behaviour, not proof" for a raise and
+"failure-conditioned reaction pattern: {signals}; behaviour only, observed, not proof"
+(`react_alone_text`) for the behaviour-only low; the evidence item is `{"k": "reaction", "v":
+"T+P+F"}` (letters only). The caveat keeps "a careful human or a well-built tool".
+
+Modes (`ai_reaction_mode`, `--ai-reaction-mode`): `raise` (the table above), `strict` (the first
+0.1.6 behaviour: k = 0 gives no label whether or not the family fired) and `off` (the
+measurements and the evidence are kept and have no effect on labels). `RULES_VERSION` is 3
+(`table()` exports `react_alone_text` and `react_alone_max`); `CLASSIFY_VERSION` stays 2.
 
 The LLM analyst never sees the block: prompt building drops `features["react"]`, drops the
 reaction evidence item and replaces the reaction line in `because` and `statement` with
-"behavioural reaction evidence (details withheld)". The confidence word reaches the prompt.
+"behavioural reaction evidence (details withheld)". The confidence word reaches the prompt;
+"behaviour only" does not. `llm_clamp` adds its `llm_note` (the wording rule for the analyst's
+text) also when the AI state is `suspected` and the label is behaviour only, as it does for
+`unconfirmed`.
 
 ### 30.6 Per-address results (`ips.rows[].classify.react`, IPS v5)
 
 `ipstats.build` reads the packed words from the lives and `rollup.address` folds them in
 `(start, entity)` order into `{sessions, not_assessed, family, partial, fired {think, rephrase,
 follow}, contra {...}, best {sid, think_median_s, think_n, rephrased, follows}, missing (at most 8
-codes), raised}`. `IPS_VERSION` is 5. `report.classify.counts.react` counts the same over all
+codes), raised, behaviour_only}`. `IPS_VERSION` is 5. `report.classify.counts.react` counts the same over all
 sessions.
 
 **AI fidelity** (`aifid.reasons(report, ip)`, `engine/aifid.js`): the state (`unconfirmed`,
 `suspected`, `confirmed`) and confidence, the ceiling (medium from web logs; high only through
 host tooling), `fired`, `not_fired`, `contra` and `missing` with fixed text templates (counts,
 seconds and shares only; no address and nothing derived from a value), the corroborators present
-and absent, the `adaptive` precondition, `raised`, the next step and the note "observed client
-behaviour; not proof of AI involvement". Missing codes form a closed list: `coarse_ts`,
+and absent, the `adaptive` precondition, `raised`, `effect` (`raised`, `capped`,
+`behaviour_only` or `none`), the next step and the note "observed client behaviour; not proof of
+AI involvement". For a behaviour-only low the next step is "medium needs one external
+corroborator, one of: CISA-listed address on the direct peer; AI tooling recorded on the
+campaign by host telemetry; analyst label; CISA-listed TLS fingerprint (JA4), not common in the
+run", and `no_external_corroborator` reads "reaction signals fired, but no external
+corroborator: behaviour alone supports AI assistance suspected at low at most". The pause line
+gives the exact median up to 32 reactions; with more, it gives the histogram bin of the median
+over all reactions, so it agrees with the band share (R-b): "median pause 2-4 s after 74 WAF
+blocks or 403s; 73% in 1-10 s; CV 0.712; under 1 s: 83% of reactions to successes, 27% after
+failures". The CLI table (`ips --ip IP --ai-fidelity`) starts each sentence with a capital, as
+the app card does ("Observed client behaviour; not proof of AI involvement."). Missing codes form a closed list: `coarse_ts`,
 `concurrent`, `few_failures`, `few_successes`, `latency_ambiguous`, `no_latency`,
 `pre_redacted`, `no_payload`, `few_blocks`, `no_shape_errors`, `body_only`, `older_aggregate`,
 `not_assessable`, `multi_client`, `shared_identity`, `good_bot`, `no_waf`, `no_host_telemetry`,
@@ -6747,11 +6790,11 @@ user uploads. It must not be registered as a threat-intelligence source, because
   [--threat-ips F] [--allowlisted hide|show] [--allowlist F] [--ip IP --ai-fidelity] [--limit N]
   [--config C]`.
 * `detect` prints "High-fidelity IPs: N ..." after the top threat IPs; `detect --hifi` embeds
-  `report.hifi`; `--ai-reaction-mode raise|off`.
+  `report.hifi`; `--ai-reaction-mode raise|strict|off`.
 * Config (echoed in `report.classify.config`, exported to `generated/config.json`):
   `react_min_n` 6, `react_script_s` 1.0, `react_llm_max_s` 10.0, `react_llm_share` 0.6,
   `react_cv_min` 0.15, `react_cv_max` 0.9, `react_ok_min` 5, `react_ok_fast_share` 0.5,
-  `react_contrast` 2.0, `react_lat_ambig_s` 0.5, `react_backoff_lo` / `_hi` 1.6 / 2.4,
+  `react_fast_gap` 0.3, `react_contrast` 2.0, `react_lat_ambig_s` 0.5, `react_backoff_lo` / `_hi` 1.6 / 2.4,
   `react_rephrase_window_s` 120, `react_rephrase_min` 4, `react_rephrase_share` 0.4,
   `react_follow_window_s` 120, `react_follow_new_max` 3, `react_follow_min` 2,
   `react_follow_share` 0.3, `react_mining_min` 10, `react_apim_validation`,
@@ -6764,8 +6807,9 @@ user uploads. It must not be registered as a threat-intelligence source, because
   exports, splunk/DESIGN.md 28) and D (documentation and screenshots 44–47).
 * Deviations from the first design, all from its review: `penc` hashes the raw-form class
   string, not raw text (R1); the retry rule of the reaction matrix is unchanged (R3); the
-  `corroborate` mode and `ai_reaction_alone_max` were removed (R7), so the modes are
-  `raise | off`; High fidelity has three families instead of four, with `hifi_merge_intel`
+  `corroborate` mode and `ai_reaction_alone_max` were removed (R7), so the modes were
+  `raise | off` (since the 2026-12-31 decision `raise | strict | off`, with the fixed rule
+  constant `react_alone_max` "low" in place of the setting); High fidelity has three families instead of four, with `hifi_merge_intel`
   removed (R15); `MEM.react` is 4 400 B charged per partition, not 1 200 B per session (R14).
 * Not in the design: the T contra veto ignores the error pool's sub-second answers to 404s when
   the block pool is the one evaluated, and `multi_client` needs two *browser* families (a tool
@@ -6775,10 +6819,27 @@ user uploads. It must not be registered as a threat-intelligence source, because
   documented gap: it has no corroborator and no adaptive label, so no AI tier.
   `fp_human_pentest` is `contra: human`, `fp_backoff_client` `contra: interactive`,
   `fp_jitter_bot` `contra: replay`, `fp_nat_office` `missing: multi_client`, and
-  `fp_waf_fp_user` is not assessable (too few requests) and never counts as rephrasing. No demo session is raised (no
-  corroborator), so both planner addresses read "AI involvement unconfirmed". One address
+  `fp_waf_fp_user` is not assessable (too few requests) and never counts as rephrasing. No demo
+  session is raised (no corroborator). After the 2026-12-31 decision both planner addresses read
+  "AI assistance suspected (low, behaviour only)" (`counts.ai.suspected` 2, both low;
+  `counts.react.behaviour_only` 2; statement "High-confidence automated attack with adaptive
+  behaviour; AI assistance suspected (low: failure-conditioned reaction pattern: pause after
+  failures, rephrased after blocks, new parameter after errors; behaviour only, observed, not
+  proof)."); `192.0.2.45` (adaptive not at medium), `192.0.2.44` (pause
+  contradicted: human) and `185.220.113.107` (pause `band` after R-a; follow contradicted:
+  mining) stay "AI involvement unconfirmed", and the pause count drops from 4 to 3. No score,
+  verdict, attack tier, campaign or High-fidelity result changed. One address
   qualifies for High fidelity, `203.0.113.150` (telemetry and web; its CISA hits are `string`
   and `ua`, not counted), and 33 have one family.
+* Display of the behaviour-only low (splunk/DESIGN.md 28): "AI assistance suspected (low,
+  behaviour only)" in the session panel's Execution box, the Investigate AI-fidelity card header
+  and the CLI; "suspected · low, behaviour only" in the Threat IPs AI fidelity cell; the session's
+  reaction block adds "AI assistance suspected at low from this pattern alone (behaviour only):
+  no external corroborator. Medium needs one."; the Overview reaction line counts these
+  sessions. None of it shares the styling of AI tooling recorded (the Anomalies AI cell is bold
+  only for tooling recorded). The CLI kill-chain header and the session panel's campaign line
+  take the campaign's AI state from `campaigns[].classification.ai` ("adaptive automation, AI
+  suspected") instead of a fixed "AI unconfirmed".
 * Tests: `tests/test_react.py`, `test_hifi.py` (with the R20 cases),
   `test_end_to_end.py` (the synth expectations), `test_js_parity.py` (`test_hifi_exports_identical`
   and the demo reports), `splunk/ui/test/react.test.mjs`, `hifi.test.mjs`, `ui.test.mjs` and the

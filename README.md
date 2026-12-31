@@ -4,8 +4,9 @@
 
 Webprint flags web sessions that may come from attackers: scanners, credential stuffing, leaked
 API keys, web shells, floods and fast, adaptive automated attacks (ARTEX-like). It reports AI
-involvement only when host telemetry records an AI tool, and says "AI involvement unconfirmed"
-otherwise. It works from the
+involvement only when host telemetry records an AI tool. Otherwise it says "AI involvement
+unconfirmed", or at most "AI assistance suspected" (capped at medium) when the behaviour points
+that way. It works from the
 **Azure web logs** that diagnostic settings stream to **Azure Event Hubs**: Front Door access
 logs, Front Door WAF logs, API Management gateway logs and App Service HTTP logs. It can also
 read five optional cloud sources (Defender process events, Key Vault, Entra audit and sign-in
@@ -89,16 +90,23 @@ something fails. It has three sub-signals:
 
 The family fires on two of the three with no contra: backoff, a fixed sleep, script or human
 pauses, payload replay, parameter mining, or an interactive or mixed primary. It is observed
-behaviour, never proof. It only raises an *AI assistance suspected* that is already
-corroborated (an attributed CISA address, campaign tooling, an analyst label or a known JA4)
-from low to medium. It never creates one, never goes above medium, and never changes a score,
-verdict or campaign. It needs millisecond timestamps (1-second data gives "missing: coarse
+behaviour, never proof. On a session already labelled adaptive automation (medium or above),
+the family on its own gives *AI assistance suspected* at **low**, shown as "AI assistance
+suspected (low, behaviour only)": behaviour alone supports only low confidence. Medium needs an
+external corroborator (an attributed CISA address, campaign tooling, an analyst label or a
+known JA4): with one, the family raises the label from low to medium. It never goes above
+medium, never counts as a corroborator, and never changes a score, verdict, attack tier,
+campaign or High-fidelity result. `--ai-reaction-mode strict` keeps the stricter rule (no label
+without a corroborator). It needs millisecond timestamps (1-second data gives "missing: coarse
 timestamps"), `timeTaken` for the pause after the failing request ends, and the WAF log for the
 rephrase. Query values are reduced to a non-reversible character-class shape at parse time,
 before redaction; the shape is never stored in the report and never sent to the LLM analyst.
 Each address has an **AI fidelity** reason list: which signals fired with their values, which
 did not or were contradicted, which data was missing, the ceiling (medium from web logs; AI
-tooling recorded only with host telemetry) and what would raise it.
+tooling recorded only with host telemetry) and what would raise it. In the demo,
+`203.0.113.150` and `198.51.100.160` (the simulated ARTEX-like planner) read "AI assistance
+suspected (low, behaviour only)"; the look-alikes (a Burp Repeater user, a human pentester, a
+flood bot with a jittered ~1 s sleep, a replaying fuzzer) do not.
 
 Each finding then gets a context-aware triage, heuristic by default. Secrets and personal data
 (cookies, bodies, subscription keys, query values, password-like WAF match values) are removed
@@ -176,9 +184,9 @@ engine's byte for byte. Click an image for full size. To try it yourself, open t
 | [![IP allow-list in Settings](screenshots/40-allowlist-settings.png)](screenshots/40-allowlist-settings.png) | [![Allow-list import preview](screenshots/41-allowlist-import.png)](screenshots/41-allowlist-import.png) |
 | **Allow-listed in Threat IPs**: *Show allow-listed (2)* on: `198.51.100.23` stays in the table, greyed at the end, its verdict kept and marked *Allow-listed* (action *Remove...*); the note counts what is hidden by default and the conflict banner names `203.0.113.150` | **CISA conflict banner** (Overview): the ARTEX address is allow-listed but hits a CISA indicator and a full kill chain, so it is never hidden: the red banner names it (a link to Investigate) and the Likely malicious tile says "2 allow-listed hidden" |
 | [![Allow-listed in Threat IPs](screenshots/42-allowlist-threat-ips.png)](screenshots/42-allowlist-threat-ips.png) | [![Allow-list conflict banner](screenshots/43-allowlist-conflict.png)](screenshots/43-allowlist-conflict.png) |
-| **High fidelity in Threat IPs** (section E): the preset keeps the addresses with two or more independent evidence families: "1 of 623 listed addresses ... (33 have one)"; `203.0.113.150` with *telemetry* and *web* in the Why column, the reasons open (its CISA hits are client-written, not counted as a listing), the exports CSV, IP list and Splunk lookup, and the AI fidelity column (AI involvement unconfirmed, 3 of 3 reaction signals) | **AI fidelity in Investigate**: the reason list of `198.51.100.160`: pause, rephrase and follow fired with their values; missing: host telemetry and an external corroborator, so no AI tier; ceiling medium from web logs; the next step; High fidelity: does not qualify (web only) |
+| **High fidelity in Threat IPs** (section E): the preset keeps the addresses with two or more independent evidence families: "1 of 623 listed addresses ... (33 have one)"; `203.0.113.150` with *telemetry* and *web* in the Why column, the reasons open (its CISA hits are client-written, not counted as a listing), the exports CSV, IP list and Splunk lookup, and the AI fidelity column ("suspected · low, behaviour only") | **AI fidelity in Investigate**: the reason list of `198.51.100.160`: "AI assistance suspected (low, behaviour only)"; pause, rephrase and follow fired with their values (median pause 2–4 s after 67 WAF blocks or 403s); missing: host telemetry and an external corroborator; ceiling medium from web logs; next: medium needs one external corroborator; High fidelity: does not qualify (web only) |
 | [![High fidelity in Threat IPs](screenshots/44-threat-ips-high-fidelity.png)](screenshots/44-threat-ips-high-fidelity.png) | [![AI fidelity in Investigate](screenshots/45-investigate-ai-fidelity.png)](screenshots/45-investigate-ai-fidelity.png) |
-| **Reaction to failures in a session**: the ARTEX session of `203.0.113.150` in Anomalies: three evidence lines with their state words (paused after 74 WAF blocks or 403s and under a second after successes, rephrased 16 of 35 blocked attempts on 5 routes, added a new parameter after 6 of 6 request-shape errors) and "observed client behaviour; not proof of AI involvement"; AI involvement unconfirmed | **High fidelity, dark**: the same preset in the dark theme; family chips carry a word and a border, never colour alone |
+| **Reaction to failures in a session**: the ARTEX session of `203.0.113.150` in Anomalies: three evidence lines with their state words (paused after 74 WAF blocks or 403s and under a second after successes, rephrased 16 of 35 blocked attempts on 5 routes, added a new parameter after 6 of 6 request-shape errors), "AI assistance suspected at low from this pattern alone (behaviour only)" and "observed client behaviour; not proof of AI involvement" | **High fidelity, dark**: the same preset in the dark theme; family chips carry a word and a border, never colour alone |
 | [![Reaction to failures in a session](screenshots/46-anomalies-reaction.png)](screenshots/46-anomalies-reaction.png) | [![High fidelity, dark](screenshots/47-threat-ips-high-fidelity-dark.png)](screenshots/47-threat-ips-high-fidelity-dark.png) |
 
 ## Overview
@@ -485,10 +493,11 @@ Three exports (a file download; the app writes nothing to Splunk):
 [![Threat IPs with the High fidelity preset](screenshots/44-threat-ips-high-fidelity.png)](screenshots/44-threat-ips-high-fidelity.png)
 
 The **AI fidelity** card in Investigate is the per-address reason list: the state and ceiling
-("AI involvement unconfirmed · highest reachable from web logs: medium"), then *Fired*, *Not
-fired or contradicted* and *Missing data*, each item with a state word, the corroborators, the
-`adaptive` precondition, the next step and the High fidelity line. The Anomalies session panel
-has the same evidence for one session under *Reaction to failures*.
+("AI assistance suspected (low, behaviour only) · highest reachable from web logs: medium", or
+"AI involvement unconfirmed · ..."), then *Fired*, *Not fired or contradicted* and *Missing
+data*, each item with a state word, the corroborators, the `adaptive` precondition, the next
+step ("Medium needs one external corroborator, one of: ...") and the High fidelity line. The
+Anomalies session panel has the same evidence for one session under *Reaction to failures*.
 
 [![The AI fidelity card of 198.51.100.160](screenshots/45-investigate-ai-fidelity.png)](screenshots/45-investigate-ai-fidelity.png)
 
@@ -499,6 +508,22 @@ webprint ips --report live.report.json --high-fidelity
 webprint ips --report live.report.json --high-fidelity --format txt --out block.txt
 webprint ips --report live.report.json --high-fidelity --format lookup --out webprint_hifi_ips.csv
 webprint ips --report live.report.json --ip 198.51.100.160 --ai-fidelity
+```
+
+The last one prints, on the demo report:
+
+```
+AI fidelity of 198.51.100.160: AI assistance suspected (low, behaviour only); ceiling medium with these data.
+  Fired: think: Median pause 2-4 s after 67 WAF blocks or 403s; 78% in 1-10 s; CV 0.618; under 1 s: 91% of reactions to successes, 22% after failures.
+  Fired: rephrase: Rephrased 17 of 33 blocked attempts on 5 routes (10 re-encodings, 0 replays).
+  Fired: follow: Added a new parameter after 6 of 6 revisited request-shape errors (74 errors).
+  Missing data: no_host_telemetry: AI tooling recorded needs Defender process telemetry (mde_proc) joined to the campaign; none joined for this address.
+  Missing data: no_external_corroborator: Reaction signals fired, but no external corroborator: behaviour alone supports AI assistance suspected at low at most.
+  Corroborators: none (absent: intel, campaign, analyst, ja4).
+  Adaptive automation: high.
+  Next: Medium needs one external corroborator, one of: CISA-listed address on the direct peer; AI tooling recorded on the campaign by host telemetry; analyst label; CISA-listed TLS fingerprint (JA4), not common in the run.
+  ...
+  Observed client behaviour; not proof of AI involvement.
 ```
 
 ### F. Asset engagement
@@ -819,7 +844,7 @@ Suppressed:
 
 [OUTLIER+CLUSTER+PATTERN] 192.0.2.10 [ip:192.0.2.10] @2026-12-14T23:00:00Z nn=0.687618 cluster=C1(4 networks) pattern=vuln_scanner (0.849, high) campaign=K0038(1d/1 nets) risk=2/10 BENIGN
 
-Campaign K0028 kill chain (FULL CHAIN (observed), machine speed, adaptive automation, AI unconfirmed; 75 min end to end; ip:203.0.113.150):
+Campaign K0028 kill chain (FULL CHAIN (observed), machine speed, adaptive automation, AI suspected; 75 min end to end; ip:203.0.113.150):
   +  0m00s  credential_attack  40 failed Entra sign-ins from 203.0.113.150 in 2 min [aad_signin, joined by ip]
   +  0m00s  probe              web logs (attempt)
   +  0m00s  recon              web logs (attempt)
@@ -830,7 +855,7 @@ Campaign K0028 kill chain (FULL CHAIN (observed), machine speed, adaptive automa
   +  1h05m  privilege          Add service principal credentials by sp:1111... on sp:7777... [aad_audit, joined by ip]
   +  1h15m  cloud_recon        300 Graph resources read in 5 min by app:6666...,sp:7777... (10 operations) [graph, joined by ip]
 
-Campaign K0037 kill chain (partial chain, machine speed, adaptive automation, AI unconfirmed; 0 min end to end; ip:198.51.100.160):
+Campaign K0037 kill chain (partial chain, machine speed, adaptive automation, AI suspected; 0 min end to end; ip:198.51.100.160):
   +  0m00s  credential_attack  web logs (attempt)
   +  0m00s  probe              web logs (attempt)
   +  0m01s  recon              web logs (attempt)
@@ -1048,9 +1073,10 @@ Commands that read logs also take:
 * **IP allow-list** (`detect`, `watch`): `--allowlist FILE` (repeatable; CSV, text or JSON)
   hides the findings of trusted addresses from verdicts, rankings and the exit code, except
   conflicts (CISA, threat intel, a full kill chain);
-* **reaction to failures** (`detect`): `--ai-reaction-mode raise|off` (default `raise`: the
-  pattern raises a corroborated *AI assistance suspected* from low to medium; `off`: measured
-  and shown, no effect) and `--hifi` (embed the High-fidelity selection as `report.hifi`);
+* **reaction to failures** (`detect`): `--ai-reaction-mode raise|strict|off` (default `raise`:
+  the pattern alone gives *AI assistance suspected* at low on an adaptive session and raises a
+  corroborated one from low to medium; `strict`: it only raises a corroborated one, never
+  creates one; `off`: measured and shown, no effect) and `--hifi` (embed the High-fidelity selection as `report.hifi`);
 * **CISA indicators**: `--no-cisa` turns off matching of the vendored CISA rule 261455 (ARTEX,
   TLP:CLEAR); the config fields `cisa_authorized` (`[{"cidr": ..., "identity": ..., "ua": ...,
   "until": ...}]`, a cidr or identity is required) and `cisa_suppress` (`[{"id":
@@ -1127,5 +1153,6 @@ The main gaps are below; DESIGN.md, section 21, has the full list.
   parameter the 400 named" is a parameter-name change on the same route after a request-shape
   error. Rephrasing is compared on a character-class shape: two different payloads with the
   same shape count as one. An agent that pauses the same after every response, successes
-  included, is missed by design (the failure contrast keeps scanners with a jittered sleep out).
+  included, is missed by design: the failure contrast needs pauses after failures that are
+  clearly slower than after successes, which keeps scanners with a jittered sleep out.
   The thresholds are floors, not tuned on a baseline.

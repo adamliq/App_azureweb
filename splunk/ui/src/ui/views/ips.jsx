@@ -152,7 +152,7 @@ export function ipColumns(onInvestigate, data, context = null, now = null, { una
       title: (r) => (r.classify ? `${Object.entries(r.classify.exec || {}).map(([k, n]) => `${EXEC_LABEL[k] || k} ${n}`).join(", ")} (${r.classify.sessions} sessions). ${IP_EXEC_NOTE}` : "") },
     ...(why ? [{ key: "hifi", label: "Why (High fidelity)", width: 196, render: (r) => <WhyCell h={r.hifi} />, title: (r) => whyTitle(r.hifi),
       headTitle: HIFI_NOTE }] : []),
-    ...(aifid ? [{ key: "aifid", label: "AI fidelity", width: 196, render: (r) => <AiFidCell r={r} />,
+    ...(aifid ? [{ key: "aifid", label: "AI fidelity", width: 256, render: (r) => <AiFidCell r={r} />,
       title: (r) => aiFidelityCell(r, r.ai_conf || null)?.title || "Reaction evidence not in this report (older engine)",
       headTitle: "AI involvement and the reaction-to-failures signals (pause, rephrase, follow) of the address's sessions. Observed client behaviour; not proof of AI involvement. Open the address for the full reason list." }] : []),
     { key: "accounts", label: "Keys/users", width: 84, num: true, render: (r) => (r.classify?.accounts_targeted ? `${fmtNum(r.classify.accounts_targeted)}${r.classify.accounts_capped ? "+" : ""}` : DASH),

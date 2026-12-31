@@ -5,7 +5,7 @@ import { VirtualTable } from "./VirtualTable.jsx";
 import { PatternEvidence } from "./Explain.jsx";
 import { fmtNum, fmtScore, fmtTime, fmtBytes, fmtDur, plural } from "../format.js";
 import { sigLabel, stageLabel, fullChainLabel, OUTCOME_LABEL, AXIS_NOTE, EXEC_NOTE, EXEC_METRICS, TC_CAP_NOTE,
-  EXEC_LABEL, aiStateText, UNKNOWN_REASON_LABEL, TIER_LABEL, CLAIMS_NOTE, CLASSIFY_NOTE, claimsText, tcInputLabel } from "../labels.js";
+  EXEC_LABEL, AI_LABEL, BEHAVIOUR_ONLY, aiStateText, UNKNOWN_REASON_LABEL, TIER_LABEL, CLAIMS_NOTE, CLASSIFY_NOTE, claimsText, tcInputLabel } from "../labels.js";
 import { rawEventsSpl } from "../env.js";
 import { CisaBadge, CisaSection } from "./CisaBadge.jsx";
 import { ReactionBlock } from "./AiFidelity.jsx";
@@ -66,6 +66,9 @@ function Execution({ c }) {
 function Classification({ c }) {
   if (!c?.execution) return null;
   const at = c.attack || {}, ex = c.execution;
+  const aiText = aiStateText(ex.ai, ex.ai === "suspected" ? (ex.labels || []).find((l) => l.label === "ai_suspected")?.confidence : null, ex.react?.effect === "behaviour_only");
+  // an AI-suspected primary carries its confidence in the bold line, so the AI state is not repeated below it
+  const aiPrimary = ex.primary === "ai_suspected" && ex.ai === "suspected";
   return (
     <>
       <h3 title={CLASSIFY_NOTE}>Classification</h3>
@@ -79,13 +82,13 @@ function Classification({ c }) {
         </div>
         <div class="wp-cls-box" data-testid="session-execution">
           <div class="wp-small wp-muted">Execution</div>
-          <div><b>{EXEC_LABEL[ex.primary] || ex.primary}</b>{ex.unknown_reason ? <span class="wp-small wp-muted"> ({UNKNOWN_REASON_LABEL[ex.unknown_reason] || ex.unknown_reason})</span> : ""}</div>
-          <div class="wp-small">{aiStateText(ex.ai, ex.ai === "suspected" ? (ex.labels || []).find((l) => l.label === "ai_suspected")?.confidence : null, ex.react?.effect === "behaviour_only")}</div>
+          <div><b>{aiPrimary ? aiText : (EXEC_LABEL[ex.primary] || ex.primary)}</b>{ex.unknown_reason ? <span class="wp-small wp-muted"> ({UNKNOWN_REASON_LABEL[ex.unknown_reason] || ex.unknown_reason})</span> : ""}</div>
+          {!aiPrimary && <div class="wp-small">{aiText}</div>}
         </div>
       </div>
       {ex.labels?.map((l) => (
         <details class="wp-details" key={l.label} data-testid="session-label">
-          <summary>{EXEC_LABEL[l.label] || l.label} {"\u00b7"} {l.confidence}{l.groups?.length ? ` (${l.groups.join(", ")})` : ""}</summary>
+          <summary>{EXEC_LABEL[l.label] || l.label} {"\u00b7"} {l.confidence}{l.label === "ai_suspected" && ex.react?.effect === "behaviour_only" ? `, ${BEHAVIOUR_ONLY}` : ""}{l.groups?.length ? ` (${l.groups.join(", ")})` : ""}</summary>
           {l.because?.length > 0 && <ul style={{ margin: "0 0 0 18px", padding: 0 }}>{l.because.map((x, i) => <li key={i}>{x}</li>)}</ul>}
           {l.against?.length > 0 && <div class="wp-small"><span class="wp-muted">Against:</span> {l.against.join("; ")}</div>}
           {l.missing?.length > 0 && <div class="wp-small wp-muted">Not measured: {l.missing.map((m) => `${m.field} (${m.reason})`).join(", ")}</div>}
@@ -132,7 +135,7 @@ export function SessionPanel({ detail, onOpen, env, toast, api, onCampaign, onGr
         {d.cluster && <><dt>Cluster</dt><dd>{d.cluster.id || d.cluster}{d.clusterInfo ? `: ${d.clusterInfo.size} sessions, similarity ${d.clusterInfo.min_similarity}\u2013${d.clusterInfo.max_similarity}` : ""}</dd></>}
         {d.campaign && <><dt>Campaign</dt><dd><button class="wp-link" type="button" onClick={() => onCampaign?.(d.campaign.id)}>{d.campaign.id}</button>
           {" "}{d.campaign.days ? `${plural(d.campaign.days, "day")}, ` : ""}{d.campaign.entities != null ? plural(d.campaign.entities, "entity", "entities") : "? entities"}, {d.campaign.networks != null ? plural(d.campaign.networks, "network") : "? networks"}
-          {d.campaign.agentic ? " \u00b7 adaptive automation (AI involvement unconfirmed)" : ""}{d.campaign.full_chain ? ` \u00b7 ${fullChainLabel(d.campaign.kill_chain?.full_chain ? d.campaign.kill_chain : d.campaign)}` : ""}{d.campaign.new ? " \u00b7 new" : d.campaign.new === null ? " \u00b7 new or seen before: not compared" : ""}</dd></>}
+          {d.campaign.agentic ? ` \u00b7 adaptive automation (${AI_LABEL[d.campaignInfo?.classification?.ai] || AI_LABEL.unconfirmed})` : ""}{d.campaign.full_chain ? ` \u00b7 ${fullChainLabel(d.campaign.kill_chain?.full_chain ? d.campaign.kill_chain : d.campaign)}` : ""}{d.campaign.new ? " \u00b7 new" : d.campaign.new === null ? " \u00b7 new or seen before: not compared" : ""}</dd></>}
         {d.outcome && <><dt>Outcome</dt><dd data-testid="session-outcome">{d.outcome.level
           ? <><b>{OUTCOME_LABEL[d.outcome.level] || d.outcome.level}</b>{d.outcome.because?.length ? `: ${d.outcome.because.slice(0, 3).join("; ")}` : ""}
             {d.outcome.missing?.length > 0 && <div class="wp-small wp-muted">{d.outcome.missing.join("; ")}</div>}</>

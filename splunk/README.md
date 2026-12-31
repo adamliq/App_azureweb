@@ -312,7 +312,10 @@ column shows each address's AI state and how many reaction-to-failures signals f
 Investigate **AI fidelity** card has the full reason list (fired, not fired or contradicted,
 missing data, ceiling, next step), and the Anomalies session panel shows the session's
 *Reaction to failures* lines. They are observed client behaviour, not proof of AI involvement:
-the pattern only raises an already corroborated *AI assistance suspected* from low to medium.
+on an adaptive session the pattern alone gives *AI assistance suspected* at low, shown as "AI
+assistance suspected (low, behaviour only)", and it raises a corroborated one from low to
+medium; medium always needs an external corroborator, and nothing goes above medium from web
+logs.
 
 Three exports. Each is a file download; the app writes nothing to Splunk:
 
