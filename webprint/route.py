@@ -480,6 +480,189 @@ def classify(method: str, path: str, query: str, cfg=None, *, operation: str = "
     return bits, family
 
 
+# ------------------------------------------------------------------- payload shape (30.2)
+# The pre-redaction shape of a query (DESIGN.md 30, design 2.2 with review R1/R2): two 32-bit
+# hashes of *class strings* (letters, digits, whitespace, punctuation, other), never of a raw
+# value. pshape is the decoded, canonical form (re-encoding and parameter order do not change
+# it); penc the raw form (they do). Only the two integers leave this module.
+SHAPE_CACHE = 4096                   # bound of the payload_shape memo (raw queries <= 512 chars)
+SHAPE_RAW_MAX = 512                  # raw query characters read
+SHAPE_VALUE_MAX = 128                # decoded value characters read
+SHAPE_PAIRS = 16                     # (name, value) pairs read
+_WS_CHARS = " \t\n\r\f\v"
+_WS_RUN_RE = re.compile(r"[ \t\n\r\f\v]+")
+_RUN_RE = re.compile(r"(.)\1+", re.S)
+_NON_ASCII = re.compile(r"[^\x00-\x7f]")
+
+
+def _class_table(keep_case: bool) -> dict:
+    t = {}
+    for c in range(128):
+        ch = chr(c)
+        if "a" <= ch <= "z":
+            t[c] = "a"
+        elif "A" <= ch <= "Z":
+            t[c] = "A" if keep_case else "a"
+        elif "0" <= ch <= "9":
+            t[c] = "9"
+        elif ch in _WS_CHARS:
+            t[c] = "_"
+        elif 33 <= c <= 126:
+            t[c] = ch
+        else:
+            t[c] = "u"
+    return t
+
+
+_CLS_LOWER = _class_table(False)
+_CLS_CASE = _class_table(True)
+
+
+def class_shape(text: str, keep_case: bool = False) -> str:
+    """The character-class string of `text`, runs collapsed: [a-z] a ([A-Z] A with keep_case,
+    else a), [0-9] 9, ASCII whitespace _, other ASCII punctuation itself, anything else u."""
+    if not text:
+        return ""
+    if not text.isascii():
+        text = _NON_ASCII.sub("\x00", text)          # -> "u" through the table
+    s = text.translate(_CLS_CASE if keep_case else _CLS_LOWER)
+    return _RUN_RE.sub(r"\1", s)
+
+
+_ESC_RE = re.compile(r"%[0-9A-Fa-f]{2}")
+
+
+def _esc(m) -> str:
+    t = m.group(0)
+    return "%H" if any("A" <= c <= "F" for c in t) else "%h"
+
+
+def raw_class(text: str) -> str:
+    """The raw-form class string (penc): each percent escape becomes %h (%H with an upper-case
+    hex digit), then class_shape with case kept, so %27, %2527, %2F, %2f, '+' and '%20' all
+    differ while two values of the same classes do not."""
+    if "%" in text:
+        text = _ESC_RE.sub(_esc, text)
+    return class_shape(text, True)
+
+
+def _ascii_lower(s: str) -> str:
+    return s.lower() if s.isascii() else "".join(
+        chr(ord(c) + 32) if "A" <= c <= "Z" else c for c in s)
+
+
+_EXEMPLAR_FORMS: frozenset = frozenset()
+
+
+def _exemplar_forms() -> frozenset:
+    """Every quote()d concatenation of PAYLOAD_EXEMPLAR values redact_query can write."""
+    global _EXEMPLAR_FORMS
+    if not _EXEMPLAR_FORMS:
+        ks = sorted(PAYLOAD_EXEMPLAR)
+        out = set()
+        for m in range(1, 1 << len(ks)):
+            out.add(quote("".join(PAYLOAD_EXEMPLAR[k] for i, k in enumerate(ks) if m >> i & 1),
+                          safe=""))
+        _EXEMPLAR_FORMS = frozenset(out)
+    return _EXEMPLAR_FORMS
+
+
+def query_preredacted(rawq: str) -> bool:
+    """A query already redacted upstream (review R2): it has values, and every value is empty
+    or exactly a fixed point of redact_query (a quote()d concatenation of the exemplars)."""
+    if not rawq or rawq == "-":
+        return False
+    forms = _exemplar_forms()
+    seen = False
+    for part in rawq.split("&"):
+        eq = part.find("=")
+        if eq < 0:
+            continue
+        seen = True
+        v = part[eq + 1:]
+        if v and v not in forms:
+            return False
+    return seen
+
+
+def _last_segment(path: str) -> str:
+    i = path.rfind("/")
+    return path[i + 1:] if i >= 0 else path
+
+
+def _shape_name(k: str) -> str:
+    if "%" in k or "+" in k:
+        k = unquote_plus(k, errors="replace")
+    return _ascii_lower(k.strip())[:MAX_QUERY_KEY_LEN]
+
+
+def _shape_value(v: str) -> str:
+    d = _decoded(v, True, MAX_DECODE)
+    if d:
+        v = d[-1]
+    v = _ascii_lower(v)
+    if "/*" in v:
+        v = _SQL_COMMENT.sub(" ", v)
+    v = _WS_RUN_RE.sub(" ", v)
+    return v[:SHAPE_VALUE_MAX]
+
+
+def _nz(h: int) -> int:
+    return h or 1
+
+
+def _shape(seg: str, rawq: str) -> tuple[int, int, bool]:
+    from .sketch import hash32_raw
+    q = rawq if rawq and rawq != "-" else ""
+    mark = bool(seg) and bool(payload_kinds(seg, ""))
+    if not q and not mark:
+        return 0, 0, False
+    if q and query_preredacted(q):
+        return 0, 0, True
+    pairs = []
+    raw = []
+    if q:
+        for part in q[:SHAPE_RAW_MAX].split("&"):
+            if not part:
+                continue
+            eq = part.find("=")
+            k, v = (part, "") if eq < 0 else (part[:eq], part[eq + 1:])
+            raw.append(k[:MAX_QUERY_KEY_LEN] + "=" + raw_class(v))
+        for part in q.split("&"):
+            if not part:
+                continue
+            eq = part.find("=")
+            k, v = (part, "") if eq < 0 else (part[:eq], part[eq + 1:])
+            pairs.append((_shape_name(k), class_shape(_shape_value(v))))
+    if mark:
+        sc = class_shape(_ascii_lower(seg)[:SHAPE_VALUE_MAX])
+        pairs.append(("~path", sc))
+        raw.append("~path=" + raw_class(seg[:SHAPE_VALUE_MAX]))
+    pairs.sort()
+    pairs = pairs[:SHAPE_PAIRS]
+    ps = _nz(hash32_raw("&".join(k + "=" + v for k, v in pairs), 0))
+    pe = _nz(hash32_raw("&".join(raw), 1))
+    return ps, pe, False
+
+
+_shape_cached = lru_cache(maxsize=SHAPE_CACHE)(_shape)
+
+
+def payload_shape3(path: str, rawq: str) -> tuple[int, int, bool]:
+    """(pshape, penc, pre-redacted) of a decoded path and a raw query; (0, 0, _) is "no shape"."""
+    seg = _last_segment(path or "")
+    if rawq and len(rawq) <= SHAPE_RAW_MAX:
+        return _shape_cached(seg, rawq)
+    return _shape(seg, rawq or "")
+
+
+def payload_shape(path: str, rawq: str) -> tuple[int, int]:
+    """(pshape, penc): 32-bit hashes of the query's class strings, (0, 0) for no shape or an
+    already redacted query (DESIGN.md 30; design 2.2, review R1/R2)."""
+    ps, pe, _ = payload_shape3(path, rawq)
+    return ps, pe
+
+
 # -------------------------------------------------------------------------------- redaction
 
 

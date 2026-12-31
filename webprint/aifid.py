@@ -1,0 +1,230 @@
+"""The per-IP AI-fidelity reason list (DESIGN.md section 30; design 4.4 with review R7, R8).
+
+``reasons(report, ip)`` says, for one Threat IPs address, where its AI assessment stands and
+why: the AI state and its confidence, the highest tier the run's data could reach, which
+reaction-to-failures signals fired (with their measured values), which did not or were
+contradicted, which corroborators are present, the adaptive precondition, the data that was
+missing (a closed list of codes, react.MISSING_CODES), and what would raise it.
+
+Pure: it reads the report only (ips.rows[].classify, the address's anomalies, report.sources,
+parse_stats). Texts are templates with counts, seconds and shares: no address, no host, no
+route and nothing derived from a query value. Twin: ``splunk/ui/src/engine/aifid.js``.
+"""
+from __future__ import annotations
+
+from typing import Mapping
+
+from . import classify as C
+from . import react as RX
+
+AIFID_VERSION = 1
+CORROBORATORS = ("intel", "campaign", "analyst", "ja4")
+NOTE = RX.NOTE
+NEXT = {
+    "confirmed": "the highest tier: host telemetry recorded the tool; it does not prove the "
+                 "whole activity was autonomous",
+    "no_adaptive": "an AI tier needs adaptive automation at medium or above on observed "
+                   "evidence first",
+    "k0": "low needs one external corroborator: an attributed CISA address, AI tooling recorded "
+          "on the campaign by host telemetry, or an analyst label",
+    "k0_rf": "low needs one external corroborator (an attributed CISA address, host tooling on "
+             "the campaign, or an analyst label); with the reaction pattern it would then be "
+             "medium",
+    "k1": "medium needs a second corroborator, or the reaction pattern (pause, rephrase, "
+          "follow) on the same session",
+    "capped": "telemetry completeness caps the confidence; more complete logs (millisecond "
+              "times, status, latency, WAF) would lift the cap",
+    "medium": "medium is the most web logs support; AI tooling recorded needs Defender process "
+              "telemetry joined to the campaign",
+}
+
+
+def _pct(x) -> str:
+    return f"{int(round(x * 100))}%" if isinstance(x, (int, float)) else "n/a"
+
+
+def _s(x) -> str:
+    return C.num(x) + " s" if x is not None else "n/a"
+
+
+def _think_text(t: dict) -> str:
+    pool = {"block": "WAF blocks or 403s", "error": "404s and other request errors",
+            "both": "failures"}.get(t.get("pool"), "failures")
+    n = t.get("n") or 0
+    med = "median" if n <= 32 else "median of the first 32"
+    txt = (f"paused {_s(t.get('median_s'))} ({med}) after {C.num(n)} {pool}; "
+           f"{_pct(t.get('llm_share'))} in 1-10 s; CV {C.num(t.get('cv'))}")
+    if t.get("ok_n"):
+        txt += f"; {_pct(t.get('ok_fast_share'))} of reactions to successes under 1 s"
+    return txt
+
+
+def _rephrase_text(p: dict) -> str:
+    if p.get("basis") == "waf_rule_shift":
+        return (f"the WAF rule changed within the rule group on {C.num(p.get('rule_shift'))} "
+                f"of {C.num(p.get('after_block'))} blocked retries")
+    return (f"rephrased {C.num(p.get('rephrased'))} of {C.num(p.get('after_block'))} blocked "
+            f"attempts on {C.num(p.get('routes'))} routes ({C.num(p.get('reencoded'))} "
+            f"re-encodings, {C.num(p.get('replayed'))} replays)")
+
+
+def _follow_text(f: dict) -> str:
+    return (f"added a new parameter after {C.num(f.get('follows'))} of "
+            f"{C.num(f.get('revisited'))} revisited request-shape errors "
+            f"({C.num(f.get('shape_errors'))} errors)")
+
+
+_TEXT = {"think": _think_text, "rephrase": _rephrase_text, "follow": _follow_text}
+_CONTRA_TEXT = {
+    "script": "reactions under 1 s: a script's pace", "fixed": "a fixed sleep between "
+    "requests (low variation)", "human": "long, irregular pauses: a person's pace",
+    "backoff": "exponential backoff: a retry library", "replay": "the same payloads replayed "
+    "across routes: a payload list", "mining": "many new parameter names after successes: "
+    "parameter mining", "interactive": "the session's timing is interactive (human-like)"}
+_NOT_FIRED = {
+    "think": "pauses after failures outside the 1-10 s band or without a contrast",
+    "rephrase": "blocked attempts were re-encoded, repeated or switched, not rephrased",
+    "follow": "request-shape errors were not followed by an added parameter",
+}
+
+
+def _missing_text(code: str, ctx: dict) -> str:
+    t = RX.MISSING_TEXT[code]
+    return t.replace("{n}", C.num(ctx.get(code, (0, 0))[0])).replace(
+        "{k}", C.num(ctx.get(code, (0, 0))[1]))
+
+
+def _anoms(report: Mapping, ip: str) -> list:
+    out = []
+    for a in report.get("anomalies") or ():
+        e = a.get("entity")
+        if a.get("kind") == "ip" and isinstance(e, str) and e[3:].split("|", 1)[0] == ip \
+                and e.startswith("ip:"):
+            out.append(a)
+    return out
+
+
+def _best(anoms: list):
+    best, bn = None, -1
+    for a in sorted(anoms, key=lambda a: (a.get("start") or 0, a.get("entity") or "")):
+        rx = ((a.get("classification") or {}).get("execution") or {}).get("react")
+        if not isinstance(rx, dict):
+            continue
+        n = len(RX.fired_subs(rx))
+        if n > bn:
+            best, bn = rx, n
+    return best
+
+
+def reasons(report: Mapping, ip: str, cfg=None) -> dict:
+    """The AI-fidelity reason list of one address (design 4.4)."""
+    rows = (report.get("ips") or {}).get("rows") or []
+    row = next((r for r in rows if r.get("ip") == ip), None)
+    cl = (row or {}).get("classify") if isinstance((row or {}).get("classify"), dict) else {}
+    anoms = _anoms(report, ip)
+    ai = cl.get("ai") or "unconfirmed"
+    conf = None
+    present: list = []
+    adaptive = None
+    raised = capped = False
+    for a in anoms:
+        ex = (a.get("classification") or {}).get("execution") or {}
+        for lab in ex.get("labels") or ():
+            if lab.get("label") == "ai_suspected":
+                if C.CONF_RANK[lab.get("confidence")] > C.CONF_RANK[conf]:
+                    conf = lab.get("confidence")
+                for ev in lab.get("evidence") or ():
+                    if ev.get("k") == "corroborator" and ev.get("v") not in present:
+                        present.append(ev.get("v"))
+            if lab.get("label") == "ai_confirmed" and ai == "confirmed":
+                if C.CONF_RANK[lab.get("confidence")] > C.CONF_RANK[conf]:
+                    conf = lab.get("confidence")
+            if lab.get("label") == "adaptive":
+                if C.CONF_RANK[lab.get("confidence")] > C.CONF_RANK[adaptive]:
+                    adaptive = lab.get("confidence")
+        rx = ex.get("react")
+        if isinstance(rx, dict):
+            raised = raised or rx.get("effect") == "raised"
+            capped = capped or rx.get("effect") == "capped"
+    best = _best(anoms)
+    rxr = cl.get("react") if isinstance(cl.get("react"), dict) else None
+    fired, not_fired, contra = [], [], []
+    for k in RX.SUBS:
+        x = best.get(k) if isinstance(best, dict) else None
+        if not isinstance(x, dict):
+            continue
+        st = x.get("state")
+        if st == "fired":
+            fired.append({"id": k, "text": _TEXT[k](x)})
+        elif st == "contra":
+            contra.append({"id": k, "text": _CONTRA_TEXT.get(x.get("reason"), "contradicted")})
+        elif st in ("not_fired", "band"):
+            txt = _NOT_FIRED[k]
+            if st == "band":
+                txt = ("pauses in the 1-10 s band, but also after successes" if
+                       x.get("reason") == "pauses_after_successes" else
+                       "pauses in the 1-10 s band; too few successes to compare")
+            not_fired.append({"id": k, "text": txt})
+    if isinstance(best, dict) and best.get("reason") == "interactive":
+        contra.append({"id": "family", "text": _CONTRA_TEXT["interactive"]})
+    # missing data
+    codes: list = []
+    ctx: dict = {}
+    if isinstance(best, dict):
+        codes += RX.missing_codes(best)
+        t = best.get("think") if isinstance(best.get("think"), dict) else {}
+        ctx["few_failures"] = (t.get("n") or 0, int(getattr(cfg, "react_min_n", 6) if cfg else 6))
+        ctx["few_successes"] = (t.get("ok_n") or 0, int(getattr(cfg, "react_ok_min", 5) if cfg else 5))
+        ctx["no_latency"] = (t.get("no_latency") or 0, 0)
+        p = best.get("rephrase") if isinstance(best.get("rephrase"), dict) else {}
+        ctx["few_blocks"] = (p.get("after_block") or 0,
+                             int(getattr(cfg, "react_rephrase_min", 4) if cfg else 4))
+    elif rxr is not None:
+        codes += list(rxr.get("missing") or ())
+    ps = report.get("parse_stats") or {}
+    waf_rows = int(ps.get("waf") or 0) + int((report.get("sources") or {}).get("waf") or 0)
+    waf = (row or {}).get("waf") if isinstance((row or {}).get("waf"), dict) else {}
+    st = (row or {}).get("status") if isinstance((row or {}).get("status"), dict) else {}
+    if not waf_rows or (not any(v for v in waf.values() if isinstance(v, (int, float)))
+                        and (st.get("4xx") or 0) > 0):
+        codes.append("no_waf")
+    host = any(a.get("tooling") or any(
+        isinstance(ev, dict) and ev.get("source") == "mde_proc"
+        for ev in (((a.get("campaign") or {}).get("kill_chain") or {}).get("events") or ()))
+        for a in anoms if isinstance(a.get("campaign") or {}, dict))
+    if ai != "confirmed" and not host:
+        codes.append("no_host_telemetry")
+    rf_any = any(isinstance(((a.get("classification") or {}).get("execution") or {})
+                            .get("react"), dict)
+                 and a["classification"]["execution"]["react"].get("family") == "fired"
+                 for a in anoms)
+    if rf_any and not present and ai != "confirmed":
+        codes.append("no_external_corroborator")
+    seen = set()
+    missing = []
+    for c in RX.MISSING_CODES:
+        if c in codes and c not in seen:
+            seen.add(c)
+            missing.append({"id": c, "text": _missing_text(c, ctx)})
+    met = C.CONF_RANK[adaptive] >= 2
+    if ai == "confirmed":
+        nxt = NEXT["confirmed"]
+    elif not met:
+        nxt = NEXT["no_adaptive"]
+    elif not present:
+        nxt = NEXT["k0_rf"] if rf_any else NEXT["k0"]
+    elif capped:
+        nxt = NEXT["capped"]
+    elif conf == "medium":
+        nxt = NEXT["medium"]
+    else:
+        nxt = NEXT["k1"]
+    return {"version": AIFID_VERSION, "ip": ip, "ai": ai, "confidence": conf,
+            "ceiling": "high" if ai == "confirmed" else "medium",
+            "fired": fired, "not_fired": not_fired, "contra": contra,
+            "corroborators": {"present": [c for c in CORROBORATORS if c in present],
+                              "absent": [c for c in CORROBORATORS if c not in present]},
+            "precondition": {"adaptive": adaptive, "met": met},
+            "raised": raised, "missing": missing, "next": nxt, "note": NOTE,
+            "sessions": {"assessed": (rxr or {}).get("sessions", 0),
+                         "family": (rxr or {}).get("family", 0)}}

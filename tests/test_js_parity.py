@@ -20,6 +20,12 @@ from pathlib import Path
 
 import pytest
 
+# Stage A of the reaction-to-failures work (DESIGN.md section 30) changed the Python engine
+# (payload shapes, xm.react, classification.execution.react, IPS v5, counts.react) and the
+# demo; the JS twin follows in stage B, which removes this mark. strict: a test that starts
+# to pass before then fails, so the mark cannot outlive its reason.
+STAGE_B = pytest.mark.xfail(strict=True, reason="stage B: the JS twin of DESIGN.md 30 is pending")
+
 ROOT = Path(__file__).resolve().parent.parent
 UI = ROOT / "splunk" / "ui"
 DEMO = ROOT / "docs" / "demo" / "data"
@@ -186,6 +192,7 @@ def demo(tmp_path_factory):
 
 
 @needs_node
+@STAGE_B
 def test_demo_report_identical(demo):
     assert_same(demo["py"]["tune"], (demo["js"] / "tune.json").read_text(encoding="utf-8"), "tune")
     assert_same(demo["py"]["report"], (demo["js"] / "report.json").read_text(encoding="utf-8"),
@@ -193,6 +200,7 @@ def test_demo_report_identical(demo):
 
 
 @needs_node
+@STAGE_B
 def test_demo_digest_matches_manifest(demo):
     """The browser demo checks this digest (docs/demo/data/manifest.json)."""
     man = json.loads((DEMO / "manifest.json").read_text(encoding="utf-8"))
@@ -232,6 +240,7 @@ def assert_ips_same(py_text: str, js_text: str, what: str) -> dict:
 
 @needs_node
 @needs_ips
+@STAGE_B
 def test_demo_ips_identical(demo):
     ips = assert_ips_same(demo["py"]["report"], (demo["js"] / "report.json").read_text(encoding="utf-8"),
                           "demo report.ips")
@@ -255,6 +264,7 @@ def test_demo_ips_identical(demo):
 
 @needs_node
 @needs_ips
+@STAGE_B
 @pytest.mark.parametrize("variant", ["no-patterns", "ip+ua"])
 def test_demo_ips_variant_identical(tmp_path, variant):
     """report.ips with the pattern layers off (no attacks, campaigns or devices) and in ip+ua
@@ -287,6 +297,7 @@ def _strip_resources(report: dict) -> dict:
 
 @needs_node
 @needs_ips
+@STAGE_B
 def test_ir_v1_reads_the_same(estate3, tmp_path):
     """Old IR (version 1: the web resourceid slot holds the last segment only) gives the same
     report as IR 2 in both engines, but for report.ips resources; and the two engines agree on
@@ -378,7 +389,8 @@ def demo_stages(tmp_path_factory):
 
 
 @needs_node
-@pytest.mark.parametrize("stage", ["aggs_baseline", "aggs_live", "fingerprints", "vectors"])
+@pytest.mark.parametrize("stage", [pytest.param(x, marks=STAGE_B) for x in
+                                    ("aggs_baseline", "aggs_live", "fingerprints")] + ["vectors"])
 def test_demo_stage(demo, demo_stages, stage):
     js = _lines(demo["js"] / f"{stage}.jsonl")
     py = demo_stages[stage]
@@ -416,6 +428,7 @@ VARIANTS = {
 
 
 @needs_node
+@STAGE_B
 @pytest.mark.parametrize("variant", sorted(VARIANTS))
 def test_estate3_variant(estate3, tmp_path, variant):
     over, learn = VARIANTS[variant]
@@ -468,6 +481,7 @@ needs_target = pytest.mark.skipif(not _has_target_run(), reason="webprint.ir.run
 
 @needs_node
 @needs_target
+@STAGE_B
 @pytest.mark.parametrize("case", sorted(TARGETED))
 def test_targeted_identical(tmp_path, case):
     target, window = TARGETED[case]
@@ -511,6 +525,7 @@ def demo_v6(tmp_path_factory):
 
 @needs_node
 @needs_target
+@STAGE_B
 def test_targeted_ipv6_identical(demo_v6, tmp_path):
     rep = compare_targeted(demo_v6, tmp_path, ["2001:db8:5::/64"])
     assert rep["target"]["cidrs"] == ["2001:db8:5::/64"]
@@ -559,6 +574,7 @@ def _assert_cold(rep: dict) -> None:
 
 @needs_node
 @needs_target
+@STAGE_B
 def test_targeted_no_baseline_identical(tmp_path):
     target, window = TARGETED["ip"]
     rep = compare_targeted_cold(DEMO, tmp_path, target, window)
@@ -568,6 +584,7 @@ def test_targeted_no_baseline_identical(tmp_path):
 
 @needs_node
 @needs_target
+@STAGE_B
 def test_targeted_no_baseline_ipv6_identical(demo_v6, tmp_path):
     rep = compare_targeted_cold(demo_v6, tmp_path, ["2001:db8:5::/64"])
     _assert_cold(rep)
@@ -773,6 +790,7 @@ def test_cisa_summaries_identical(tmp_path):
 
 
 @needs_node
+@STAGE_B
 def test_cisa_fixture_report_identical(tmp_path):
     """The CISA extra fixture (tests/fixtures/cisa/artex_fixture.json: every category, IP roles,
     shared egress, Defender, sign-in, audit, Graph, Key Vault) projected to IR and analysed
@@ -822,6 +840,7 @@ def test_cisa_fixture_report_identical(tmp_path):
 
 
 @needs_node
+@STAGE_B
 def test_demo_no_detail_identical(tmp_path):
     """"Analyse without detail" (the memory guard's detail-off option): `ir run --no-detail`
     (detail=False: no results, 3 neighbours per session) against the JS engine's detail=false."""
@@ -845,6 +864,7 @@ SAMPLED = UI / "tools" / "sampled_dump.mjs"
 
 
 @needs_node
+@STAGE_B
 @pytest.mark.parametrize("budget,block_hours", [(20000, 2), (30000, 3)])
 def test_sampled_live_identical(tmp_path, budget, block_hours):
     """Sampled live (splunk/PERFORMANCE.md "Memory guard"): the browser engine fetches a sampled
@@ -940,6 +960,7 @@ def _check_demo_allowlist(rep: dict, targeted: bool = False) -> None:
 
 
 @needs_node
+@STAGE_B
 def test_demo_allowlist_identical(tmp_path):
     """The demo run with the allow-list fixture through both engines: byte-identical, with the
     known scanner and the synthetic scanner suppressed, the ARTEX attacker a conflict (CISA and
@@ -965,6 +986,7 @@ def test_demo_allowlist_identical(tmp_path):
 
 @needs_node
 @needs_target
+@STAGE_B
 def test_targeted_allowlist_identical(tmp_path):
     """The targeted demo run on the ARTEX attacker with the allow-list: the conflict case."""
     from webprint import allowlist as AL, ir

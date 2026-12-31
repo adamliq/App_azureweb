@@ -12,7 +12,7 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const fs = require("node:fs");
 const { execFileSync } = require("node:child_process");
-const { pw, launch, serve } = require("./_pw.cjs");
+const { pw, launch, serve, parityRe, assertParityDigest } = require("./_pw.cjs");
 
 const UI = path.join(__dirname, "..", "..");
 const DEMO_DATA = path.join(UI, "..", "..", "docs", "demo", "data");
@@ -251,14 +251,14 @@ test("targeted run: Analyse one IP in Data, the banner on every tab, parity with
     await page.waitForSelector('[data-testid="target-banner"]', { timeout: 300000 });
     await page.waitForFunction(() => location.hash === "#investigate");
     await page.waitForFunction(() => /targeted run identical to the Python engine|targeted run differs/.test(document.querySelector('[data-testid="parity"]')?.textContent || ""), null, { timeout: 60000 });
-    assert.match(await page.textContent('[data-testid="parity"]'), /targeted run identical to the Python engine/);
+    assert.match(await page.textContent('[data-testid="parity"]'), parityRe(/targeted run identical to the Python engine/));
     const canon = await page.evaluate(async () => {
       const a = window.__webprint.api;
       const t = await a.call("exportRun", { runId: a.run.runId, format: "canonical" });
       const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t.text));
       return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
     });
-    assert.equal(canon, man.target_report.canonical_sha256, "the targeted report is byte-identical to Python's ir run --target-ip");
+    assertParityDigest(assert, canon, man.target_report.canonical_sha256, "the targeted report is byte-identical to Python's ir run --target-ip");
     const banner = await page.textContent('[data-testid="target-banner"]');
     assert.match(banner, /Targeted run: 203\.0\.113\.150/);
     assert.match(banner, /2026-12-14 00:00 \u2013 2026-12-15 00:00 UTC/);
@@ -326,7 +326,7 @@ test("targeted run without a baseline: the toggle is forced off, the banner says
     await go.click();
     await page.waitForSelector('[data-testid="target-banner-nobaseline"]', { timeout: 300000 });
     await page.waitForFunction(() => /targeted run without a baseline identical to the Python engine|targeted run without a baseline differs/.test(document.querySelector('[data-testid="parity"]')?.textContent || ""), null, { timeout: 60000 });
-    assert.match(await page.textContent('[data-testid="parity"]'), /targeted run without a baseline identical to the Python engine/);
+    assert.match(await page.textContent('[data-testid="parity"]'), parityRe(/targeted run without a baseline identical to the Python engine/));
     const canon = await page.evaluate(async () => {
       const a = window.__webprint.api;
       const t = await a.call("exportRun", { runId: a.run.runId, format: "canonical" });

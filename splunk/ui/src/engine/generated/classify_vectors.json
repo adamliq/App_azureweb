@@ -17640,6 +17640,29 @@
      "post_limit_mode": null,
      "primary": "unknown",
      "r24h_max": 0,
+     "react": {
+      "best": null,
+      "contra": {
+       "backoff": 0,
+       "fixed": 0,
+       "human": 0,
+       "interactive": 0,
+       "mining": 0,
+       "replay": 0,
+       "script": 0
+      },
+      "family": 0,
+      "fired": {
+       "follow": 0,
+       "rephrase": 0,
+       "think": 0
+      },
+      "missing": [],
+      "not_assessed": 0,
+      "partial": 0,
+      "raised": 0,
+      "sessions": 0
+     },
      "resumed": 0,
      "sched_period_s": null,
      "sessions": 0,
@@ -17666,6 +17689,29 @@
      "post_limit_mode": "persist",
      "primary": "scripted",
      "r24h_max": 100,
+     "react": {
+      "best": null,
+      "contra": {
+       "backoff": 0,
+       "fixed": 0,
+       "human": 0,
+       "interactive": 0,
+       "mining": 0,
+       "replay": 0,
+       "script": 0
+      },
+      "family": 0,
+      "fired": {
+       "follow": 0,
+       "rephrase": 0,
+       "think": 0
+      },
+      "missing": [],
+      "not_assessed": 0,
+      "partial": 0,
+      "raised": 0,
+      "sessions": 0
+     },
      "resumed": 0,
      "sched_period_s": null,
      "sessions": 1,
@@ -17708,6 +17754,29 @@
      "post_limit_mode": "persist",
      "primary": "scripted",
      "r24h_max": 615,
+     "react": {
+      "best": null,
+      "contra": {
+       "backoff": 0,
+       "fixed": 0,
+       "human": 0,
+       "interactive": 0,
+       "mining": 0,
+       "replay": 0,
+       "script": 0
+      },
+      "family": 0,
+      "fired": {
+       "follow": 0,
+       "rephrase": 0,
+       "think": 0
+      },
+      "missing": [],
+      "not_assessed": 0,
+      "partial": 0,
+      "raised": 0,
+      "sessions": 0
+     },
      "resumed": 5,
      "sched_period_s": 3600.0,
      "sessions": 6,
@@ -17804,6 +17873,29 @@
      "post_limit_mode": "pause",
      "primary": "adaptive",
      "r24h_max": 100,
+     "react": {
+      "best": null,
+      "contra": {
+       "backoff": 0,
+       "fixed": 0,
+       "human": 0,
+       "interactive": 0,
+       "mining": 0,
+       "replay": 0,
+       "script": 0
+      },
+      "family": 0,
+      "fired": {
+       "follow": 0,
+       "rephrase": 0,
+       "think": 0
+      },
+      "missing": [],
+      "not_assessed": 0,
+      "partial": 0,
+      "raised": 0,
+      "sessions": 0
+     },
      "resumed": 1,
      "sched_period_s": null,
      "sessions": 6,
@@ -17897,6 +17989,29 @@
      "post_limit_mode": null,
      "primary": "unknown",
      "r24h_max": 15,
+     "react": {
+      "best": null,
+      "contra": {
+       "backoff": 0,
+       "fixed": 0,
+       "human": 0,
+       "interactive": 0,
+       "mining": 0,
+       "replay": 0,
+       "script": 0
+      },
+      "family": 0,
+      "fired": {
+       "follow": 0,
+       "rephrase": 0,
+       "think": 0
+      },
+      "missing": [],
+      "not_assessed": 0,
+      "partial": 0,
+      "raised": 0,
+      "sessions": 0
+     },
      "resumed": 0,
      "sched_period_s": 3600.0,
      "sessions": 5,
@@ -17979,6 +18094,29 @@
      "post_limit_mode": null,
      "primary": "mixed",
      "r24h_max": 40,
+     "react": {
+      "best": null,
+      "contra": {
+       "backoff": 0,
+       "fixed": 0,
+       "human": 0,
+       "interactive": 0,
+       "mining": 0,
+       "replay": 0,
+       "script": 0
+      },
+      "family": 0,
+      "fired": {
+       "follow": 0,
+       "rephrase": 0,
+       "think": 0
+      },
+      "missing": [],
+      "not_assessed": 0,
+      "partial": 0,
+      "raised": 0,
+      "sessions": 0
+     },
      "resumed": 0,
      "sched_period_s": null,
      "sessions": 1,
@@ -18089,6 +18227,29 @@
      "post_limit_mode": "abandon",
      "primary": "ai_suspected",
      "r24h_max": 80,
+     "react": {
+      "best": null,
+      "contra": {
+       "backoff": 0,
+       "fixed": 0,
+       "human": 0,
+       "interactive": 0,
+       "mining": 0,
+       "replay": 0,
+       "script": 0
+      },
+      "family": 0,
+      "fired": {
+       "follow": 0,
+       "rephrase": 0,
+       "think": 0
+      },
+      "missing": [],
+      "not_assessed": 0,
+      "partial": 0,
+      "raised": 0,
+      "sessions": 0
+     },
      "resumed": 0,
      "sched_period_s": 100.0,
      "sessions": 4,
@@ -19820,7 +19981,7 @@
        "because": [
         "2 member session(s) with suspected AI assistance"
        ],
-       "caveat": "behaviour alone supports only low confidence; corroboration is indirect",
+       "caveat": "behaviour alone supports only low confidence; corroboration is indirect; reaction timing and rephrasing are consistent with a model in the loop but also with a careful human or a well-built tool",
        "confidence": "medium",
        "label": "ai_suspected",
        "missing": [],
@@ -25294,7 +25455,7 @@
         "because": [
          "CISA-listed address on the direct peer"
         ],
-        "caveat": "behaviour alone supports only low confidence; corroboration is indirect",
+        "caveat": "behaviour alone supports only low confidence; corroboration is indirect; reaction timing and rephrasing are consistent with a model in the loop but also with a careful human or a well-built tool",
         "confidence": "low",
         "evidence": [
          {
@@ -25550,7 +25711,7 @@
          "CISA-listed address on the direct peer",
          "CISA-listed TLS fingerprint (JA4), not common in the run"
         ],
-        "caveat": "behaviour alone supports only low confidence; corroboration is indirect",
+        "caveat": "behaviour alone supports only low confidence; corroboration is indirect; reaction timing and rephrasing are consistent with a model in the loop but also with a careful human or a well-built tool",
         "confidence": "medium",
         "evidence": [
          {
@@ -25816,7 +25977,7 @@
         "because": [
          "CISA-listed address on the direct peer"
         ],
-        "caveat": "behaviour alone supports only low confidence; corroboration is indirect",
+        "caveat": "behaviour alone supports only low confidence; corroboration is indirect; reaction timing and rephrasing are consistent with a model in the loop but also with a careful human or a well-built tool",
         "confidence": "low",
         "evidence": [
          {
@@ -26071,7 +26232,7 @@
         "because": [
          "CISA-listed address on the direct peer"
         ],
-        "caveat": "behaviour alone supports only low confidence; corroboration is indirect",
+        "caveat": "behaviour alone supports only low confidence; corroboration is indirect; reaction timing and rephrasing are consistent with a model in the loop but also with a careful human or a well-built tool",
         "confidence": "low",
         "evidence": [
          {
@@ -26326,7 +26487,7 @@
         "because": [
          "CISA-listed address on the direct peer"
         ],
-        "caveat": "behaviour alone supports only low confidence; corroboration is indirect",
+        "caveat": "behaviour alone supports only low confidence; corroboration is indirect; reaction timing and rephrasing are consistent with a model in the loop but also with a careful human or a well-built tool",
         "confidence": "low",
         "evidence": [
          {
@@ -27659,7 +27820,7 @@
         "because": [
          "AI tooling recorded on the campaign by host telemetry"
         ],
-        "caveat": "behaviour alone supports only low confidence; corroboration is indirect",
+        "caveat": "behaviour alone supports only low confidence; corroboration is indirect; reaction timing and rephrasing are consistent with a model in the loop but also with a careful human or a well-built tool",
         "confidence": "low",
         "evidence": [
          {
@@ -27913,7 +28074,7 @@
          "CISA-listed address on the direct peer",
          "AI tooling recorded on the campaign by host telemetry"
         ],
-        "caveat": "behaviour alone supports only low confidence; corroboration is indirect",
+        "caveat": "behaviour alone supports only low confidence; corroboration is indirect; reaction timing and rephrasing are consistent with a model in the loop but also with a careful human or a well-built tool",
         "confidence": "medium",
         "evidence": [
          {
@@ -28162,7 +28323,7 @@
         "because": [
          "analyst label"
         ],
-        "caveat": "behaviour alone supports only low confidence; corroboration is indirect",
+        "caveat": "behaviour alone supports only low confidence; corroboration is indirect; reaction timing and rephrasing are consistent with a model in the loop but also with a careful human or a well-built tool",
         "confidence": "low",
         "evidence": [
          {
@@ -29366,7 +29527,7 @@
         "because": [
          "CISA-listed address on the direct peer"
         ],
-        "caveat": "behaviour alone supports only low confidence; corroboration is indirect",
+        "caveat": "behaviour alone supports only low confidence; corroboration is indirect; reaction timing and rephrasing are consistent with a model in the loop but also with a careful human or a well-built tool",
         "confidence": "low",
         "evidence": [
          {

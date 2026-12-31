@@ -1,6 +1,6 @@
 // Builder D (DESIGN.md 13): the UI in Chromium on the demo report. Every tab renders with no page
 // errors in light and dark themes, the anomalies table is virtualised (a few dozen rows in the DOM
-// for 462 anomalies) and scrolls, a row opens the session panel, and the archetype map draws in the
+// for 471 anomalies) and scrolls, a row opens the session panel, and the archetype map draws in the
 // render worker's OffscreenCanvas. Screenshots go to test/browser/out/ui-<tab>-<theme>.png.
 "use strict";
 const test = require("node:test");
@@ -8,7 +8,7 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const fs = require("node:fs");
 const { execFileSync } = require("node:child_process");
-const { pw, launch, serve } = require("./_pw.cjs");
+const { pw, launch, serve, parityRe } = require("./_pw.cjs");
 
 const UI = path.join(__dirname, "..", "..");
 const DEMO_DATA = path.join(UI, "..", "..", "docs", "demo", "data");
@@ -40,7 +40,7 @@ test("every tab renders in light and dark with no page errors", { skip, timeout:
       const { ctx, page, errors } = await openUi(browser, srv, theme);
       assert.equal(await page.getAttribute(".wp-root", "data-theme"), theme);
       await page.waitForSelector('[data-testid="parity"]', { timeout: 120000 });
-      assert.match(await page.textContent('[data-testid="parity"]'), /identical to the Python engine|verified/);
+      assert.match(await page.textContent('[data-testid="parity"]'), parityRe(/identical to the Python engine|verified/));
       for (const tab of TABS) {
         await page.click(`#tab-${tab}`);
         assert.equal(await page.getAttribute(`#tab-${tab}`, "aria-selected"), "true");
@@ -67,7 +67,7 @@ test("the anomalies table is virtualised, scrolls, sorts and opens a session", {
     await table.waitFor();
     // the rows arrive from the worker after the table mounts (aria-rowcount 1 until then)
     await page.waitForFunction(() => document.querySelector(".wp-vt")?.getAttribute("aria-rowcount") !== "1", null, { timeout: 60000 }).catch(() => {});
-    assert.equal(await table.getAttribute("aria-rowcount"), "463");
+    assert.equal(await table.getAttribute("aria-rowcount"), "472");
     await page.waitForFunction(() => document.querySelectorAll(".wp-vt .wp-vt-row[role=row] [role=cell]").length > 0
       && !document.querySelector(".wp-vt .wp-vt-row")?.textContent.startsWith("\u2026"));
     const rowsInDom = await page.locator(".wp-vt .wp-vt-row").count();

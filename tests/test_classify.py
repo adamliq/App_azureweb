@@ -107,7 +107,15 @@ def test_report_counts_are_consistent(demo):
         assert C.unpack(v) == c
         C.tally_add(t, v)
     again = C.counts(t)
-    assert again["counts"] == cn and again["unknown"] == rc["unknown"]
+    # counts.react (DESIGN.md 30) is tallied from the sessions' packed reaction results, not
+    # from the classification cells
+    assert again["counts"] == {k: v for k, v in cn.items() if k != "react"}
+    assert again["unknown"] == rc["unknown"]
+    rx = cn["react"]
+    assert rx["family"] <= rx["assessed"] <= cn["sessions"]
+    assert rx["family"] == sum(1 for a in demo["anomalies"]
+                               if (a["classification"]["execution"].get("react") or {})
+                               .get("family") == "fired")
     assert rc["telemetry"]["tc_bands"] == again["tc_bands"]
     assert rc["config"]["thresholds_basis"] == "floors"
     assert set(rc["unknown"]["by_reason"]) <= set(CR.UNKNOWN_REASONS)
@@ -364,7 +372,9 @@ def test_verdict_update_keeps_counts_consistent(demo):
     t = C.tally_new()
     for x in r["results"]:
         C.tally_add(t, _repack(x["cls"]))
-    assert C.counts(t)["counts"] == r["classify"]["counts"]
+    want = r["classify"]["counts"]
+    assert C.counts(t)["counts"] == {k: v for k, v in want.items() if k != "react"}
+    assert want["react"] == demo["classify"]["counts"]["react"]     # kept by the update
     for a in r["anomalies"][:3]:
         assert a["classification"]["attack"]["tier"] == C.tier_verdict(a["analysis"]["verdict"],
                                                                        a["signals"])

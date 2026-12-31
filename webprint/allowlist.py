@@ -886,23 +886,12 @@ def finalize(report: dict, threat_ips: Sequence[str] | None = None, *, _prev_ti=
                 w.add("cisa")
             if r.get("full_chain") is True:
                 w.add("kill_chain")
-            c = r.get("ctx")
-            if isinstance(c, dict):
-                ti = c.get("ti")
-                if isinstance(ti, dict) and ti.get("hit") is True:
-                    w.add("splunk_ti")
-                tm = c.get("tm")
-                if type(tm) in (int, float) and tm > 0:
-                    w.add("splunk_ti")
-        x = ctx_ips.get(addr) if isinstance(addr, str) else None
-        if isinstance(x, dict) and (x.get("ti") or x.get("activity")):
-            w.add("splunk_ti")
-        if ti_cls is not None and isinstance(addr, str) and ti_cls.contains(addr):
-            w.add("threat_intel")
-        if threat_ips is None and addr in _prev_ti:
-            w.add("threat_intel")
+        w.update(INTEL_CONFLICT[k] for k in intel_reasons(
+            addr, r, by_ip.get(addr, ()), ctx_ips, ti_cls,
+            _prev_ti if threat_ips is None else None))
         for a in by_ip.get(addr, ()):
-            w |= own(a, addr)
+            if a.get("cisa"):
+                w.add("cisa")
         return w
 
     memo: dict = {}
@@ -987,6 +976,45 @@ def finalize(report: dict, threat_ips: Sequence[str] | None = None, *, _prev_ti=
     al["conflicts_more"] = max(0, len(conflicts) - CONFLICTS_MAX)
     finish(report)
     return report
+
+
+# The threat-intelligence evidence of an address (shared with the High-fidelity families,
+# hifi.py, so the two features never disagree on what counts as threat intelligence): reason
+# code -> the allow-list conflict it raises.
+INTEL_CONFLICT = {"splunk_ip_intel": "splunk_ti", "splunk_threat_activity": "splunk_ti",
+                  "splunk_context": "splunk_ti", "threat_list": "threat_intel",
+                  "threat_intel_ip": "threat_intel", "threat_list_prev": "threat_intel"}
+INTEL_ORDER = ("threat_list", "threat_intel_ip", "threat_list_prev", "splunk_ip_intel",
+               "splunk_threat_activity", "splunk_context")
+
+
+def intel_reasons(addr, row, anoms, ctx_ips, ti_cls, prev_ti=None) -> list:
+    """The threat-intelligence reason codes of an address, in INTEL_ORDER: its Threat IPs row's
+    Splunk context (ip_intel hit, ES threat activity), report.context.ips, the effective threat
+    list (`ti_cls`), its anomalies' WEB-031 threat_intel_ip signals, and the threat_intel marks
+    of an earlier apply (`prev_ti`, used when no threat list is given)."""
+    got = set()
+    if isinstance(row, Mapping):
+        c = row.get("ctx")
+        if isinstance(c, dict):
+            ti = c.get("ti")
+            if isinstance(ti, dict) and ti.get("hit") is True:
+                got.add("splunk_ip_intel")
+            tm = c.get("tm")
+            if type(tm) in (int, float) and tm > 0:
+                got.add("splunk_threat_activity")
+    x = ctx_ips.get(addr) if isinstance(addr, str) and isinstance(ctx_ips, Mapping) else None
+    if isinstance(x, dict) and (x.get("ti") or x.get("activity")):
+        got.add("splunk_context")
+    if ti_cls is not None and isinstance(addr, str) and ti_cls.contains(addr):
+        got.add("threat_list")
+    if prev_ti is not None and addr in prev_ti:
+        got.add("threat_list_prev")
+    for a in anoms or ():
+        if any(isinstance(sg, dict) and sg.get("kind") == "threat_intel_ip"
+               for sg in a.get("signals") or ()):
+            got.add("threat_intel_ip")
+    return [k for k in INTEL_ORDER if k in got]
 
 
 def suppressed_row(row: Mapping) -> bool:

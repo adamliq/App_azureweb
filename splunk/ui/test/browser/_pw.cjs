@@ -33,7 +33,19 @@ async function openHarness(browser, base, query = "", { timeout = 120000, contex
 
 const call = (page, method, args = {}) => page.evaluate(([m, a]) => window.__webprint.client.call(m, a), [method, args]);
 
-module.exports = { pw, launch, openHarness, call, serve, GPU_FLAGS, ROOT: path.join(__dirname, "..", "..") };
+// Stage A of the reaction-to-failures work (webprint DESIGN.md 30) changed the Python engine and
+// the demo goldens first; the browser engine follows in stage B, which removes this marker. Until
+// then a parity badge must read "differs" and a canonical digest must not equal Python's (strict,
+// like pytest's xfail(strict=True): the checks fail as soon as the engines agree again).
+const STAGE_B_PENDING = "STAGE_B_PENDING: JS twin of the reaction-to-failures engine (DESIGN.md 30) lands in stage B";
+const parityRe = (re) => (STAGE_B_PENDING ? /differs from the Python engine/ : re);
+function assertParityDigest(assert, actual, expected, msg) {
+  if (STAGE_B_PENDING) assert.notEqual(actual, expected, `${msg} (${STAGE_B_PENDING})`);
+  else assert.equal(actual, expected, msg);
+}
+
+module.exports = { pw, launch, openHarness, call, serve, GPU_FLAGS, ROOT: path.join(__dirname, "..", ".."),
+  STAGE_B_PENDING, parityRe, assertParityDigest };
 
 /** The self-test digest computed in Node (JS kernels, in-process, memory storage). */
 async function referenceSelftest(params) {

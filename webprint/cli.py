@@ -236,6 +236,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-baseline", action="store_true",
                    help="analyse --target-ip from the window alone: no outlier score, "
                         "seen-before or novelty; config from --config; never with --state")
+    p.add_argument("--hifi", action="store_true",
+                   help="embed the High-fidelity Threat IPs (report.hifi, DESIGN.md section 30)")
+    p.add_argument("--ai-reaction-mode", choices=("raise", "off"),
+                   help="whether the reaction to failures (pause, rephrase, follow) raises "
+                        "'AI assistance suspected' from low to medium (default raise; never "
+                        "above medium, never a score or verdict)")
     _allowlist_flag(p)
     _exec_flags(p)
     _config_flags(p)
@@ -321,6 +327,45 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--allowlist", action="append", default=[], metavar="FILE",
                    help="apply: the allow-list files (none: the marks are removed)")
 
+    p = sub.add_parser(
+        "ips", help="Threat IPs of a report: High-fidelity selection, exports, AI fidelity "
+                    "(DESIGN.md section 30)",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description="The Threat IPs of a report. --high-fidelity keeps the addresses with at "
+                    "least two\nindependent evidence families: listed (an attributed CISA "
+                    "address or threat\nintelligence), telemetry (an outcome confirmed by host "
+                    "telemetry) and web (high-tier\nattack signals that are not client claims, "
+                    "verdict likely malicious). The AI state is\nshown for information and is "
+                    "never a selection criterion. Nothing here changes a\nscore, a verdict or "
+                    "a campaign.",
+        epilog="examples:\n"
+               "  webprint ips --report live.report.json --high-fidelity\n"
+               "  webprint ips --report live.report.json --high-fidelity --format txt "
+               "--out block.txt\n"
+               "  webprint ips --report live.report.json --high-fidelity --format lookup "
+               "--out webprint_hifi_ips.csv\n"
+               "  webprint ips --report live.report.json --ip 203.0.113.150 --ai-fidelity")
+    p.add_argument("--report", required=True, help="the report JSON (gzip allowed)")
+    p.add_argument("--high-fidelity", action="store_true",
+                   help="only the addresses with two or more independent evidence families")
+    p.add_argument("--format", choices=("table", "csv", "txt", "lookup", "json"),
+                   default="table", help="table (default), csv, txt (a block list: one "
+                   "address a line), lookup (a Splunk lookup file) or json")
+    p.add_argument("--out", help="write the output to this file (default stdout)")
+    p.add_argument("--threat-ips", metavar="FILE",
+                   help="the effective threat list (one address or CIDR a line), as for "
+                        "allowlist apply")
+    p.add_argument("--allowlisted", choices=("hide", "show"), default="hide",
+                   help="allow-listed addresses without a conflict: hidden (default) or shown")
+    p.add_argument("--allowlist", action="append", default=[], metavar="FILE",
+                   help="re-apply these allow-list files to the report first")
+    p.add_argument("--ip", help="one address (with --ai-fidelity: its reason list)")
+    p.add_argument("--ai-fidelity", action="store_true",
+                   help="with --ip: which reaction-to-failures signals fired, which did not, "
+                        "the missing data, the ceiling and what would raise it")
+    p.add_argument("--limit", type=int, default=50, help="table rows (default 50)")
+    p.add_argument("--config", help="a config JSON (trusted proxies, allow_cidrs, hifi_*)")
+
     p = sub.add_parser("bench", help="measure the pipeline (section 2.8)")
     p.add_argument("--records", type=int, default=1_000_000)
     p.add_argument("--input", nargs="+")
@@ -387,6 +432,8 @@ def make_config(args, base: dict | None = None):
         cfg.flag_campaigns = False
     if getattr(args, "no_cisa", False):
         cfg.cisa_rules = []
+    if getattr(args, "ai_reaction_mode", None):
+        cfg.ai_reaction_mode = args.ai_reaction_mode
     if getattr(args, "extra_category", None):
         ec = args.extra_category
         cfg.extra_categories = [] if ec == "none" else [c.strip() for c in ec.split(",")]
@@ -706,6 +753,9 @@ def cmd_detect(args) -> int:
     if allow:
         from . import allowlist
         allowlist.apply(report, allow, threat_ips=effective)
+    if getattr(args, "hifi", False) or st.cfg.hifi_in_report:
+        from . import hifi
+        report["hifi"] = hifi.evaluate(report, effective or None, st.cfg)
     if target is None and (args.learn or (st.patterns_changed and not args.pattern_readonly)):
         st.save(Path(args.state))
     if prog:
@@ -821,6 +871,7 @@ def _print_report(report: dict, min_risk: int = 0, out=None) -> None:
             f"{d['id']} z={d['z']:+.1f} ({d['observed']} vs {d['expected']})" for d in top[:5]),
             file=out)
     _print_threat_ips(report.get("ips"), out, context=report.get("context"))
+    _print_hifi_line(report, out)
 
 
 def _fmt_secs(v) -> str:
@@ -904,6 +955,21 @@ def _print_threat_ips(ips, out, n: int = 10, context=None) -> None:
                  if _allow_mark(r) == "conflict" else
                  " [allow-listed]" if _allow_mark(r) == "marked" else ""),
               file=out)
+
+
+def _print_hifi_line(report: dict, out) -> None:
+    """One line after the Threat IPs: the High-fidelity count (DESIGN.md section 30)."""
+    ips = report.get("ips")
+    if not isinstance(ips, dict) or not isinstance(ips.get("totals"), dict):
+        return
+    from . import hifi
+    h = report.get("hifi") if isinstance(report.get("hifi"), dict) else hifi.evaluate(report)
+    n = len(h.get("rows") or ())
+    if n:
+        print(f"  High-fidelity IPs: {n} (two or more independent families). Export: webprint "
+              "ips --report R --high-fidelity --format txt", file=out)
+    else:
+        print("  High-fidelity IPs: none", file=out)
 
 
 def _allow_mark(r: dict) -> str | None:
@@ -1181,6 +1247,141 @@ def cmd_allowlist(args) -> int:
     raise UsageError(f"allowlist: unknown action {args.action}")
 
 
+def cmd_ips(args) -> int:
+    """webprint ips: Threat IPs, the High-fidelity selection and exports, the AI-fidelity
+    reason list of one address (DESIGN.md section 30)."""
+    import gzip
+    from . import aifid, hifi
+    from . import allowlist as AL
+    out = _SafeOut(sys.stdout)
+    try:
+        raw = Path(args.report).read_bytes()
+        if raw[:2] == b"\x1f\x8b":
+            raw = gzip.decompress(raw)
+        report = json.loads(raw.decode("utf-8"))
+    except (OSError, ValueError) as e:
+        raise UsageError(f"--report {args.report}: {e}") from None
+    if not isinstance(report, dict) or not isinstance(report.get("anomalies"), list):
+        raise UsageError(f"--report {args.report}: not a webprint report")
+    cfg = make_config(args) if args.config else None
+    threat = _lines(args.threat_ips) if args.threat_ips else None
+    if args.allowlist:
+        AL.apply(report, allowlist_from_args(args.allowlist), threat_ips=threat)
+    if args.limit is not None and args.limit < 1:
+        raise UsageError("--limit must be 1 or more")
+
+    def emit(text: str) -> None:
+        if args.out:
+            with open(args.out, "w", encoding="utf-8", newline="") as fp:
+                fp.write(text)
+        else:
+            sys.stdout.write(text)
+
+    if args.ai_fidelity:
+        if not args.ip:
+            raise UsageError("--ai-fidelity needs --ip")
+        rows = (report.get("ips") or {}).get("rows") or []
+        if not any(r.get("ip") == args.ip for r in rows):
+            raise UsageError(f"--ip {args.ip}: not in the report's Threat IPs")
+        res = aifid.reasons(report, args.ip, cfg)
+        fam = hifi.families_of(report, args.ip, threat, cfg)
+        if args.format == "json":
+            emit(json.dumps({"ai_fidelity": res, "high_fidelity": fam}, indent=1,
+                            sort_keys=True, ensure_ascii=True) + "\n")
+            return EXIT_OK
+        if args.format != "table":
+            raise UsageError("--ai-fidelity prints a table or json")
+        lines = [f"AI fidelity of {args.ip}: {res['ai']}"
+                 + (f" ({res['confidence']})" if res["confidence"] else "")
+                 + f"; ceiling {res['ceiling']} with these data"]
+        for k, title in (("fired", "fired"), ("not_fired", "not fired"),
+                         ("contra", "contradicted"), ("missing", "missing data")):
+            for x in res[k]:
+                lines.append(f"  {title}: {x['id']}: {x['text']}")
+        c = res["corroborators"]
+        lines.append(f"  corroborators: {', '.join(c['present']) or 'none'} "
+                     f"(absent: {', '.join(c['absent']) or 'none'})")
+        pre = res["precondition"]
+        lines.append(f"  adaptive automation: {pre['adaptive'] or 'not assessed'}"
+                     + ("" if pre["met"] else " (an AI tier needs medium or above)"))
+        lines.append(f"  next: {res['next']}")
+        lines.append(f"  High fidelity: " + ("qualifies: " + ", ".join(fam["families"])
+                                              if len(fam["families"]) >= (
+                                                  cfg.hifi_min_families if cfg else 2)
+                                              else f"does not qualify: "
+                                              f"{len(fam['families'])} of "
+                                              f"{cfg.hifi_min_families if cfg else 2} families"
+                                              + (f" ({', '.join(fam['families'])})"
+                                                 if fam["families"] else "")))
+        for f in fam["families"]:
+            lines.append(f"    {fam['reasons'][f]}")
+        for nt in fam["notes"]:
+            lines.append(f"    note: {nt}")
+        lines.append(f"  {res['note']}")
+        text = "\n".join(lines) + "\n"
+        if args.out:
+            emit(text)
+        else:
+            out.write(text)
+        return EXIT_OK
+    if args.high_fidelity or args.format in ("csv", "txt", "lookup"):
+        h = hifi.evaluate(report, threat, cfg, allowlisted=args.allowlisted)
+        rows = h["rows"]
+        if args.ip:
+            rows = [r for r in rows if r["ip"] == args.ip]
+        if args.format in ("csv", "txt", "lookup"):
+            run = Path(args.report).name.split(".", 1)[0]
+            meta = {"run": run, "window_end": _iso_end(report)}
+            emit(hifi.export(rows, args.format, meta))
+            if args.out:
+                print(f"{len(rows)} High-fidelity addresses written to {args.out}",
+                      file=sys.stderr)
+            return EXIT_OK
+        if args.format == "json":
+            emit(json.dumps({**h, "rows": rows}, indent=1, sort_keys=True,
+                            ensure_ascii=True) + "\n")
+            return EXIT_OK
+        lines = [f"High-fidelity IPs: {len(rows)} of {h['considered']} listed addresses "
+                 f"(two or more independent families); {h['near']} with one family"]
+        for r in rows[:args.limit]:
+            risk = r.get("max_risk")
+            lines.append(f"  {r['ip']:<16} risk {'-' if risk is None else risk:>2} "
+                         f"{str(r.get('verdict') or '').upper():<16} "
+                         f"{' + '.join(r['families'])}; block list: {r['blocklist']}"
+                         + (f"; AI {r['ai']['state']}" + (f" ({r['ai']['signals']})"
+                                                          if r['ai']['signals'] else "")))
+            for why in r["reasons"]:
+                lines.append(f"      {why}")
+        for c in h["caveats"]:
+            lines.append(f"  note: {c}")
+        text = "\n".join(lines) + "\n"
+        if args.out:
+            emit(text)
+        else:
+            out.write(text)
+        return EXIT_OK
+    if args.format == "json":
+        emit(json.dumps(report.get("ips"), indent=1, sort_keys=True, ensure_ascii=True) + "\n")
+        return EXIT_OK
+    _print_threat_ips(report.get("ips"), out, n=args.limit, context=report.get("context"))
+    _print_hifi_line(report, out)
+    return EXIT_OK
+
+
+def _iso_end(report: dict) -> str:
+    w = report.get("window") if isinstance(report.get("window"), dict) else {}
+    end = w.get("end")
+    if isinstance(end, str) and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", end):
+        return end
+    if not isinstance(end, (int, float)):
+        ends = [a.get("end") for a in report.get("anomalies") or ()
+                if isinstance(a.get("end"), (int, float))]
+        end = max(ends) if ends else None
+    if not isinstance(end, (int, float)):
+        return ""
+    return datetime.fromtimestamp(int(end // 1), tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def _check_warnings(entries: list, cfg, wend) -> list:
     """`allowlist check` warnings: entries inside allow_cidrs (no effect: never analysed),
     overlapping known_scanners, or expired at --window-end."""
@@ -1230,7 +1431,8 @@ def cmd_bench(args) -> int:
 COMMANDS = {"synth": cmd_synth, "consume": cmd_consume, "watch": cmd_watch,
             "baseline": cmd_baseline, "tune": cmd_tune, "detect": cmd_detect, "show": cmd_show,
             "export": cmd_export, "graph": cmd_graph, "catalogue": cmd_catalogue,
-            "patterns": cmd_patterns, "bench": cmd_bench, "allowlist": cmd_allowlist}
+            "patterns": cmd_patterns, "bench": cmd_bench, "allowlist": cmd_allowlist,
+            "ips": cmd_ips}
 
 
 def main(argv: list[str] | None = None) -> int:

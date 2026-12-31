@@ -326,7 +326,54 @@ def address(ss: list, cfg) -> dict:
             "ai": ("confirmed" if mix["ai_confirmed"] else "suspected" if mix["ai_suspected"]
                    else "unconfirmed"),
             "accounts_targeted": len(acc), "accounts_capped": capped, "r24h_max": best,
-            "resumed": resumed, "sched_period_s": period, "post_limit_mode": mode}
+            "resumed": resumed, "sched_period_s": period, "post_limit_mode": mode,
+            "react": address_react(ss)}
+
+
+REACT_MISSING_MAX = 8
+
+
+def address_react(ss: list) -> dict:
+    """ips.rows[].classify.react (IPS v5; DESIGN.md 30) from the sessions' packed reaction
+    results (`rx`, react.pack), in (start, entity) order: counts of the family and its
+    sub-signals, contras, the best session (most sub-signals fired, then the earliest) and the
+    missing-data codes. Counts only; no value."""
+    from . import react as RX
+    out = {"sessions": 0, "not_assessed": 0, "family": 0, "partial": 0,
+           "fired": {"think": 0, "rephrase": 0, "follow": 0},
+           "contra": {c: 0 for c in RX.CONTRAS}, "best": None, "missing": [], "raised": 0}
+    miss: set = set()
+    best_n = 0
+    for s in ss:
+        c = RX.unpack(s.get("rx") or 0)
+        if c is None or c["st"] is None:
+            continue
+        if c["st"] == "not_assessed":
+            out["not_assessed"] += 1
+            miss.update(c["miss"])
+            continue
+        out["sessions"] += 1
+        if c["st"] == "fired":
+            out["family"] += 1
+        elif c["st"] == "partial":
+            out["partial"] += 1
+        n = 0
+        for k, x in (("think", "T"), ("rephrase", "P"), ("follow", "F")):
+            if c[x] == "fired":
+                out["fired"][k] += 1
+                n += 1
+        for k in RX.contra_of(c):
+            out["contra"][k] += 1
+        if c["eff"] == "raised":
+            out["raised"] += 1
+        miss.update(c["miss"])
+        if n > best_n:
+            best_n = n
+            out["best"] = {"sid": s.get("sid"), "think_median_s": c["tm"],
+                           "think_n": c["tn"], "rephrased": c["rp"], "follows": c["fo"],
+                           "fired": n}
+    out["missing"] = [c for c in RX.MISSING_CODES if c in miss][:REACT_MISSING_MAX]
+    return out
 
 
 def retier_address(c: dict, old: str, new: str) -> None:

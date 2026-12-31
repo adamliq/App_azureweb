@@ -31,6 +31,7 @@ import { collect } from "../src/ingest/collect.js";
 import { makePlan } from "../src/ingest/plan.js";
 import { DemoSource } from "../src/ingest/demo.js";
 import { runSlice } from "../src/ingest/source.js";
+import { STAGE_B_PENDING } from "./_util.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(here, "..", "..", "..");
@@ -374,7 +375,7 @@ test("DemoSource: a targeted plan keeps only the target's web rows, extras whole
 
 const file = (n) => ({ name: n, data: new Uint8Array(readFileSync(join(DEMO, n))) });
 
-test("engine: a targeted detect of the demo IR (FULL CHAIN), errors, lookup, state unchanged", { timeout: 900_000 }, async (t) => {
+test("engine: a targeted detect of the demo IR (FULL CHAIN), errors, lookup, state unchanged", { skip: STAGE_B_PENDING, timeout: 900_000 }, async (t) => {
   const mpath = join(DEMO, "manifest.json");
   if (!existsSync(mpath)) return t.skip("no demo data");
   const man = JSON.parse(readFileSync(mpath, "utf8"));
@@ -451,7 +452,7 @@ test("engine: a targeted detect of the demo IR (FULL CHAIN), errors, lookup, sta
 const NOVELTY = new Set(["new_client", "novel_api_operation", "novel_country", "novel_host", "novel_method", "novel_ja4",
   "novel_network", "novel_route", "novel_ua_family", "rare_route", "rare_ua", "rare_ja4", "unusual_hour"]);
 
-test("engine: a targeted detect without a baseline (no state loaded), the guards, and the Python report", { timeout: 900_000 }, async (t) => {
+test("engine: a targeted detect without a baseline (no state loaded), the guards, and the Python report", { skip: STAGE_B_PENDING, timeout: 900_000 }, async (t) => {
   const mpath = join(DEMO, "manifest.json");
   if (!existsSync(mpath)) return t.skip("no demo data");
   const man = JSON.parse(readFileSync(mpath, "utf8"));

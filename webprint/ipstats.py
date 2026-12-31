@@ -37,9 +37,10 @@ from .config import KILL_CHAIN, subnet_of
 from .parallel import read_run, write_run
 from .parser import parse_resource_id
 
-IPS_VERSION = 4                # 2: rows[].cisa, totals.cisa, caps.cisa, other.cisa_ips, data.cisa
+IPS_VERSION = 5                # 2: rows[].cisa, totals.cisa, caps.cisa, other.cisa_ips, data.cisa
                                # 3: rows[].classify (two-axis rollup, DESIGN.md 13.14 F.5)
                                # 4: rows[].timeline, timeline, caps.timeline (per-IP time lapse)
+                               # 5: rows[].classify.react (reaction to failures, DESIGN.md 30)
 IPS_TOP = 500                 # non-anomalous IPs kept, by requests
 IPS_ANOMALOUS_MAX = 2000      # anomalous IPs kept, by (max severity, anomalies, requests)
 IPS_CISA_MAX = 2000           # CISA-qualifying IPs kept, by (strength, requests, address)
@@ -1063,7 +1064,8 @@ def build(*, lives, types, prun, spills: Sequence[Path], thins: Sequence[Path] =
         ses_of.setdefault(addr, []).append({
             "cls": cls, "start": x.start, "end": end,
             "requests": x.requests, "entity": x.entity, "seq": xr[0], "post": xr[2],
-            "camp": member_of.get(j), "peers": getattr(x, "peers", ())})
+            "camp": member_of.get(j), "peers": getattr(x, "peers", ()),
+            "rx": getattr(x, "rx", 0), "sid": getattr(x, "sid", None)})
         if nb:
             tl_of.setdefault(addr, []).append((x.start, end, x.requests, x.maxsev, cls,
                                                bool(types[j])))

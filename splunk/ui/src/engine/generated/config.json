@@ -885,6 +885,160 @@
    "type": "int"
   },
   {
+   "default": 6,
+   "exec": false,
+   "name": "react_min_n",
+   "type": "int"
+  },
+  {
+   "default": 1.0,
+   "exec": false,
+   "name": "react_script_s",
+   "type": "float"
+  },
+  {
+   "default": 10.0,
+   "exec": false,
+   "name": "react_llm_max_s",
+   "type": "float"
+  },
+  {
+   "default": 0.6,
+   "exec": false,
+   "name": "react_llm_share",
+   "type": "float"
+  },
+  {
+   "default": 0.15,
+   "exec": false,
+   "name": "react_cv_min",
+   "type": "float"
+  },
+  {
+   "default": 0.9,
+   "exec": false,
+   "name": "react_cv_max",
+   "type": "float"
+  },
+  {
+   "default": 5,
+   "exec": false,
+   "name": "react_ok_min",
+   "type": "int"
+  },
+  {
+   "default": 0.5,
+   "exec": false,
+   "name": "react_ok_fast_share",
+   "type": "float"
+  },
+  {
+   "default": 2.0,
+   "exec": false,
+   "name": "react_contrast",
+   "type": "float"
+  },
+  {
+   "default": 0.5,
+   "exec": false,
+   "name": "react_lat_ambig_s",
+   "type": "float"
+  },
+  {
+   "default": 1.6,
+   "exec": false,
+   "name": "react_backoff_lo",
+   "type": "float"
+  },
+  {
+   "default": 2.4,
+   "exec": false,
+   "name": "react_backoff_hi",
+   "type": "float"
+  },
+  {
+   "default": 120.0,
+   "exec": false,
+   "name": "react_rephrase_window_s",
+   "type": "float"
+  },
+  {
+   "default": 4,
+   "exec": false,
+   "name": "react_rephrase_min",
+   "type": "int"
+  },
+  {
+   "default": 0.4,
+   "exec": false,
+   "name": "react_rephrase_share",
+   "type": "float"
+  },
+  {
+   "default": 120.0,
+   "exec": false,
+   "name": "react_follow_window_s",
+   "type": "float"
+  },
+  {
+   "default": 3,
+   "exec": false,
+   "name": "react_follow_new_max",
+   "type": "int"
+  },
+  {
+   "default": 2,
+   "exec": false,
+   "name": "react_follow_min",
+   "type": "int"
+  },
+  {
+   "default": 0.3,
+   "exec": false,
+   "name": "react_follow_share",
+   "type": "float"
+  },
+  {
+   "default": 10,
+   "exec": false,
+   "name": "react_mining_min",
+   "type": "int"
+  },
+  {
+   "default": [
+    "validate-parameters",
+    "validate-content",
+    "validate-headers"
+   ],
+   "exec": false,
+   "name": "react_apim_validation",
+   "type": "list"
+  },
+  {
+   "default": "raise",
+   "exec": false,
+   "name": "ai_reaction_mode",
+   "type": "str"
+  },
+  {
+   "default": 2,
+   "exec": false,
+   "name": "hifi_min_families",
+   "type": "int"
+  },
+  {
+   "default": 2,
+   "exec": false,
+   "name": "hifi_web_min_signals",
+   "type": "int"
+  },
+  {
+   "default": false,
+   "exec": false,
+   "name": "hifi_in_report",
+   "type": "bool"
+  },
+  {
    "default": 300.0,
    "exec": false,
    "name": "rotate_s",

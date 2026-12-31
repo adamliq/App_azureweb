@@ -1,0 +1,312 @@
+"""Reaction-to-failures vectors (DESIGN.md 30; design 7.1-7.2): hand-built request streams for
+every behaviour scenario of xmetrics' reaction state and react.evaluate, plus seeded random
+ones. Requests are compact rows over ``FIELDS``; payloads appear only as shape hashes
+(``pshape``, ``penc``) and payload flag bits, never as text.
+
+``expected(stream)`` runs one through ``SessionAcc`` and returns the aggregate's
+``xm["react"]`` and the session's ``react`` block. jsexport writes them into
+generated/react_vectors.json for the JS twin (splunk/ui/test/react.test.mjs, stage B);
+tests/test_react.py asserts the behaviour on the same streams.
+"""
+from __future__ import annotations
+
+import random
+
+from .aggregate import SessionAcc
+from .config import Config
+from .parser import WebRequest
+from .route import FLAG_BIT
+from .sessionize import View
+from .waf import WafVerdict
+from .xmetrics import metrics
+
+FIELDS = ("ts", "host", "method", "route", "status", "latency_ms", "query_keys", "flags", "waf",
+          "ua_family", "ja4", "category", "pshape", "penc", "error_source")
+T0 = 1_765_670_400.0
+SQLI = FLAG_BIT["payload:sqli"]
+XSS = FLAG_BIT["payload:xss"]
+TRAV = FLAG_BIT["payload:traversal"]
+WRITE = FLAG_BIT["write"]
+WAF_ONLY = FLAG_BIT["waf_only"]
+HOST = "www.contoso.test"
+
+
+def waf(blocked=True, rule="942100", group="SQLI") -> dict:
+    return {"rules": [rule], "groups": [group], "actions": ["block" if blocked else "log"],
+            "final_action": "block" if blocked else "log", "mode": "prevention",
+            "blocked": blocked, "matched": True, "bot": "", "challenge": "", "custom": [],
+            "match_vars": []}
+
+
+def req(ts, route="/", status=200, *, method="GET", lat=40.0, qk=(), flags=0, w=None,
+        ua="python-requests", ja4="", cat="afd", ps=0, pe=0, es="", host=HOST) -> list:
+    return [ts, host, method, route, status, lat, list(qk), flags, w, ua, ja4, cat, ps, pe, es]
+
+
+def blocked(ts, route, ps, pe, *, flags=SQLI, rule="942100", group="SQLI", lat=4.0, qk=("id",),
+            method="GET", **kw) -> list:
+    return req(ts, route, 403, flags=flags, w=waf(True, rule, group), lat=lat, qk=qk, ps=ps,
+               pe=pe, method=method, **kw)
+
+
+def web_request(row: list, i: int) -> WebRequest:
+    d = dict(zip(FIELDS, row))
+    d["query_keys"] = tuple(d["query_keys"])
+    w = d["waf"]
+    if w is not None:
+        d["waf"] = WafVerdict(**{k: tuple(v) if isinstance(v, list) else v for k, v in w.items()})
+    d["path"] = d["route"]
+    d["id"] = f"v{i}"
+    d["latency_ms"] = d.pop("latency_ms")
+    d["error_source"] = d.pop("error_source")
+    return WebRequest(**d)
+
+
+def _gamma_pause(rng: random.Random) -> float:
+    return min(9.6, 1.1 + rng.gammavariate(2.0, 1.3))
+
+
+def planner(seed: int = 1, *, think=None, identical=False, ua="python-requests",
+            ok_gap=(0.3, 0.9), routes=3, follows=True) -> list:
+    """A planner loop: sub-second successes, a pause after each block, a new shape on each
+    attempt (every third a re-encoding), 400s followed by an added parameter."""
+    rng = random.Random(seed)
+    think = think or _gamma_pause
+    rows, t = [], T0
+    for i in range(12):                                  # recon: fast, mostly 2xx
+        rows.append(req(t, f"/r{i}", 200, ua=ua))
+        t += rng.uniform(*ok_gap)
+    shape = 1000 * seed
+    for k in range(routes):
+        route = f"/app/page{k}.aspx"
+        ps, pe = shape + 10 * k, 50000 + 10 * k
+        for a in range(5):
+            rows.append(blocked(t, route, ps, pe, ua=ua))
+            t += 0.004 + think(rng)
+            if identical:
+                continue
+            if a % 3 == 2:
+                pe += 1                                  # a re-encoding of the same shape
+            else:
+                ps, pe = ps + 1, pe + 7                  # a new shape
+        rows.append(req(t, route, 200, qk=("id",), ua=ua, flags=SQLI, ps=ps + 99, pe=pe + 99))
+        t += rng.uniform(*ok_gap)
+        rows.append(req(t, f"/ok{k}", 200, ua=ua))
+        t += rng.uniform(*ok_gap)
+    if follows:
+        for k in range(3):
+            route = f"/api/export{k}"
+            rows.append(req(t, route, 400, qk=("q",), ua=ua))
+            t += 0.05 + think(rng)
+            rows.append(req(t, route, 200, qk=("format", "q"), ua=ua))
+            t += rng.uniform(*ok_gap)
+            rows.append(req(t, f"/fine{k}", 200, ua=ua))
+            t += rng.uniform(*ok_gap)
+    return rows
+
+
+def every_request_sleep(sleep, seed=3, n=40) -> list:
+    """A tool that sleeps the same way after every request (blocked or not), on a fixed
+    payload list on one route."""
+    rng = random.Random(seed)
+    rows, t = [], T0
+    for i in range(n):
+        if i % 2:
+            rows.append(blocked(t, "/search", 7000 + i, 9000 + i))
+        else:
+            rows.append(req(t, f"/p{i}", 200))
+        t += 0.004 + sleep(rng)
+    return rows
+
+
+def _hand() -> list[dict]:
+    S = []
+
+    def add(name, rows, cfg=None, kind="ip", peers=(), expect=None):
+        S.append({"name": name, "cfg": cfg or {},
+                  "view": [kind, f"{kind}:203.0.113.9", "203.0.113.9", list(peers)],
+                  "requests": rows, "expect": expect or {}})
+
+    t = T0
+    add("planner", planner(1), expect={"family": "fired", "think": "fired",
+                                       "rephrase": "fired", "follow": "fired"})
+    add("planner_human_pauses", planner(2, think=lambda r: r.uniform(25, 70)),
+        expect={"think": "contra", "family": "contra"})
+    add("planner_identical_retries", planner(4, identical=True),
+        expect={"rephrase": "not_fired", "retries_excluded": True})
+    add("fixed_sleep", every_request_sleep(lambda r: 3.0), expect={"think": "contra:fixed"})
+    add("jittered_sleep_every_request", every_request_sleep(lambda r: r.uniform(1, 10)),
+        expect={"think": "band"})
+    add("sub_second", every_request_sleep(lambda r: r.uniform(0.05, 0.6)),
+        expect={"think": "contra:script"})
+    add("human", every_request_sleep(lambda r: r.uniform(15, 90)),
+        expect={"think": "contra:human"})
+    # backoff: identical retries 1, 2, 4, 8, 16 s (+-20%), so no samples at all
+    rng = random.Random(5)
+    rows, x = [req(t + i * 0.5, f"/w{i}") for i in range(10)], t + 6
+    for run in range(3):
+        g = 1.0
+        for k in range(6):
+            rows.append(req(x, "/api/v2/orders/sync", 403, qk=("ts",), ps=11, pe=12))
+            x += g * rng.uniform(0.8, 1.2)
+            g *= 2
+        x += 30
+    add("backoff_identical", rows, expect={"think": "missing", "retries_excluded": True})
+    # backoff with a changing value (a new shape each time): samples, but backoff vetoes
+    rows, x = [req(t + i * 0.5, f"/w{i}") for i in range(10)], t + 6
+    for run in range(3):
+        g = 1.0
+        for k in range(6):
+            rows.append(req(x, "/api/v2/orders/sync", 403, qk=("ts",), ps=100 + run * 10 + k,
+                            pe=500 + run * 10 + k))
+            x += g * rng.uniform(0.92, 1.08)
+            g *= 2
+        x += 30
+    add("backoff_mutated", rows, expect={"think": "contra:backoff"})
+    # 6 requests in flight at once
+    rows = []
+    for i in range(30):
+        rows.append(req(t + i * 0.1, f"/c{i}", 403 if i % 2 else 200, lat=900.0))
+    add("concurrent", rows, expect={"think": "missing:concurrent"})
+    # 1 s timestamps
+    rows = [req(t + 3 * i, f"/s{i}", 403 if i % 2 else 200) for i in range(30)]
+    add("coarse_1s", rows, expect={"think": "missing:coarse_ts"})
+    # no latency on the failures: noted, still assessed
+    rows, x = [], t + 0.123
+    for i in range(30):
+        rows.append(req(x, f"/n{i}", 403 if i % 2 else 200, lat=0.0))
+        x += 3.0 + (i % 4) * 0.9 if i % 2 else 0.3
+    add("no_latency", rows, expect={"no_latency": True})
+    # 2 s latency on the failures
+    rows, x = [], t + 0.123
+    for i in range(30):
+        rows.append(req(x, f"/l{i}", 404 if i % 2 else 200, lat=2000.0 if i % 2 else 40.0))
+        x += 5.0 if i % 2 else 0.3
+    add("latency_ambiguous", rows, expect={"think": "missing:latency_ambiguous"})
+    # a fuzzer: one payload list replayed over routes
+    rows, x = [], t + 0.5
+    for rt in range(4):
+        for p in range(6):
+            rows.append(blocked(x, f"/f{rt}", 3000 + p, 4000 + p))
+            x += 0.3
+    add("fuzzer_replay", rows, expect={"rephrase": "contra:replay"})
+    # re-encodings only (same shape, new raw form)
+    rows, x = [], t + 0.5
+    for rt in range(3):
+        for p in range(5):
+            rows.append(blocked(x, f"/e{rt}", 5000 + rt, 6000 + rt * 10 + p))
+            x += 3.0
+    add("reencoding_only", rows, expect={"rephrase": "not_fired", "reencoded": True})
+    # redacted before ingestion: query keys, no shape; with and without a WAF rule shift
+    rows, x = [], t + 0.5
+    for rt in range(3):
+        for p in range(5):
+            rows.append(blocked(x, f"/r{rt}", 0, 0))
+            x += 3.0
+    add("pre_redacted", rows, expect={"rephrase": "missing:pre_redacted"})
+    rows, x = [], t + 0.5
+    for rt in range(3):
+        for p in range(5):
+            rows.append(blocked(x, f"/r{rt}", 0, 0, rule=f"9421{rt}{p}"))
+            x += 3.0
+    add("pre_redacted_rule_shift", rows, expect={"rephrase": "fired", "basis": "waf_rule_shift"})
+    # parameter mining after successes
+    rows, x = [], t + 0.5
+    for i in range(16):
+        rows.append(req(x, "/api/items", 200, qk=tuple(f"n{i}_{j}" for j in range(5))))
+        x += 0.4
+    rows.append(req(x, "/api/items", 400, qk=("a",)))
+    rows.append(req(x + 3, "/api/items", 200, qk=("a", "b")))
+    add("param_mining", rows, expect={"follow": "contra:mining"})
+    # 400s on writes without a query (body fields are redacted)
+    rows, x = [], t + 0.5
+    for i in range(6):
+        rows.append(req(x, "/api/orders", 400, method="POST", flags=WRITE))
+        rows.append(req(x + 3, "/api/orders", 201, method="POST", flags=WRITE))
+        x += 6
+    rows += [req(x + i, f"/z{i}") for i in range(6)]
+    add("body_only", rows, expect={"follow": "missing:body_only"})
+    rows = [req(t + i * 2, f"/nf{i}", 404) for i in range(20)]
+    add("only_404", rows, expect={"follow": "missing:no_shape_errors"})
+    # superset rule: names replaced, not added
+    rows, x = [], t + 0.5
+    for k in range(4):
+        rows.append(req(x, f"/x{k}", 400, qk=("a",)))
+        rows.append(req(x + 3, f"/x{k}", 200, qk=("b",)))
+        x += 6
+    rows += [req(x + i, f"/y{i}") for i in range(4)]
+    add("follow_not_superset", rows, expect={"follow": "not_fired"})
+    # 401 and failed logins are not pooled
+    rows, x = [], t + 0.5
+    for i in range(20):
+        rows.append(req(x, "/secure", 401))
+        x += 3.0
+        rows.append(req(x, f"/o{i}", 200))
+        x += 0.3
+    add("only_401", rows, expect={"think": "missing:few_failures"})
+    # several browsers behind one address
+    pl = planner(6)
+    for i, r in enumerate(pl):
+        r[9] = ("Chrome", "Firefox", "Safari")[i % 3]
+    add("multi_client", pl, expect={"family": "not_fired", "reason": "multi_client"})
+    add("origin_session", planner(7), kind="origin",
+        expect={"family": "not_assessed", "reason": "shared_identity"})
+    add("too_short", [req(t + i, f"/s{i}") for i in range(5)],
+        expect={"family": "not_assessed", "reason": "not_assessable"})
+    # a WAF false positive on a name (no attack marker), retyped on two forms: not counted
+    rows, x = [], t + 0.5
+    for k in range(6):
+        rows.append(req(x, f"/form{k % 2}", 403, method="POST", flags=WRITE, qk=("name",),
+                        w=waf(True, "942110", "SQLI"), ps=20 + k, pe=40 + k))
+        x += 4.0
+        rows.append(req(x, f"/form{k % 2}", 200, method="POST", flags=WRITE, qk=("name",),
+                        ps=60 + k, pe=80 + k))
+        x += 0.5
+    add("waf_false_positive_name", rows, expect={"after_block": 0})
+    return S
+
+
+def _seeded(seed: int, n: int) -> list[dict]:
+    rng = random.Random(seed)
+    out = []
+    for i in range(n):
+        rows, t = [], T0
+        for k in range(rng.randint(12, 60)):
+            st = rng.choice((200, 200, 200, 403, 404, 400, 401, 500, 429))
+            fl = rng.choice((0, 0, SQLI, XSS, TRAV | WAF_ONLY))
+            w = waf(rng.random() < 0.7, rng.choice(("942100", "941100", "930100")),
+                    rng.choice(("SQLI", "XSS", "LFI"))) if st == 403 and rng.random() < 0.6 else None
+            rows.append(req(t, rng.choice(("/a", "/b", "/c/{id}", "/d")), st,
+                            method=rng.choice(("GET", "POST")),
+                            lat=rng.choice((0.0, 3.0, 40.0, 700.0)),
+                            qk=tuple(sorted(rng.sample(("a", "b", "c", "d", "e"), rng.randint(0, 3)))),
+                            flags=fl, w=w, ps=rng.choice((0, 1, 2, 3, 4, 5)),
+                            pe=rng.choice((0, 7, 8, 9)),
+                            es=rng.choice(("", "", "validate-parameters"))))
+            t += rng.choice((0.0, 0.2, 0.9, 2.5, 6.0, 15.0, 70.0, -1.0))
+        out.append({"name": f"seeded_{seed}_{i}", "cfg": {},
+                    "view": ["ip", "ip:198.51.100.9", "198.51.100.9", []],
+                    "requests": rows, "expect": {}})
+    return out
+
+
+def streams() -> list[dict]:
+    return _hand() + _seeded(29, 24)
+
+
+def run_stream(s: dict):
+    cfg = Config(**s["cfg"])
+    kind, entity, display, peers = s["view"]
+    v = View(kind, entity, display, peers=tuple(peers))
+    rows = s["requests"]
+    acc = SessionAcc(v, rows[0][0], cfg)
+    for i, row in enumerate(rows):
+        acc.add(web_request(row, i), v)
+    return acc.finish(), cfg
+
+
+def expected(s: dict) -> dict:
+    agg, cfg = run_stream(s)
+    met = metrics(agg, cfg)
+    return {**s, "xm_react": (agg.xm or {}).get("react"),
+            "react": met.get("react") if met else None}

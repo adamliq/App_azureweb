@@ -37,15 +37,16 @@ from heapq import heappop, heappush
 from typing import TYPE_CHECKING
 
 from .config import BROWSERS, STEP_SYMBOLS, Config
-from .route import FLAG_BIT, route_family
-from .sketch import hash32
+from .route import FLAG_BIT, PAYLOAD_MASK, route_family
+from .sketch import hash32, hash32_raw
+from .waf import ATTACK_GROUPS
 
 if TYPE_CHECKING:  # pragma: no cover
     from .aggregate import SessionAgg
     from .parser import WebRequest
 
-XM_VERSION = 1
-CLASSIFY_VERSION = 1      # anomalies[].classification, report.classify
+XM_VERSION = 2
+CLASSIFY_VERSION = 2      # anomalies[].classification, report.classify
 
 # Trigger classes (rows of the reaction matrix). "ok" is any 2xx/3xx answer.
 TRIGGERS = ("ok", "D", "B", "N", "Q", "E", "K", "l", "CH")
@@ -68,6 +69,7 @@ for _s, _t in (("D", T_D), ("B", T_B), ("N", T_N), ("Q", T_Q), ("E", T_E), ("K",
 
 B_DOUBLE = FLAG_BIT["double_encoded"]
 B_WAF_ONLY = FLAG_BIT["waf_only"]
+B_WRITE = FLAG_BIT["write"]
 
 PARAMS_CAP = 256
 HOSTS_CAP = 64
@@ -78,7 +80,8 @@ SEQ_MIN = 10             # active requests needed for a sequence signature
 
 # What these logs cannot show (report.classify.telemetry.not_measurable)
 NOT_MEASURABLE = (
-    ("payload_contents", "bodies and query values redacted at parse time"),
+    ("payload_contents", "bodies and query values redacted at parse time; only a "
+                         "non-reversible shape hash of the query is kept for comparison"),
     ("state_handling", "cookies and tokens stripped; no app session id"),
     ("js_execution", "no browser telemetry"),
     ("link_following", "no HTML or link graph; referer is a client claim"),
@@ -98,7 +101,8 @@ TC_INPUTS = (("ms_ts", 2), ("status", 2), ("latency", 1), ("referer", 1), ("waf"
 _TC_FRONT = frozenset({"waf", "bot_manager", "ja4"})
 # parse_stats counters of the telemetry fields (summed per web request; mergeable)
 FIELD_COUNTERS = (("ms_ts", "f_ms_ts"), ("latency", "f_latency"), ("referer", "f_referer"),
-                  ("ja4", "f_ja4"), ("ua", "f_ua"), ("status", "f_status0"), ("bot", "f_bot"))
+                  ("ja4", "f_ja4"), ("ua", "f_ua"), ("status", "f_status0"), ("bot", "f_bot"),
+                  ("payload_shape", "f_pshape"), ("preredacted", "f_q_preredacted"))
 
 
 def trigger_of(sym: int, r: "WebRequest") -> int:
@@ -131,9 +135,189 @@ def count_fields(stats, r: "WebRequest") -> None:
     w = r.waf
     if w is not None and w.bot:
         stats["f_bot"] += 1
+    if r.pshape:
+        stats["f_pshape"] += 1
 
 
 COMPACT = 1024           # a window list drops its expired head once it is this long
+
+
+# ---------------------------------------------------------------- reaction to failures (30)
+# DESIGN.md 30 (design 2.3-2.4 with review R3, R5, R9-R13): the pause after a failure, the
+# rephrasing after a WAF block and the request that follows a request-shape error, in fixed,
+# bounded state allocated on the first failure. Only integers, the class-string hashes of the
+# parser (pshape, penc), route and host strings by reference and query-key tuples by reference
+# are kept: never a value.
+REACT_SAMPLES = 32       # first reactions kept per pool (display quantiles only)
+REACT_SHAPES = 32        # shape table (open addressing; 0 = empty)
+REACT_ROUTES = 8         # route ring of the shape table, and the rephrase / rule-shift route sets
+REACT_FOLLOW_RING = 8    # pending request-shape errors
+# histogram bins of a reaction (s): [0,.25) [.25,.5) [.5,1) [1,2) [2,4) [4,7) [7,10] (10,20)
+# [20,60) [60,inf); the 1 s and 10 s band edges are bin edges, so decisions read the histogram
+REACT_BINS = (0.25, 0.5, 1.0, 2.0, 4.0, 7.0, 10.0, 20.0, 60.0)
+NBINS = len(REACT_BINS) + 1
+REACT_SHAPE_ERR = (400, 405, 411, 412, 415, 422)
+POOLS = ("block", "error")
+_SHAPE_SAT = 255         # route slot: the route ring is full (comparisons are conservative)
+
+
+def react_bin(x: float) -> int:
+    if x < 0.25:
+        return 0
+    if x < 0.5:
+        return 1
+    if x < 1.0:
+        return 2
+    if x < 2.0:
+        return 3
+    if x < 4.0:
+        return 4
+    if x < 7.0:
+        return 5
+    if x <= 10.0:
+        return 6
+    if x < 20.0:
+        return 7
+    if x < 60.0:
+        return 8
+    return 9
+
+
+class _Pool:
+    """Reactions to one failure pool: histogram, Welford over all, the first REACT_SAMPLES."""
+    __slots__ = ("n", "hist", "wmean", "wm2", "samp", "overlap", "retry_x", "no_lat",
+                 "lat_ambig", "coarse")
+
+    def __init__(self) -> None:
+        self.n = self.overlap = self.retry_x = self.no_lat = self.lat_ambig = self.coarse = 0
+        self.hist = array("I", bytes(4 * NBINS))
+        self.wmean = self.wm2 = 0.0
+        self.samp = array("d")
+
+    def add(self, x: float, nolat: bool, ambig: bool, coarse: bool) -> None:
+        n = self.n = self.n + 1
+        self.hist[react_bin(x)] += 1
+        d = x - self.wmean
+        self.wmean += d / n
+        self.wm2 += d * (x - self.wmean)
+        if len(self.samp) < REACT_SAMPLES:
+            self.samp.append(x)
+        if nolat:
+            self.no_lat += 1
+        if ambig:
+            self.lat_ambig += 1
+        if coarse:
+            self.coarse += 1
+
+    def out(self) -> dict:
+        srt = sorted(self.samp)
+        m = len(srt)
+        med = p10 = p90 = None
+        if m:
+            med = srt[m // 2] if m % 2 else (srt[m // 2 - 1] + srt[m // 2]) / 2
+            p10 = srt[int(math.floor(0.1 * (m - 1)))]
+            p90 = srt[int(math.ceil(0.9 * (m - 1)))]
+        return {"n": self.n, "hist": list(self.hist), "wmean": self.wmean, "wm2": self.wm2,
+                "median_s": med, "p10_s": p10, "p90_s": p90, "overlap": self.overlap,
+                "retry_x": self.retry_x, "no_lat": self.no_lat, "lat_ambig": self.lat_ambig,
+                "coarse": self.coarse}
+
+
+class RAcc:
+    """Bounded reaction state of one session (allocated on its first failure)."""
+    __slots__ = ("pools", "bk", "backoff", "sh", "shr", "ring", "nring", "rp_routes",
+                 "rs_routes", "shapes_sat", "after_block", "rephrased", "reencoded",
+                 "identical", "repeated", "replayed", "switched", "noshape", "rule_shift",
+                 "waf_pairs", "fr", "frt", "shape_errors", "revisited", "follows", "new_max",
+                 "body_only", "follow_unknown")
+
+    def __init__(self) -> None:
+        self.pools = (_Pool(), _Pool())
+        # backoff chain: [host, route, failures, last ts, first gap, prev gap, ratio run,
+        # non-decreasing, shape of the first, same shape]
+        self.bk = None
+        self.backoff = False
+        self.sh = array("I", bytes(4 * REACT_SHAPES))
+        self.shr = array("B", bytes(REACT_SHAPES))
+        self.ring = array("I", bytes(4 * REACT_ROUTES))
+        self.nring = 0
+        self.rp_routes: list = []
+        self.rs_routes: list = []
+        self.shapes_sat = False
+        self.after_block = self.rephrased = self.reencoded = self.identical = 0
+        self.repeated = self.replayed = self.switched = self.noshape = 0
+        self.rule_shift = self.waf_pairs = 0
+        # follow ring: [route, query keys (the request's own tuple), method, ts, write-no-query]
+        self.fr: list = []
+        self.frt = 0
+        self.shape_errors = self.revisited = self.follows = self.new_max = 0
+        self.body_only = self.follow_unknown = 0
+
+    # -- shape table
+    def route_slot(self, rh: int) -> int:
+        ring = self.ring
+        for i in range(self.nring):
+            if ring[i] == rh:
+                return i
+        if self.nring < REACT_ROUTES:
+            ring[self.nring] = rh
+            self.nring += 1
+            return self.nring - 1
+        return _SHAPE_SAT
+
+    def seen(self, h: int) -> int:
+        """The route slot a shape (or rule-set) hash was first seen on; -1 when unseen."""
+        sh = self.sh
+        i = h & (REACT_SHAPES - 1)
+        for _ in range(REACT_SHAPES):
+            v = sh[i]
+            if v == 0:
+                return -1
+            if v == h:
+                return self.shr[i]
+            i = (i + 1) & (REACT_SHAPES - 1)
+        return -1
+
+    def remember(self, h: int, slot: int) -> None:
+        sh = self.sh
+        i = h & (REACT_SHAPES - 1)
+        for _ in range(REACT_SHAPES):
+            v = sh[i]
+            if v == h:
+                return
+            if v == 0:
+                sh[i] = h
+                self.shr[i] = slot
+                return
+            i = (i + 1) & (REACT_SHAPES - 1)
+        self.shapes_sat = True
+
+    def out(self) -> dict:
+        both = sorted(list(self.pools[0].samp) + list(self.pools[1].samp))
+        m = len(both)
+        bq = {"median_s": None, "p10_s": None, "p90_s": None}
+        if m:
+            bq = {"median_s": both[m // 2] if m % 2 else (both[m // 2 - 1] + both[m // 2]) / 2,
+                  "p10_s": both[int(math.floor(0.1 * (m - 1)))],
+                  "p90_s": both[int(math.ceil(0.9 * (m - 1)))]}
+        return {"pools": {POOLS[i]: self.pools[i].out() for i in range(2)}, "both": bq,
+                "backoff": self.backoff,
+                "rp": {"after_block": self.after_block, "rephrased": self.rephrased,
+                       "routes": len(self.rp_routes), "reencoded": self.reencoded,
+                       "identical": self.identical, "repeated": self.repeated,
+                       "replayed": self.replayed, "switched": self.switched,
+                       "noshape": self.noshape, "rule_shift": self.rule_shift,
+                       "rule_shift_routes": len(self.rs_routes), "waf_pairs": self.waf_pairs,
+                       "shapes_sat": self.shapes_sat},
+                "fw": {"shape_errors": self.shape_errors, "revisited": self.revisited,
+                       "follows": self.follows, "new_max": self.new_max,
+                       "body_only": self.body_only, "follow_unknown": self.follow_unknown}}
+
+
+def _attack_groups(w) -> tuple:
+    if w is None or not w.groups:
+        return ()
+    return tuple(g for g in w.groups if g in ATTACK_GROUPS)
 
 
 
@@ -148,7 +332,9 @@ class XAcc:
                  "latn", "heap", "cmax", "cn", "csat", "params", "psat", "hosts", "refn",
                  "refself", "stu", "ja4n", "okrow", "rm", "pt", "ph", "pr", "pm", "pq", "pd", "pf", "ring", "recov", "recn",
                  "lim", "lts", "pa", "r60b", "r60a", "nafter", "passed", "await_gap",
-                 "routes")
+                 "routes", "rx", "okh", "okev", "oknn", "pend", "plat", "pts", "ppe", "pps",
+                 "pst", "pfl", "pwm", "pwr", "pag", "prered", "rk_lat", "rk_win", "rk_fwin", "rk_new",
+                 "rk_lo", "rk_hi", "rk_apim")
 
     def __init__(self, cfg: Config) -> None:
         self.pause_s = float(cfg.pause_s)
@@ -194,6 +380,24 @@ class XAcc:
         self.r60b = self.r60a = self.nafter = 0
         self.passed = self.await_gap = False
         self.routes: list = []
+        # reaction to failures (DESIGN.md 30): the RAcc on the first failure or attack request,
+        # the histogram of reactions to 2xx/3xx, parameter additions after a 2xx/3xx, and the
+        # previous request's end time, latency, start, shape hashes, status, flags and WAF view
+        self.rx: RAcc | None = None
+        self.okh = None
+        self.okev = self.oknn = self.prered = 0
+        self.pend = self.pts = 0.0
+        self.plat = 0.0
+        self.ppe = self.pps = self.pst = self.pfl = self.pwr = 0
+        self.pwm = False
+        self.pag: tuple = ()
+        self.rk_lat = float(cfg.react_lat_ambig_s) * 1000.0
+        self.rk_win = float(cfg.react_rephrase_window_s)
+        self.rk_fwin = float(cfg.react_follow_window_s)
+        self.rk_new = int(cfg.react_follow_new_max)
+        self.rk_lo = float(cfg.react_backoff_lo)
+        self.rk_hi = float(cfg.react_backoff_hi)
+        self.rk_apim = frozenset(x.lower() for x in cfg.react_apim_validation)
 
     def _row(self, t: int) -> list:
         if t == T_OK:
@@ -239,18 +443,24 @@ class XAcc:
         if k <= ROUTES_HEAD:
             self.routes.append(route)
         qk = r.query_keys
-        if qk and not self.psat:
-            ps = self.params
-            if ps is None:
-                ps = self.params = set()
-            for q in qk:
-                pk = route + "\x00" + q
-                if pk not in ps:
-                    if len(ps) < PARAMS_CAP:
-                        ps.add(pk)
-                    else:
-                        self.psat = True
-                        break
+        newn = 0                # query-key names new on this route (-1: unknown, saturated)
+        if qk:
+            if self.psat:
+                newn = -1
+            else:
+                ps = self.params
+                if ps is None:
+                    ps = self.params = set()
+                for q in qk:
+                    pk = route + "\x00" + q
+                    if pk not in ps:
+                        if len(ps) < PARAMS_CAP:
+                            ps.add(pk)
+                            newn += 1
+                        else:
+                            self.psat = True
+                            newn = -1
+                            break
         # gaps (time-ordered requests only; a late one is a step without a gap)
         last = self.last
         late = last is not None and ts < last
@@ -369,6 +579,41 @@ class XAcc:
                 self.okrow[rx] += 1
             else:
                 self._row(t0)[rx] += 1
+        # reaction to failures (DESIGN.md 30)
+        if qk and not r.pshape:
+            self.prered += 1        # a query without a shape: redacted before ingestion
+        lat_j = lat if 0 < lat <= LAT_MAX_MS else 0.0
+        if t0 == T_OK and not late:
+            d = ts - self.pend
+            # an identical repeat after a success is polling, not a reaction (as identical
+            # retries after a failure are never thinking)
+            if d >= 0.0 and not (host == self.ph and route == self.pr and method == self.pm
+                                 and qk == self.pq and dbl == self.pd
+                                 and r.pshape == self.pps):
+                okh = self.okh
+                if okh is None:
+                    okh = self.okh = array("I", bytes(4 * NBINS))
+                okh[react_bin(d)] += 1
+            if newn > 0 and route == self.pr:
+                self.okev += 1
+                if newn >= 4 or self.okev >= 3:
+                    self.oknn += 1
+        rxa = self.rx
+        if rxa is None and (trig > 0 or f & PAYLOAD_MASK or (w is not None and w.matched)):
+            rxa = self.rx = RAcc()
+        if rxa is not None:
+            self._react(rxa, r, t0, trig, ts, late, host, route, fam, method, qk, dbl, f, w,
+                        lat_j, newn)
+        self.pts = ts
+        self.plat = lat_j
+        self.pend = ts + lat_j / 1000.0 if lat_j else ts
+        self.ppe = r.penc
+        self.pps = r.pshape
+        self.pst = r.status
+        self.pfl = f
+        self.pwm = w is not None and w.matched
+        self.pag = _attack_groups(w)
+        self.pwr = (hash32_raw("|".join(w.rules), 2) or 1) if w is not None and w.rules else 0
         self.pt = trig
         self.ph = host
         self.pr = route
@@ -413,6 +658,144 @@ class XAcc:
                 if ts < self.lts + WIN_60:
                     self.r60a += 1
 
+    def _react(self, rx: RAcc, r, t0: int, trig: int, ts: float, late: bool, host: str,
+               route: str, fam: str, method: str, qk: tuple, dbl: bool, f: int, w,
+               lat_j: float, newn: int) -> None:
+        """The per-request reaction work (design 2.3 with review R3, R9-R12)."""
+        same_req = (host == self.ph and route == self.pr and method == self.pm
+                    and qk == self.pq and dbl == self.pd)
+        # (T) the pause after a failure of the block (WAF block, 403) or error (404 / other
+        # 4xx, APIM key) pool; 401, failed logins, 429, 5xx and challenges are not pooled
+        pool = (0 if t0 == T_B or (t0 == T_D and self.pst == 403)
+                else 1 if t0 == T_N or t0 == T_K else -1)
+        if pool >= 0 and not late:
+            pl = rx.pools[pool]
+            d = ts - self.pend
+            if d < 0.0:
+                pl.overlap += 1
+            elif same_req and r.pshape == self.pps:
+                pl.retry_x += 1
+            else:
+                lmax = lat_j if lat_j > self.plat else self.plat
+                pl.add(d, self.plat == 0.0, lmax > self.rk_lat,
+                       ts == int(ts) and self.pts == int(self.pts))
+        # backoff: consecutive failures on one (host, route) with nothing in between
+        bk = rx.bk
+        if trig > 0 and not late:
+            if bk is not None and bk[0] == host and bk[1] == route:
+                g = ts - bk[3]
+                n = bk[2] + 1
+                bk[2] = n
+                bk[3] = ts
+                if n == 2:
+                    bk[4] = bk[5] = g
+                else:
+                    gp = bk[5]
+                    if gp > 0.0 and gp * self.rk_lo <= g <= gp * self.rk_hi:
+                        bk[6] += 1
+                        if bk[6] >= 3:
+                            rx.backoff = True
+                    else:
+                        bk[6] = 0
+                    bk[7] = bk[7] and g >= gp
+                    bk[9] = bk[9] and r.pshape == bk[8]
+                    if bk[9] and bk[7] and bk[4] > 0.0 and g >= 4.0 * bk[4]:
+                        rx.backoff = True
+                    bk[5] = g
+            else:
+                rx.bk = [host, route, 1, ts, 0.0, 0.0, 0, True, r.pshape, True]
+        elif bk is not None:
+            rx.bk = None
+        # (P) rephrasing after a WAF block: attack-to-attack pairs on the route family
+        ag = _attack_groups(w)
+        att_j = bool(f & PAYLOAD_MASK) or (bool(f & B_WAF_ONLY) and bool(ag))
+        slot = -1
+        if (t0 == T_B or (t0 == T_D and self.pwm)) and not late and host == self.ph \
+                and fam == self.pf and ts - self.pts <= self.rk_win:
+            pf_ = self.pfl
+            pag = self.pag
+            att_i = bool(pf_ & PAYLOAD_MASK) or (bool(pf_ & B_WAF_ONLY) and bool(pag))
+            wr_j = (hash32_raw("|".join(w.rules), 2) or 1) if w is not None and w.rules else 0
+            if pag and ag:
+                rx.waf_pairs += 1
+                if wr_j != self.pwr and not set(pag).isdisjoint(ag):
+                    rx.rule_shift += 1
+                    rh = hash32(route, 4)
+                    if rh not in rx.rs_routes and len(rx.rs_routes) < REACT_ROUTES:
+                        rx.rs_routes.append(rh)
+            if att_i and att_j:
+                rx.after_block += 1
+                rh = hash32(route, 4)
+                slot = rx.route_slot(rh)
+                psi, psj = self.pps, r.pshape
+                if psi == 0 or psj == 0:
+                    # a rule set seen on another route, reached by a rule change: a replayed
+                    # list (one rule hit on every route is an ordinary attack, not a replay)
+                    sl = rx.seen(wr_j) if wr_j and pag and ag and wr_j != self.pwr else -1
+                    if sl >= 0 and sl != slot and sl != _SHAPE_SAT and slot != _SHAPE_SAT:
+                        rx.replayed += 1
+                    else:
+                        rx.noshape += 1
+                elif r.penc == self.ppe and psj == psi:
+                    # the same shape in the same encoding (penc alone collapses every escape)
+                    rx.identical += 1
+                elif psj == psi:
+                    rx.reencoded += 1
+                else:
+                    ki, kj = pf_ & PAYLOAD_MASK, f & PAYLOAD_MASK
+                    if not ((ki and kj) or (pag and ag)):
+                        rx.noshape += 1
+                    elif not (ki & kj) and set(pag).isdisjoint(ag):
+                        rx.switched += 1
+                    else:
+                        sl = rx.seen(psj)
+                        if sl < 0:
+                            if rx.shapes_sat:
+                                rx.repeated += 1
+                            else:
+                                rx.rephrased += 1
+                                if rh not in rx.rp_routes and len(rx.rp_routes) < REACT_ROUTES:
+                                    rx.rp_routes.append(rh)
+                        elif sl != slot and sl != _SHAPE_SAT and slot != _SHAPE_SAT:
+                            rx.replayed += 1
+                        else:
+                            rx.repeated += 1
+        if att_j:
+            if slot < 0:
+                slot = rx.route_slot(hash32(route, 4))
+            if r.pshape:
+                rx.remember(r.pshape, slot)
+            if ag and w.rules:
+                rx.remember(hash32_raw("|".join(w.rules), 2) or 1, slot)
+        # (F) the request after a request-shape error on the same route
+        fr = rx.fr
+        if fr:
+            win = self.rk_fwin
+            while fr and ts - fr[0][3] > win:
+                del fr[0]
+            for i in range(len(fr) - 1, -1, -1):
+                e = fr[i]
+                if e[0] == route:
+                    del fr[i]
+                    rx.revisited += 1
+                    iq = e[1]
+                    sup = qk != iq and set(qk).issuperset(iq) and method == e[2]
+                    if sup and newn < 0:
+                        rx.follow_unknown += 1
+                    elif sup and 1 <= newn <= self.rk_new:
+                        rx.follows += 1
+                        if newn > rx.new_max:
+                            rx.new_max = newn
+                    elif e[4]:
+                        rx.body_only += 1
+                    break
+        if not f & B_WAF_ONLY and (r.status in REACT_SHAPE_ERR or (
+                r.error_source and r.error_source.lower() in self.rk_apim)):
+            rx.shape_errors += 1
+            fr.append([route, qk, method, ts, bool(f & B_WRITE) and not qk])
+            if len(fr) > REACT_FOLLOW_RING:
+                del fr[0]
+
     # ------------------------------------------------------------------------- output
     def finish(self, step_head: str) -> dict:
         if self.last is not None:
@@ -450,7 +833,18 @@ class XAcc:
                 "status_unknown": self.stu, "ja4_n": self.ja4n,
                 "rm": rm, "recovered": self.recov, "recover_n": self.recn,
                 "abandon": self.pt > 0,
-                "limit": lim, "seq_sig": sig}
+                "limit": lim, "seq_sig": sig, "react": self._react_out()}
+
+    def _react_out(self) -> dict | None:
+        rx, okh = self.rx, self.okh
+        if rx is None and okh is None:
+            return None
+        out = rx.out() if rx is not None else {"pools": None, "both": None, "backoff": False,
+                                               "rp": None, "fw": None}
+        out["ok_hist"] = list(okh) if okh is not None else [0] * NBINS
+        out["ok_newnames"] = self.oknn
+        out["prered"] = self.prered
+        return out
 
 
 # ------------------------------------------------------------------------------ derived
@@ -548,9 +942,12 @@ def _ua_browser(agg: "SessionAgg") -> bool:
     return best in BROWSERS
 
 
-def metrics(agg: "SessionAgg", cfg: Config) -> dict | None:
+def metrics(agg: "SessionAgg", cfg: Config, *, shared: bool = False,
+            good_bot: bool = False) -> dict | None:
     """The public C.* values of one session, in a fixed key order; None for an older
-    aggregate (no xm). A value of None means "not measured", never 0."""
+    aggregate (no xm). A value of None means "not measured", never 0. `react` is the
+    reaction-to-failures block (react.evaluate; DESIGN.md 30); `shared` marks a key / user
+    identity mixing many clients, `good_bot` a verified good bot (fingerprint)."""
     x = agg.xm
     if not x:
         return None
@@ -654,6 +1051,10 @@ def metrics(agg: "SessionAgg", cfg: Config) -> dict | None:
     # C.13 inputs of tc
     out["status_unknown_share"] = _r(x["status_unknown"] / m, 3) if m else None
     out["ja4_share"] = _r(x["ja4_n"] / m, 3) if m else None
+    # reaction to failures (DESIGN.md 30): the derived block only (no samples, no hashes)
+    from .react import evaluate
+    out["react"] = evaluate(x, out, cfg, kind=agg.kind, shared=shared, good_bot=good_bot,
+                            ua_families=agg.ua_families, ja4s=agg.ja4s, requests=agg.requests)
     return out
 
 
@@ -750,6 +1151,8 @@ def telemetry(parse_stats: dict) -> dict:
         c = int(parse_stats.get(key, 0) or 0)
         if name == "status":
             fields[name] = _r((n - c) / n, 3) if n else None
+        elif name == "preredacted":
+            fields[name] = _r(min(c, n) / n, 3) if n else None
         else:
             fields[name] = _r(c / n, 3) if n else None
     rec = []

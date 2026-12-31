@@ -102,11 +102,11 @@ test("labels cover every signal kind and stage the Python engine emits", () => {
 
 test("ReportModel summary matches the demo report", () => {
   const s = M().summary();
-  assert.equal(s.sessions, 1266);
-  assert.equal(s.anomalies, 462);
-  assert.deepEqual(s.counts, { OUTLIER: 111, CLUSTER: 394, PATTERN: 11, CAMPAIGN: 229 });
-  assert.equal(s.verdicts.likely_malicious + s.verdicts.suspicious + s.verdicts.benign, 462);
-  assert.equal(s.campaigns.total, 18);
+  assert.equal(s.sessions, 1276);
+  assert.equal(s.anomalies, 471);
+  assert.deepEqual(s.counts, { OUTLIER: 118, CLUSTER: 394, PATTERN: 11, CAMPAIGN: 231 });
+  assert.equal(s.verdicts.likely_malicious + s.verdicts.suspicious + s.verdicts.benign, 471);
+  assert.equal(s.campaigns.total, 19);
   assert.equal(s.readOnly, true);
   assert.equal(s.source, "python");
 });
@@ -114,7 +114,7 @@ test("ReportModel summary matches the demo report", () => {
 test("anomalies: deterministic order, paging and filters", () => {
   const m = M();
   const all = m.anomalies({ limit: 5000 });
-  assert.equal(all.total, 462);
+  assert.equal(all.total, 471);
   const again = m.anomalies({ limit: 5000 });
   assert.deepEqual(again.columns.session_id, all.columns.session_id);
   const risk = all.columns.risk;
@@ -122,7 +122,7 @@ test("anomalies: deterministic order, paging and filters", () => {
   // pages concatenate to the whole list
   const p1 = m.anomalies({ offset: 0, limit: 100 }), p2 = m.anomalies({ offset: 100, limit: 100 });
   assert.deepEqual([...p1.columns.session_id, ...p2.columns.session_id], all.columns.session_id.slice(0, 200));
-  assert.equal(m.anomalies({ limit: 1e9 }).columns.session_id.length, 462, "limit is capped, not refused");
+  assert.equal(m.anomalies({ limit: 1e9 }).columns.session_id.length, 471, "limit is capped, not refused");
   // every sort key gives a total order (no ties left to chance)
   for (const key of SORT_KEYS) {
     const a = m.anomalies({ sort: { key, dir: "asc" }, limit: 5000 }).columns.session_id;
@@ -130,7 +130,7 @@ test("anomalies: deterministic order, paging and filters", () => {
     assert.deepEqual(m.anomalies({ sort: { key, dir: "asc" }, limit: 5000 }).columns.session_id, a, key);
   }
   const outl = m.anomalies({ filter: { type: "OUTLIER" }, limit: 5000 });
-  assert.equal(outl.total, 111);
+  assert.equal(outl.total, 118);
   assert.ok(outl.columns.types.every((t) => t.includes("OUTLIER")));
   const mal = m.anomalies({ filter: { verdict: "likely_malicious" }, limit: 5000 });
   assert.equal(mal.total, M().summary().verdicts.likely_malicious);
@@ -154,8 +154,8 @@ test("session, explain, facets, patterns and overview answer for every listed an
 
 test("campaigns timeline has one lane per campaign, sorted by risk", () => {
   const c = M().campaigns();
-  assert.equal(c.campaigns.length, 18);
-  assert.equal(c.timeline.lanes.length, 18);
+  assert.equal(c.campaigns.length, 19);
+  assert.equal(c.timeline.lanes.length, 19);
   for (let i = 1; i < c.campaigns.length; i++) assert.ok((c.campaigns[i - 1].max_risk ?? 0) >= (c.campaigns[i].max_risk ?? 0));
   assert.deepEqual(M().campaigns(), c, "deterministic");
 });
@@ -174,7 +174,7 @@ test("graph columns are consistent and deterministic", () => {
 
 test("vectors are a well-formed CSR matrix", () => {
   const v = M().vectors();
-  assert.equal(v.n, 1266);
+  assert.equal(v.n, 1276);
   assert.equal(v.rowptr.length, v.n + 1);
   assert.equal(v.rowptr[v.n], v.cols.length);
   assert.equal(v.cols.length, v.vals.length);
@@ -188,11 +188,11 @@ test("exports: CSV is formula-safe and JSON round-trips", () => {
   assert.equal(csvCell('a,"b"'), '"a,""b"""');
   assert.equal(csvCell(null), "");
   const csv = M().exportRun({ format: "csv" });
-  assert.equal(csv.text.split("\r\n").length - 2, 462);
+  assert.equal(csv.text.split("\r\n").length - 2, 471);
   const json = M().exportRun({ format: "json" });
-  assert.equal(parseReportText(json.text).anomalies.length, 462);
+  assert.equal(parseReportText(json.text).anomalies.length, 471);
   const jsonl = M().exportRun({ format: "jsonl" });
-  assert.equal(parseReportText(jsonl.text).results.length, 1266);
+  assert.equal(parseReportText(jsonl.text).results.length, 1276);
   assert.throws(() => parseReportText("{\"x\":1}"), /not a webprint report/);
   assert.throws(() => parseReportText("{\"x\":1}\n{\"y\":2}\n"), /not a webprint report/);
   assert.throws(() => M().exportRun({ format: "xml" }), /unknown export format/);
@@ -210,7 +210,7 @@ test("Api routes view queries to the open report and refuses missing engine meth
   assert.equal(api.has("detect"), false);
   await api.openReport(report(), { label: "demo" });
   const s = await api.q("summary");
-  assert.equal(s.anomalies, 462);
+  assert.equal(s.anomalies, 471);
   await assert.rejects(() => api.call("detect", {}), NotAvailable);
 });
 
@@ -440,7 +440,7 @@ test("the targeted banner names the target, the window and what is not evaluated
   const b = targetBanner(m.summary().target);
   assert.equal(b.who, "203.0.113.150");
   assert.equal(b.window, "2026-12-14 00:00 \u2013 2026-12-15 00:00 UTC");
-  assert.equal(b.counts, "801 requests, 1 session");
+  assert.equal(b.counts, "810 requests, 1 session");
   assert.ok(b.notEvaluated.includes("clusters") && !b.notEvaluated.includes("learning"));
   assert.equal(b.claims, 0);
   assert.equal(targetBanner(null), null);
@@ -496,7 +496,7 @@ test("ReportModel.ips filters, sorts and pages the demo's Threat IPs rows", () =
   assert.equal(all.total, m.r.ips.rows.length);
   assert.equal(all.rowsKept, m.r.ips.rows_kept);
   assert.equal(all.rowsTotal, m.r.ips.rows_total);
-  assert.deepEqual(all.rows.slice(0, 4).map((r) => r.ip), ["203.0.113.150", "203.0.113.88", "198.51.100.160", "198.51.100.23"]);
+  assert.deepEqual(all.rows.slice(0, 4).map((r) => r.ip), ["203.0.113.150", "198.51.100.160", "203.0.113.88", "198.51.100.23"]);
   // deterministic: the same query twice gives the same order; paging slices it
   assert.deepEqual(m.ips({ limit: 5000 }).rows.map((r) => r.ip), all.rows.map((r) => r.ip));
   assert.deepEqual(m.ips({ offset: 2, limit: 3 }).rows.map((r) => r.ip), all.rows.slice(2, 5).map((r) => r.ip));
@@ -558,7 +558,7 @@ test("ReportModel.ipsSummary and ipRow on the demo, an older report and a target
   assert.equal(s.resources.total, 5);
   const row = m.ipRow({ ip: "203.0.113.150" });
   assert.equal(row.reason, "listed");
-  assert.equal(row.row.requests, 801);
+  assert.equal(row.row.requests, 810);
   assert.equal(row.row.full_chain, true);
   assert.deepEqual(row.row.devices, ["web-iis01"]);
   assert.ok(row.row.resources.some((x) => x.type === "frontdoor" && x.resource_group === "rg-shop-edge"));
@@ -612,7 +612,7 @@ test("Threat IPs helpers: notes, cells, reasons, bucket labels, portal links", a
   const { ipsNotes, ttbText, typesText, capText, ipColumns, addressOf, noRowText, bucketLabel } = await jsx();
   const s = M().ipsSummary();
   const notes = ipsNotes(s);
-  assert.ok(notes.some((n) => /^618 of 794 addresses are listed/.test(n)), notes.join("\n"));
+  assert.ok(notes.some((n) => /^623 of 800 addresses are listed/.test(n)), notes.join("\n"));
   assert.ok(notes.some((n) => /305 IPs with fewer than 3 requests/.test(n)));
   // no WAF data, detection mode, no extras
   const nowaf = { ...s, data: { waf: false, signin: false, defender: false }, totals: { ...s.totals, thin_ips: 0 } };
@@ -861,7 +861,7 @@ test("Assets model: decode, UI column order, filter, exact other, find, texts, c
       assert.deepEqual(o.oc, row.outcome_pairs.map((v, k) => v - ocs[k]));
     });
   }
-  assert.equal(A.otherColumn(m, shown)[0].ips, 973);
+  assert.equal(A.otherColumn(m, shown)[0].ips, 974);
   // find a column, a campaign member, a filtered column, an unknown address
   assert.equal(m.cols[A.findColumn(m, shown, "203.0.113.150").col].key, "203.0.113.150");
   assert.equal(A.findColumn(m, shown, k15.sample[0]).inGroup, "K0015");
@@ -870,7 +870,7 @@ test("Assets model: decode, UI column order, filter, exact other, find, texts, c
   assert.deepEqual(A.findColumn(m, shown, "192.0.2.254"), { inOther: true });
   assert.equal(A.findColumn(m, shown, "  "), null);
   // texts
-  assert.match(A.cellText(c0, { cisa: true }), /^Got through, 741 requests, attack session got 2xx\/3xx here, CISA indicator on this resource, 2xx\/3xx after a block, CISA indicator/);
+  assert.match(A.cellText(c0, { cisa: true }), /^Got through, 750 requests, attack session got 2xx\/3xx here, CISA indicator on this resource, 2xx\/3xx after a block, CISA indicator/);
   const virt = m.cells.find((c) => c.flags & A.F.VIRTUAL);
   assert.equal(virt.outcome, 2);
   assert.match(A.cellReasons(virt).join(";"), /WAF cells stop at Denied/);
@@ -893,7 +893,7 @@ test("Assets model: decode, UI column order, filter, exact other, find, texts, c
   assert.equal(A.ipsResourceOf({ folded: 3 }), null);
   // notes and reasons
   const notes = A.assetsNotes(m);
-  assert.ok(notes.some((n) => n.key === "virt") && notes.some((n) => n.key === "dropped" && /426 columns \(830 cells\)/.test(n.text)), JSON.stringify(notes));
+  assert.ok(notes.some((n) => n.key === "virt") && notes.some((n) => n.key === "dropped" && /431 columns \(840 cells\)/.test(n.text)), JSON.stringify(notes));
   assert.ok(!notes.some((n) => n.key === "target"));
   assert.match(A.REASON_TEXT.no_resource_ids, /no Azure resource ids/);
 });
@@ -1215,7 +1215,7 @@ test("two-axis classification in the views' models: anomalies, filters, lookup, 
   const r = report();
   // the Anomalies attack and AI columns come from each anomaly's classification
   const all = m.anomalies({ limit: 5000 });
-  assert.equal(all.columns.attack.length, 462);
+  assert.equal(all.columns.attack.length, 471);
   for (let i = 0; i < all.columns.session_id.length; i++) {
     const an = r.anomalies.find((a) => a.session_id === all.columns.session_id[i]);
     assert.equal(all.columns.attack[i].tier, an.classification.attack.tier);
@@ -1234,7 +1234,7 @@ test("two-axis classification in the views' models: anomalies, filters, lookup, 
   assert.equal(ge, mx.cells[0].reduce((a, b) => a + b, 0) + mx.cells[1].reduce((a, b) => a + b, 0));
   const f = m.facets();
   assert.ok(f.exec.length > 0 && f.tiers.length > 0 && f.ai.length > 0);
-  assert.equal(f.tiers.reduce((a, [, n]) => a + n, 0), 462);
+  assert.equal(f.tiers.reduce((a, [, n]) => a + n, 0), 471);
   // Investigate: the lookup rows carry the cell; the summary has the mix and a statement
   const { summarise } = await import("../src/ui/model/lookup.js");
   const lk = m.lookup({ query: "203.0.113.150", limit: 5000, sort: { key: "risk", dir: "desc" } });

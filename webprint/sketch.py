@@ -55,6 +55,12 @@ def hash32(s: str, seed: int = 0) -> int:
     return fmix32(zlib.crc32(s.encode("utf-8", "surrogatepass")) ^ ((seed * 0x9E3779B1) & M32))
 
 
+def hash32_raw(s: str, seed: int = 0) -> int:
+    """hash32 without the memo (DESIGN.md 30, review R1): for per-request strings that must
+    not be kept alive by a cache (the payload shape and raw-form class strings)."""
+    return fmix32(zlib.crc32(s.encode("utf-8", "surrogatepass")) ^ ((seed * 0x9E3779B1) & M32))
+
+
 def _key_hash(key: Any, seed: int) -> int:
     if type(key) is int:
         return fmix32((key ^ (seed * 0x9E3779B1)) & M32 ^ (key >> 32))

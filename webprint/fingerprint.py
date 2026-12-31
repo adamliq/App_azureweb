@@ -358,7 +358,8 @@ def fingerprint_agg(agg: "SessionAgg", profiles: "ProfileStore | None", cfg: "Co
     if _shared_attributable(c):
         c.sigs = [s for s in c.sigs if s.kind not in PER_CLIENT_SIGNALS]
     sigs = sorted(c.sigs, key=lambda s: (-s.severity, _ORDER.get(s.kind, 99)))
-    feats = features_of(agg, cfg, c.hist)
+    feats = features_of(agg, cfg, c.hist, shared=_shared_attributable(c),
+                        good_bot=_verified_good_bot(agg, cfg))
     if agg.xm:
         _known_routes(c, feats)
     return Fingerprint(agg.session_id, agg.entity, agg.display, agg.kind, agg.start, agg.end,
@@ -939,7 +940,8 @@ def _late_signals(c: _Ctx) -> None:
 
 # ------------------------------------------------------------------- features and tokens
 
-def features_of(agg: "SessionAgg", cfg: "Config", history: int = 0) -> dict:
+def features_of(agg: "SessionAgg", cfg: "Config", history: int = 0, *, shared: bool = False,
+                good_bot: bool = False) -> dict:
     a = agg
     edges = [e for e in a.edges if e.host != OTHER]
     ok = sum(e.ok for e in edges)
@@ -974,7 +976,7 @@ def features_of(agg: "SessionAgg", cfg: "Config", history: int = 0) -> dict:
         "stages": stages,
         "mutation_examples": list(a.mutation_examples),
     }
-    met = xmetrics.metrics(a, cfg)
+    met = xmetrics.metrics(a, cfg, shared=shared, good_bot=good_bot)
     if met is not None:
         f.update(met)
     if a.bots:

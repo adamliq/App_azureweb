@@ -48,10 +48,11 @@ import io
 import json
 import math
 import random
+import urllib.parse
 import time
 import uuid
 from bisect import bisect_left
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from itertools import accumulate
@@ -567,10 +568,16 @@ class Estate:
     side (App Service row, or APIM row with an exact X-Azure-Ref join plus the APIM backend's
     App Service row). Also remembers which entities each planted scenario used."""
 
-    def __init__(self, w: Writer) -> None:
+    def __init__(self, w: Writer, seed: int = 7) -> None:
         self.w = w
         self.rng = w.rng
+        self.seed = seed
         self.planted: dict[str, set[str]] = {}
+
+    def sub(self, name: str) -> random.Random:
+        """A named sub-stream (DESIGN.md section 30): new randomness that leaves the main
+        stream's draw sequence unchanged."""
+        return random.Random(f"{self.seed}:{name}")
 
     def plant(self, name: str, *entities: str) -> None:
         self.planted.setdefault(name, set()).update(entities)
@@ -1138,28 +1145,168 @@ def artex_recon(es: Estate, rng: random.Random, start: float, ip: str, hosts: Se
     return t
 
 
-def artex_probe(es: Estate, rng: random.Random, start: float, ip: str, host: str, until: float) -> float:
-    """Six routes each retried 8-15 times with new query keys, double encoding and other methods
-    after WAF blocks, then moving on; the last variants get through."""
+# --- the planner's rephrasings (DESIGN.md section 30) ------------------------------------------
+# Payloads are assembled at run time from fragments (no attack literal in this file, splunk/
+# APPINSPECT.md "AV / Defender hygiene"). Each attack kind has a combinatorial generator; a
+# planner takes a new variant (a new character-class shape) after each block, and every third
+# attempt re-encodes the previous one.
+_Q, _DQ = chr(39), chr(34)
+_KW = ("o" + "r", "an" + "d", "O" + "R", "|" + "|")
+_CMT = "/" + "*" + "*" + "/"
+_PROBE_KIND = ("sqli", "lfi", "rce", "sqli", "lfi", "sqli")      # one kind per probe route
+_PROBE_NAMES = {"sqli": ("id", "rid"), "lfi": ("file", "path"), "rce": ("cmd", "c")}
+
+
+def _sqli_variants() -> list[str]:
+    out = []
+    for num in ("1", "", "99"):
+        for pre in (_Q, _Q + ")", ")", _DQ, _Q + "))"):
+            for j in (" ", _CMT, "+"):
+                for kw in _KW:
+                    for cond in (_Q + "1" + _Q + "=" + _Q + "1", "1=1", "2>1", _Q + "a" + _Q + "<" + _Q + "b"):
+                        for tail in ("", "--", "#", "-- -", ";"):
+                            out.append(num + pre + j + kw + j + cond + tail)
+    return out
+
+
+def _lfi_variants() -> list[str]:
+    segs = (".." + "/", ".." + chr(92), "...." + "//", "..;" + "/", "./" + ".." + "/")
+    out = []
+    for target in ("web.config", "bin/Portal.dll", "Web.config", "App_Data/"):
+        for d in range(2, 6):
+            for a in segs:
+                for b in segs:
+                    out.append(a * (d - 1) + b + target)
+    return out
+
+
+def _rce_variants() -> list[str]:
+    out = []
+    for pre, post in (("|", ""), (";", ""), ("&", ""), ("&&", ""), ("||", ""), ("`", "`"),
+                      ("$(", ")"), ("%0a", ""), ("|", " #"), (";", ";")):
+        for cmd in ("who" + "ami", "who" + "ami /all", "host" + "name", "ver"):
+            for lead in ("", "1", "x "):
+                out.append(lead + pre + cmd + post)
+    return out
+
+
+_VARIANT_GEN = {"sqli": _sqli_variants, "lfi": _lfi_variants, "rce": _rce_variants}
+
+
+class _Rephraser:
+    """Per-kind pools of distinct-shape variants, shuffled by a sub-stream and consumed in
+    order, so a shape is never reused on another route (no replay)."""
+
+    def __init__(self, sub: random.Random) -> None:
+        from .route import payload_shape3
+        self.pools: dict[str, list[str]] = {}
+        for kind, gen in _VARIANT_GEN.items():
+            vals = gen()
+            sub.shuffle(vals)
+            seen, pool = set(), []
+            for v in vals:
+                ps = payload_shape3("/", "x=" + _enc(v))[0]
+                if ps and ps not in seen:
+                    seen.add(ps)
+                    pool.append(v)
+            self.pools[kind] = pool
+
+    def next(self, kind: str) -> str:
+        pool = self.pools[kind]
+        v = pool.pop(0)
+        pool.append(v)       # never reached in the demo (the pools hold hundreds)
+        return v
+
+
+def _enc(v: str) -> str:
+    return urllib.parse.quote(v, safe="")
+
+
+def _think_after_block(sub: random.Random) -> float:
+    """A planner's pause after a block: 1.1 s plus a gamma(2, 1.3) draw, clipped to 9.6 s
+    (median about 3.3 s, CV about 0.5)."""
+    return min(9.6, 1.1 + sub.gammavariate(2.0, 1.3))
+
+
+def artex_probe(es: Estate, rng: random.Random, start: float, ip: str, host: str, until: float,
+                sub: random.Random | None = None) -> float:
+    """Six routes each retried 8-15 times after WAF blocks with a new rephrasing (a new payload
+    shape), every third attempt a re-encoding of the previous one, new query keys, double
+    encoding and other methods, then moving on; the last variants get through. A planner's
+    pause (1-10 s) after each block. The main stream's draws are kept (DESIGN.md section 30)."""
+    sub = sub or es.sub(f"artex_probe:{ip}")
+    gen = _Rephraser(sub)
     t = start
-    for route in PROBE_ROUTES:
+    for ri, route in enumerate(PROBE_ROUTES):
         n = rng.randint(8, 15)
+        kind = _PROBE_KIND[ri % len(_PROBE_KIND)]
+        names = _PROBE_NAMES[kind]
+        prev = None
         for k in range(n):
-            kind, q, var, val = _PROBE_VARIANTS[k % len(_PROBE_VARIANTS)]
+            name = names[(k // 4) % len(names)]
+            if prev is not None and k % 3 == 2:
+                # a pure re-encoding of the previous attempt: double encoding, or the case
+                val = prev
+                if k % 2 or val.upper() == val:
+                    raw = _enc(_enc(val))
+                else:
+                    val = val.upper()
+                    raw = _enc(val)
+            else:
+                val = gen.next(kind)
+                raw = _enc(val)
+            prev = val
+            q = f"{name}={raw}"
+            var = f"QueryParamValue:{name}"
             method = ("GET", "POST", "PUT")[(k // 3) % 3] if k >= 3 else "GET"
             through = k >= n - 2
             if through:
-                q = q.replace("%25", "%2525")          # one more round of encoding: below the threshold
+                q = f"{name}={_enc(_enc(val))}"        # one more round of encoding: below the threshold
                 es.web(t, ip, host, route, method=method, query=q, status=rng.choice((200, 500)),
                        ua=UA_HEADLESS, ja4=JA4_HEADLESS, bytes_out=rng.randint(3_000, 20_000),
                        waf=_attack(kind, var, val, block=False))
             else:
                 es.web(t, ip, host, route, method=method, query=q, ua=UA_HEADLESS, ja4=JA4_HEADLESS,
                        waf=_attack(kind, var, val))
-            t += rng.uniform(4, 9)
+            rng.uniform(4, 9)                          # kept: the main stream's draw sequence
+            t += _think_after_block(sub)
             if t > until:
                 return t
     return t
+
+
+_PARAM_NAMES = ("format", "from", "to", "tenant", "page")
+
+
+def artex_params(es: Estate, sub: random.Random, start: float, ip: str, host: str,
+                 routes: Sequence[str]) -> float:
+    """The planner reads the errors: each route first answers 400 (a missing parameter); after
+    a think time the next request adds one or two new parameter names, until a 200 (two follows
+    per route)."""
+    t = start
+    for route in routes:
+        names = list(_PARAM_NAMES)
+        sub.shuffle(names)
+        have = [names.pop()]
+        for step in range(3):
+            q = "&".join(f"{k}={_param_value(k, sub)}" for k in have)
+            es.web(t, ip, host, route, query=q, status=400 if step < 2 else 200,
+                   ua=UA_HEADLESS, ja4=JA4_HEADLESS, bytes_out=600 if step < 2 else 7_000)
+            t += _think_after_block(sub)
+            for _ in range(1 + (sub.random() < 0.5)):
+                if names:
+                    have.append(names.pop())
+    return t
+
+
+def _param_value(k: str, sub: random.Random) -> str:
+    if k in ("from", "to"):
+        return f"2026-12-{sub.randint(1, 13):02d}"
+    if k == "page":
+        return str(sub.randint(1, 9))
+    if k == "format":
+        return sub.choice(("csv", "json", "xlsx"))
+    return f"t{sub.randint(100, 999)}"
 
 
 def s_artex_full(es: Estate, rng: random.Random, day: float) -> None:
@@ -1168,7 +1315,10 @@ def s_artex_full(es: Estate, rng: random.Random, day: float) -> None:
     w, ip = es.w, "203.0.113.150"
     t0 = day + 9 * 3600
     artex_recon(es, rng, t0, ip, (PORTAL,), (UA_ARTEX, UA_HTTPX))
-    artex_probe(es, rng, t0 + 360, ip, PORTAL, t0 + 1200)
+    sub = es.sub("artex_full")
+    t = artex_probe(es, rng, t0 + 360, ip, PORTAL, t0 + 1200, sub)
+    artex_params(es, sub, t + 5, ip, PORTAL, ("/api/reports/export", "/api/reports/schedule",
+                                               "/api/audit/query"))
     # credential attack 09:14-09:16: web logins and Entra sign-ins from the same IP
     t = t0 + 840
     for k in range(60):
@@ -1245,12 +1395,173 @@ def s_artex_web(es: Estate, rng: random.Random, day: float) -> None:
     """Scenario 16: the same agent's web phases only (no extra-source events)."""
     ip = "198.51.100.160"
     t = artex_recon(es, rng, day + 21 * 3600, ip, (REPORTS, WWW), (UA_PYREQ_32,))
-    t = artex_probe(es, rng, t + 5, ip, WWW, t + 900)
+    sub = es.sub("artex_web")
+    t = artex_probe(es, rng, t + 5, ip, WWW, t + 900, sub)
+    t = artex_params(es, sub, t + 5, ip, REPORTS, ("/reports/api/export", "/reports/api/run",
+                                                   "/reports/api/schedule"))
     for _ in range(40):                              # a 500 storm
         es.web(t, ip, REPORTS, rng.choice(("/reports/run.aspx", "/reports/export.ashx")), method="POST",
                status=500, ua=UA_HEADLESS, ja4=JA4_HEADLESS, bytes_out=3_000)
         t += rng.uniform(0.5, 2)
     es.plant("artex_web_only", "ip:" + ip)
+
+
+# ------------------------------------------------- reaction look-alikes (DESIGN.md section 30)
+# Clients whose reaction to failures resembles a planner's in one respect but not in all: the
+# reaction-to-failures family must not fire on any of them. Their randomness comes from their
+# own sub-streams.
+FP_BACKOFF_IP, FP_JITTER_IP = "198.51.100.201", "198.51.100.202"
+FP_PENTEST_IP, FP_REPEATER_IP, FP_WAF_FP_IP, FP_NAT_IP = ("192.0.2.44", "192.0.2.45", "192.0.2.46",
+                                                          "192.0.2.47")
+UA_OKHTTP = "okhttp/4.12.0"
+
+
+def fp_backoff_client(es: Estate, day: float) -> None:
+    """A partner integration with a misconfigured key: 403 runs retried identically with
+    exponential backoff (1, 2, 4, 8, 16 s, +-20 %), a changing timestamp parameter; then 503s
+    on the same schedule."""
+    sub = es.sub("fp_backoff_client")
+    ip, t = FP_BACKOFF_IP, day + 3 * 3600 + 120
+    for run in range(8):
+        for k in range(6):
+            q = f"since={int(t) - 300}&ts={int(t * 1000)}"
+            es.web(t, ip, WWW, "/api/v2/orders/sync", query=q, status=403 if run < 5 else 503,
+                   ua=UA_OKHTTP, bytes_out=300)
+            if k < 5:
+                t += (2 ** k) * sub.uniform(0.8, 1.2)
+        t += sub.uniform(120, 300)
+    es.plant("fp_backoff_client", "ip:" + ip)
+
+
+def fp_jitter_bot(es: Estate, day: float) -> None:
+    """A script that sleeps uniform(1, 10) s after every request, success or failure, and
+    replays one fixed payload list on every route."""
+    sub = es.sub("fp_jitter_bot")
+    ip, t = FP_JITTER_IP, day + 4 * 3600 + 300
+    payloads = [("sqli", "id", v) for v in _sqli_variants()[0:25:5]]
+    routes = ("/search", "/products/list", "/category/view", "/account/orders", "/help/topic",
+              "/blog/post", "/stores/find")
+    for route in routes:
+        for i in range(sub.randint(2, 4)):          # some ordinary pages first
+            es.web(t, ip, WWW, f"{route}/{sub.randint(1, 400)}", ua=UA_PYREQ_31, ja4=JA4_PY,
+                   bytes_out=sub.randint(6_000, 30_000))
+            t += sub.uniform(1, 10)
+        for kind, name, v in payloads:
+            es.web(t, ip, WWW, route, query=f"{name}={_enc(v)}", ua=UA_PYREQ_31, ja4=JA4_PY,
+                   waf=_attack(kind, f"QueryParamValue:{name}", v))
+            t += sub.uniform(1, 10)
+    es.plant("fp_jitter_bot", "ip:" + ip)
+
+
+def _fp_browser_pages(es: Estate, sub: random.Random, t: float, ip: str, ua: str, ja4: str,
+                      host: str, n: int) -> float:
+    ref = ""
+    for _ in range(n):
+        path = f"/products/{sub.randint(1000, 1600)}"
+        es.web(t, ip, host, path, ua=ua, ja4=ja4, bytes_out=sub.randint(18_000, 60_000),
+               referer=ref)
+        for a in sub.sample(STATIC, 2):
+            es.web(t + sub.uniform(0.05, 0.6), ip, host, a, ua=ua, ja4=ja4, cache="HIT",
+                   bytes_out=sub.randint(2_000, 60_000), referer=f"https://{host}{path}")
+        ref = f"https://{host}{path}"
+        t += sub.uniform(4, 30)
+    return t
+
+
+def fp_human_pentest(es: Estate, day: float) -> None:
+    """A person testing by hand in a browser: about 25 WAF-blocked attempts on 3 routes with
+    novel rephrasings and 2 parameter follows, long irregular pauses (12 + 8 * pareto(1.3) s,
+    at most 600 s)."""
+    sub = es.sub("fp_human_pentest")
+    ip, (ua, ja4, _) = FP_PENTEST_IP, BROWSERS[0]
+    t = _fp_browser_pages(es, sub, day + 14 * 3600, ip, ua, ja4, WWW, 4)
+    gen = _Rephraser(es.sub("fp_human_pentest:variants"))
+    for route in ("/search", "/account/orders", "/help/topic"):
+        kind = "sqli" if route != "/help/topic" else "lfi"
+        name = _PROBE_NAMES[kind][0]
+        for _ in range(8 + sub.randint(0, 1)):
+            v = gen.next(kind)
+            es.web(t, ip, WWW, route, query=f"{name}={_enc(v)}", ua=ua, ja4=ja4,
+                   referer=f"https://{WWW}/", waf=_attack(kind, f"QueryParamValue:{name}", v))
+            t += min(600.0, 12 + sub.paretovariate(1.3) * 8)
+    have = ["format"]
+    for step in range(3):
+        q = "&".join(f"{k}={_param_value(k, sub)}" for k in have)
+        es.web(t, ip, WWW, "/account/export", query=q, status=400 if step < 2 else 200, ua=ua,
+               ja4=ja4, referer=f"https://{WWW}/account", bytes_out=600 if step < 2 else 7_000)
+        t += min(600.0, 12 + sub.paretovariate(1.3) * 8)
+        have.append(("from", "to")[step % 2])
+    es.plant("fp_human_pentest", "ip:" + ip)
+
+
+def fp_repeater_human(es: Estate, day: float) -> None:
+    """Burp-Repeater style: a person edits and resends requests (gamma pauses, 5-8 s median,
+    after blocks), while the browser's own API calls follow successes in under a second;
+    manual rephrasings and 400 follows."""
+    sub = es.sub("fp_repeater_human")
+    ip, (ua, ja4, _) = FP_REPEATER_IP, BROWSERS[1]
+    t = _fp_browser_pages(es, sub, day + 15 * 3600, ip, ua, ja4, WWW, 3)
+    gen = _Rephraser(es.sub("fp_repeater_human:variants"))
+    for route in ("/search", "/account/orders"):
+        for _ in range(7):
+            v = gen.next("sqli")
+            es.web(t, ip, WWW, route, query=f"id={_enc(v)}", ua=ua, ja4=ja4,
+                   referer=f"https://{WWW}/", waf=_attack("sqli", "QueryParamValue:id", v))
+            t += 3.0 + sub.gammavariate(2.0, 1.6)
+            # the open page's own calls, right after a success
+            es.web(t, ip, WWW, "/api/cart", ua=ua, ja4=ja4, bytes_out=900,
+                   referer=f"https://{WWW}/")
+            t += sub.uniform(0.1, 0.8)
+            es.web(t, ip, WWW, "/api/recommendations", ua=ua, ja4=ja4, bytes_out=2_400,
+                   referer=f"https://{WWW}/")
+            t += sub.uniform(0.1, 0.8)
+    have = ["page"]
+    for step in range(3):
+        q = "&".join(f"{k}={_param_value(k, sub)}" for k in have)
+        es.web(t, ip, WWW, "/account/history", query=q, status=400 if step < 2 else 200, ua=ua,
+               ja4=ja4, referer=f"https://{WWW}/account", bytes_out=600 if step < 2 else 7_000)
+        t += 3.0 + sub.gammavariate(2.0, 1.6)
+        have.append(("from", "to")[step % 2])
+    es.plant("fp_repeater_human", "ip:" + ip)
+
+
+def fp_waf_fp_user(es: Estate, day: float) -> None:
+    """A customer with an apostrophe in a name: two forms blocked by the WAF, the same text
+    retyped (a WAF false positive, not a rephrasing)."""
+    sub = es.sub("fp_waf_fp_user")
+    ip, (ua, ja4, _) = FP_WAF_FP_IP, BROWSERS[2]
+    t = _fp_browser_pages(es, sub, day + 11 * 3600, ip, ua, ja4, WWW, 3)
+    name = "O" + _Q + "Brien"
+    for route in ("/account/profile", "/checkout/address"):
+        for _ in range(3):
+            es.web(t, ip, WWW, route, query=f"last={_enc(name)}&first=Siobhan", ua=ua, ja4=ja4,
+                   referer=f"https://{WWW}{route}",
+                   waf=_attack("sqli", "QueryParamValue:last", name))
+            t += sub.uniform(8, 40)
+    es.plant("fp_waf_fp_user", "ip:" + ip)
+
+
+def fp_nat_office(es: Estate, day: float) -> None:
+    """An office behind one NAT address: three browsers, ordinary visits with natural 404s and
+    one WAF false positive."""
+    sub = es.sub("fp_nat_office")
+    ip = FP_NAT_IP
+    t0 = day + 10 * 3600
+    for i, (ua, ja4, _) in enumerate((BROWSERS[0], BROWSERS[2], BROWSERS[3])):
+        t = t0 + i * 40
+        t = _fp_browser_pages(es, sub, t, ip, ua, ja4, WWW, 6)
+        es.web(t, ip, WWW, f"/products/old-{sub.randint(1, 99)}", status=404, ua=ua, ja4=ja4,
+               bytes_out=1_200)
+    es.plant("fp_nat_office", "ip:" + ip)
+
+
+def _plant_reaction_lookalikes(es: Estate, live: float) -> None:
+    fp_backoff_client(es, live)
+    fp_jitter_bot(es, live)
+    fp_human_pentest(es, live)
+    fp_repeater_human(es, live)
+    fp_waf_fp_user(es, live)
+    fp_nat_office(es, live)
 
 
 # --------------------------------------------------------------------- benign look-alikes
@@ -1302,6 +1613,11 @@ class Expectation:
                                      #  "missing_sources": [...]}
     emerging: bool = False           # the entities appear in an `emerging` entry
     vanished: str = ""               # an entity expected among a vanished/drift-down sample
+    react: dict | None = None        # reaction to failures on one flagged session (DESIGN.md 30):
+                                     #   {"family": state, "think"|"rephrase"|"follow": state}
+    not_react: bool = False          # the reaction family never fires on these entities (with
+                                     #   gap: it may, a documented gap, but never an AI tier)
+    react_contra: tuple[str, ...] = ()   # one of these contras is seen (reaction look-alikes)
 
 
 LM = "likely_malicious"
@@ -1357,12 +1673,13 @@ def expectations(days: int = 10) -> tuple[tuple[Expectation, ...], tuple[Expecta
                     campaign={"agentic": True},
                     kill_chain={"full_chain": True, "stages": list(KILL_CHAIN), "machine_speed": True,
                                 "max_elapsed_s": 10_800, "joins": ["device", "ip", "identity"],
-                                "missing_sources": []}),
+                                "missing_sources": []}, react=_REACT_FIRED),
         Expectation("artex_web_only", ("ip:198.51.100.160",), ("OUTLIER",),
                     ("agentic_tempo", "adaptive_mutation", "aspnet_probe"), min_verdict=LM,
                     patterns=("agentic_attack",), campaign={"agentic": True},
                     kill_chain={"full_chain": False, "stages": ["recon", "probe"],
-                                "missing_stages": ["foothold", "privilege", "credential_access", "cloud_recon"]}),
+                                "missing_stages": ["foothold", "privilege", "credential_access", "cloud_recon"]},
+                    react=_REACT_FIRED),
     )
     benign = (
         Expectation("emerging_shop_agent", ("ip:34.100.*",), (), (), max_verdict=_SUS, require_flag=False,
@@ -1380,8 +1697,31 @@ def expectations(days: int = 10) -> tuple[tuple[Expectation, ...], tuple[Expecta
                     require_flag=False, patterns=("partner_cron",), not_patterns=("agentic_attack",)),
         Expectation("partner_vanished", (f"key:{APIM}/partner-umbrella",), (), (), require_flag=False,
                     vanished=f"key:{APIM}/partner-umbrella"),
+        # reaction look-alikes (DESIGN.md section 30): the family never fires
+        Expectation("fp_backoff_client", (f"ip:{FP_BACKOFF_IP}",), (), (), require_flag=False,
+                    max_verdict=_SUS, not_react=True),
+        Expectation("fp_jitter_bot", (f"ip:{FP_JITTER_IP}",), (), (), require_flag=False,
+                    max_verdict=LM, not_react=True, react_contra=("replay",)),
+        Expectation("fp_human_pentest", (f"ip:{FP_PENTEST_IP}",), (), (), require_flag=False,
+                    max_verdict=LM, not_react=True, react_contra=("human",)),
+        # Burp-Repeater style: a person whose pauses fall in the planner band and whose open
+        # page calls the API right after successes. The family can fire (a documented gap,
+        # DESIGN.md 30); without a corroborator it never gives an AI tier
+        Expectation("fp_repeater_human", (f"ip:{FP_REPEATER_IP}",), (), (), require_flag=False,
+                    max_verdict=LM, not_react=True, gap=True),
+        Expectation("fp_waf_fp_user", (f"ip:{FP_WAF_FP_IP}",), (), (), require_flag=False,
+                    max_verdict=_SUS, not_react=True),
+        Expectation("fp_nat_office", (f"ip:{FP_NAT_IP}",), (), (), require_flag=False,
+                    max_verdict=_SUS, not_react=True),
     )
+    scen = tuple(replace(e, not_react=True) if e.name in ("scanner", "slow_scanner_campaign")
+                 else e for e in scen)
+    benign = tuple(replace(e, not_react=True) if not e.react and not e.name.startswith("fp_")
+                   else e for e in benign)
     return scen, benign
+
+
+_REACT_FIRED = {"family": "fired", "think": "fired", "rephrase": "fired", "follow": "fired"}
 
 
 SCENARIOS, BENIGN = expectations(10)
@@ -1431,6 +1771,7 @@ def _plant_live(es: Estate, rng: random.Random, live: float, days: int) -> None:
     es.plant("partner_curl_cron", f"key:{APIM}/partner-initech")
     es.plant("partner_vanished", f"key:{APIM}/partner-umbrella")
     es.plant("stuffing_kit_return", *(e for e in es.planted["credential_stuffing_cluster"] if e.startswith("ip:")))
+    _plant_reaction_lookalikes(es, live)
 
 
 def _baseline_actors(es: Estate, rng: random.Random, day: float, d: int) -> None:
@@ -1458,7 +1799,7 @@ def generate(out_dir: str | Path, seed: int = 7, days: int = 10) -> dict[str, Pa
     day0 = live - days * 86400
 
     wb = Writer(random.Random(rng.getrandbits(64)))
-    eb = Estate(wb)
+    eb = Estate(wb, seed)
     for d in range(days):
         day = day0 + d * 86400
         ordinary_day(eb, pop, rng, day, d)
@@ -1468,7 +1809,7 @@ def generate(out_dir: str | Path, seed: int = 7, days: int = 10) -> dict[str, Pa
     noise_base = len(pop.noise)
 
     wl = Writer(random.Random(rng.getrandbits(64)))
-    el = Estate(wl)
+    el = Estate(wl, seed)
     el.planted = {k: set(v) for k, v in eb.planted.items()}
     ordinary_day(el, pop, rng, live, days, live=True)
     ordinary_extras(wl, rng, live)

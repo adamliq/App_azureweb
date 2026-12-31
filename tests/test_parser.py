@@ -47,6 +47,10 @@ def parse_all(recs, cfg=None, stats=None):
     return [parse_record(r, cfg, stats) for r in recs]
 
 
+def _noshape(r):
+    return r._replace(pshape=0, penc=0)
+
+
 def utc(s: str) -> float:
     return datetime.fromisoformat(s).replace(tzinfo=timezone.utc).timestamp()
 
@@ -232,7 +236,9 @@ def test_native_apim_shape():
     text = repr(r) + json.dumps(redact_record(rec))
     for secret in ("k3y", "eyJsecret", "hunter2", "Access denied", "items"):
         assert secret not in text, secret
-    assert parse_record(redact_record(rec), Config()) == r
+    # the payload shape is taken before redaction (DESIGN.md 30, R2): a redacted record keeps
+    # everything else and has no shape
+    assert parse_record(redact_record(rec), Config()) == _noshape(r)
 
 
 def test_afd_fields_and_flags():
@@ -287,7 +293,7 @@ def test_redaction_of_sample(sample):
     assert "1=1" not in repr(items[0]) + json.dumps(red[0])
     assert "dashboard" not in json.dumps(red)                   # Referer keeps its host only
     # a redacted record parses to the same item (ids included)
-    assert [parse_record(r, Config()) for r in red] == items
+    assert [parse_record(r, Config()) for r in red] == [_noshape(x) for x in items]
     assert items[-1].path == "/users/{email}/orders"
 
 
@@ -489,3 +495,20 @@ def test_bench_parse_record(sample):
             parse_record(r, cfg)
         dt = time.perf_counter() - t0
         print(f"\nparse_record {rec['category']}: {n / dt:,.0f} records/s")
+
+
+def test_payload_shape_computed_before_redaction(sample):
+    """DESIGN.md 30 (R1/R2): the payload shape is taken from the raw query before redaction and
+    kept only as a hash; the redacted query never carries the value. An already redacted query
+    gives no shape and is counted."""
+    from webprint.route import payload_shape, redact_query
+    st = Counter()
+    r = parse_record(sample[0], Config(), st)
+    raw = sample[0]["properties"].get("requestUri", "")
+    q = raw.split("?", 1)[1] if "?" in raw else ""
+    assert r.pshape and r.penc and (r.pshape, r.penc) == payload_shape(r.path, q)
+    rec = copy.deepcopy(sample[0])
+    rec["properties"]["requestUri"] = raw.split("?", 1)[0] + "?" + redact_query(q)
+    st2 = Counter()
+    r2 = parse_record(rec, Config(), st2)
+    assert (r2.pshape, r2.penc) == (0, 0) and st2["f_q_preredacted"] == 1

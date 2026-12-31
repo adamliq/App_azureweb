@@ -440,6 +440,32 @@ def extra_category(raw: str) -> str:
 # ----------------------------------------------------------------------------------- Config
 
 # Execution settings: they change speed and memory, never a result, so they are not saved.
+REACTION_MODES = ("raise", "off")
+
+
+def check_react(c) -> None:
+    """The reaction and High-fidelity settings (DESIGN.md 30): raises ValueError."""
+    if not 0 < c.react_script_s < c.react_llm_max_s:
+        raise ValueError("react_script_s must be > 0 and below react_llm_max_s")
+    if not 0 <= c.react_cv_min < c.react_cv_max:
+        raise ValueError("react_cv_min must be >= 0 and below react_cv_max")
+    if not 0 < c.react_backoff_lo < c.react_backoff_hi:
+        raise ValueError("react_backoff_lo must be > 0 and below react_backoff_hi")
+    for k in ("react_llm_share", "react_ok_fast_share", "react_rephrase_share",
+              "react_follow_share"):
+        v = getattr(c, k)
+        if not 0 <= v <= 1:
+            raise ValueError(f"{k} must be in [0, 1]")
+    if c.ai_reaction_mode not in REACTION_MODES:
+        raise ValueError(f"ai_reaction_mode must be one of {', '.join(REACTION_MODES)}")
+    if not 1 <= int(c.hifi_min_families) <= 3:
+        raise ValueError("hifi_min_families must be in 1..3")
+    for k in ("react_min_n", "react_ok_min", "react_rephrase_min", "react_follow_min",
+              "react_follow_new_max", "react_mining_min", "hifi_web_min_signals"):
+        if int(getattr(c, k)) < 1:
+            raise ValueError(f"{k} must be at least 1")
+
+
 EXEC_FIELDS = frozenset({"workers", "partitions", "join_shards", "chunk_bytes", "spill_records",
                          "merge_fanin", "spill_dir", "spill_compress", "score_block_cells"})
 KINDS = ("ip", "key", "user", "net", "origin")
@@ -639,6 +665,35 @@ class Config:
     thr_r60: int = 120                # requests in one minute: a scripted rate
     thr_conc: int = 4                 # requests in flight at once: scripted concurrency
     thr_disc: int = 20                # new routes in one minute: scripted discovery
+    # reaction to failures (DESIGN.md 30; floors, not tuned on the baseline)
+    react_min_n: int = 6              # reactions to failures needed for the think-time signal
+    react_script_s: float = 1.0       # below: a script's reaction
+    react_llm_max_s: float = 10.0     # above: a person's pause (1-10 s: the LLM-like pause band)
+    react_llm_share: float = 0.6      # share of reactions in the 1-10 s band
+    react_cv_min: float = 0.15        # CV below: a fixed sleep
+    react_cv_max: float = 0.9         # CV above (with a human-band share): irregular, a person
+    react_ok_min: int = 5             # reactions to 2xx/3xx needed for the contrast
+    react_ok_fast_share: float = 0.5  # share of sub-second reactions to 2xx/3xx: the contrast
+    react_contrast: float = 2.0       # or: failure median >= this x the success median bin edge
+    react_lat_ambig_s: float = 0.5    # a reaction whose latencies exceed this is ambiguous
+    react_backoff_lo: float = 1.6     # consecutive failure gap ratios in [lo, hi]: backoff
+    react_backoff_hi: float = 2.4
+    react_rephrase_window_s: float = 120.0
+    react_rephrase_min: int = 4
+    react_rephrase_share: float = 0.4
+    react_follow_window_s: float = 120.0
+    react_follow_new_max: int = 3
+    react_follow_min: int = 2
+    react_follow_share: float = 0.3
+    react_mining_min: int = 10
+    react_apim_validation: list[str] = field(default_factory=lambda: [
+        "validate-parameters", "validate-content", "validate-headers"])
+    ai_reaction_mode: str = "raise"   # "raise": the reaction family raises a corroborated low
+                                      #   ai_suspected to medium; "off": no effect
+    # High-fidelity Threat IPs (DESIGN.md 30)
+    hifi_min_families: int = 2
+    hifi_web_min_signals: int = 2
+    hifi_in_report: bool = False      # report.hifi (detect --hifi)
     # cross-session rollups (DESIGN.md 13.14 C.4, C.11, F.5)
     rotate_s: float = 300.0           # a limit event, then another member's start within this
     resume_gap: float = 86400.0       # a session resuming an earlier one within this of its end
@@ -723,6 +778,7 @@ class Config:
 
     def __post_init__(self) -> None:
         check_cisa(self.cisa_authorized, self.cisa_suppress)
+        check_react(self)
 
     def wants(self, kind: str) -> bool:
         """The kinds filter: 'all', or kind in the comma list."""

@@ -124,15 +124,15 @@ test("Threat IPs: keyboard, tiles, table sort and filters, a row opens Investiga
     assert.equal(await page.evaluate(() => location.hash), "#ips");
     await page.waitForSelector('[data-testid="ips-tiles"]', { timeout: 60000 });
     const tiles = await page.textContent('[data-testid="ips-tiles"]');
-    assert.match(tiles, /Unique IPs1,099/);
-    assert.match(tiles, /Likely malicious.*73/);
-    assert.match(tiles, /Malicious blocked28\/73/);
+    assert.match(tiles, /Unique IPs1,105/);
+    assert.match(tiles, /Likely malicious.*75/);
+    assert.match(tiles, /Malicious blocked30\/75/);
     assert.match(tiles, /vs first half/);
-    assert.match(tiles, /over the 28 blocked of 73 likely-malicious IPs; 45 never blocked are not in it/);
-    assert.match(await page.textContent('[data-testid="ips-notes"]'), /618 of 794 addresses are listed/);
+    assert.match(tiles, /over the 30 blocked of 75 likely-malicious IPs; 45 never blocked are not in it/);
+    assert.match(await page.textContent('[data-testid="ips-notes"]'), /623 of 800 addresses are listed/);
     await settle(page);
-    await expectCount(page, 618);
-    assert.deepEqual(await firstIps(page), ["203.0.113.150", "203.0.113.88", "198.51.100.160", "198.51.100.23"]);
+    await expectCount(page, 623);
+    assert.deepEqual(await firstIps(page), ["203.0.113.150", "198.51.100.160", "203.0.113.88", "198.51.100.23"]);
     // sort by Reqs descending, then ascending
     await page.click('.wp-vt[aria-label="Top IPs"] [role=columnheader]:has-text("Reqs")');
     await settle(page);
@@ -141,7 +141,7 @@ test("Threat IPs: keyboard, tiles, table sort and filters, a row opens Investiga
       .map((r) => Number(r.querySelectorAll("[role=cell]")[[...document.querySelectorAll('.wp-vt[aria-label="Top IPs"] [role=columnheader]')]
         .findIndex((h) => h.textContent.startsWith("Reqs"))].textContent.replace(/,/g, ""))));
     assert.deepEqual(reqs, [...reqs].sort((a, b) => b - a));
-    assert.ok(reqs[0] >= 801, JSON.stringify(reqs));
+    assert.ok(reqs[0] >= 810, JSON.stringify(reqs));
     await page.click('.wp-vt[aria-label="Top IPs"] [role=columnheader]:has-text("Reqs")');
     await settle(page);
     assert.equal(await page.getAttribute('.wp-vt[aria-label="Top IPs"] [role=columnheader]:has-text("Reqs")', "aria-sort"), "ascending");
@@ -160,7 +160,7 @@ test("Threat IPs: keyboard, tiles, table sort and filters, a row opens Investiga
     await page.fill('[data-testid="ips-filter"]', "");
     await page.click('.wp-tile[role=button]:has-text("Likely malicious")');
     await settle(page);
-    await expectCount(page, 73);
+    await expectCount(page, 75);
     await page.click('.wp-ips .wp-seg button:has-text("All")');
     // rg-shop-web holds shop-web (reached through Front Door) and legacy-reports (direct)
     const demoRows = JSON.parse(require("node:zlib").gunzipSync(fs.readFileSync(path.join(DEMO_DATA, "report.py.json.gz"))).toString("utf8")).ips.rows;
@@ -181,7 +181,7 @@ test("Threat IPs: keyboard, tiles, table sort and filters, a row opens Investiga
     assert.ok(links.length >= 1 && links.every(([h, rel, t]) => h.startsWith("https://portal.azure.com/#resource/subscriptions/") && /noopener/.test(rel) && t === "_blank"), JSON.stringify(links));
     await page.selectOption('[data-testid="ips-rg"]', "");
     await settle(page);
-    await expectCount(page, 618);
+    await expectCount(page, 623);
     // CISA (design 11.7): the tile filters to the matching addresses, the Seg narrows by strength / role
     const man = JSON.parse(require("node:zlib").gunzipSync(fs.readFileSync(path.join(DEMO_DATA, "report.py.json.gz"))).toString("utf8"));
     const cisaRows = man.ips.rows.filter((r) => r.cisa);
@@ -199,14 +199,14 @@ test("Threat IPs: keyboard, tiles, table sort and filters, a row opens Investiga
     assert.match(await page.textContent('[data-testid="ips-cisa-totals"]'), /CISA ARTEX indicators \(c261455@/);
     await page.click('.wp-ips .wp-seg button:has-text("All")');
     await settle(page);
-    await expectCount(page, 618);
+    await expectCount(page, 623);
     // keyboard on the table: focus the first row, Enter opens Investigate on the address
     await page.locator('.wp-vt[aria-label="Top IPs"] .wp-vt-row[aria-rowindex="2"]').focus();
     await page.keyboard.press("Enter");
     await page.waitForFunction(() => location.hash === "#investigate");
     await page.waitForSelector('[data-testid="ip-metrics-kv"]', { timeout: 60000 });
     const kv = await page.textContent('[data-testid="ip-metrics"]');
-    assert.match(kv, /801 requests in 1 session/);
+    assert.match(kv, /810 requests in 1 session/);
     assert.match(await page.textContent('[data-testid="ip-metrics-assets"]'), /3 distinct hosts: portal.contoso-shop.test \(2 more not named/);
     assert.match(kv, /web-iis01/);
     assert.match(await page.textContent('[data-testid="ip-metrics-cisa"]'), /140 requests/);

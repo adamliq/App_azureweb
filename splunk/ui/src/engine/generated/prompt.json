@@ -86,6 +86,8 @@
  ],
  "max_list": 50,
  "query_value": "([?&][^=&#\\s\\\"]+)=[^&#\\s\\\"]*",
+ "react_prefix": "failure-conditioned reaction pattern",
+ "react_withheld": "behavioural reaction evidence (details withheld)",
  "redacted": [
   "accesstoken",
   "apikey",

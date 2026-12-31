@@ -104,7 +104,7 @@ test("time lapse: drawer from Threat IPs, focus trap, hash, chart and table, pla
     assert.equal(await tl.getAttribute("data-source"), "engine");
     assert.match(await page.getAttribute('[data-testid="tl-chart"]', "aria-label"),
       /^Time lapse of 203\.0\.113\.150: \d+ buckets of 1 minute, [\d,]+ requests, [\d,]+ blocked; the table lists every bucket\.$/);
-    assert.match(await page.textContent('[data-testid="ip-drawer"] [data-testid="tl-summary"]'), /801 requests in 1 session/);
+    assert.match(await page.textContent('[data-testid="ip-drawer"] [data-testid="tl-summary"]'), /810 requests in 1 session/);
     assert.match(await page.textContent('[data-testid="ip-drawer"] [data-testid="tl-notes"]'), /A session counts in the bucket it started in/);
     assert.ok(await inDrawer(page), "focus starts inside the drawer");
     // the focus trap: Tab and Shift+Tab never leave the dialog

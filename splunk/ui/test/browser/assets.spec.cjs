@@ -377,9 +377,10 @@ test("Assets: keyboard, find, Table equals the chart data, cell and other open I
     await page.waitForFunction((keys) => keys.some((k) => (document.querySelector('[data-testid="asset-live"]')?.textContent || "").includes(`, ${k}: `)), shown.map((i) => m.cols[i].key), { timeout: 5000 });
     await page.keyboard.press("Escape");
     // find a column: shown, in a campaign group, filtered into other
-    await page.fill('[data-testid="asset-find"]', "K0026");
+    const kcol = m.cols[shown.find((i) => /^K\d{4}$/.test(m.cols[i].key))].key;   // a shown campaign column
+    await page.fill('[data-testid="asset-find"]', kcol);
     await page.press('[data-testid="asset-find"]', "Enter");
-    assert.match(await page.textContent('[data-testid="asset-find-msg"]'), new RegExp(`^K0026 is column ${shown.findIndex((i) => m.cols[i].key === "K0026") + 1}\\.`));
+    assert.match(await page.textContent('[data-testid="asset-find-msg"]'), new RegExp(`^${kcol} is column ${shown.findIndex((i) => m.cols[i].key === kcol) + 1}\\.`));
     const filtered = m.cols.find((c) => !c.passes);
     await page.fill('[data-testid="asset-find"]', filtered.key);
     await page.press('[data-testid="asset-find"]', "Enter");
@@ -537,7 +538,7 @@ test("Assets: markup in resource names, rule labels and campaign samples renders
       await page.waitForSelector('[data-testid="asset-detail"]');
       const det = await page.$eval('[data-testid="asset-detail"]', (d) => ({ text: d.textContent, imgs: d.querySelectorAll("img").length }));
       assert.equal(det.imgs, 0);
-      assert.ok(det.text.includes(`${XSS} (741)`) && det.text.includes(`Hosts ${XSS}`), det.text);
+      assert.ok(det.text.includes(`${XSS} (750)`) && det.text.includes(`Hosts ${XSS}`), det.text);
       // the Table view's row header
       await page.click('.wp-assets .wp-seg[aria-label="View"] button:has-text("Table")');
       assert.ok((await page.textContent('[data-testid="asset-table"] th[scope="row"]')).includes(XSS));

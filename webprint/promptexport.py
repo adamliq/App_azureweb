@@ -27,7 +27,8 @@ def tables() -> dict:
             "redacted": sorted(analyst._REDACTED), "query_value": analyst._QUERY_VALUE.pattern,
             "max_list": analyst._MAX_LIST, "cisa_context": analyst.CISA_CONTEXT,
             "class_keys": list(analyst._CLASS_KEYS), "class_exec_keys": list(analyst._CLASS_EXEC_KEYS),
-            "class_label_keys": list(analyst._CLASS_LABEL_KEYS)}
+            "class_label_keys": list(analyst._CLASS_LABEL_KEYS),
+            "react_prefix": analyst.REACT_PREFIX, "react_withheld": analyst.REACT_WITHHELD}
 
 
 def text() -> str:

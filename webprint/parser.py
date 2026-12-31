@@ -42,7 +42,7 @@ from . import cisa, jsonio
 from .config import (NetClassifier, extra_category, strip_ip_port, ua_family,
                      ua_family_not_probe, w3c_ua, web_category)
 from .route import (FLAG_BIT, FLAGS, PAYLOAD_KINDS, api_route, classify, normalise_path,  # noqa: F401
-                    query_keys, redact_query, redact_raw_path, redact_url, redacted_path,
+                    payload_shape3, query_keys, redact_query, redact_raw_path, redact_url, redacted_path,
                     split_url, strip_port, template)
 from .waf import (MAX_MATCH_VARS, WafHit, WafVerdict, normalise_action, normalise_mode,
                   parse_rule_name, redact_match_value)
@@ -136,6 +136,8 @@ class WebRequest(NamedTuple):
                                 #   roles, cisa.merge; DESIGN.md 26.3)
     origin_rid2: str = ""       # the App Service an exactly joined APIM row reached, on its
                                 #   Front Door row (correlate, DESIGN.md 27.3)
+    pshape: int = 0             # payload shape hashes of the query's class strings, computed
+    penc: int = 0               #   before redaction (route.payload_shape; DESIGN.md 30); 0 = none
 
     @property
     def status_class(self) -> str:
@@ -718,6 +720,19 @@ def _url_parts(uri: str, host_hint: str):
     return host, path, rawq, double
 
 
+def _pshape(path: str, rawq: str, qd, stats) -> tuple[int, int]:
+    """(pshape, penc) of a request before redaction; (0, 0) and the f_q_preredacted counter
+    for a record redacted upstream (the query digest marker, or values that are already a
+    fixed point of redact_query: review R2)."""
+    if qd:
+        stats["f_q_preredacted"] += 1
+        return 0, 0
+    ps, pe, pre = payload_shape3(path, rawq)
+    if pre:
+        stats["f_q_preredacted"] += 1
+    return ps, pe
+
+
 def _web(method: str, path: str, rawq: str, cfg, operation: str = ""):
     """Shared route work: (route, ids, query keys, flag bits, sensitive family, stored path)."""
     route, ids = template(path)
@@ -781,6 +796,7 @@ def _afd(rec, props, ctx: _Ctx, stats, keep: bool):
         flags |= B_SNI
     ref = _str(referer) or _str(referrer)
     tracking = _str(tracking)
+    ps, pe = _pshape(path, rawq, qd, stats)
     if tracking:
         rid_ = "afd|" + tracking
     else:   # the URL in a fallback key is its redacted form, so redact_record keeps the id
@@ -794,7 +810,8 @@ def _afd(rec, props, ctx: _Ctx, stats, keep: bool):
         tls_version(_str(secproto)) if secproto else "", _istr(_str(ja4)) if ja4 else "", sni_s,
         result,
         _istr(_str(pop)) if pop else "", split_url(ref)[0] if ref else "", "", "", "", "", "",
-        bh, bp, "", None, flags | bits, family, resource_id=_resource_id(_str(rid)))
+        bh, bp, "", None, flags | bits, family, resource_id=_resource_id(_str(rid)),
+        pshape=ps, penc=pe)
 
 
 def _waf(rec, props, ctx: _Ctx, stats, keep: bool):
@@ -834,12 +851,13 @@ def _waf(rec, props, ctx: _Ctx, stats, keep: bool):
             values.append(redact_match_value(var, m.get("matchVariableValue",
                                                          m.get("MatchVariableValue"))))
     tracking = _str(tracking)
+    ps, pe = _pshape(path, rawq, None, _SINK)    # counted on the access rows only
     hid = (f"waf|{tracking}|{rule}|{act}" if tracking
            else "waf|" + _sha(time_s, cip, host, redacted_path(path), rule, act))
     return WafHit(hid, ts, tracking, _resource(_str(rid)), _istr(_str(policy)),
                   normalise_mode(_str(mode)), _intern(rule), ruleset, version, group, rule_id,
                   act, host, redacted_path(path), query_keys(rawq), cip, sip, tuple(names),
-                  tuple(values), _resource_id(_str(rid)))
+                  tuple(values), _resource_id(_str(rid)), pshape=ps, penc=pe)
 
 
 def _apim(rec, props, ctx: _Ctx, stats, keep: bool):
@@ -896,6 +914,7 @@ def _apim(rec, props, ctx: _Ctx, stats, keep: bool):
                               cip, ua, _str(reqsize), _str(respsize))
     lat = duration if duration is not None else total
     ref = hdr.get("referer", "")
+    ps, pe = _pshape(path, rawq, qd, stats)
     return WebRequest(
         rid_, "apim", ts, _resource(_str(rid)), host, method, spath, route, qk, ids,
         _int(status_raw), "", _istr(reason) if reason else "", _istr(source) if source else "",
@@ -907,7 +926,7 @@ def _apim(rec, props, ctx: _Ctx, stats, keep: bool):
         http_version(_str(proto)) if proto else "", tls_version(_str(tlsv)) if tlsv else "",
         "", "", "", "", split_url(ref)[0] if ref else "", api, op, sub_s,
         _istr(_str(product)) if product else "", _str(user), bh, bp, "", None, flags | bits,
-        family, resource_id=_resource_id(_str(rid)))
+        family, resource_id=_resource_id(_str(rid)), pshape=ps, penc=pe)
 
 
 _SUCCESS_RESULTS = frozenset({"", "success", "succeeded", "ok"})
@@ -948,13 +967,15 @@ def _app(rec, props, ctx: _Ctx, stats, keep: bool):
     rid_ = "app|" + _sha(time_s, cip, spath, _qdigest(qd, rawq), method, _str(status_raw), comp,
                          _str(taken), ua, _str(csbytes), _str(scbytes), _str(sport))
     ref = _str(referer)
+    ps, pe = _pshape(path, rawq, qd, stats)
     return WebRequest(
         rid_, "app", ts, _resource(_str(rid)), host, method, spath, route, qk, ids,
         _int(status_raw), _istr(sub) if sub and sub != "0" else "",
         _istr(res) if res.lower() not in _SUCCESS_RESULTS else "", "", None, _int(csbytes),
         _int(scbytes), _float(taken), ua[:MAX_UA], fam, cip, "", "", "", "", "", False, None,
         "", "", "", "", "", "", "", split_url(ref)[0] if ref else "", "", "", "", "", user,
-        "", "", comp, None, flags | bits, family, resource_id=_resource_id(_str(rid)))
+        "", "", comp, None, flags | bits, family, resource_id=_resource_id(_str(rid)),
+        pshape=ps, penc=pe)
 
 
 _NORMALISERS = {"afd": _afd, "waf": _waf, "apim": _apim, "app": _app}

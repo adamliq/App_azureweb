@@ -8,6 +8,11 @@ import { fileURLToPath } from "node:url";
 export const HERE = dirname(fileURLToPath(import.meta.url));
 export const UI = join(HERE, "..");
 
+/** Tests that compare the JS engine with Python output that now carries the reaction-to-failures
+ *  fields (webprint DESIGN.md section 30). The Python engine landed first (stage A); the JS twin
+ *  and these tests' goldens follow in stage B, which removes every use of this marker. */
+export const STAGE_B_PENDING = "STAGE_B_PENDING: JS twin of the reaction-to-failures engine (DESIGN.md 30) lands in stage B";
+
 export function pythonOk() {
   try {
     execFileSync("python3", ["-c", "import numpy, webprint.store"], { cwd: join(UI, "..", ".."), stdio: "ignore" });

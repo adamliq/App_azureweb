@@ -26,6 +26,7 @@ import math
 import re
 
 from . import classify_rules as CR
+from .react import fired_subs, letters
 
 R = CR.table()
 CONF_RANK = {None: 0, "low": 1, "medium": 2, "high": 3}
@@ -372,16 +373,40 @@ def execution(features: dict, signals, cfg, *, completeness: dict | None = None,
                         for t in items[:R["because_max"]]],
             "against": [], "missing": [], "caveat": R["caveat"]["ai_confirmed"],
             "evidence": [{"k": "tooling", "v": t.get("source")} for t in items][:R["evidence_max"]]}
+    # the reaction-to-failures family (DESIGN.md 30): vetoed by an interactive or mixed
+    # behaviour primary; never a corroborator, it only raises a corroborated low to medium
+    rb = features.get("react")
+    react = copy.deepcopy(rb) if isinstance(rb, dict) else None
+    if react is not None and reason is None and react.get("family") not in ("not_assessed",):
+        bprim = ("mixed" if _conflicting(labels) else
+                 next((lab for lab in R["primary_order"] if lab in labels), "unknown"))
+        if bprim in ("interactive", "mixed"):
+            react["family"] = "contra"
+            react["reason"] = "interactive"
+    rf = (react is not None and react.get("family") == "fired"
+          and _cfgv(cfg, "ai_reaction_mode") == "raise")
     ad = labels.get("adaptive")
     if ad is not None and CONF_RANK[ad["confidence"]] >= 2:
         cor = corroborators(cx, ja4_common, campaign_ai, analyst, direct)
         if cor:
-            conf = _cap("medium" if len(cor) >= 2 else "low", cap)
+            conf = "medium" if len(cor) >= 2 else "low"
+            raised = rf and len(cor) == 1
+            if raised:
+                conf = "medium"
+            conf = _cap(_cap(conf, R["max_confidence"]["ai_suspected"]), cap)
+            if raised and react is not None:
+                react["effect"] = "raised" if conf == "medium" else "capped"
+            because = [R["corroborator"][c] for c in cor]
+            evidence = [{"k": "corroborator", "v": c} for c in cor]
+            if rf:
+                because.append(R["react_text"].replace(
+                    "{signals}", ", ".join(R["react_names"][k] for k in fired_subs(react))))
+                evidence.append({"k": "reaction", "v": letters(react)})
             labels["ai_suspected"] = {
                 "label": "ai_suspected", "confidence": conf, "score": len(cor), "groups": [],
-                "because": [R["corroborator"][c] for c in cor], "against": [],
+                "because": because, "against": [],
                 "missing": [], "caveat": R["caveat"]["ai_suspected"],
-                "evidence": [{"k": "corroborator", "v": c} for c in cor]}
+                "evidence": evidence}
     behaviour = [lab for lab in CR.BEHAVIOUR if lab in labels]
     if reason is None:
         it, sc = labels.get("interactive"), labels.get("scripted")
@@ -397,13 +422,22 @@ def execution(features: dict, signals, cfg, *, completeness: dict | None = None,
         primary = next((lab for lab in R["primary_order"] if lab in labels), "unknown")
     ai = ("confirmed" if "ai_confirmed" in labels
           else "suspected" if "ai_suspected" in labels else "unconfirmed")
-    return {"primary": primary,
-            "labels": [labels[lab] for lab in R["labels"] if lab in labels],
-            "unknown_reason": reason,
-            "claims": claims(signals, cx), "ai": ai,
-            "tooling": [{"ids": list((t.get("ids") or [])[:3]), "source": t.get("source"),
-                         "join": t.get("join"), "direct": bool(t.get("direct"))}
-                        for t in tooling or () if t.get("join") == "high"][:8]}
+    out = {"primary": primary,
+           "labels": [labels[lab] for lab in R["labels"] if lab in labels],
+           "unknown_reason": reason,
+           "claims": claims(signals, cx), "ai": ai,
+           "tooling": [{"ids": list((t.get("ids") or [])[:3]), "source": t.get("source"),
+                        "join": t.get("join"), "direct": bool(t.get("direct"))}
+                       for t in tooling or () if t.get("join") == "high"][:8]}
+    if react is not None:
+        out["react"] = react
+    return out
+
+
+def _conflicting(labels: dict) -> bool:
+    it, sc = labels.get("interactive"), labels.get("scripted")
+    return (it is not None and sc is not None and CONF_RANK[it["confidence"]] >= 2
+            and CONF_RANK[sc["confidence"]] >= 2)
 
 
 # --- attack axis ----------------------------------------------------------------------------
@@ -682,6 +716,8 @@ def config_echo(cfg) -> dict:
             "thr_disc", "pause_s", "idle_s", "burst_gap", "burst_min", "rca_min", "rca_dep_min",
             "recover_k", "rotate_s", "resume_gap")
     out = {k: _cfgv(cfg, k) for k in keys}
+    from .react import config_echo as react_echo
+    out.update(react_echo(cfg))
     out["thresholds_basis"] = "floors"
     out["rules_version"] = R["version"]
     return out

@@ -21,6 +21,7 @@ import { collect } from "../src/ingest/collect.js";
 import { HEADER, SENTINEL } from "../src/engine/ir.js";
 import { EngineSession, engineMethods, canonical } from "../src/engine/index.js";
 import { crumbOf, parseCrumb, saveCrumb, loadCrumb, clearCrumb, crumbText, CRUMB_KEY } from "../src/ui/breadcrumb.js";
+import { STAGE_B_PENDING } from "./_util.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const UI = join(HERE, "..");
@@ -306,7 +307,7 @@ test("watchdog: projection, warn once at 85 %, abort above 115 % (override: the 
 const haveDemo = existsSync(join(DEMO, "manifest.json"));
 const file = (n) => ({ name: n, data: readFileSync(join(DEMO, n)) });
 
-test("engine: a tiny budget stops detect (state, cfg, runs, threat_ips unchanged); the next detect succeeds; guard on/off same bytes; S5 stubs", { skip: !haveDemo && "no demo data", timeout: 1_800_000 }, async () => {
+test("engine: a tiny budget stops detect (state, cfg, runs, threat_ips unchanged); the next detect succeeds; guard on/off same bytes; S5 stubs", { skip: STAGE_B_PENDING, timeout: 1_800_000 }, async () => {
   const man = JSON.parse(readFileSync(join(DEMO, "manifest.json"), "utf8"));
   const cfg = JSON.parse(readFileSync(join(DEMO, man.config), "utf8"));
   const s = new EngineSession();

@@ -27,23 +27,23 @@
   },
   "live.wpir.csv.gz": {
    "rows": {
-    "afd": 24449,
-    "apim": 2089,
-    "app": 16026,
-    "waf": 11886
+    "afd": 24736,
+    "apim": 2094,
+    "app": 16170,
+    "waf": 12192
    },
-   "sha256": "25347a8324299bc3d255747aebb822035bfa1a292faba078e36b08a756d1468e"
+   "sha256": "852c1e4f8c27a1796e39c3e2408c15ea40777eefe9f92ced9d876bca065a6d42"
   },
   "live_extras.wpir.csv.gz": {
    "rows": {
     "aad_audit": 1,
     "aad_signin": 45,
-    "graph": 798,
-    "kv": 586,
+    "graph": 791,
+    "kv": 583,
     "mde_proc": 28,
     "~drop": 1
    },
-   "sha256": "2101108a009e0d7e7d306a91f6b1e5dd57cecc4c64a9e8db6c148bf914bd0d14"
+   "sha256": "074ba0a89e6d78817bf813096d9aabe25344e9e4222fd83f5a4f792946826eba"
   }
  },
  "flow": {
@@ -57,15 +57,15 @@
   "live_extras.wpir.csv.gz"
  ],
  "report": {
-  "anomalies": 462,
-  "canonical_sha256": "6bbae5619e19fd31a237a8029ddc53cc11e74fcdf8ffd3e4f63c4d3795d369e8",
+  "anomalies": 471,
+  "canonical_sha256": "86e1a6df2753b547e2d50f1619176eaee71f9669380c34a7c3574a002329e0de",
   "file": "report.py.json.gz",
-  "sessions": 1266
+  "sessions": 1276
  },
  "seed": 7,
  "target_report": {
   "anomalies": 1,
-  "canonical_sha256": "ad0b392bef44a20812a8843cfcc3a0fb3789f2f65f194731a7e41c7c284b0d05",
+  "canonical_sha256": "bcf167d267f283a6d55cf79fab180f79b2df40376b1f73d3347a913098b7a8b9",
   "file": "report.target.py.json.gz",
   "query": [
    "203.0.113.150"
@@ -78,7 +78,7 @@
  },
  "target_report_cold": {
   "anomalies": 1,
-  "canonical_sha256": "59553fa0fc85e6d30200fb2727d7fc8a1049d7a026f89556bba117e7c367635a",
+  "canonical_sha256": "ef7190d334fbd436c5ed822ba818eff796eadf08de9d349df9c60e1facaacd19",
   "file": "report.target_cold.py.json.gz",
   "query": [
    "203.0.113.150"

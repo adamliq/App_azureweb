@@ -36,7 +36,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable, Iterator, Sequence
 
-from . import __version__, cisa, classify, ipstats, jsonio, parallel, rollup, xmetrics
+from . import __version__, cisa, classify, ipstats, jsonio, parallel, react, rollup, xmetrics
 from .aggregate import (BlockIndex, SessionAgg, acc_factory, drop_benign_nets, iter_aggs,
                         mark_distributed, mark_waf_then_success, projections)
 from .baseline import FirstUse, ProfileStore
@@ -747,7 +747,7 @@ def cluster_key(entity: str, cfg: Config) -> str:
 class _Live:
     """Compact per-session columns of a detect run (about 64 bytes a session plus its row)."""
     __slots__ = ("sid", "entity", "kind", "display", "start", "end", "requests", "maxsev",
-                 "eligible", "scanner", "peers", "signals", "part", "pat", "cls", "xr")
+                 "eligible", "scanner", "peers", "signals", "part", "pat", "cls", "xr", "rx")
 
     def __init__(self, t: tuple) -> None:
         (self.sid, self.entity, self.kind, self.display, self.start, self.end, self.requests,
@@ -761,6 +761,8 @@ class _Live:
         # the rollup columns (rollup.py): (sequence signature, first limit event ts, what
         # followed it, top host); None for a tuple from an older caller
         self.xr = t[15] if len(t) > 15 else None
+        # the packed reaction-to-failures result (react.pack; DESIGN.md 30): 0 = none
+        self.rx = t[16] if len(t) > 16 else 0
 
 
 def _detect_part(args) -> list:
@@ -790,10 +792,10 @@ def _detect_part(args) -> list:
                         fp.max_severity)
             d = fp.to_dict()
             d.pop("text", None)
-            cls = _session_cls(d, a.cisa, pat, cfg, c["tctx"])
+            cls, rxp = _session_cls(d, a.cisa, pat, cfg, c["tctx"])
             live = (a.session_id, a.entity, a.kind, a.display, a.start, a.end, a.requests,
                     fp.max_severity, elig, a.known_scanner, tuple(sorted(a.peers)),
-                    tuple(s.kind for s in fp.signals), part, pat, cls, _rollup_cols(a, d))
+                    tuple(s.kind for s in fp.signals), part, pat, cls, _rollup_cols(a, d), rxp)
             # the row as packed int32/float32 bytes: what the parent's arrays hold anyway, and
             # about a tenth of the pickled tuples of Python ints and floats sent back
             out.append(((a.start, a.entity), live, array("i", row.keys()).tobytes(),
@@ -843,9 +845,10 @@ def _rollup_cols(a, d: dict):
     return (seq, lts, sys.intern(post) if post else None, _top_host(a))
 
 
-def _session_cls(d: dict, cx, pat, cfg, tctx: dict) -> int:
+def _session_cls(d: dict, cx, pat, cfg, tctx: dict) -> tuple[int, int]:
     """The packed classification of a session from its fingerprint dict (features, signals),
-    CISA summary and pattern columns: attack tier on basis "signals" (DESIGN.md 13.14 E.1)."""
+    CISA summary and pattern columns: attack tier on basis "signals" (DESIGN.md 13.14 E.1);
+    and the packed reaction-to-failures result (react.pack)."""
     from .analyst import attack_outcome
     feats = d.get("features") or {}
     sigs = d.get("signals") or ()
@@ -854,7 +857,7 @@ def _session_cls(d: dict, cx, pat, cfg, tctx: dict) -> int:
                           basis="signals", outcome=attack_outcome({"signals": sigs, "features": feats}),
                           completeness=comp, cx=cisa.anomaly_cisa(cx) if cx else None,
                           referer_logged=bool(tctx.get("referer")))
-    return classify.pack(c, comp["tc"])
+    return classify.pack(c, comp["tc"]), react.pack(c["execution"].get("react"))
 
 
 def _edge_dict(e) -> dict:
@@ -1100,10 +1103,14 @@ def _detect(run, aggs_by_part, parts, work, state, batch, stats, window, n_reque
     j_of = {lives[j].sid: j for j in flagged}
     for a in anomalies:
         c = a["classification"]
-        lives[j_of[a["session_id"]]].cls = classify.pack(c, c["completeness"]["tc"])
+        lv = lives[j_of[a["session_id"]]]
+        lv.cls = classify.pack(c, c["completeness"]["tc"])
+        lv.rx = react.pack(c["execution"].get("react"))
     tally = classify.tally_new()
+    rtally = react.tally_new()
     for x in lives:
         classify.tally_add(tally, x.cls)
+        react.tally_add(rtally, x.rx)
     scores = [s for s in nn if s > -1.0] if not empty else []
     report = {
         "webprint": __version__,
@@ -1126,6 +1133,7 @@ def _detect(run, aggs_by_part, parts, work, state, batch, stats, window, n_reque
     report["cisa"] = cisa.report_base(cisa.for_cfg(cfg), report["parse_stats"])
     report["classify"] = xmetrics.report_block(report["parse_stats"])
     classify.finish_report(report["classify"], tally, cfg)
+    report["classify"]["counts"]["react"] = rtally
     ser = rollup.series_new(window)
     for x in lives:
         rollup.series_add(ser, x.start, x.requests, x.cls)

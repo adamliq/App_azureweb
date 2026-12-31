@@ -161,6 +161,8 @@ def check_expectation(rep: Report, e: dict) -> list[str]:
             if kc.get("max_elapsed_s") and not k.get("elapsed_s", 10 ** 9) < kc["max_elapsed_s"]:
                 errs.append(f"{name}: elapsed {k.get('elapsed_s')}")
 
+    errs += _check_react(rep, e, anoms)
+
     if e.get("emerging"):
         ok = False
         for em in rep.r.get("emerging", []):
@@ -183,6 +185,54 @@ def check_expectation(rep: Report, e: dict) -> list[str]:
                 ids.add(x["id"])
         if not ids:
             errs.append(f"{name}: {v} not among vanished/drift-down samples")
+    return errs
+
+
+def _react_of(a: dict) -> dict:
+    x = ((a.get("classification") or {}).get("execution") or {}).get("react")
+    return x if isinstance(x, dict) else {}
+
+
+def _check_react(rep: Report, e: dict, anoms: list) -> list[str]:
+    """The reaction-to-failures expectations (DESIGN.md section 30): `react` on one flagged
+    session; `not_react` on every session of the entities (the anomalies and the Threat IPs
+    rows); `react_contra` seen; and never an AI tier without a corroborator."""
+    name, errs = e["name"], []
+    want = e.get("react")
+    if want:
+        ok = [a for a in anoms if not a.get("suppressed")
+              and _react_of(a).get("family") == want.get("family")
+              and all((_react_of(a).get(k) or {}).get("state") == v
+                      for k, v in want.items() if k != "family")]
+        if not ok:
+            errs.append(f"{name}: no session with reaction {want}: "
+                        f"{[(_react_of(a).get('family'), _react_of(a).get('reason')) for a in anoms]}")
+    if e.get("not_react"):
+        fired = [a["entity"] for a in anoms if _react_of(a).get("family") == "fired"]
+        ips = [x[3:] for x in e["entities"] if x.startswith("ip:") and not x.endswith("*")]
+        rows = [r for r in ((rep.r.get("ips") or {}).get("rows") or ()) if r.get("ip") in ips]
+        fired += [r["ip"] for r in rows
+                  if ((r.get("classify") or {}).get("react") or {}).get("family")]
+        if fired and not e.get("gap"):
+            errs.append(f"{name}: reaction family fired on {sorted(set(fired))[:5]}")
+        tiers = [a["entity"] for a in anoms
+                 if ((a.get("classification") or {}).get("execution") or {}).get("ai")
+                 not in (None, "unconfirmed")]
+        if tiers:
+            errs.append(f"{name}: an AI tier on a reaction look-alike {tiers[:5]}")
+        want_c = set(e.get("react_contra") or ())
+        if want_c:
+            seen = set()
+            for a in anoms:
+                x = _react_of(a)
+                if x.get("family") == "contra":
+                    seen.add(x.get("reason"))
+                for k in ("think", "rephrase", "follow"):
+                    v = x.get(k) or {}
+                    if v.get("state") == "contra":
+                        seen.add(v.get("reason"))
+            if not seen & want_c:
+                errs.append(f"{name}: no contra among {sorted(want_c)} (have {sorted(seen)})")
     return errs
 
 
@@ -301,6 +351,48 @@ def test_no_false_positives_on_ordinary_traffic(run):
     assert n > 200                       # enough ordinary traffic for the check to mean something
     assert [a["entity"] for a in lm] == []
     assert len(flagged) <= max(3, 0.02 * n), [a["entity"] for a in flagged]
+
+
+def test_reaction_family_fires_on_the_planner_only(run):
+    """DESIGN.md section 30: report.classify.counts.react.family counts the planner's sessions
+    (and the documented Repeater gap); no ordinary or other planted address has the family."""
+    rep = run["rep"]
+    allowed = {"ip:203.0.113.150", "ip:198.51.100.160"}
+    gap = {x for e in run["expected"]["benign"] if e.get("gap") and e.get("not_react")
+           for x in e["entities"]}
+    fired = [a["entity"] for a in rep.anomalies if _react_of(a).get("family") == "fired"]
+    assert allowed <= set(fired)
+    assert set(fired) - allowed <= gap, sorted(set(fired) - allowed - gap)
+    rows = (rep.r.get("ips") or {}).get("rows") or []
+    n = sum(((r.get("classify") or {}).get("react") or {}).get("family", 0) for r in rows)
+    assert rep.r["classify"]["counts"]["react"]["family"] == len(fired) >= n
+    # observed behaviour, never an AI tier on its own (no corroborator in the demo)
+    for a in rep.anomalies:
+        if a["entity"] in allowed:
+            ex = a["classification"]["execution"]
+            assert ex["ai"] == "unconfirmed" and ex["react"]["effect"] == "none"
+
+
+def test_high_fidelity_demo(run):
+    """DESIGN.md section 30 (R15): exactly the full-chain ARTEX address qualifies (telemetry +
+    web; its CISA hits are client-written and not counted); the web-only one has one family."""
+    from webprint import aifid, hifi
+    h = hifi.evaluate(run["report"])
+    assert [r["ip"] for r in h["rows"]] == ["203.0.113.150"]
+    assert h["rows"][0]["families"] == ["telemetry", "web"]
+    assert h["rows"][0]["blocklist"] == "yes"
+    assert h["near"] >= 1
+    assert hifi.families_of(run["report"], "198.51.100.160")["families"] == ["web"]
+    txt = hifi.export(h["rows"], "txt")
+    assert txt == "203.0.113.150\n"
+    r160 = aifid.reasons(run["report"], "198.51.100.160")
+    codes = [m["id"] for m in r160["missing"]]
+    assert "no_external_corroborator" in codes and "no_host_telemetry" in codes
+    assert [f["id"] for f in r160["fired"]] == ["think", "rephrase", "follow"]
+    r150 = aifid.reasons(run["report"], "203.0.113.150")
+    assert "no_external_corroborator" in [m["id"] for m in r150["missing"]]
+    assert "no_host_telemetry" not in [m["id"] for m in r150["missing"]]
+    assert r150["ceiling"] == "medium" and r150["ai"] == "unconfirmed"
 
 
 def test_noise_is_never_in_a_kill_chain(run):

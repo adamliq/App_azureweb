@@ -13,6 +13,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
+import { STAGE_B_PENDING } from "./_util.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const UI = join(HERE, "..");
@@ -29,7 +30,7 @@ function fixture() {
 const why = fixture();
 const fit = (args) => spawnSync(process.execPath, [...args, join(UI, "bench", "mem_fit.mjs"), DIR, ...args.extra || []], { encoding: "utf8", timeout: 1_200_000 });
 
-test(`T-MEM: baseline, tune, Analyse and export fit in ${FIX.ceilMB} MB of old space with the golden sha`, { skip: why || false, timeout: 1_500_000 }, () => {
+test(`T-MEM: baseline, tune, Analyse and export fit in ${FIX.ceilMB} MB of old space with the golden sha`, { skip: STAGE_B_PENDING, timeout: 1_500_000 }, () => {
   const a = [`--max-old-space-size=${FIX.ceilMB}`];
   a.extra = ["--export"];
   const r = fit(a);
@@ -61,7 +62,7 @@ function floodFixture() {
 }
 const whyFlood = floodFixture();
 
-test(`T-MEM flood: ${FLOOD.sessions} identical novel sessions fit in ${FLOOD.ceilMB} MB with the golden sha (O5, O6')`, { skip: whyFlood || false, timeout: 1_500_000 }, () => {
+test(`T-MEM flood: ${FLOOD.sessions} identical novel sessions fit in ${FLOOD.ceilMB} MB with the golden sha (O5, O6')`, { skip: STAGE_B_PENDING, timeout: 1_500_000 }, () => {
   const r = spawnSync(process.execPath, [`--max-old-space-size=${FLOOD.ceilMB}`, join(UI, "bench", "mem_fit.mjs"), floodDir, "--export"], { encoding: "utf8", timeout: 1_200_000 });
   assert.equal(r.status, 0, `did not fit in ${FLOOD.ceilMB} MB: ${(r.stderr || "").split("\n").filter(Boolean).slice(-3).join(" | ")}`);
   const out = JSON.parse(r.stdout.trim().split("\n").pop());

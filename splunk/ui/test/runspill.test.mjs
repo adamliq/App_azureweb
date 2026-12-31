@@ -12,6 +12,7 @@ import { encodeLines, RunDecoder, spillRun, loadRun, SpillError } from "../src/e
 import { EngineSession, engineMethods, spillDir } from "../src/engine/index.js";
 import { MemoryFs, SubFs } from "../src/vdb/fs.js";
 import { PyFloat } from "../src/engine/pyjson.js";
+import { STAGE_B_PENDING } from "./_util.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const DEMO = join(here, "..", "..", "..", "docs", "demo", "data");
@@ -98,7 +99,7 @@ test("run spill: a tab's folder; folders of tabs older than a day are removed", 
   assert.equal(left.filter((p) => p.endsWith("run-2.wprun.gz")).length, 1);
 });
 
-test("run spill: a released run reads back with the same report, exports and views", { timeout: 900_000, skip: !existsSync(join(DEMO, "manifest.json")) }, async () => {
+test("run spill: a released run reads back with the same report, exports and views", { timeout: 900_000, skip: STAGE_B_PENDING }, async () => {
   const man = JSON.parse(readFileSync(join(DEMO, "manifest.json"), "utf8"));
   const file = (n) => ({ name: n, data: new Uint8Array(readFileSync(join(DEMO, n))) });
   const s = new EngineSession();

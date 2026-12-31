@@ -29,7 +29,7 @@ a label alone; nothing written by the client is ever AI evidence (``CLAIM_NOTE``
 """
 from __future__ import annotations
 
-RULES_VERSION = 1
+RULES_VERSION = 2
 
 LABELS = ("interactive", "scripted", "adaptive", "ai_suspected", "ai_confirmed")
 BEHAVIOUR = ("adaptive", "scripted", "interactive")       # the execution phrase, in this order
@@ -215,7 +215,9 @@ CAVEAT = {
     "interactive": "automation can imitate human pacing; no browser telemetry",
     "scripted": "may have been written or run with AI help; web logs cannot tell",
     "adaptive": "conventional scanners can also adapt; not evidence of AI",
-    "ai_suspected": "behaviour alone supports only low confidence; corroboration is indirect",
+    "ai_suspected": "behaviour alone supports only low confidence; corroboration is indirect; "
+                    "reaction timing and rephrasing are consistent with a model in the loop but "
+                    "also with a careful human or a well-built tool",
     "ai_confirmed": "shows the tool was present; does not prove the whole activity was "
                     "autonomous",
 }
@@ -243,6 +245,14 @@ CORROBORATOR = {
     "campaign": "AI tooling recorded on the campaign by host telemetry",
     "analyst": "analyst label",
 }
+# The reaction-to-failures family (DESIGN.md 30): never a corroborator (not counted in k); a
+# fired family raises a corroborated low ai_suspected to medium ("raise") or does nothing
+# ("off"), and is listed under `because` with this line
+REACTION_MODES = ("raise", "off")
+REACT_TEXT = ("failure-conditioned reaction pattern: {signals}; observed behaviour, "
+              "not proof")
+REACT_NAMES = {"think": "pause after failures", "rephrase": "rephrased after blocks",
+               "follow": "new parameter after errors"}
 # host evidence of AI tooling: CISA categories that name the tool on a host, and their weight
 TOOLING_HIGH = ("hash", "cmdline")
 TOOLING_MEDIUM = ("file",)
@@ -321,4 +331,6 @@ def table() -> dict:
             "claim_note": CLAIM_NOTE, "claims_max": CLAIMS_MAX, "evidence_max": EVIDENCE_MAX,
             "because_max": BECAUSE_MAX, "cisa_claim_categories": list(CISA_CLAIM_CATEGORIES),
             "templates": TEMPLATES, "pack": dict(PACK), "tc_null": TC_NULL,
-            "llm_attribution": LLM_ATTRIBUTION, "llm_note": LLM_NOTE}
+            "llm_attribution": LLM_ATTRIBUTION, "llm_note": LLM_NOTE,
+            "reaction_modes": list(REACTION_MODES), "react_text": REACT_TEXT,
+            "react_names": dict(REACT_NAMES)}

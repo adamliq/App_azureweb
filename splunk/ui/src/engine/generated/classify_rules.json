@@ -62,7 +62,7 @@
  "caveat": {
   "adaptive": "conventional scanners can also adapt; not evidence of AI",
   "ai_confirmed": "shows the tool was present; does not prove the whole activity was autonomous",
-  "ai_suspected": "behaviour alone supports only low confidence; corroboration is indirect",
+  "ai_suspected": "behaviour alone supports only low confidence; corroboration is indirect; reaction timing and rephrasing are consistent with a model in the loop but also with a careful human or a well-built tool",
   "interactive": "automation can imitate human pacing; no browser telemetry",
   "scripted": "may have been written or run with AI help; web logs cannot tell"
  },
@@ -921,6 +921,16 @@
   "scripted",
   "interactive"
  ],
+ "react_names": {
+  "follow": "new parameter after errors",
+  "rephrase": "rephrased after blocks",
+  "think": "pause after failures"
+ },
+ "react_text": "failure-conditioned reaction pattern: {signals}; observed behaviour, not proof",
+ "reaction_modes": [
+  "raise",
+  "off"
+ ],
  "tc_null": 127,
  "templates": {
   "ai": {
@@ -983,5 +993,5 @@
   "likely_malicious": "high",
   "suspicious": "medium"
  },
- "version": 1
+ "version": 2
 }

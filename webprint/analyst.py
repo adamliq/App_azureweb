@@ -925,14 +925,34 @@ def _campaign_evidence(c: dict) -> dict:
     return out
 
 
+# The reaction-to-failures evidence (DESIGN.md 30) derives from redacted query values, so it
+# never reaches the model: features.react is dropped, and the reaction line of a label (and of
+# the statement, which quotes it) becomes this fixed text.
+REACT_PREFIX = "failure-conditioned reaction pattern"
+REACT_WITHHELD = "behavioural reaction evidence (details withheld)"
+
+
+def _withhold(line):
+    return REACT_WITHHELD if isinstance(line, str) and line.startswith(REACT_PREFIX) else line
+
+
 def _classification_evidence(c: dict) -> dict:
     out = {k: c[k] for k in _CLASS_KEYS if k in c}
     ex = out.get("execution")
     if isinstance(ex, dict):
         e = {k: ex[k] for k in _CLASS_EXEC_KEYS if k in ex}
-        e["labels"] = [{k: x[k] for k in _CLASS_LABEL_KEYS if k in x}
+        e["labels"] = [{k: ([_withhold(b) for b in x[k]] if k == "because"
+                            and isinstance(x[k], list) else x[k])
+                        for k in _CLASS_LABEL_KEYS if k in x}
                        for x in ex.get("labels") or () if isinstance(x, dict)]
         out["execution"] = e
+        st = out.get("statement")
+        if isinstance(st, str) and REACT_PREFIX in st:
+            for x in ex.get("labels") or ():
+                for b in (x.get("because") or ()) if isinstance(x, dict) else ():
+                    if isinstance(b, str) and b.startswith(REACT_PREFIX):
+                        st = st.replace(b, REACT_WITHHELD)
+            out["statement"] = st
     comp = out.get("completeness")
     if isinstance(comp, dict):
         out["completeness"] = {k: comp[k] for k in ("tc", "missing") if k in comp}
@@ -961,6 +981,8 @@ def build_prompt(anomaly: dict, anomaly_type: str) -> str:
     """The user message: the context for this anomaly type and the evidence as JSON. Evidence
     keys are a fixed list (EVIDENCE_KEYS, plus the campaign summary); nothing else is sent."""
     evidence = {k: anomaly[k] for k in EVIDENCE_KEYS if k in anomaly}
+    if isinstance(evidence.get("features"), dict) and "react" in evidence["features"]:
+        evidence["features"] = {k: v for k, v in evidence["features"].items() if k != "react"}
     camp = anomaly.get("campaign")
     if isinstance(camp, dict) and camp:
         evidence["campaign"] = _campaign_evidence(camp)
@@ -1126,6 +1148,8 @@ def _finish_classification(report: dict, anomalies: list) -> None:
         return
     if tally is not None:
         cu = C.counts(tally)
+        if "react" in block["counts"]:
+            cu["counts"]["react"] = block["counts"]["react"]
         block["counts"] = cu["counts"]
         block["unknown"] = cu["unknown"]
         block["telemetry"]["tc_bands"] = cu["tc_bands"]

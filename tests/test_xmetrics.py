@@ -200,7 +200,9 @@ def test_open_session_overhead_is_small():
     """Per-open-session overhead of the execution metrics after a typical 30-request session:
     the slots, the window timestamps (8 bytes each), the heap and small sets; strings shared
     with the request are not counted. Measured about 3.4 KB with query keys (the design's
-    target was about 1 KB; a SessionAcc of the same session is about 50 KB)."""
+    target was about 1 KB; a SessionAcc of the same session is about 50 KB). The reaction
+    slots (DESIGN.md 30: previous-request fields, the ok histogram) add about 0.1 KB; the
+    reaction state itself (RAcc, only after a failure) is bounded in tests/test_react.py."""
     rnd = random.Random(11)
     x = XAcc(Config())
     for i, r in enumerate(_stream(rnd, 30)):
@@ -215,8 +217,9 @@ def test_open_session_overhead_is_small():
         if isinstance(o, (list, tuple, set)):
             n += sum(size(v) for v in o)
         return n
-    total = sys.getsizeof(x) + sum(size(getattr(x, s)) for s in XAcc.__slots__ if hasattr(x, s))
-    assert total <= 4096, total
+    total = sys.getsizeof(x) + sum(size(getattr(x, s)) for s in XAcc.__slots__
+                                   if hasattr(x, s) and s != "rx")
+    assert total <= 4352, total
 
 
 def test_schema_2_round_trip_and_schema_1_reads_as_older():
@@ -314,13 +317,14 @@ def demo_report():
 
 def test_demo_report_carries_metrics_completeness_and_telemetry(demo_report):
     r = demo_report
-    assert r["classify"]["version"] == 1
+    assert r["classify"]["version"] == xmetrics.CLASSIFY_VERSION == 2
     tel = r["classify"]["telemetry"]
     assert tel["requests"] == r["parse_stats"]["f_requests"] > 0
-    assert set(tel["fields"]) == {"ms_ts", "latency", "referer", "ja4", "ua", "status", "bot"}
+    assert set(tel["fields"]) == {"ms_ts", "latency", "referer", "ja4", "ua", "status", "bot",
+                                  "payload_shape", "preredacted"}
     for a in r["anomalies"]:
         c = a["classification"]
-        assert c["version"] == 1
+        assert c["version"] == 2
         comp = c["completeness"]
         assert 0.0 <= comp["tc"] <= 1.0 and comp["res"] in ("ms", "1s")
         assert a["features"]["res"] == comp["res"]

@@ -20,7 +20,9 @@ from pathlib import Path
 from .config import Config, EXEC_FIELDS
 
 FILES = ("config.json", "tables.json", "library.json", "catalogue.json", "vectors.json",
-         "classify_vectors.json", "xmetric_vectors.json", "classify_rules.json")
+         "classify_vectors.json", "xmetric_vectors.json", "classify_rules.json",
+         "react_vectors.json", "hifi_vectors.json")
+_COMPACT = ("xmetric_vectors.json", "react_vectors.json", "hifi_vectors.json")
 
 
 def _ftype(t) -> str:
@@ -329,6 +331,29 @@ def xmetric_vectors() -> dict:
     return {"fields": list(xvectors.FIELDS), "route_family": fams, "streams": streams}
 
 
+def react_vectors() -> dict:
+    """Reaction-to-failures vectors (generated/react_vectors.json, DESIGN.md section 30): hand-
+    built and seeded request streams (webprint.rvectors) with the session's reaction state and
+    the react.evaluate result, plus pack/unpack round trips."""
+    from . import react as RX
+    from . import rvectors
+    streams = [rvectors.expected(st) for st in rvectors.streams()]
+    packs = []
+    for s in streams:
+        b = s.get("react")
+        if isinstance(b, dict):
+            p = RX.pack(b)
+            packs.append({"name": s["name"], "packed": p, "unpacked": RX.unpack(p)})
+    return {"fields": list(rvectors.FIELDS), "streams": streams, "packs": packs,
+            "config": RX.config_echo(Config())}
+
+
+def hifi_vectors() -> dict:
+    """High-fidelity and AI-fidelity vectors (generated/hifi_vectors.json, DESIGN.md 30)."""
+    from . import hvectors
+    return hvectors.vectors()
+
+
 def _compact(doc: dict) -> str:
     """Top-level keys sorted; a list of dicts written one compact item per line."""
     out = []
@@ -355,10 +380,12 @@ def write(out: Path) -> list[Path]:
     docs["xmetric_vectors.json"] = xmetric_vectors()
     from .classify_rules import table as classify_table
     docs["classify_rules.json"] = classify_table()
+    docs["react_vectors.json"] = react_vectors()
+    docs["hifi_vectors.json"] = hifi_vectors()
     paths = []
     for name in FILES:
         p = out / name
-        if name == "xmetric_vectors.json":
+        if name in _COMPACT:
             p.write_text(_compact(docs[name]), encoding="utf-8")
         else:
             p.write_text(json.dumps(docs[name], sort_keys=True, indent=1, ensure_ascii=True) + "\n",
