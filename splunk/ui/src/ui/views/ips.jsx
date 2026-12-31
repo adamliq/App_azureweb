@@ -10,7 +10,9 @@ import { Card, Tile, Seg, Verdict, Risk, EntityCell, Empty, ErrorNote, useAsync,
 import { VirtualTable } from "../components/VirtualTable.jsx";
 import { Chart, rankedBarsOption, ipSeriesOption, stackedBarsOption, outcomeBarsOption, categoryBarsOption, themeVars, bucketLabel } from "../charts.jsx";
 import { fmtNum, fmtPct, fmtDur, fmtBytes, fmtDelta, fmtTime, DASH } from "../format.js";
-import { patternLabel, BASELINE_LABEL, BASELINE_SHORT, BASELINE_NOTE, BASELINE_NOT_COMPARED, BASELINE_NOT_COMPARED_NOTE, AGGR_NOTE, ASSET_KIND_LABEL, RES_TYPE_LABEL, IP_FILTERS, VERDICT_LABEL, CISA_FILTERS, cisaCategory, ctxReason, execMixCell, EXEC_LABEL, IP_EXEC_NOTE, ACCOUNTS_NOTE } from "../labels.js";
+import { patternLabel, BASELINE_LABEL, BASELINE_SHORT, BASELINE_NOTE, BASELINE_NOT_COMPARED, BASELINE_NOT_COMPARED_NOTE, AGGR_NOTE, ASSET_KIND_LABEL, RES_TYPE_LABEL, IP_FILTERS, VERDICT_LABEL, CISA_FILTERS, cisaCategory, ctxReason, execMixCell, EXEC_LABEL, IP_EXEC_NOTE, ACCOUNTS_NOTE,
+  aiFidelityCell, HIFI_FAMILY_SHORT, HIFI_NOTE, HIFI_EXPORTS, BLOCKLIST_LABEL } from "../labels.js";
+import { FAMILY_NAME } from "../model/hifi.js";
 import { CisaBadge, CisaLegend, cisaTitle } from "../components/CisaBadge.jsx";
 import { cisaPartial } from "../model/cisa.js";
 import { portalUrl } from "../../engine/azres.js";
@@ -118,7 +120,22 @@ export function hostsText(as) {
 export const ES_UNAVAILABLE = { parts: [{ t: "\u2013", kind: "none" }], empty: true,
   title: `ES context: not available here. ${ctxReason("not_splunk")} It is never shown as 0.` };
 
-export function ipColumns(onInvestigate, data, context = null, now = null, { unavailable = false, onTimelapse = null, allow = false, listed = false } = {}) {
+/** The Why cell of a High-fidelity row: one chip per strong family (word and border, never colour
+ * alone); the title holds the reason lines. */
+export function WhyCell({ h, testid = "ips-why" }) {
+  if (!h) return <span class="wp-muted">{DASH}</span>;
+  return <span class="wp-hifi-why" data-testid={testid}>{h.families.map((f) => <span key={f} class={`wp-tag wp-hifi-fam f-${f}`}>{HIFI_FAMILY_SHORT[f] || f}</span>)}</span>;
+}
+export const whyTitle = (h) => (h ? [...h.reasons, ...(h.notes || []).map((n) => `Note: ${n}`), `IP list: ${BLOCKLIST_LABEL[h.blocklist] || h.blocklist}`].join("\n") : "");
+
+/** The AI fidelity column (DESIGN.md 30): "suspected · low", "unconfirmed · 3/3 signals" or a dash. */
+export function AiFidCell({ r }) {
+  const c = aiFidelityCell(r, r.ai_conf || null);
+  if (!c) return <span class="wp-muted">{DASH}</span>;
+  return <span class={`wp-aifid-cell${c.rank < 0 ? " wp-muted" : ""}`} data-testid="ips-aifid">{c.text}</span>;
+}
+
+export function ipColumns(onInvestigate, data, context = null, now = null, { unavailable = false, onTimelapse = null, allow = false, listed = false, aifid = false, why = false } = {}) {
   // a run with an applied allow-list: the Verdict cell also holds the Allow-listed badge
   const alW = listed ? AL_BADGE_W : 0;
   const cols = [
@@ -133,6 +150,11 @@ export function ipColumns(onInvestigate, data, context = null, now = null, { una
     { key: "requests", label: "Reqs", width: 76, num: true, render: (r) => fmtNum(r.requests), title: (r) => `${fmtNum(r.requests)} requests in ${fmtNum(r.sessions)} sessions` },
     { key: "exec", label: "Execution", width: 190, render: (r) => (r.classify ? execMixCell(r.classify) : <span class="wp-muted">{DASH}</span>),
       title: (r) => (r.classify ? `${Object.entries(r.classify.exec || {}).map(([k, n]) => `${EXEC_LABEL[k] || k} ${n}`).join(", ")} (${r.classify.sessions} sessions). ${IP_EXEC_NOTE}` : "") },
+    ...(why ? [{ key: "hifi", label: "Why (High fidelity)", width: 196, render: (r) => <WhyCell h={r.hifi} />, title: (r) => whyTitle(r.hifi),
+      headTitle: HIFI_NOTE }] : []),
+    ...(aifid ? [{ key: "aifid", label: "AI fidelity", width: 150, render: (r) => <AiFidCell r={r} />,
+      title: (r) => aiFidelityCell(r, r.ai_conf || null)?.title || "Reaction evidence not in this report (older engine)",
+      headTitle: "AI involvement and the reaction-to-failures signals (pause, rephrase, follow) of the address's sessions. Observed client behaviour; not proof of AI involvement. Open the address for the full reason list." }] : []),
     { key: "accounts", label: "Keys/users", width: 84, num: true, render: (r) => (r.classify?.accounts_targeted ? `${fmtNum(r.classify.accounts_targeted)}${r.classify.accounts_capped ? "+" : ""}` : DASH),
       title: () => ACCOUNTS_NOTE },
     { key: "r24h", label: "24 h peak", width: 84, num: true, render: (r) => (r.classify ? fmtNum(r.classify.r24h_max) : DASH),
@@ -456,6 +478,64 @@ function CtxLists({ api, run, ctxGen, c, onInvestigate }) {
   );
 }
 
+/** The preset's note: "N of M listed addresses have at least two independent strong families (K have one)". */
+export function hifiNoteText(h) {
+  if (!h?.available) return "";
+  return `${fmtNum(h.n)} of ${fmtNum(h.considered)} listed addresses have at least ${h.min === 2 ? "two" : fmtNum(h.min)} independent strong signal families (${fmtNum(h.near)} have one).`
+    + (h.hidden ? ` ${fmtNum(h.hidden)} allow-listed ${h.hidden === 1 ? "address is" : "addresses are"} hidden.` : " Allow-listed addresses without a conflict are hidden.");
+}
+
+/** The High-fidelity bar: the note, the caveats and the Export disclosure (CSV, IP list, Splunk
+ * lookup). Downloads come from the worker or the page model (no REST call); the toast gives a count only. */
+function HifiBar({ h, error, api, alArg, toast }) {
+  const [busy, setBusy] = useState(false);
+  if (error) return <ErrorNote error={error} />;
+  if (!h) return <div class="wp-small wp-muted">Selecting High-fidelity addresses{"\u2026"}</div>;
+  if (!h.available) return null;
+  const none = !h.n;
+  const exp = async (format) => {
+    setBusy(true);
+    try {
+      const f = await api.q("ipsHifiExport", { format, ...alArg });
+      download(f.name, f.text, f.mime);
+      toast(`Exported ${fmtNum(f.count)} ${f.count === 1 ? "address" : "addresses"}`);
+    } catch (e) { toast(e.message, "error"); } finally { setBusy(false); }
+  };
+  return (
+    <div class="wp-hifi-bar" data-testid="ips-hifi">
+      <p class="wp-small" style={{ margin: 0 }} data-testid="ips-hifi-note" title={HIFI_NOTE}>{hifiNoteText(h)}</p>
+      <div class="wp-row" role="group" aria-label="Export the High-fidelity list" data-testid="ips-hifi-export">
+        <span class="wp-small wp-muted">Export:</span>
+        {HIFI_EXPORTS.map(([k, label, why]) => <button key={k} class="wp-btn sm" type="button" disabled={none || busy} data-testid={`ips-hifi-${k}`}
+          title={none ? "no address qualifies" : k === "txt" ? `${why}: ${fmtNum(h.blocklist)} of ${fmtNum(h.n)}` : why} onClick={() => exp(k)}>{label}</button>)}
+        {none && <span class="wp-small wp-muted" data-testid="ips-hifi-none">no address qualifies</span>}
+      </div>
+      {!none && <Disclosure testid="ips-hifi-reasons" summary={`Why each address qualifies (${fmtNum(h.n)})`}>
+        <ul class="wp-small wp-hifi-list" style={{ margin: "4px 0 0 18px", padding: 0 }}>{h.rows.map((x) => <li key={x.ip}>
+          <span class="wp-mono">{x.ip}</span> <WhyCell h={x} testid="ips-why-list" />{x.allowlist ? <span class={`wp-tag wp-al-badge${x.allowlist.conflict?.length ? " conflict" : ""}`}>{x.allowlist.conflict?.length ? "allow-listed, conflict" : "allow-listed"}</span> : null}
+          <span class="wp-muted"> {"\u00b7"} IP list: {BLOCKLIST_LABEL[x.blocklist] || x.blocklist}</span>
+          <ul style={{ margin: "2px 0 4px 18px", padding: 0 }}>{x.reasons.map((t) => <li key={t}>{t}</li>)}{(x.notes || []).map((t) => <li key={t} class="wp-muted">Note: {t}</li>)}</ul></li>)}
+          {h.n > h.rows.length && <li class="wp-muted">{fmtNum(h.n - h.rows.length)} more in the exports.</li>}</ul></Disclosure>}
+      <Disclosure testid="ips-hifi-caveats" summary="How High fidelity is chosen">
+        <ul class="wp-small" style={{ margin: "4px 0 0 18px", padding: 0 }}>
+          <li>{HIFI_NOTE}</li>
+          {Object.entries(FAMILY_NAME).map(([k, v]) => <li key={k}><b>{v}</b> ({HIFI_FAMILY_SHORT[k]}): {FAMILY_HELP[k]}</li>)}
+          {h.caveats.map((c) => <li key={c}>{c}</li>)}
+        </ul></Disclosure>
+    </div>
+  );
+}
+/** A details element whose body is rendered only while open (nothing hidden is laid out). */
+function Disclosure({ testid, summary, children }) {
+  const [open, setOpen] = useState(false);
+  return <details class="wp-details" data-testid={testid} open={open} onToggle={(e) => setOpen(e.currentTarget.open)}><summary>{summary}</summary>{open && children}</details>;
+}
+const FAMILY_HELP = {
+  listed: "an attributed CISA address or a high or medium JA4 indicator, or threat intelligence (static list, WEB-031, Splunk ip_intel or ES threat activity). CISA hits in client-written text count as web evidence, not as a listing.",
+  telemetry: "one of the address's own sessions has an outcome confirmed by host telemetry. A campaign's kill chain alone is context only; a status code is never proof.",
+  web: "likely malicious, attack tier high on at least two non-claim attack signals (user agents, CISA and intel signals excluded).",
+};
+
 export function IpsView() {
   const { api, run, setTab, theme, investigate, focus, setFocus, ctxGen = 0, toast, runOp, bgJob = null, openIpDrawer = null, alGen = 0, showAl = false } = useContext(Ctx);
   const can = !!run && api.can("ipsSummary");
@@ -488,6 +568,9 @@ export function IpsView() {
   }, [fi?.at]);
   const [sort, setSort] = useState({ key: "risk", dir: "desc" });
   const [total, setTotal] = useState(null);
+  const alArg = sum.data?.allowlist ? { allowlisted: showAl ? "show" : "hide" } : {};
+  const canHifi = !!run && api.can("ipsHifi");
+  const hifi = useAsync(() => (canHifi && filter === "hifi" ? api.q("ipsHifi", alArg) : null), [run?.runId, canHifi, filter === "hifi", ctxGen, alGen, showAl]);
   const tableRef = useRef(null);
   const s = sum.data;
   const onInvestigate = useCallback((ip) => investigate(ip), [investigate]);
@@ -496,7 +579,7 @@ export function IpsView() {
   const esOffline = !!cst.data && !cst.data.inSplunk;
   const canTl = !!run && api.can("ipTimeline") && !!openIpDrawer;
   const canAl = api.has("allowlistSet");
-  const columns = useMemo(() => ipColumns(onInvestigate, s?.data, s?.context || null, nowS, { unavailable: esOffline, onTimelapse: canTl ? openIpDrawer : null, allow: canAl, listed: !!s?.allowlist }), [onInvestigate, s, esOffline, canTl, canAl]);
+  const columns = useMemo(() => ipColumns(onInvestigate, s?.data, s?.context || null, nowS, { unavailable: esOffline, onTimelapse: canTl ? openIpDrawer : null, allow: canAl, listed: !!s?.allowlist, aifid: !!s?.react, why: filter === "hifi" }), [onInvestigate, s, esOffline, canTl, canAl, filter === "hifi"]);
   const esOn = !!s?.context && esF !== "any";
   const args = { filter, q: q.trim(), attack, subscription: sub || null, resource_group: rg || null, sort, ...(esOn ? { es: esF, es_src: esSrc } : {}),
     ...(resF ? { resource: resF.resource, resource_blocked: resF.blocked, resource_row: resF.row } : {}), ...(ipF ? { ip: ipF } : {}), ...(filter === "cisa" && cisaF !== "any" ? { cisa: cisaF } : {}),
@@ -549,7 +632,7 @@ export function IpsView() {
       <Card id="ips-top" title={`Top IPs (${fmtNum(shown)})`}
         sub={`${fmtNum(shown)} of ${fmtNum(s.rowsKept)} listed IPs shown${s.other?.ips ? ` \u00b7 ${fmtNum(s.other.ips)} others summarised (${fmtNum(s.other.requests)} requests)` : ""}. Sorted by risk; click a column to sort. Click a row (or press Enter) to investigate the address.`}>
         <div ref={tableRef} class="wp-row" style={{ marginBottom: "10px", scrollMarginTop: "calc(var(--wp-top-h, 96px) + 8px)" }}>
-          <Seg value={filter} label="Show" options={IP_FILTERS.filter(([k]) => (k !== "cisa" || s.cisa) && (k !== "new" || s.compared !== false))} onChange={setFilter} />
+          <Seg value={filter} label="Show" options={IP_FILTERS.filter(([k]) => (k !== "cisa" || s.cisa) && (k !== "new" || s.compared !== false) && (k !== "hifi" || canHifi))} onChange={setFilter} />
           {filter === "cisa" && <Seg value={cisaF} label="CISA IOC" options={CISA_FILTERS} onChange={setCisaF} />}
           {s.allowlist && <AllowlistToggle n={s.totals?.allowlisted ?? s.allowlist.suppressed.ips} />}
           {cx && <span class="wp-row wp-ctx-filter" style={{ gap: "6px" }}>
@@ -565,6 +648,8 @@ export function IpsView() {
           {resF && <span class="wp-tag own wp-chip" data-testid="ips-resource-chip" title={resF.resource}>{resF.blocked ? "blocked on" : "engaged"}: {capText(resF.name, 30)} <button class="wp-iconbtn x" type="button" aria-label="Clear the asset filter" onClick={() => setResF(null)}>{"\u2715"}</button></span>}
           {(sub || rg) && <span class="wp-tag own wp-chip" title={sub || ""}>resource: {rg ? capText(rg, 30) : `sub ${shortSub(sub)}`} <button class="wp-iconbtn x" type="button" aria-label="Clear the resource filter" onClick={() => { setSub(""); setRg(""); }}>{"\u2715"}</button></span>}
         </div>
+        {filter === "hifi" && <HifiBar h={hifi.data} error={hifi.error} api={api} alArg={alArg} toast={toast} />}
+        {!s.react && <p class="wp-small wp-muted" data-testid="ips-no-react" style={{ margin: "0 0 8px" }}>Reaction evidence not in this report (older engine): the AI fidelity column is not shown.</p>}
         {resF && total !== null && <p class="wp-small wp-muted" data-testid="ips-resource-note" style={{ margin: "0 0 8px" }}>{resourceNote(total, resF, !!(q.trim() || attack || sub || rg || ipF || filter !== "all"))}</p>}
         <VirtualTable columns={columns} fetchPage={fetchPage} queryKey={queryKey} refreshKey={`${ctxGen}:${alGen}`} sort={sort} onSort={setSort} height={520} freeze={2}
           rowKey={(r) => r.ip} onRowClick={(r) => investigate(r.ip)} label="Top IPs" rowClass={(r) => (markOf(r, { row: true }) === "suppressed" ? "wp-al-dim" : "")} />

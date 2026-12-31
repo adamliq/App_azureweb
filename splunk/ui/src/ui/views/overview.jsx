@@ -9,7 +9,13 @@ import { fmtNum } from "../format.js";
 import { TABLES, sourceLabel, SOURCE_NOTE, EXEC_LABEL, TIER_LABEL, UNKNOWN_REASON_LABEL, CLASSIFY_NOTE } from "../labels.js";
 
 /** report.classify (DESIGN.md 13.14 I): attack tier by execution primary, unknown shares, caveats */
-function ClassificationCard({ cl, onCell }) {
+/** "Reaction pattern: N sessions (pause n, rephrase n, follow n); raised AI suspicion in k" (DESIGN.md 30) */
+export function reactLine(rc) {
+  if (!rc || typeof rc !== "object") return null;
+  return `Reaction pattern: ${fmtNum(rc.family ?? 0)} of ${fmtNum(rc.assessed ?? 0)} assessed sessions (pause ${fmtNum(rc.think ?? 0)}, rephrase ${fmtNum(rc.rephrase ?? 0)}, follow ${fmtNum(rc.follow ?? 0)}); raised AI suspicion in ${fmtNum(rc.raised ?? 0)}`;
+}
+
+function ClassificationCard({ cl, onCell, onReact }) {
   const m = cl.counts.matrix;
   const u = cl.unknown || {};
   const label = (r, c, n) => `${fmtNum(n)} sessions with attack ${TIER_LABEL[r] || r} and execution ${EXEC_LABEL[c] || c}: show them in Anomalies`;
@@ -26,6 +32,9 @@ function ClassificationCard({ cl, onCell }) {
         {u.by_reason && Object.keys(u.by_reason).length > 0 && <> {"\u00b7"} {Object.entries(u.by_reason).map(([k, n]) => `${UNKNOWN_REASON_LABEL[k] || k} ${fmtNum(n)}`).join(", ")}</>}
       </div>
       <div class="wp-small" data-testid="cls-ai">AI tooling recorded (host telemetry): {fmtNum(cl.counts.ai?.confirmed ?? 0)} sessions{cl.campaigns_ai_confirmed !== null && cl.campaigns_ai_confirmed !== undefined ? `, ${fmtNum(cl.campaigns_ai_confirmed)} campaigns` : ""} {"\u00b7"} AI assistance suspected: {fmtNum(cl.counts.ai?.suspected ?? 0)}</div>
+      {cl.counts.react ? <div class="wp-small" data-testid="cls-react">{reactLine(cl.counts.react)}{cl.counts.react.family > 0 && onReact
+        ? <> {"\u00b7"} <button type="button" class="wp-link" onClick={onReact} data-testid="cls-react-open">show them in Anomalies</button></> : ""}. <span class="wp-muted">Observed client behaviour; not proof of AI involvement.</span></div>
+        : <div class="wp-small wp-muted" data-testid="cls-react-none">Reaction evidence not in this report (older engine).</div>}
       {cl.series && <ClassifySeries series={cl.series} />}
       {cl.caveats?.length > 0 && <ul class="wp-small wp-muted" style={{ margin: "4px 0 0 18px", padding: 0 }}>{cl.caveats.map((x, i) => <li key={i}>{x}</li>)}</ul>}
     </Card>
@@ -133,7 +142,7 @@ export function OverviewView() {
           {opts.heat ? <Chart option={opts.heat} height={360} label="Entity by signal heatmap" /> : <div class="wp-muted">No anomalies.</div>}
         </Card>
       </div>}
-      {run.classify ? <ClassificationCard cl={run.classify} onCell={(tier, exec) => filterTo({ scope: "all", tier, exec })} />
+      {run.classify ? <ClassificationCard cl={run.classify} onCell={(tier, exec) => filterTo({ scope: "all", tier, exec })} onReact={() => filterTo({ scope: "anomalies", react: "fired" })} />
         : <div class="wp-small wp-muted" style={{ marginTop: "14px" }} data-testid="cls-none">Classification not in this report (engine &lt; 0.2).</div>}
       {o && <Card title="Source coverage" sub="Records the run parsed per source. A source with none is not connected; the README says what each adds." style={{ marginTop: "14px" }}>
         <div class="wp-row" data-testid="coverage">

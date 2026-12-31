@@ -11,6 +11,7 @@ import { buildPrompt, primaryType, SYSTEM_PROMPT } from "../../engine/prompt.js"
 import { lookupReport, lookupRows } from "../../engine/lookup.js";
 import { stringifyTo, jsonlTo } from "../../engine/jsonout.js";
 import { ipsPage, ipsSummary, ipRow, ipRows, ipTimeline } from "./ips.js";
+import { hifiSummary, hifiExport, ipAiFidelity } from "./hifi.js";
 import { assetsModel } from "./assets.js";
 import { ctxSummary, ctxPanel, gapList, closedList, compactLine, ctxOf, assetMarksOf, ctxWant, ctxFilterOptions } from "./context.js";
 import { cisaRow, cisaWant, cisaRank, cisaSummary, cisaSession } from "./cisa.js";
@@ -122,6 +123,8 @@ export class ReportModel {
         // the IP allow-list mark of an anomaly (DESIGN.md 29): null | "suppressed" | "conflict"
         al: an ? markOf(an) : null,
         ...execOf(an?.classification?.execution, res?.cls), ...attackOf(an?.classification, res?.cls),
+        // the reaction-to-failures family state of an anomaly (DESIGN.md 30): "fired", ... or null
+        react: an?.classification?.execution?.react?.family ?? null,
       });
     }
     rows.sort((a, b) => cmpStr(a.sid, b.sid));
@@ -432,7 +435,17 @@ export class ReportModel {
 
   // ---------------------------------------------------------------- Threat IPs (splunk/DESIGN.md 23.10)
   /** The top-IP rows, filtered, sorted and paged: {total, offset, rows, rowsTotal, rowsKept, other}. */
-  ips(args = {}) { return ipsPage(this.r, args); }
+  ips(args = {}) { return ipsPage(this.r, args, this._hifiOpts()); }
+  /** The run's threat list and network lists for the High-fidelity selection (engine runs know them). */
+  _hifiOpts() { return { threatIps: Array.isArray(this.alThreat) ? this.alThreat : null, cfg: this.hifiNets || null }; }
+  /** The High-fidelity preset's note ({allowlisted}): counts only (DESIGN.md 30). */
+  ipsHifi({ allowlisted = "hide" } = {}) { return hifiSummary(this.r, { ...this._hifiOpts(), allowlisted: alMode(this.r, allowlisted) }); }
+  /** One export of the High-fidelity list ({format: csv | txt | lookup, allowlisted}): {name, mime, text, count}. */
+  ipsHifiExport({ format = "csv", allowlisted = "hide" } = {}) {
+    return hifiExport(this.r, { format, run: this.runId, ...this._hifiOpts(), allowlisted: alMode(this.r, allowlisted) });
+  }
+  /** Investigate's AI-fidelity card of one address ({ip}). */
+  ipAiFidelity({ ip = "" } = {}) { return ipAiFidelity(this.r, { ip, ...this._hifiOpts() }); }
   /** The report's ips block without rows, plus the splits the tab draws. */
   ipsSummary() { return ipsSummary(this.r); }
   /** One address's row and, when it has none, why: {row, reason}. */
@@ -750,6 +763,7 @@ export function rowPasses(x, f, text = String(f?.text || "").trim().toLowerCase(
     && anyOf(f.exec, (e) => ANY_EXEC(x, e))
     && anyOf(f.tier, (t) => ANY_TIER(x, t))
     && anyOf(f.ai, (a) => x.ai === a)
+    && anyOf(f.react, (v) => x.react === v)
     && (!f.sessions || f.sessions.includes(x.sid))
     && (f.minRisk === undefined || f.minRisk === null || (x.risk ?? 0) >= f.minRisk)
     && (!text || x.entity.toLowerCase().includes(text) || x.sid.toLowerCase().includes(text) || x.display.toLowerCase().includes(text)

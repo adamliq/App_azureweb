@@ -674,3 +674,25 @@ abbr.wp-basis { text-decoration: none; font-size: 10px; font-weight: 700; border
 .wp-modal .wp-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .wp-modal .wp-card-head h2 { font-size: 16px; margin: 0; overflow-wrap: anywhere; }
 .wp-al-form { display: grid; gap: 6px; }
+/* High-fidelity Threat IPs and AI fidelity (DESIGN.md 30, splunk/DESIGN.md 28): words and borders, never colour alone */
+.wp-hifi-bar { display: grid; gap: 6px; margin: 0 0 10px; padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--surface-2); }
+.wp-hifi-why { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+.wp-tag.wp-hifi-fam { border: 1px solid var(--border-strong); color: var(--text-primary); background: var(--surface-1); }
+.wp-tag.wp-hifi-fam.f-telemetry { border-style: double; border-width: 3px; padding: 0 4px; line-height: 13px; }
+.wp-tag.wp-hifi-fam.f-listed { border-style: dashed; }
+.wp-hifi-list > li { margin-bottom: 4px; overflow-wrap: anywhere; }
+.wp-aif { display: grid; gap: 8px; }
+.wp-aif-head { margin: 0; }
+.wp-aif-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.wp-aif-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.wp-aif-list li { display: grid; grid-template-columns: auto 1fr; gap: 6px; align-items: start; overflow-wrap: anywhere; }
+.wp-aif-st { font-size: 11px; padding: 0 6px; border-radius: 4px; border: 1px solid var(--border-strong); white-space: nowrap; color: var(--text-primary); background: var(--surface-1); }
+.wp-aif-st.fired { border-color: var(--accent); font-weight: 600; }
+.wp-aif-st.missing { border-style: dashed; color: var(--text-secondary); }
+.wp-aif-st.contra, .wp-aif-st.not_fired, .wp-aif-st.band { border-style: dotted; }
+.wp-react { margin: 4px 0 6px; }
+.wp-react .wp-aif-list { margin-bottom: 2px; }
+@media (forced-colors: active) {
+  .wp-tag.wp-hifi-fam, .wp-aif-st { border-color: CanvasText; forced-color-adjust: none; color: CanvasText; background: Canvas; }
+  .wp-aif-st.fired { border-color: Highlight; }
+}

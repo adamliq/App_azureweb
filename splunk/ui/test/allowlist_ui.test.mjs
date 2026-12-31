@@ -305,3 +305,27 @@ test("engine methods: untrusted imports (prototype pollution, size, encoding) ar
   assert.equal(s.saved, false);
   assert.equal(await host.ufs.read(AL_PATH), null);
 });
+
+test("High fidelity with the demo allow-list: a conflict stays listed, never on the IP list; the toggle shows suppressed rows", { skip: !have && "no demo data" }, () => {
+  const r = demoReport();
+  AL.apply(r, fixture());
+  const m = new ReportModel(r, { runId: "r", readOnly: false });
+  const h = m.ipsHifi();
+  assert.equal(h.n, 1);
+  assert.equal(h.rows[0].ip, "203.0.113.150");
+  assert.ok(h.rows[0].allowlist && h.rows[0].allowlist.conflict.length > 0, "the conflict is shown with its mark");
+  assert.equal(h.rows[0].blocklist, "allowlisted");
+  assert.equal(m.ipsHifiExport({ format: "txt" }).text, "", "an allow-listed address never reaches the block list");
+  assert.equal(m.ipsHifiExport({ format: "txt" }).count, 0);
+  assert.match(m.ipsHifiExport({ format: "csv" }).text, /,allowlisted\r\n$/);
+  assert.deepEqual(m.ips({ filter: "hifi", limit: 5000 }).rows.map((x) => x.ip), ["203.0.113.150"]);
+  // the shown mode: suppressed qualifying rows (none in the demo) would be counted as hidden in hide
+  const show = m.ipsHifi({ allowlisted: "show" });
+  assert.equal(show.n, h.n + h.hidden);
+  // the selection follows a re-apply (memo keyed on the report's allowlist block)
+  const r2 = demoReport();
+  const m2 = new ReportModel(r2, { runId: "r2", readOnly: false });
+  assert.equal(m2.ipsHifi().rows[0].blocklist, "yes");
+  AL.apply(r2, fixture());
+  assert.equal(m2.ipsHifi().rows[0].blocklist, "allowlisted");
+});

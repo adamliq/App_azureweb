@@ -3,6 +3,7 @@
 // not, with its /24 or /64 context) in a virtual table that opens the session panel, the
 // entities, the kill chain of its campaigns, and the ways on: the graph, the raw events in
 // Splunk search, and a targeted analysis of the address over a longer window.
+import { AiFidelityCard } from "../components/AiFidelity.jsx";
 import { useCallback, useContext, useEffect, useMemo, useState } from "preact/hooks";
 import { Ctx } from "../app.jsx";
 import { Card, Empty, Verdict, Risk, TypeChips, CopyButton, ErrorNote, EntityCell, InvestigateButton, useAsync } from "../components/basic.jsx";
@@ -250,6 +251,7 @@ export function InvestigateView() {
         </Card>
 
         {addressOf(r) && <AllowlistBanner ip={addressOf(r)} />}
+        {addressOf(r) && <AiFidelityCard ip={addressOf(r)} />}
         <IpMetrics r={r} />
         {addressOf(r) && <ContextPanel ip={addressOf(r)} />}
         {(addressOf(r) || r.kind === "cidr") && <IpTimelapse r={r} />}

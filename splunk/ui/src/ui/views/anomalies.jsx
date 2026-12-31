@@ -61,6 +61,8 @@ export function AnomaliesView() {
   const [scope, setScope] = useState(init.scope || "anomalies");
   const [exec, setExec] = useState(init.exec || "");
   const [tier, setTier] = useState(init.tier || "");
+  // the Overview's reaction-pattern line: the sessions whose reaction-to-failures family fired
+  const [react, setReact] = useState(init.react || "");
   const [type, setType] = useState(init.type || "");
   const [verdict, setVerdict] = useState(init.verdict || "");
   const [kind, setKind] = useState("");
@@ -88,8 +90,8 @@ export function AnomaliesView() {
 
   const filter = useMemo(() => ({ scope, type: type || null, verdict: verdict || null, kind: kind || null, pattern: pattern || null,
     campaign: campaign || null, cisa: cisa || null, exec: exec || null, tier: tier || null, text: text.trim() || null,
-    ...(alInfo ? { allowlisted: showAl ? "show" : "hide" } : {}) }),
-  [scope, type, verdict, kind, pattern, campaign, cisa, exec, tier, text, !!alInfo, showAl]);
+    ...(react ? { react } : {}), ...(alInfo ? { allowlisted: showAl ? "show" : "hide" } : {}) }),
+  [scope, type, verdict, kind, pattern, campaign, cisa, exec, tier, text, react, !!alInfo, showAl]);
   const queryKey = `${run?.runId}|${JSON.stringify(filter)}|${sort.key}:${sort.dir}|al${alGen}`;
   const fetchPage = useCallback((offset, limit) => api.q("anomalies", { sort, filter, offset, limit }), [queryKey]);
   const [total, setTotal] = useState(null);
@@ -151,6 +153,7 @@ export function AnomaliesView() {
             <option value="">Any execution</option>
             {EXEC_FILTERS.map((v) => { const n = (f.exec || []).find(([k]) => k === v)?.[1]; return <option key={v} value={v}>{v === "unknown" ? "Unknown only" : EXEC_LABEL[v]}{n !== undefined ? ` (${fmtNum(n)})` : ""}</option>; })}
           </select>}
+          {react && <span class="wp-tag own wp-chip" data-testid="anom-react-chip">reaction pattern: {react.replace("_", " ")} <button class="wp-iconbtn x" type="button" aria-label="Clear the reaction-pattern filter" onClick={() => setReact("")}>{"\u2715"}</button></span>}
           <input class="wp-input" type="search" placeholder="Filter entity, session, signal" value={text} onInput={(e) => setText(e.target.value)} style={{ flex: "1 1 160px" }} aria-label="Filter text" />
         </div>
         <VirtualTable columns={columns} fetchPage={fetchPage} queryKey={queryKey} sort={sort} onSort={setSort} height={620} freeze={2}

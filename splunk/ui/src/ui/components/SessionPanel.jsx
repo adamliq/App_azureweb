@@ -8,6 +8,7 @@ import { sigLabel, stageLabel, fullChainLabel, OUTCOME_LABEL, AXIS_NOTE, EXEC_NO
   EXEC_LABEL, AI_LABEL, UNKNOWN_REASON_LABEL, TIER_LABEL, CLAIMS_NOTE, CLASSIFY_NOTE, claimsText, tcInputLabel } from "../labels.js";
 import { rawEventsSpl } from "../env.js";
 import { CisaBadge, CisaSection } from "./CisaBadge.jsx";
+import { ReactionBlock } from "./AiFidelity.jsx";
 
 function Neighbours({ title, hits, onOpen }) {
   if (!hits?.length) return <div class="wp-small wp-muted">{title}: none</div>;
@@ -90,6 +91,7 @@ function Classification({ c }) {
           {l.missing?.length > 0 && <div class="wp-small wp-muted">Not measured: {l.missing.map((m) => `${m.field} (${m.reason})`).join(", ")}</div>}
           <div class="wp-small wp-muted">{l.caveat}</div>
         </details>))}
+      {ex.react && <ReactionBlock rx={ex.react} corroborators={(ex.labels || []).find((l) => l.label === "ai_suspected")?.evidence?.filter((e) => e?.k === "corroborator").map((e) => e.v) || []} />}
       {ex.claims?.length > 0 && <div class="wp-claims wp-small" data-testid="session-claims" title={CLAIMS_NOTE}>
         <span class="wp-muted">Client claims (not attribution evidence):</span> {claimsText(ex.claims)}</div>}
     </>

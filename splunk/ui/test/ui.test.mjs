@@ -53,7 +53,9 @@ async function jsx() {
     `export { chartCaption } from ${src("ui/views/assets.jsx")};`,
     `export { assetTime, multiDayOf } from ${src("ui/components/AssetDetail.jsx")};`,
     `export { hostChipText } from ${src("ui/views/investigate.jsx")};`,
-    `export { resourceNote } from ${src("ui/views/ips.jsx")};`,
+    `export { resourceNote, hifiNoteText, whyTitle } from ${src("ui/views/ips.jsx")};`,
+    `export { aifHeader, hifiLine } from ${src("ui/components/AiFidelity.jsx")};`,
+    `export { reactLine } from ${src("ui/views/overview.jsx")};`,
     `export { parseHash, hashOf, esMarksPref, setEsMarksPref } from ${src("ui/app.jsx")};`,
     `export { esTipText } from ${src("ui/views/assets.jsx")};`,
     `export { NotableLinks } from ${src("ui/components/ContextPanel.jsx")};`,
@@ -1391,4 +1393,93 @@ test("the #graph hash: parseHash validates it, hashOf writes the view's state, a
   assert.equal(parseHash(h).tl, "203.0.113.150");
   setGraphPref(null);
   assert.equal(hashOf("graph", {}), "#graph");
+});
+
+test("High fidelity and AI fidelity in the app: the preset, the columns, the exports, the card, the session lines (DESIGN.md 30)", async () => {
+  const { ipColumns, hifiNoteText, whyTitle, aifHeader, hifiLine, reactLine } = await jsx();
+  const { exportHifi, evaluate } = await import("../src/engine/hifi.js");
+  const { aiFidelityCell, reactLines, IP_FILTERS: F } = await import("../src/ui/labels.js");
+  const { IPS_FILTERS } = await import("../src/ui/model/ips.js");
+  const { VIEW_QUERIES } = await import("../src/ui/model/api.js");
+  const m = M();
+  const r = m.r;
+  // the preset is a Show filter of the view and of the model; the three queries are view queries the worker answers too
+  assert.ok(F.some(([k, l]) => k === "hifi" && l === "High fidelity") && IPS_FILTERS.includes("hifi"));
+  for (const q of ["ipsHifi", "ipsHifiExport", "ipAiFidelity"]) assert.ok(VIEW_QUERIES.includes(q), q);
+  assert.match(readFileSync(join(UI, "src", "engine", "index.js"), "utf8"), /VIEW_METHODS = \[[^\]]*"ipsHifi", "ipsHifiExport", "ipAiFidelity"/);
+  const page = m.ips({ filter: "hifi", limit: 5000 });
+  assert.deepEqual(page.rows.map((x) => x.ip), ["203.0.113.150"]);
+  assert.deepEqual(page.rows[0].hifi.families, ["telemetry", "web"]);
+  assert.equal(page.rows[0].hifi.blocklist, "yes");
+  // AND with the other filters
+  assert.equal(m.ips({ filter: "hifi", q: "198.51.100.160", limit: 5000 }).total, 0);
+  assert.equal(m.ips({ filter: "hifi", q: "203.0.113.150", limit: 5000 }).total, 1);
+  // other filters carry no hifi block; every row of the demo has the reaction block (IPS v5)
+  assert.ok(!("hifi" in m.ips({ limit: 1 }).rows[0]));
+  const s = m.ipsSummary();
+  assert.equal(s.react, true);
+  const h = m.ipsHifi();
+  const ev = evaluate(r, null, { hifi_min_families: 2, hifi_web_min_signals: 2 });
+  assert.equal(h.n, 1); assert.equal(h.near, ev.near); assert.equal(h.considered, ev.considered); assert.equal(h.hidden, 0);
+  assert.equal(hifiNoteText(h), `1 of ${ev.considered} listed addresses have at least two independent strong signal families (${ev.near} have one). Allow-listed addresses without a conflict are hidden.`);
+  // the exports: engine bytes, run id in the file names only, a count (no address) for the toast
+  for (const f of ["csv", "txt", "lookup"]) {
+    const x = m.ipsHifiExport({ format: f });
+    assert.equal(x.text, exportHifi(ev.rows, f, { run: "demo", window_end: r.window.end }), f);
+    assert.equal(x.count, 1);
+  }
+  assert.equal(m.ipsHifiExport({ format: "txt" }).text, "203.0.113.150\n");
+  assert.equal(m.ipsHifiExport({ format: "csv" }).name, "demo.hifi_ips.csv");
+  assert.equal(m.ipsHifiExport({ format: "txt" }).name, "demo.hifi_ips.txt");
+  assert.equal(m.ipsHifiExport({ format: "lookup" }).name, "webprint_hifi_ips.csv");
+  assert.match(m.ipsHifiExport({ format: "lookup" }).text, /^ip,webprint_hifi,webprint_families,/);
+  // zero rows (a report whose rows cannot qualify): disabled exports, header-only files
+  const none = new ReportModel({ ...r, anomalies: [], ips: { ...r.ips, rows: r.ips.rows.map((x) => ({ ...x, verdict: null })) } }, { runId: "none" });
+  assert.equal(none.ipsHifi().n, 0);
+  assert.equal(none.ipsHifiExport({ format: "txt" }).text, "");
+  assert.equal(none.ipsHifiExport({ format: "txt" }).count, 0);
+  assert.equal(none.ipsHifiExport({ format: "csv" }).text.split("\r\n").length, 2);
+  // the columns: AI fidelity in every filter when the report has the block, Why with the preset
+  const keys = (o) => ipColumns(null, s.data, null, null, o).map((c) => c.key);
+  assert.ok(!keys({}).includes("aifid") && !keys({}).includes("hifi"));
+  assert.ok(keys({ aifid: true }).includes("aifid"));
+  assert.deepEqual(keys({ aifid: true, why: true }).filter((k) => k === "hifi" || k === "aifid"), ["hifi", "aifid"]);
+  assert.match(whyTitle(page.rows[0].hifi), /^Post-compromise telemetry: .*\nWeb attack evidence: .*\nNote: CISA hits in client-written categories \(string, ua\)/s);
+  assert.match(whyTitle(page.rows[0].hifi), /IP list: on the IP list$/);
+  const r160 = m.ipRow({ ip: "198.51.100.160" }).row;
+  assert.equal(aiFidelityCell(r160).text, "unconfirmed \u00b7 3/3 signals");
+  assert.match(aiFidelityCell(r160).title, /not proof of AI involvement$/);
+  assert.equal(aiFidelityCell({ classify: { ai: "suspected", react: { sessions: 1, fired: { think: 1 } } } }, "low").text, "suspected \u00b7 low");
+  assert.equal(aiFidelityCell({ classify: { ai: "unconfirmed", react: { sessions: 0, fired: {} } } }).text, "\u2013");
+  assert.equal(aiFidelityCell({ classify: { ai: "unconfirmed" } }), null);
+  // the sort: state, then the fired count
+  const top = m.ips({ sort: { key: "aifid", dir: "desc" }, limit: 20 }).rows;
+  const nf = (x) => ["think", "rephrase", "follow"].filter((k) => x.classify.react.fired[k] > 0).length;
+  assert.equal(nf(top[0]), 3);
+  for (let i = 1; i < top.length; i++) assert.ok(nf(top[i - 1]) >= nf(top[i]));
+  // Investigate's card
+  const c160 = m.ipAiFidelity({ ip: "198.51.100.160" });
+  assert.equal(c160.listed, true);
+  assert.equal(aifHeader(c160.reasons), "AI involvement unconfirmed \u00b7 highest reachable from web logs: medium");
+  assert.deepEqual(c160.reasons.fired.map((x) => x.id), ["think", "rephrase", "follow"]);
+  assert.ok(c160.reasons.missing.some((x) => x.id === "no_host_telemetry"));
+  assert.match(hifiLine(c160.hifi), /^Does not qualify: [01] of 2 families/);
+  const c150 = m.ipAiFidelity({ ip: "203.0.113.150" });
+  assert.equal(hifiLine(c150.hifi), "Qualifies: telemetry, web");
+  assert.ok(c150.hifi.notes.some((n) => /client-written categories \(string, ua\)/.test(n)));
+  assert.equal(m.ipAiFidelity({ ip: "192.0.2.255" }).listed, false);
+  // the session lines and the Overview line: counts, seconds and shares, no address
+  const a = r.anomalies.find((x) => x.entity === "ip:203.0.113.150" && x.classification?.execution?.react?.family === "fired");
+  const lines = reactLines(a.classification.execution.react);
+  assert.deepEqual(lines.map((l) => [l.id, l.word]), [["think", "fired"], ["rephrase", "fired"], ["follow", "fired"]]);
+  assert.match(lines[0].text, /^Paused 0\.68 s \(median, 74 WAF blocks or 403s; 73% in 1\u201310 s; CV 0\.712\); 83% of 66 reactions to successes under 1 s$/);
+  assert.equal(lines[1].text, "Rephrased 16 of 35 blocked attempts on 5 routes (12 re-encodings, 0 replays)");
+  assert.equal(lines[2].text, "Added a new parameter after 6 of 6 revisited request-shape errors (52 errors)");
+  const IP = /\b\d{1,3}(?:\.\d{1,3}){3}\b/;
+  for (const l of lines) assert.doesNotMatch(l.text, IP);
+  assert.equal(reactLine(r.classify.counts.react), `Reaction pattern: ${r.classify.counts.react.family} of ${r.classify.counts.react.assessed} assessed sessions (pause ${r.classify.counts.react.think}, rephrase ${r.classify.counts.react.rephrase}, follow ${r.classify.counts.react.follow}); raised AI suspicion in ${r.classify.counts.react.raised}`);
+  // the Overview link filters Anomalies to the sessions whose family fired
+  const fired = m.anomalies({ filter: { react: "fired" }, limit: 5000 });
+  assert.equal(fired.total, r.anomalies.filter((x) => x.classification?.execution?.react?.family === "fired").length);
+  assert.ok(fired.total > 0);
 });

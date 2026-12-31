@@ -10,14 +10,15 @@ import { ctxWant, ctxSortKey, ctxOf, ctxSummary } from "./context.js";
 import { strictIp, stepFor, allowedSteps, fromEngine, fromSessions, outcomeByBucket, rebin, thinOf, TL_CAPS, DENSE_COLS,
   EXEC_BITS, TIERS } from "./timeline.js";
 import { hasAllowlist, markOf, alMode, alPasses, allowlistInfo } from "./allowlist.js";
+import { hifiOf, aiConfOf } from "./hifi.js";
 
 const cmpStr = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const num = (x) => (typeof x === "number" && Number.isFinite(x) ? x : null);
 const VERDICT_RANK = { likely_malicious: 3, suspicious: 2, benign: 1 };
 // a null baseline (not compared: a targeted run without a baseline, splunk/DESIGN.md 22.12) ranks 0
 export const BASELINE_RANK = { new: 3, new_in_known_net: 2, returning: 1 };
-export const IPS_SORT_KEYS = ["risk", "ip", "verdict", "requests", "days", "baseline", "assets", "types", "ttb", "bytes", "first_seen", "cisa", "es"];
-export const IPS_FILTERS = ["all", "anomalous", "malicious", "new", "sab", "direct", "cisa"];
+export const IPS_SORT_KEYS = ["risk", "ip", "verdict", "requests", "days", "baseline", "assets", "types", "ttb", "bytes", "first_seen", "cisa", "es", "aifid", "hifi"];
+export const IPS_FILTERS = ["all", "anomalous", "malicious", "new", "sab", "direct", "cisa", "hifi"];
 const MAX_PAGE = 5000;
 
 /** The `ips` block of a report, or null when it has none (an older report). */
@@ -44,6 +45,14 @@ function haystack(row) {
   return parts.filter(Boolean).join("\n").toLowerCase();
 }
 
+const AI_RANK = { unconfirmed: 0, suspected: 1, confirmed: 2 };
+/** The AI fidelity sort value: the AI state, then the number of fired reaction sub-signals; -1 without the block */
+const aifidRank = (x) => {
+  const rx = x.classify?.react;
+  if (!rx || typeof rx !== "object") return -1;
+  const n = ["think", "rephrase", "follow"].filter((k) => (rx.fired?.[k] || 0) > 0).length;
+  return (AI_RANK[x.classify.ai] ?? 0) * 10 + n;
+};
 const EXEC_RANK = { unknown: 0, interactive: 1, mixed: 2, scripted: 3, adaptive: 4, ai_suspected: 5, ai_confirmed: 6 };
 const SORT_VAL = {
   risk: (x) => (num(x.max_risk) ?? -1), ip: (x) => x.ip, verdict: (x) => VERDICT_RANK[x.verdict] || 0,
@@ -57,6 +66,8 @@ const SORT_VAL = {
   r24h: (x) => x.classify?.r24h_max ?? -1, resumed: (x) => x.classify?.resumed ?? -1,
   // the ES context key (open, notables, threat matches, risk): only when the user sorts by it (UX4)
   es: (x) => ctxSortKey(x),
+  // the AI fidelity column (DESIGN.md 30): state, then fired reaction sub-signals; the Why column: family count
+  aifid: aifidRank, hifi: (x) => x.hifi?.families?.length ?? 0,
 };
 
 const cmpVal = (a, b) => {
@@ -91,17 +102,20 @@ function cutRowsOn(r, ri) {
  */
 export function ipsPage(r, { filter = "all", cisa = null, q = "", attack = null, subscription = null, resource_group = null,
   resource = null, resource_blocked = false, resource_row = null, ip = null, es = null, es_src = false, es_hide_ti_only = true,
-  allowlisted = "hide", sort = { key: "risk", dir: "desc" }, offset = 0, limit = 200 } = {}) {
+  allowlisted = "hide", sort = { key: "risk", dir: "desc" }, offset = 0, limit = 200 } = {}, hifiOpts = null) {
   const ips = ipsBlock(r);
   if (!ips) return { available: false, total: 0, offset: 0, rows: [], rowsTotal: 0, rowsKept: 0, other: null };
   const text = String(q || "").trim().toLowerCase();
   const cut = resource ? cutRowsOn(r, resource_row) : null;
   const context = es && es !== "any" ? ctxOf(r) : null;
   const esOpt = { srcOnly: !!es_src, hideTiOnly: es_hide_ti_only !== false, context };
+  // the High-fidelity preset (DESIGN.md 30): the selection over every row with the allow-listed
+  // ones kept ("show"); the allow-list mode below hides the suppressed ones as in every filter
+  const hf = filter === "hifi" ? hifiOf(r, { ...(hifiOpts || {}), allowlisted: "show" }) : null;
   const want = {
     all: () => true, anomalous: (x) => x.anomalies > 0, malicious: (x) => x.verdict === "likely_malicious",
     new: (x) => x.baseline === "new", sab: (x) => (x.success_after_block || 0) > 0, direct: (x) => !!x.direct_to_origin,
-    cisa: (x) => x.cisa != null,
+    cisa: (x) => x.cisa != null, hifi: (x) => hf.byIp.has(x.ip),
   }[filter] || (() => true);
   let rows = ips.rows.filter((x) => x && typeof x.ip === "string" && want(x)
     && (!cisa || cisaWant(x.cisa, cisa))
@@ -116,6 +130,7 @@ export function ipsPage(r, { filter = "all", cisa = null, q = "", attack = null,
   const alm = alMode(r, allowlisted);
   const al = hasAllowlist(r);
   if (al) rows = rows.filter((x) => alPasses(markOf(x, { row: true }), alm));
+  if (hf) rows = rows.map((x) => { const h = hf.byIp.get(x.ip); return { ...x, hifi: { families: h.families, reasons: h.reasons, notes: h.notes, blocklist: h.blocklist } }; });
   const key = Object.hasOwn(SORT_VAL, sort?.key) ? sort.key : "risk";
   const val = SORT_VAL[key];
   const sign = sort?.dir === "asc" ? 1 : -1;
@@ -133,6 +148,9 @@ export function ipsPage(r, { filter = "all", cisa = null, q = "", attack = null,
   // the ES column's title lists the address's top rules: its report.context.ips entry rides along
   const cx = ctxOf(r);
   if (cx && cx.ips && typeof cx.ips === "object") page = page.map((x) => (x.ctx && cx.ips[x.ip] ? { ...x, ctx_ips: cx.ips[x.ip] } : x));
+  // the AI fidelity cell's confidence word of a suspected (or recorded) address
+  const conf = page.some((x) => x.classify?.ai === "suspected" || x.classify?.ai === "confirmed") ? aiConfOf(r) : null;
+  if (conf) page = page.map((x) => (conf.has(x.ip) && x.classify?.ai !== "unconfirmed" ? { ...x, ai_conf: conf.get(x.ip) } : x));
   return { available: true, total: rows.length, offset: o, rows: page,
     rowsTotal: ips.rows_total ?? null, rowsKept: ips.rows_kept ?? ips.rows.length, other: ips.other || null };
 }
@@ -178,6 +196,8 @@ export function ipsSummary(r) {
     cisaStatus: r.cisa && typeof r.cisa === "object" ? r.cisa.status ?? null : null,
     // Splunk context (design ctx 11.1): null without report.context
     context: ctxOf(r) ? ctxSummary(r) : null,
+    // reaction to failures per address (IPS v5): the AI fidelity column; false in an older report
+    react: rows.some((x) => x?.classify?.react && typeof x.classify.react === "object"),
     // the IP allow-list: only with an applied list (the summary of a report without one is unchanged)
     ...(al ? { allowlist: allowlistInfo(r) } : {}),
   };

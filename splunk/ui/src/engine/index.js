@@ -699,6 +699,8 @@ export class EngineSession {
     const label = tgt ? `IP ${tgt.query.join(", ")}${cold ? " (no baseline)" : ""}` : `detect ${this.seq}`;
     const model = new ReportModel(report, { runId, label, source: "engine", readOnly: false });
     model.alThreat = tiEff;
+    // the High-fidelity IP list leaves out trusted proxies, allow_cidrs and Front Door back ends (R17)
+    model.hifiNets = { trusted_proxies: [...(st.cfg.trusted_proxies || [])], allow_cidrs: [...(st.cfg.allow_cidrs || [])], afd_backend: [...(st.cfg.afd_backend || [])] };
     this.runs.set(runId, model);
     this.current = runId;
     const s = model.summary();
@@ -933,7 +935,7 @@ function coverage(entries) {
   return { v4, v6: v6 <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(v6) : `2^${v6.toString(2).length - 1}+`, broad };
 }
 
-const VIEW_METHODS = ["overview", "anomalies", "facets", "session", "explain", "patterns", "campaigns", "graph", "vectors", "prompt", "lookup", "ips", "ipsSummary", "ipRow", "ipRows", "ipTimeline", "graphFacets", "assets", "ctxSummary", "ctxLists", "ctxPanel", "ctxAssetMarks", "allowlistInfo", "allowlistOf", "allowlistPreviewIp"];
+const VIEW_METHODS = ["overview", "anomalies", "facets", "session", "explain", "patterns", "campaigns", "graph", "vectors", "prompt", "lookup", "ips", "ipsSummary", "ipRow", "ipRows", "ipTimeline", "graphFacets", "assets", "ctxSummary", "ctxLists", "ctxPanel", "ctxAssetMarks", "allowlistInfo", "allowlistOf", "allowlistPreviewIp", "ipsHifi", "ipsHifiExport", "ipAiFidelity"];
 
 /** The engine-worker methods (worker/host.js registerMethods): fn(args, host, {signal}) */
 export function engineMethods() {

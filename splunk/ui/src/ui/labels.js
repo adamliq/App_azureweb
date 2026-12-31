@@ -259,7 +259,85 @@ export const WAF_LABEL = { block: "Blocked", detect: "Block rule in detection mo
 export const ASSET_KIND_LABEL = { host: "host", api: "API", app: "site", origin: "origin", device: "device" };
 export const RES_TYPE_LABEL = { frontdoor: "Front Door", waf: "WAF policy", apim: "API Management", appservice: "App Service" };
 export const IP_FILTERS = [["all", "All"], ["anomalous", "Anomalous"], ["malicious", "Likely malicious"], ["new", "New"],
-  ["sab", "2xx/3xx after a block"], ["direct", "Direct to origin"], ["cisa", "CISA IOC"]];
+  ["sab", "2xx/3xx after a block"], ["direct", "Direct to origin"], ["cisa", "CISA IOC"], ["hifi", "High fidelity"]];
+
+// High-fidelity Threat IPs and the per-IP AI fidelity (DESIGN.md 30, splunk/DESIGN.md 28). The
+// family names are the engine's (engine/hifi.js FAMILY_NAME); the chips carry the short word.
+export const HIFI_FAMILY_SHORT = { listed: "listed", telemetry: "telemetry", web: "web" };
+export const HIFI_NOTE = "High fidelity: at least two independent strong evidence families (external listing, post-compromise telemetry, web attack evidence). A prioritisation, not proof of compromise; the AI state is never a criterion.";
+export const HIFI_EXPORTS = [["csv", "CSV", "Every qualifying address with its families and reasons (CSV)"],
+  ["txt", "IP list (.txt)", "One address per line, block-list ready: allow-listed, shared, private and trusted addresses are left out"],
+  ["lookup", "Splunk lookup (.csv)", "webprint_hifi_ips.csv for Settings > Lookups > Lookup table files; the app writes nothing to Splunk"]];
+export const BLOCKLIST_LABEL = { yes: "on the IP list", not_single: "not a single address", non_global: "not a public address",
+  trusted: "a trusted proxy, allow-listed range or Front Door back end", allowlisted: "allow-listed", shared_egress: "shared egress (CISA)",
+  multi_client: "several clients share it (NAT, proxy)" };
+/** Reaction to failures (design 2.5): the three sub-signals */
+export const REACT_SUB_LABEL = { think: "Pause after failures", rephrase: "Rephrased after a WAF block", follow: "Followed an error" };
+export const REACT_SUB_NOTE = {
+  think: "LLM-like pause band (1\u201310 s) after WAF blocks and errors, against fast reactions to successes. People pause longer and less regularly; scripts react in under a second.",
+  rephrase: "After a WAF block, the next attack attempt is rewritten in its character shape, not only re-encoded, repeated or replayed.",
+  follow: "After a request-shape error (400, 405, 411, 412, 415, 422), the next request on the route keeps its parameters and adds one to three new names. The response text is never logged, so this approximates \u201ctried the parameter the error named\u201d.",
+};
+export const REACT_STATE_WORD = { fired: "fired", not_fired: "not fired", band: "not fired", contra: "contradicted", missing: "missing" };
+export const REACT_NOTE = "observed client behaviour; not proof of AI involvement";
+export const AIFID_TOOLING_LINE = "AI tooling recorded needs host telemetry (Defender) joined to the campaign.";
+export const REACT_CONTRA_TEXT = { script: "reactions under 1 s: a script's pace", fixed: "a fixed sleep between requests (low variation)",
+  human: "long, irregular pauses: a person's pace", backoff: "exponential backoff: a retry library",
+  replay: "the same payloads replayed across routes: a payload list", mining: "many new parameter names after successes: parameter mining",
+  interactive: "the session's timing is interactive (human-like)" };
+const REACT_POOL = { block: "WAF blocks or 403s", error: "404s and other request errors", both: "failures" };
+const rnum = (v, d = 2) => (typeof v === "number" && Number.isFinite(v) ? String(Math.round(v * 10 ** d) / 10 ** d) : "n/a");
+const rpct = (v) => (typeof v === "number" && Number.isFinite(v) ? `${Math.round(v * 100)}%` : "n/a");
+const rcnt = (v) => (typeof v === "number" && Number.isFinite(v) ? v.toLocaleString("en-US") : "0");
+/** One session's reaction block (classification.execution.react) as three evidence lines:
+ * [{id, label, state, word, text}]. Counts, seconds and shares only (no value of a request). */
+export function reactLines(rx, missingText = null) {
+  if (!rx || typeof rx !== "object") return [];
+  const out = [];
+  for (const id of ["think", "rephrase", "follow"]) {
+    const x = rx[id];
+    if (!x || typeof x !== "object") continue;
+    const st = x.state || "missing";
+    let text;
+    if (st === "contra") text = REACT_CONTRA_TEXT[x.reason] || "contradicted";
+    else if (st === "missing") text = (x.missing || []).map((c) => (missingText ? missingText(c, rx) : c)).join("; ") || "not measured";
+    else if (id === "think") {
+      text = `Paused ${rnum(x.median_s)} s (median, ${rcnt(x.n)} ${REACT_POOL[x.pool] || "failures"}; ${rpct(x.llm_share)} in 1\u201310 s; CV ${rnum(x.cv, 3)})`
+        + (x.ok_n ? `; ${rpct(x.ok_fast_share)} of ${rcnt(x.ok_n)} reactions to successes under 1 s` : "")
+        + (st === "band" ? (x.reason === "pauses_after_successes" ? "; but also after successes" : "; too few successes to compare") : "");
+    } else if (id === "rephrase") {
+      text = x.basis === "waf_rule_shift" ? `The WAF rule changed within the rule group on ${rcnt(x.rule_shift)} of ${rcnt(x.after_block)} blocked retries`
+        : `Rephrased ${rcnt(x.rephrased)} of ${rcnt(x.after_block)} blocked attempts on ${rcnt(x.routes)} routes (${rcnt(x.reencoded)} re-encodings, ${rcnt(x.replayed)} replays)`;
+    } else {
+      text = `Added a new parameter after ${rcnt(x.follows)} of ${rcnt(x.revisited)} revisited request-shape errors (${rcnt(x.shape_errors)} errors)`;
+    }
+    out.push({ id, label: REACT_SUB_LABEL[id], state: st, word: REACT_STATE_WORD[st] || st, text });
+  }
+  return out;
+}
+/** The Threat IPs "AI fidelity" cell of an address row: {text, title, rank} or null (no react block) */
+export function aiFidelityCell(row, conf = null) {
+  const cl = row?.classify;
+  if (!cl || typeof cl !== "object" || !cl.react || typeof cl.react !== "object") return null;
+  const rx = cl.react;
+  const ai = cl.ai || "unconfirmed";
+  const fired = ["think", "rephrase", "follow"].filter((k) => (rx.fired?.[k] || 0) > 0);
+  const n = fired.length;
+  const word = { unconfirmed: "unconfirmed", suspected: "suspected", confirmed: "tooling recorded" }[ai] || ai;
+  const rank = ({ unconfirmed: 0, suspected: 1, confirmed: 2 }[ai] ?? 0) * 10 + n;
+  const contra = Object.entries(rx.contra || {}).filter(([, v]) => v > 0).map(([k]) => k);
+  const parts = [`${AI_LABEL[ai] || ai}${conf ? ` (${conf})` : ""}`];
+  if (!rx.sessions) parts.push("reaction to failures: no session assessed");
+  else {
+    parts.push(`reaction to failures in ${rx.sessions} assessed session(s): ${n ? fired.map((k) => REACT_SUB_LABEL[k].toLowerCase()).join(", ") : "no signal fired"}`);
+    if (contra.length) parts.push(`contradicted: ${contra.join(", ")}`);
+    if (rx.missing?.length) parts.push(`missing: ${rx.missing.join(", ")}`);
+  }
+  parts.push(REACT_NOTE);
+  if (ai !== "unconfirmed") return { text: `${word}${conf ? ` \u00b7 ${conf}` : ""}`, title: parts.join("; "), rank };
+  if (!rx.sessions) return { text: "\u2013", title: parts.join("; "), rank: -1 };
+  return { text: `${word} \u00b7 ${n}/3 signals`, title: parts.join("; "), rank };
+}
 
 // CISA rule indicators (splunk/DESIGN.md 24, design 11.5-11.7). The badge reads strength first
 // (strong red, medium amber, weak grey), then how the address relates to a listed IP: "@" when
