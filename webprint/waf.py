@@ -58,6 +58,7 @@ class WafHit(NamedTuple):
                                #   Gateway); a WAF-only request takes it as its category
     qpol: int = 0              # repeated parameter names / payload numbers of the requestUri
     pstat: int = 0             #   query (route.query_pollution / payload_shape4; design 0.1.7)
+    marks: str = ""            # worker IDs / name tokens of the requestUri (marks.web_marks)
 
 
 class WafVerdict(NamedTuple):

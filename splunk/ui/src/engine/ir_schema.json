@@ -25,7 +25,9 @@
   "kv",
   "aad_audit",
   "aad_signin",
-  "graph"
+  "graph",
+  "aks_audit",
+  "dns"
  ],
  "extras": {
   "aad_audit": {
@@ -302,6 +304,279 @@
      "name": "userAgent",
      "spellings": [
       "userAgent"
+     ]
+    }
+   ]
+  },
+  "aks_audit": {
+   "category": "kube-audit-admin",
+   "slots": [
+    {
+     "level": "p",
+     "lookup": "exact",
+     "name": "Timestamp",
+     "spellings": [
+      "Timestamp"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "exact",
+     "name": "timeGenerated",
+     "spellings": [
+      "timeGenerated"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "exact",
+     "name": "TimeGenerated",
+     "spellings": [
+      "TimeGenerated"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "exact",
+     "name": "createdDateTime",
+     "spellings": [
+      "createdDateTime"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "exact",
+     "name": "activityDateTime",
+     "spellings": [
+      "activityDateTime"
+     ]
+    },
+    {
+     "level": "r",
+     "lookup": "exact",
+     "name": "time",
+     "spellings": [
+      "time"
+     ]
+    },
+    {
+     "level": "r",
+     "lookup": "exact",
+     "name": "Time",
+     "spellings": [
+      "Time"
+     ]
+    },
+    {
+     "level": "r",
+     "lookup": "exact",
+     "name": "TimeGenerated",
+     "spellings": [
+      "TimeGenerated"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "get",
+     "name": "log",
+     "spellings": [
+      "log"
+     ],
+     "type": "akslog"
+    },
+    {
+     "level": "r",
+     "lookup": "exact",
+     "name": "log_s",
+     "spellings": [
+      "log_s"
+     ],
+     "type": "akslog"
+    },
+    {
+     "level": "r",
+     "lookup": "get",
+     "name": "ObjectRef",
+     "spellings": [
+      "ObjectRef"
+     ],
+     "type": "aksref"
+    },
+    {
+     "level": "r",
+     "lookup": "get",
+     "name": "Verb",
+     "spellings": [
+      "Verb"
+     ]
+    },
+    {
+     "level": "r",
+     "lookup": "get",
+     "name": "User",
+     "spellings": [
+      "User"
+     ],
+     "type": "aksuser"
+    },
+    {
+     "level": "r",
+     "lookup": "get",
+     "name": "SourceIps",
+     "spellings": [
+      "SourceIps"
+     ],
+     "type": "first"
+    },
+    {
+     "level": "r",
+     "lookup": "get",
+     "name": "RequestUri",
+     "spellings": [
+      "RequestUri"
+     ],
+     "type": "path"
+    },
+    {
+     "level": "r",
+     "lookup": "get",
+     "name": "ResponseStatus",
+     "spellings": [
+      "ResponseStatus"
+     ],
+     "type": "aksstatus"
+    },
+    {
+     "level": "r",
+     "lookup": "get",
+     "name": "AuditId",
+     "spellings": [
+      "AuditId"
+     ]
+    }
+   ]
+  },
+  "dns": {
+   "category": "DNSQueryLogs",
+   "slots": [
+    {
+     "level": "p",
+     "lookup": "exact",
+     "name": "Timestamp",
+     "spellings": [
+      "Timestamp"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "exact",
+     "name": "timeGenerated",
+     "spellings": [
+      "timeGenerated"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "exact",
+     "name": "TimeGenerated",
+     "spellings": [
+      "TimeGenerated"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "exact",
+     "name": "createdDateTime",
+     "spellings": [
+      "createdDateTime"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "exact",
+     "name": "activityDateTime",
+     "spellings": [
+      "activityDateTime"
+     ]
+    },
+    {
+     "level": "r",
+     "lookup": "exact",
+     "name": "time",
+     "spellings": [
+      "time"
+     ]
+    },
+    {
+     "level": "r",
+     "lookup": "exact",
+     "name": "Time",
+     "spellings": [
+      "Time"
+     ]
+    },
+    {
+     "level": "r",
+     "lookup": "exact",
+     "name": "TimeGenerated",
+     "spellings": [
+      "TimeGenerated"
+     ]
+    },
+    {
+     "level": "r",
+     "lookup": "get",
+     "name": "QueryName",
+     "spellings": [
+      "QueryName"
+     ]
+    },
+    {
+     "level": "r",
+     "lookup": "get",
+     "name": "QueryType",
+     "spellings": [
+      "QueryType"
+     ]
+    },
+    {
+     "level": "r",
+     "lookup": "get",
+     "name": "ResponseCode",
+     "spellings": [
+      "ResponseCode"
+     ]
+    },
+    {
+     "level": "r",
+     "lookup": "get",
+     "name": "SourceIpAddress",
+     "spellings": [
+      "SourceIpAddress"
+     ]
+    },
+    {
+     "level": "r",
+     "lookup": "get",
+     "name": "SourceIp",
+     "spellings": [
+      "SourceIp"
+     ]
+    },
+    {
+     "level": "r",
+     "lookup": "exact",
+     "name": "msg_s",
+     "spellings": [
+      "msg_s"
+     ]
+    },
+    {
+     "level": "r",
+     "lookup": "get",
+     "name": "QueryId",
+     "spellings": [
+      "QueryId"
      ]
     }
    ]
@@ -716,6 +991,22 @@
      "spellings": [
       "AccountName"
      ]
+    },
+    {
+     "level": "p",
+     "lookup": "get",
+     "name": "FolderPath",
+     "spellings": [
+      "FolderPath"
+     ]
+    },
+    {
+     "level": "p",
+     "lookup": "get",
+     "name": "InitiatingProcessCommandLine",
+     "spellings": [
+      "InitiatingProcessCommandLine"
+     ]
     }
    ]
   }
@@ -763,6 +1054,8 @@
   "referer"
  ],
  "known_differences": {
+  "parse_stats.extras_rejected_aks": "AKS audit rows whose object and request fields fail the marks gate never leave Splunk (design 0.1.7 7.4, R14); raw.records - ir.records also counts them",
+  "parse_stats.extras_rejected_dns": "the same for DNS query rows",
   "parse_stats.records": "records of categories outside the IR never reach the IR (the raw-term prefilter and the category filter drop them in Splunk); raw.records - ir.records == raw.skipped_category",
   "parse_stats.skipped_category": "the same records",
   "parse_stats.string_properties": "the IR has no properties object to count"
@@ -772,12 +1065,18 @@
  "slots": 30,
  "time_slots": 8,
  "types": {
+  "akslog": "an AKS audit event reduced to auditID, verb, requestURI (no query), stageTimestamp, requestReceivedTimestamp, objectRef {name, namespace, resource}, user {username}, sourceIPs [first], responseStatus {code}; every key present (null when absent); JSON, parsed",
+  "aksref": "{name, namespace, resource} of an AKS ObjectRef column; JSON, parsed",
+  "aksstatus": "{code} of an AKS ResponseStatus column; JSON, parsed",
+  "aksuser": "{username} of an AKS User column; JSON, parsed",
   "bool": "'true'/'false' in any case become booleans; other text stays text",
+  "first": "[the first address] of an AKS SourceIps column; JSON, parsed",
   "headers": "[[name, value], ...] of the kept headers; decoded as an object, first spelling of a name wins",
   "ioc": "slot f29 (IR 3) of every row: '' or '<table tag>|<id>[@a](;<id>[@a])*' (CISA indicators, <= 64, sorted by id number); written back as the record key webprintCisa ('' when empty or absent, so an IR record is never matched again). The ~end row's f29 is the table tag, or 'off'",
   "json": "JSON text, parsed",
   "lasterror": "{\"reason\", \"source\"} of APIM lastError",
   "matches": "the WAF details.matches array; decoded as {\"matches\": value}",
+  "path": "a request URI without its query; text",
   "rid": "the resourceId, lower-cased (IR 2; IR 1 carried its last segment only, read the same way); text",
   "targets": "the first four Entra audit targets (JSON array), as they are"
  },

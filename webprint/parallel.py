@@ -243,6 +243,7 @@ class PlanResult:
     episodes: list = field(default_factory=list)    # qualifying extra-source episodes (13.9)
     thin_ips: list = field(default_factory=list)    # Threat IPs thin tallies (run files)
     signins: dict | None = None                     # Threat IPs sign-in tally {ip: [fail, ok]}
+    artex_x: tuple | None = None                    # extras marks (artex.XMarks.to_tuple)
 
 
 class WorkerDied(RuntimeError):
@@ -429,25 +430,27 @@ def _episode_key(ev) -> str:
 
 # --- X-REDUCE (extra sources, section 13.9) ----------------------------------------------
 
-def extras_task(args) -> tuple[list, Counter, dict]:
+def extras_task(args) -> tuple[list, Counter, dict, tuple]:
     """One partition of extra-source events: merged by (episode key, ts, id, seq) and reduced
     to episodes; only qualifying episodes and novelty candidates go to the parent, with the
     partition's sign-in tally (Threat IPs, section 25)."""
     cfg_d, root, part = args
     cfg = Config.from_dict(cfg_d) if isinstance(cfg_d, dict) else cfg_d
     from .extras import reduce_events
+    from .artex import XMarks
     stats: Counter = Counter()
     signins: dict = {}
+    xm = XMarks(cfg.marks_extra_max)
     d = Path(root) / "x" / f"{part:05d}"
     # the merge order (episode key, ts, id, seq) is reduce_events' own sort order: stream it
     eps = reduce_events((unwire(rec[4]) for rec in merge_runs(d, cfg.merge_fanin)), cfg, stats,
-                        presorted=True, signins=signins)
+                        presorted=True, signins=signins, marks=xm)
     shutil.rmtree(d, ignore_errors=True)
-    return eps, stats, signins
+    return eps, stats, signins, xm.to_tuple()
 
 
-def reduce_extras(root: Path, cfg: Config, workers: int, signins: dict | None = None
-                  ) -> tuple[list, Counter]:
+def reduce_extras(root: Path, cfg: Config, workers: int, signins: dict | None = None,
+                  marks=None) -> tuple[list, Counter]:
     """All X-REDUCE partitions; episodes combined in partition order, then sorted by
     (first, key) and capped at extras_max_events (the excess is counted). `signins`, when
     given, receives the merged sign-in tally {ip: [fail, ok]}, at most SIGNIN_IPS_MAX IPs
@@ -458,9 +461,11 @@ def reduce_extras(root: Path, cfg: Config, workers: int, signins: dict | None = 
     tally: dict = {}
     args = [(cfg, str(root), p) for p in range(cfg.partitions)
             if (Path(root) / "x" / f"{p:05d}").is_dir()]
-    for e, st, si in run_tasks(extras_task, args, workers):
+    for e, st, si, xm in run_tasks(extras_task, args, workers):
         eps.extend(e)
         stats.update(st)
+        if marks is not None:
+            marks.merge_tuple(xm)
         for ip, (f, o) in si.items():
             c = tally.get(ip)
             if c is None:
@@ -741,10 +746,14 @@ def run_plan(paths: Sequence[str | Path], cfg: Config, root: Path, *, purpose: s
         prog.count(1)
     episodes: list = []
     signins: dict = {}
+    artex_x = None
     if (root / "x").is_dir():
+        from .artex import XMarks
         prog.step("extras", total=cfg.partitions, unit="partitions")
-        episodes, xst = reduce_extras(root, cfg, workers, signins)
+        xm = XMarks(cfg.marks_extra_max)
+        episodes, xst = reduce_extras(root, cfg, workers, signins, xm)
         stats.update(xst)
+        artex_x = xm.to_tuple()
     prog.step("reduce", total=cfg.partitions, unit="partitions")
     (root / "aggs").mkdir(parents=True, exist_ok=True)
     outs = run_tasks(reduce_task, [(cfg_d, str(root), p, plan.purpose)
@@ -756,6 +765,7 @@ def run_plan(paths: Sequence[str | Path], cfg: Config, root: Path, *, purpose: s
     res.parse_stats.update(stats)
     res.episodes = episodes
     res.signins = signins
+    res.artex_x = artex_x
     return res
 
 

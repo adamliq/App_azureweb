@@ -65,8 +65,8 @@ if TYPE_CHECKING:  # pragma: no cover
 
 _intern = sys.intern
 
-SCHEMA_VERSION = 2              # 2: xm (execution metrics); 1 still reads (xm None)
-SCHEMA_READ = (1, 2)
+SCHEMA_VERSION = 3              # 3: marks (design 0.1.7 6.4); 2: xm; 1 and 2 still read
+SCHEMA_READ = (1, 2, 3)
 AGGS_FORMAT = 2                 # aggregate files: header line + one session per line (12.1)
 
 # Caps (section 2.2 / 2.6)
@@ -318,6 +318,9 @@ class SessionAgg:
     # execution metrics (schema 2, DESIGN.md 13.14): xmetrics.XAcc.finish(), None in schema-1
     # aggregates (their sessions are "older_aggregate" for the classification)
     xm: dict | None = None
+    # ARTEX marks (schema 3, design 0.1.7 6.4): artex.MAcc.finish(), {} when none (and in
+    # older aggregates); never kept in baseline state (review R6)
+    marks: dict = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         """Equal to dataclasses.asdict (plus "v"), about 10x faster: the values are plain
@@ -350,7 +353,8 @@ class SessionAgg:
 
     @classmethod
     def from_dict(cls, d: dict) -> "SessionAgg":
-        """Reads schema 1 and 2 (a schema-1 aggregate has xm None); rejects any other "v" with
+        """Reads schema 1, 2 and 3 (a schema-1 aggregate has xm None; before 3, marks {});
+        rejects any other "v" with
         ValueError (no silent misreads); unknown keys ignored."""
         if d.get("v") not in SCHEMA_READ:
             raise ValueError(f"SessionAgg schema version {d.get('v')!r}, expected {SCHEMA_VERSION}")
@@ -746,7 +750,7 @@ class SessionAcc:
                  "s5xx_aa", "waf_through", "waf_through_ok", "bytes_in", "bytes_out", "sni",
                  "old_tls", "http10", "static_n", "last_ok", "scanner", "agent", "mot", "probed",
                  "sig", "oksig", "joined", "fb", "oab", "fwd", "addr", "nblk", "rids", "cx",
-                 "rrules", "rrules_over", "xm")
+                 "rrules", "rrules_over", "xm", "mk", "mk_on")
 
     def __init__(self, view: View, start: float, cfg: Config | None = None) -> None:
         cfg = cfg if cfg is not None else _default_cfg()
@@ -798,6 +802,12 @@ class SessionAcc:
         m = _motifs()
         self.mot = m.MotifAcc(cfg) if m is not None else None
         self.xm = XAcc(cfg) if m is not None else None
+        # marks (design 0.1.7 6.4): counted once per request - in its ip: or origin: view,
+        # or in a key / user view of a request with no ip: view; never in net: copies
+        self.mk = None
+        self.mk_on = cfg.marks_enabled and (
+            view.kind in ("ip", "origin") or (view.kind in ("key", "user") and not any(
+                p.startswith("ip:") for p in view.peers)))
 
     # -- counters
     def _cnt(self, f: int, v: str, w: int = 1) -> None:
@@ -961,6 +971,15 @@ class SessionAcc:
                                    and r.category == "apim"):
             xm.tadd(r, ts)          # traffic features (design 0.1.7 section 4): every request
         f = r.flags
+        if r.marks and self.mk_on and not (r.corr == "exact" and r.category == "apim"):
+            mk = self.mk
+            if mk is None:
+                from .artex import MAcc
+                mk = self.mk = MAcc(self.cfg.marks_ids_max)
+            w = r.waf
+            mk.add(r.marks, ts, r.category, r.host,
+                   bool(f & _PAYLOAD_MASK) or (w is not None and w.matched
+                                               and not ATTACK_GROUPS.isdisjoint(w.groups)))
         s = r.status
         static = f & B_STATIC
         route = r.route
@@ -1238,6 +1257,10 @@ class SessionAcc:
         if self.mot is not None:
             self.mot.finish(agg, edge_accs, cfg)
             agg.xm = self.xm.finish(agg.step_head)
+        if self.mk is not None:
+            # review R22: a session with an upload or web-shell signal makes all its IDs
+            # attack-like
+            agg.marks = self.mk.finish(bool(agg.uploads) or agg.shell_calls > 0)
         return agg
 
 

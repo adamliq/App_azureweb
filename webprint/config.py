@@ -177,8 +177,14 @@ EXTRA_CATEGORY_ALIASES: dict[str, str] = {
     "signinlogs": "aad_signin", "noninteractiveusersigninlogs": "aad_signin",
     "serviceprincipalsigninlogs": "aad_signin", "managedidentitysigninlogs": "aad_signin",
     "microsoftgraphactivitylogs": "graph",
+    # marks-only sources (design 0.1.7 section 7.4): AKS control-plane audit and DNS queries
+    "kube-audit": "aks_audit", "kube-audit-admin": "aks_audit", "aksaudit": "aks_audit",
+    "aksauditadmin": "aks_audit",
+    "dnsquerylogs": "dns", "azfwdnsquery": "dns", "azurefirewalldnsproxy": "dns",
 }
-EXTRA_CATEGORIES = ("mde_proc", "kv", "aad_audit", "aad_signin", "graph")
+EXTRA_CATEGORIES = ("mde_proc", "kv", "aad_audit", "aad_signin", "graph", "aks_audit", "dns")
+_EXTRA_CATEGORIES_016 = ("mde_proc", "kv", "aad_audit", "aad_signin", "graph")
+MARKS_ONLY_SOURCES = ("aks_audit", "dns")
 WEB_SERVER_PROCS = ("w3wp.exe", "node", "node.exe", "java", "java.exe", "python", "python.exe",
                     "python3", "dotnet", "dotnet.exe", "php-cgi.exe", "httpd", "tomcat*")
 SHELL_PROCS = frozenset({"cmd.exe", "powershell.exe", "pwsh.exe", "pwsh", "bash", "sh", "dash"})
@@ -460,6 +466,9 @@ def extra_category(raw: str) -> str:
 REACTION_MODES = ("raise", "strict", "off")
 
 
+_WORKER_ID = re.compile(r"i[0-9]{2,7}", re.ASCII)
+
+
 def check_react(c) -> None:
     """The reaction and High-fidelity settings (DESIGN.md 30): raises ValueError."""
     if not 0 < c.react_script_s < c.react_llm_max_s:
@@ -497,6 +506,16 @@ def check_react(c) -> None:
             raise ValueError(f"{k} must be at least 1")
     if int(c.ua_kmv_k) < 2:
         raise ValueError("ua_kmv_k must be at least 2")
+    for k in ("worker_show_min", "worker_strong_min", "worker_ns_max_ids", "worker_ns_min_ips",
+              "marks_ids_max", "marks_report_max", "marks_extra_max"):
+        if int(getattr(c, k)) < 1:
+            raise ValueError(f"{k} must be at least 1")
+    for k in ("worker_near", "worker_first_within_s", "worker_lifetime_s", "worker_multi_host_s"):
+        if getattr(c, k) < 0:
+            raise ValueError(f"{k} must be >= 0")
+    for x in c.worker_excl_extra or ():
+        if not isinstance(x, str) or _WORKER_ID.fullmatch(x) is None:
+            raise ValueError(f"worker_excl_extra: not a worker id (i and 2-7 digits): {x!r}")
 
 
 EXEC_FIELDS = frozenset({"workers", "partitions", "join_shards", "chunk_bytes", "spill_records",
@@ -758,6 +777,21 @@ class Config:
     hset_rare_max_entities: int = 2   # a header set used by at most this many entities ...
     hset_rare_share: float = 0.01     # ... and by less than this share of the API entities ...
     hset_rare_min_pop: int = 20       # ... with at least this many API entities in the run
+    # ARTEX worker IDs and self-naming tokens (design 0.1.7 sections 6, 7; descriptive only:
+    # no score, label, verdict, tier or campaign; never tuned to a dataset)
+    marks_enabled: bool = True        # False: no marks are read (the 12.3 property test knob)
+    worker_show_min: int = 2          # score a worker-ID-like token needs to be shown
+    worker_strong_min: int = 2        # strong: this many of multi_host, concurrent, task, keyword
+    worker_near: int = 50             # another ID within +/- this (numerically) ...
+    worker_first_within_s: float = 86400.0   # ... first seen within this of this one
+    worker_lifetime_s: float = 86400.0       # a lifetime under this (only on runs of 3x it)
+    worker_multi_host_s: float = 600.0       # the same ID on two hosts / sources within this
+    worker_ns_max_ids: int = 200      # more distinct IDs of one family on a host: a namespace
+    worker_ns_min_ips: int = 5        # one ID used by this many client addresses: a namespace
+    worker_excl_extra: list[str] = field(default_factory=list)   # more excluded IDs ("i123")
+    marks_ids_max: int = 64           # worker IDs kept per session (then counted)
+    marks_report_max: int = 500       # worker IDs in report.artex
+    marks_extra_max: int = 20000      # extras mark events kept per run (then sampled, counted)
     ai_reaction_mode: str = "raise"   # "raise": the reaction family alone gives ai_suspected
                                       #   at low (behaviour only) and raises a corroborated low
                                       #   to medium; "strict": only the raise; "off": no effect
@@ -850,6 +884,11 @@ class Config:
             # a state or config written before 0.1.7 with the then default web categories:
             # Application Gateway rows are read too (an explicit narrower list is kept)
             known["categories"] = list(WEB_CATEGORIES)
+        xc = known.get("extra_categories")
+        if isinstance(xc, list) and list(xc) == list(_EXTRA_CATEGORIES_016):
+            # the same for the 0.1.6 default extra sources: the marks-only sources are read
+            # when such records are given (design 0.1.7 R41)
+            known["extra_categories"] = list(EXTRA_CATEGORIES)
         return cls(**known)
 
     def __post_init__(self) -> None:

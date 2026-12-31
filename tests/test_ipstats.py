@@ -543,7 +543,7 @@ def test_signin_tally_cap(tmp_path, monkeypatch):
     from webprint import parallel
     monkeypatch.setattr(ipstats, "SIGNIN_IPS_MAX", 2)
     monkeypatch.setattr(parallel, "extras_task", lambda a: ([], Counter(), {
-        "10.0.0.1": [1, 0], "10.0.0.2": [5, 0], "10.0.0.3": [1, 0], "10.0.0.4": [0, 3]}))
+        "10.0.0.1": [1, 0], "10.0.0.2": [5, 0], "10.0.0.3": [1, 0], "10.0.0.4": [0, 3]}, None))
     (tmp_path / "x" / "00000").mkdir(parents=True)
     si: dict = {}
     _eps, st = parallel.reduce_extras(tmp_path, Config(partitions=1), 1, si)

@@ -36,7 +36,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable, Iterator, Sequence
 
-from . import (__version__, cisa, classify, ipstats, jsonio, parallel, react, rollup, traffic,
+from . import (__version__, artex, cisa, classify, ipstats, jsonio, parallel, react, rollup, traffic,
                xmetrics)
 from .aggregate import (BlockIndex, SessionAgg, acc_factory, drop_benign_nets, iter_aggs,
                         mark_distributed, mark_waf_then_success, projections)
@@ -89,6 +89,7 @@ class AggRun:
     target: object = None                          # target.Target of a targeted run (section 24)
     thin_ips: list = field(default_factory=list)   # Threat IPs thin tallies (section 25)
     signins: dict | None = None                    # Threat IPs sign-in tally {ip: [fail, ok]}
+    artex_x: tuple | None = None                   # extras marks (artex.XMarks.to_tuple)
 
     def __iter__(self) -> Iterator[SessionAgg]:
         """k-way merge of the parts by (start, entity), marks applied."""
@@ -208,6 +209,7 @@ def aggs_from_paths(paths: Sequence[str | Path], cfg: Config, *, purpose: str = 
         res.episodes = episodes
         if log_files:
             res.thin_ips, res.signins = list(run.thin_ips), run.signins
+            res.artex_x = run.artex_x
         return _run_from(cfg, res, root, owned, target)
     except BaseException:
         if owned:
@@ -254,7 +256,8 @@ def _run_from(cfg: Config, res: parallel.PlanResult, root: Path, owned: bool,
     return AggRun(cfg, res.parts, res.sessions, res.requests, res.window, res.parse_stats,
                   res.marks, res.blocks, res.batch, res.first_use, res.site_via, res.sources,
                   root, owned, list(getattr(res, "episodes", ()) or ()), target,
-                  list(getattr(res, "thin_ips", ()) or ()), getattr(res, "signins", None))
+                  list(getattr(res, "thin_ips", ()) or ()), getattr(res, "signins", None),
+                  getattr(res, "artex_x", None))
 
 
 def aggs_from_records(records: Iterable[dict], cfg: Config, *, purpose: str = "detect",
@@ -780,6 +783,7 @@ def _detect_part(args) -> list:
     ipw = c.get("ips")          # (window, geo) of the Threat IPs fold (section 25)
     ipp = ipstats.IpPart(*ipw) if ipw is not None else None
     site = traffic.SiteAcc(ipw[0] if ipw is not None else None, cfg)
+    mpart = artex.PartAcc()
     it = run.iter_part(Path(path)) if run is not None else iter(c["aggs"][part])
     out = []
     fps = []
@@ -798,6 +802,8 @@ def _detect_part(args) -> list:
             d = fp.to_dict()
             d.pop("text", None)
             cls, rxp, sxp = _session_cls(d, a.cisa, pat, cfg, c["tctx"])
+            if a.marks:
+                mpart.add(a.entity, a.kind, a.session_id, a.marks, cfg)
             if a.kind == "ip":
                 ua_st = ((d.get("features") or {}).get("traffic") or {}).get("ua") or {}
                 site.add(a.entity, ipstats.address_of(a.entity), a.xm, ua_st.get("state"))
@@ -829,6 +835,8 @@ def _detect_part(args) -> list:
     if ipp is not None:
         ipp.close(Path(fp_out).parent / f"ips{part:05d}.run", cfg.spill_compress)
     parallel.write_run(Path(fp_out).parent / f"traffic{part:05d}.run", [site.to_tuple()],
+                       cfg.spill_compress)
+    parallel.write_run(Path(fp_out).parent / f"artex{part:05d}.run", [mpart.to_tuple()],
                        cfg.spill_compress)
     if motifs is not None:
         for sh, recs in enumerate(motifs):
@@ -881,7 +889,7 @@ def _edge_dict(e) -> dict:
 def detect(run: AggRun | Iterable[SessionAgg], state: State, *, learn: bool = False,
            detail: bool = False, detail_out: Path | None = None, pattern_readonly: bool = False,
            episodes: list | None = None, prog: Progress | None = None, pool=None,
-           target=None, baseline: bool = True) -> dict:
+           target=None, baseline: bool = True, artex_x: tuple | None = None) -> dict:
     """OUTLIER and CLUSTER detection of every session of `run` against the state (section
     12.4). Never changes profiles or vectors unless learn=True.
 
@@ -934,6 +942,8 @@ def detect(run: AggRun | Iterable[SessionAgg], state: State, *, learn: bool = Fa
     work = Path(work_root) / "detect"
     work.mkdir(parents=True, exist_ok=True)
     try:
+        if artex_x is None:
+            artex_x = getattr(run, "artex_x", None)
         if episodes is None:
             episodes = list(getattr(run, "episodes", None) or ())
         elif run is None:      # episodes handed in (LivePipeline): count their sources
@@ -941,7 +951,7 @@ def detect(run: AggRun | Iterable[SessionAgg], state: State, *, learn: bool = Fa
                 stats["extras_" + d["source"]] += d["n"]
         return _detect(run, aggs_by_part, parts, work, state, batch, stats, window, n_requests,
                        n_sessions, sources, learn, detail, detail_out, prog, pool,
-                       pattern_readonly, episodes, target, not baseline)
+                       pattern_readonly, episodes, target, not baseline, artex_x)
     finally:
         _CTX.clear()
         shutil.rmtree(work, ignore_errors=True)
@@ -951,7 +961,7 @@ def detect(run: AggRun | Iterable[SessionAgg], state: State, *, learn: bool = Fa
 
 def _detect(run, aggs_by_part, parts, work, state, batch, stats, window, n_requests, n_sessions,
             sources, learn, detail, detail_out, prog, pool, pattern_readonly=False,
-            episodes=(), target=None, cold: bool = False) -> dict:
+            episodes=(), target=None, cold: bool = False, artex_x=None) -> dict:
     cfg = state.cfg
     waf_trunc = run.blocks.truncated if run is not None else 0
     pctx = (_PatternCtx.for_detect(state, detail, pattern_readonly, cold=cold) if cfg.patterns
@@ -1189,6 +1199,8 @@ def _detect(run, aggs_by_part, parts, work, state, batch, stats, window, n_reque
         tr = site.ip_row(row.get("ip") or "")
         if tr is not None:
             row["traffic"] = tr
+    # ARTEX marks (design 0.1.7 sections 6, 7): descriptive only, after every score
+    _artex(report, work, len(parts), cfg, window, prun, lives, artex_x, stats, sources)
     cisa.report_final(report["cisa"])
     prog.step("results", total=len(lives) if detail else len(anomalies),
               unit="sessions" if detail else "anomalies")
@@ -1216,6 +1228,51 @@ def _detect(run, aggs_by_part, parts, work, state, batch, stats, window, n_reque
         src = run if run is not None else aggs_by_part[0]
         report["learned"] = extend_baseline(state, (a for a in src if a.session_id in keep_sids))
     return report
+
+
+def _artex(report: dict, work: Path, nparts: int, cfg: Config, window, prun, lives, artex_x,
+           stats, sources) -> None:
+    """report.artex, ips.rows[].artex and campaigns[].artex from the partitions' marks
+    partials and the extras marks (artex.build). Nothing here reads or changes a score."""
+    mp = artex.PartAcc()
+    for i in range(nparts):
+        sp = work / f"artex{i:05d}.run"
+        if sp.exists():
+            for t in parallel.read_run(sp):
+                mp.merge_tuple(t, cfg)
+    x = None
+    if artex_x:
+        x = artex.XMarks(cfg.marks_extra_max)
+        x.merge_tuple(artex_x)
+    member_of = {}
+    if prun is not None and getattr(prun, "member_of", None):
+        sids = {t[2] for t in mp.occ} | {t[2] for t in mp.names} | {t[2] for t in mp.sql}
+        for j, cid in prun.member_of.items():
+            sid = lives[j].sid
+            if sid in sids:
+                member_of[sid] = cid
+    web = {c: int(sources.get(c, 0) or 0) for c in artex.M.WEB_KINDS}
+    xs = {s: int(stats.get("extras_" + s, 0) or 0) + int(stats.get(s, 0) or 0)
+          for s in artex.M.EXTRA_KINDS}
+    src = artex.sources_block(web, xs, cfg.extra_categories)
+    if not cfg.marks_enabled:
+        report["artex"] = artex.empty_block(cfg, src)
+        report["artex"]["missing"] = ["marks_off"]
+        return
+    blk, ip_rows, camp_rows = artex.build(mp, x, cfg, window=window, member_of=member_of,
+                                          sources=src, auth=cisa.authorizer(cfg))
+    report["artex"] = blk
+    for row in (report.get("ips") or {}).get("rows") or ():
+        v = ip_rows.get(row.get("ip") or "")
+        if v is not None:
+            row["artex"] = v
+    camps = report.get("campaigns") or []
+    if camps:
+        artex.join_campaign_ips(camp_rows, camps, ip_rows)
+        for c in camps:
+            v = camp_rows.get(c.get("id"))
+            if v is not None:
+                c["artex"] = v
 
 
 def _cid_no(cid: str) -> int:
@@ -1663,11 +1720,15 @@ class LivePipeline:
         mark_distributed(aggs, cfg)
         mark_waf_then_success(aggs, cfg)
         eps = None
+        xt = None
         if self.extras:
+            from .artex import XMarks
             from .extras import reduce_events
-            eps = reduce_events(self.extras, cfg, self.stats)
+            xm = XMarks(cfg.marks_extra_max)
+            eps = reduce_events(self.extras, cfg, self.stats, marks=xm)
+            xt = xm.to_tuple()
             self.extras = []
-        report = detect(aggs, self.state, learn=self.learn, episodes=eps)
+        report = detect(aggs, self.state, learn=self.learn, episodes=eps, artex_x=xt)
         report["parse_stats"] = dict(sorted((self.stats + self.corr.stats
                                              + self.sz.stats).items()))
         from .analyst import analyse_all

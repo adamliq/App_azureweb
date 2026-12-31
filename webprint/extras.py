@@ -38,12 +38,15 @@ from functools import lru_cache
 from typing import Iterable, Iterator, NamedTuple
 
 from . import cisa
+from . import marks as M
 from .config import (APP_CRED_OPS, BENIGN_CHILDREN, KV_READ_OPS, PRIV_OPS, SHELL_PROCS, Config,
                      strip_ip_port, subnet_of, ua_family)
 
 _intern = sys.intern
 
 SOURCES = ("mde_proc", "kv", "aad_audit", "aad_signin", "graph")
+MARKS_ONLY = ("aks_audit", "dns")         # marks-only sources (design 0.1.7 section 7.4)
+MARK_KINDS = frozenset({"mark", "mark_id"})
 STAGE_OF = {"mde_proc": "foothold", "kv": "credential_access", "aad_audit": "privilege",
             "aad_signin": "credential_attack", "graph": "cloud_recon"}
 TARGETS_CAP = 64
@@ -72,6 +75,8 @@ class ExtraEvent(NamedTuple):
     detail: str = ""  # verbs csv, operation name, error code
     ok: bool = True
     ioc: str = ""     # CISA rule indicator ids (slot + IP-field roles; DESIGN.md 26.3)
+    marks: str = ""   # worker IDs / name tokens / odd prefixes of the named fields (marks.py;
+                      #   design 0.1.7 6.2, 7.2): tokens only, never the field
 
 
 # ----------------------------------------------------------------------- field access
@@ -452,8 +457,304 @@ def _graph(rec, props, cfg, stats) -> ExtraEvent | None:
                       str(status), 200 <= status < 400 or status == 0)
 
 
+
+# ----------------------------------------------------------------- marks (design 0.1.7)
+
+_KEY_DISPLAY = re.compile(r"(?:^|[\[,])DisplayName=([^,\]]{0,200})", re.ASCII)
+_AUDIT_NAME_PROPS = frozenset({"displayname", "keydisplayname"})
+NEWVALUE_MAX = 8192                  # review R4: larger modifiedProperties values are skipped
+_DNS_PROXY = re.compile(r"DNS Request: [^ ]+ - [0-9]+ ([A-Z0-9]+) IN ([^ ]+) ", re.ASCII)
+
+
+def _excl(cfg: Config) -> frozenset:
+    x = cfg.worker_excl_extra
+    return frozenset(x) if x else frozenset()
+
+
+def _json_value(v, stats: Counter):
+    """modifiedProperties[].newValue: JSON text parsed (bounded, review R4), else as it is."""
+    if isinstance(v, str):
+        if len(v) > NEWVALUE_MAX:
+            stats["marks_newvalue_skipped"] += 1
+            return None
+        t = v.strip()
+        if t[:1] in ('"', "[", "{"):
+            try:
+                from . import jsonio
+                return jsonio.loads(t)
+            except ValueError:
+                return v
+    return v
+
+
+def _audit_names(props: dict, stats: Counter) -> list[str]:
+    """App and secret display names of an Entra audit record (6.2 with R4): targets'
+    displayName, and of modifiedProperties only the plain value of DisplayName /
+    KeyDisplayName and the displayName members of KeyDescription entries; key ids, hints and
+    types are never read."""
+    out: list[str] = []
+    low: list = []
+    trs = _get(props, low, "targetResources") or ()
+    if not isinstance(trs, list):
+        return out
+    for t in trs[:4]:
+        if not isinstance(t, dict):
+            continue
+        dn = t.get("displayName")
+        if isinstance(dn, str) and dn:
+            out.append(dn)
+        for mp in (t.get("modifiedProperties") or ())[:16]:
+            if not isinstance(mp, dict):
+                continue
+            nm = _s(mp.get("displayName")).lower()
+            if nm in _AUDIT_NAME_PROPS:
+                v = _json_value(mp.get("newValue"), stats)
+                if isinstance(v, list):
+                    v = v[0] if v else None
+                if isinstance(v, str) and v:
+                    out.append(v)
+            elif nm == "keydescription":
+                v = _json_value(mp.get("newValue"), stats)
+                for e in (v if isinstance(v, list) else ())[:16]:
+                    if isinstance(e, str):
+                        # the "[KeyIdentifier=...,KeyType=...,DisplayName=...]" text form:
+                        # only the DisplayName member is read
+                        dm = _KEY_DISPLAY.search(e)
+                        if dm is not None:
+                            if dm.group(1):
+                                out.append(dm.group(1))
+                            continue
+                        e = _json_value(e, stats)
+                    if isinstance(e, dict):
+                        d = e.get("DisplayName", e.get("displayName"))
+                        if isinstance(d, str) and d:
+                            out.append(d)
+    return out
+
+
+def _kv_name(props: dict, rec: dict) -> str:
+    """The raw object name of a Key Vault record (before extras_hash_names)."""
+    low: list = []
+    oid = _s(_get(props, low, "id"))
+    if not oid:
+        oid = _s(_get(props, low, "requestUri"))
+    if not oid:
+        return ""
+    p = oid.split("://", 1)[-1].split("?", 1)[0].split("/")
+    return p[2] if len(p) >= 3 else ""
+
+
+def record_marks(rec: dict, props: dict, cat: str, cfg: Config, stats: Counter) -> str:
+    """The marks of an extras record's named fields (design 0.1.7 6.2, 7.2): Defender command
+    lines, folder path and file name; Entra audit target names (R4); the Key Vault object name;
+    AKS object name, namespace and request path; the DNS query name. Prefixes (p:) of object
+    names for the generic pass (7.6). Hashed names keep the class (R3)."""
+    if not cfg.marks_enabled:
+        return ""
+    low: list = []
+    ex = _excl(cfg)
+    if cat == "mde_proc":
+        texts = [_s(_get(props, low, k)) for k in ("ProcessCommandLine", "FolderPath",
+                                                     "InitiatingProcessCommandLine", "FileName")]
+        return M.text_marks(texts, excl=ex, stats=stats)
+    if cat == "kv":
+        name = _kv_name(props, rec)
+        m = M.text_marks([name], excl=ex, stats=stats)
+        if cfg.extras_hash_names:
+            return M.hash_names(m, _name_hash)
+        return M.with_prefixes(m, [name])
+    if cat == "aad_audit":
+        names = _audit_names(props, stats)
+        m = M.text_marks(names, excl=ex, stats=stats)
+        if cfg.extras_hash_names:
+            return M.hash_names(m, _name_hash)
+        return M.with_prefixes(m, names)
+    if cat == "aks_audit":
+        a = _aks_fields(rec, props)
+        if a is None:
+            return ""
+        texts = [a["name"], a["namespace"], a["path"]]
+        m = M.text_marks(texts, excl=ex, stats=stats)
+        return M.with_prefixes(m, [a["namespace"], a["name"]]) if m else ""
+    if cat == "dns":
+        qn = _dns_fields(rec, props)[0]
+        m = M.text_marks([qn], excl=ex, stats=stats)
+        return M.with_prefixes(m, [qn.split(".", 1)[0]]) if m else ""
+    return ""
+
+
+def _aks_event(rec: dict, props: dict) -> dict | None:
+    """The audit event of an AKS record: the JSON of properties.log / log_s (diagnostic
+    setting shapes), or the resource-table row itself (AKSAudit, AKSAuditAdmin)."""
+    log = props.get("log") if isinstance(props, dict) else None
+    if log is None:
+        log = rec.get("log_s", rec.get("log"))
+    if isinstance(log, str) and log:
+        try:
+            from . import jsonio
+            ev = jsonio.loads(log)
+        except ValueError:
+            return None
+        return ev if isinstance(ev, dict) else None
+    if isinstance(log, dict):
+        return log
+    return None
+
+
+_DNS_KEEP = frozenset({"time", "timegenerated", "timestamp", "category", "type", "queryname",
+                       "querytype", "responsecode", "sourceipaddress", "sourceip", "queryid",
+                       "msg_s", "_resourceid", "resourceid", "tenantid", "operationname",
+                       "properties", cisa.KEY.lower()})
+_AKS_KEEP = ("auditID", "verb", "requestURI", "stageTimestamp", "requestReceivedTimestamp")
+
+
+def _aks_reduced(ev: dict) -> dict:
+    """An AKS audit event with only the keys extras._aks reads (sink redaction)."""
+    out = {k: ev[k] for k in _AKS_KEEP if k in ev}
+    if "requestURI" in out:
+        out["requestURI"] = _s(out["requestURI"]).split("?", 1)[0]
+    ref = ev.get("objectRef")
+    if isinstance(ref, dict):
+        out["objectRef"] = {k: ref[k] for k in ("name", "namespace", "resource") if k in ref}
+    u = ev.get("user")
+    if isinstance(u, dict) and "username" in u:
+        out["user"] = {"username": u["username"]}
+    ips = ev.get("sourceIPs")
+    if isinstance(ips, list):
+        out["sourceIPs"] = ips[:1]
+    st = ev.get("responseStatus")
+    if isinstance(st, dict) and "code" in st:
+        out["responseStatus"] = {"code": st["code"]}
+    return out
+
+
+def jsonio_dumps(v) -> str:
+    from . import jsonio
+    return jsonio.dumps_compact(v)
+
+
+def _aks_fields(rec: dict, props: dict) -> dict | None:
+    """{name, namespace, resource, verb, user, ip, status, path, id, ts_text} of an AKS
+    audit record; requestObject and responseObject are never read."""
+    ev = _aks_event(rec, props)
+    if ev is not None:
+        ref = ev.get("objectRef") if isinstance(ev.get("objectRef"), dict) else {}
+        user = ev.get("user") if isinstance(ev.get("user"), dict) else {}
+        ips = ev.get("sourceIPs")
+        st = ev.get("responseStatus") if isinstance(ev.get("responseStatus"), dict) else {}
+        uri, aid = _s(ev.get("requestURI")), _s(ev.get("auditID"))
+        verb, tt = _s(ev.get("verb")), _s(ev.get("stageTimestamp") or
+                                          ev.get("requestReceivedTimestamp"))
+    else:
+        low: list = []
+        src = rec
+        ref = _unjson(_get(src, low, "ObjectRef"))
+        user = _unjson(_get(src, low, "User"))
+        ips = _unjson(_get(src, low, "SourceIps"))
+        st = _unjson(_get(src, low, "ResponseStatus"))
+        uri, aid = _s(_get(src, low, "RequestUri")), _s(_get(src, low, "AuditId"))
+        verb, tt = _s(_get(src, low, "Verb")), ""
+        if not ref and not uri and not verb:
+            return None
+        ref = ref if isinstance(ref, dict) else {}
+        user = user if isinstance(user, dict) else {}
+        st = st if isinstance(st, dict) else {}
+    ip = ""
+    if isinstance(ips, list) and ips:
+        ip = _s(ips[0])
+    elif isinstance(ips, str):
+        ip = ips.split(",", 1)[0].strip()
+    code = st.get("code")
+    return {"name": _s(ref.get("name")), "namespace": _s(ref.get("namespace")),
+            "resource": _s(ref.get("resource")), "verb": verb, "user": _s(user.get("username")),
+            "ip": strip_ip_port(ip), "status": code if isinstance(code, int) else 0,
+            "path": uri.split("?", 1)[0], "id": aid, "ts_text": tt}
+
+
+def _unjson(v):
+    if isinstance(v, str) and v[:1] in ("{", "["):
+        try:
+            from . import jsonio
+            return jsonio.loads(v)
+        except ValueError:
+            return v
+    return v
+
+
+def _dns_fields(rec: dict, props: dict) -> tuple[str, str, str, str]:
+    """(query name, response code, query type, source IP) of a DNS record: DNSQueryLogs (DNS
+    security policy), AZFWDnsQuery (Azure Firewall structured) or the legacy
+    AzureFirewallDnsProxy msg_s text (a fixed regex for the name and type only)."""
+    low: list = []
+    src = props if props else rec
+    qn = _s(_get(src, low, "QueryName"))
+    if qn:
+        rc = _get(src, low, "ResponseCode")
+        if isinstance(rc, (int, float)) or (isinstance(rc, str) and rc.isdigit()):
+            rcode = "NXDOMAIN" if int(rc) == 3 else str(int(rc))
+        else:
+            rcode = _s(rc).upper()
+        ip = _s(_get(src, low, "SourceIpAddress") or _get(src, low, "SourceIp"))
+        return qn.rstrip("."), rcode, _s(_get(src, low, "QueryType")).upper(), strip_ip_port(ip)
+    msg = _s(rec.get("msg_s") or props.get("msg") if isinstance(props, dict) else rec.get("msg_s"))
+    m = _DNS_PROXY.search(msg) if msg else None
+    if m is None:
+        return "", "", "", ""
+    rcode = "NXDOMAIN" if " NXDOMAIN " in msg else ""
+    head = msg.split(" - ", 1)[0]
+    ip = strip_ip_port(head.rsplit(" ", 1)[-1]) if head else ""
+    return m.group(2).rstrip("."), rcode, m.group(1), ip
+
+
+def _aks(rec, props, cfg, stats, force: bool = False) -> ExtraEvent | None:
+    """An AKS audit record with a mark (7.4); others are dropped (extras_rejected_aks)."""
+    a = _aks_fields(rec, props)
+    if a is None:
+        stats["extras_bad_record"] += 1
+        return None
+    m = record_marks(rec, props, "aks_audit", cfg, stats)
+    if not m:
+        stats["extras_rejected_aks"] += 1
+        return None
+    ts = _time(rec, props)
+    if ts is None and a["ts_text"]:
+        from .parser import parse_time
+        ts = parse_time(a["ts_text"])
+    if ts is None:
+        stats["extras_bad_time"] += 1
+        return None
+    u = a["user"]
+    actor = ("sa:" + u[len("system:serviceaccount:"):]) if u.startswith("system:serviceaccount:") \
+        else (("upn:" + u.lower()) if u else "")
+    eid = "aks|" + (a["id"] or f"{ts}|{a['verb']}|{a['resource']}")
+    return ExtraEvent(eid, "aks_audit", "mark", ts, a["ip"], actor, "", a["resource"], "",
+                      f"{a['verb']};{a['status']}", a["status"] < 400, "", m)
+
+
+def _dns(rec, props, cfg, stats, force: bool = False) -> ExtraEvent | None:
+    """A DNS query with a name mark (7.4); others are dropped (extras_rejected_dns)."""
+    qn, rcode, qtype, ip = _dns_fields(rec, props)
+    if not qn:
+        stats["extras_bad_record"] += 1
+        return None
+    m = record_marks(rec, props, "dns", cfg, stats)
+    if not m:
+        stats["extras_rejected_dns"] += 1
+        return None
+    ts = _time(rec, props)
+    if ts is None:
+        stats["extras_bad_time"] += 1
+        return None
+    low: list = []
+    qid = _s(_get(props if props else rec, low, "QueryId") or "")
+    eid = f"dns|{ts}|{ip}|{qid}|{M.parse(m)['n'][:1]}"
+    return ExtraEvent(eid, "dns", "mark", ts, ip, "", "", qtype, "", rcode,
+                      rcode != "NXDOMAIN", "", m)
+
+
 _PARSERS = {"mde_proc": _mde, "kv": _kv, "aad_audit": _audit, "aad_signin": _signin,
-            "graph": _graph}
+            "graph": _graph, "aks_audit": _aks, "dns": _dns}
+_MARKED = frozenset({"mde_proc", "kv", "aad_audit"})
 
 
 # The cheap rejects a CISA indicator overrides (DESIGN.md 26.3, the extras keep rule): a record
@@ -468,31 +769,47 @@ def parse_extra(rec: dict, cat: str, cfg: Config, stats: Counter) -> ExtraEvent 
     """One extra-source record -> ExtraEvent, or None (the reason counted in `stats`). With
     CISA rules on, the event's `ioc` is the record's slot merged with the roles of its IP
     fields, and a record a cheap reject would drop is kept as kind "ioc_event" when its slot
-    or the IP-set test hits (counted extras_kept_ioc)."""
+    or the IP-set test hits (counted extras_kept_ioc). Marks (design 0.1.7 6.2, R24): the
+    event carries the tokens of its named fields; a record a cheap reject would drop is kept
+    as kind "mark" (counted extras_kept_mark) when it has a task path, loot name, keyword or
+    name token, or as kind "mark_id" (folded into the run's bounded ID map, never an episode)
+    when it has bare worker IDs only. AKS and DNS records exist only as marks."""
     fn = _PARSERS.get(cat)
     if fn is None:
         stats["extras_unknown_source"] += 1
         return None
     props = _props(rec) if cat != "kv" else (_props(rec) or {})
-    m = cisa.for_cfg(cfg)
-    if m is None:
+    if cat in MARKS_ONLY:
         try:
             return fn(rec, props, cfg, stats)
         except (TypeError, AttributeError, KeyError):
             stats["extras_bad_record"] += 1
             return None
+    m = cisa.for_cfg(cfg)
     tmp: Counter = Counter()
     try:
+        mk = record_marks(rec, props, cat, cfg, tmp) if cat in _MARKED else ""
         ev = fn(rec, props, cfg, tmp)
         cs: Counter = Counter()
-        sup = cisa.suppress_map(cfg.cisa_suppress) if cfg.cisa_suppress else None
-        slot = cisa.record_slot(m, rec, cat, cs, sup)
-        if ev is None:
-            if cat in _FORCE and KEEPABLE.intersection(tmp) and (slot or m.ipset_hit(rec, cat)):
+        sup = cisa.suppress_map(cfg.cisa_suppress) if m is not None and cfg.cisa_suppress \
+            else None
+        slot = cisa.record_slot(m, rec, cat, cs, sup) if m is not None else ""
+        if ev is None and cat in _FORCE and KEEPABLE.intersection(tmp):
+            if m is not None and (slot or m.ipset_hit(rec, cat)):
                 ev = fn(rec, props, cfg, Counter(), force=True)
                 if ev is not None:
                     tmp = Counter({"extras_kept_ioc": 1})
-        if ev is not None:
+            elif mk:
+                kc = M.keep_class(mk)
+                if kc:
+                    ev = fn(rec, props, cfg, Counter(), force=True)
+                    if ev is not None:
+                        ev = ev._replace(kind=kc)
+                        tmp = Counter({"extras_kept_mark" if kc == "mark"
+                                       else "extras_kept_mark_id": 1})
+        if ev is not None and mk:
+            ev = ev._replace(marks=mk)
+        if ev is not None and m is not None:
             roles = m.roles(rec, cat)
             if roles and sup:
                 roles = [x for x in cisa.apply_suppress(";".join(roles), cat, sup, cs).split(";")
@@ -502,7 +819,7 @@ def parse_extra(rec: dict, cat: str, cfg: Config, stats: Counter) -> ExtraEvent 
                 ev = ev._replace(ioc=ioc)
                 cs["cisa_extras_events"] += 1
             cisa.count_hits(cs, cat, ioc)
-            stats.update(cs)
+        stats.update(cs)
         stats.update(tmp)
         return ev
     except (TypeError, AttributeError, KeyError):
@@ -574,6 +891,22 @@ def _redact_extra(rec: dict, cat: str, cfg: Config) -> dict:
         for k in ("requestUri", "RequestUri"):
             if k in p:
                 p[k] = _s(p[k]).split("?", 1)[0]
+    elif cat == "dns":
+        # only what extras._dns reads (never answers or other resolver detail)
+        for k in [k for k in p if not (type(k) is str and k.lower() in _DNS_KEEP)]:
+            del p[k]
+    elif cat == "aks_audit":
+        # only what extras._aks reads: never requestObject / responseObject / annotations
+        for k in [k for k in p if type(k) is str and k.lower() in ("log", "log_s")]:
+            ev = _aks_event({}, {"log": p[k]})
+            p[k] = jsonio_dumps(_aks_reduced(ev)) if ev is not None else ""
+        for k in [k for k in p if type(k) is str and k.lower() in (
+                "requestobject", "responseobject", "annotations")]:
+            del p[k]
+        if not flat:
+            for k in [k for k in out if type(k) is str and k.lower() in ("log", "log_s")]:
+                ev = _aks_event({}, {"log": out[k]})
+                out[k] = jsonio_dumps(_aks_reduced(ev)) if ev is not None else ""
     if flat:
         return p                       # a flat record: the redacted columns are the record
     if "properties" in out or "Properties" in out:
@@ -781,7 +1114,8 @@ _SIGNIN_KEY = "x:aad_signin|"
 
 
 def reduce_events(events: Iterable[ExtraEvent], cfg: Config, stats: Counter, *,
-                  presorted: bool = False, signins: dict | None = None) -> list[dict]:
+                  presorted: bool = False, signins: dict | None = None,
+                  marks=None) -> list[dict]:
     """The reduce step of one partition: sort, build episodes, keep the qualifying ones and the
     novelty candidates (the parent checks those against the extras profile), earliest first,
     at most extras_max_events. `presorted`: `events` already come in (key, ts, id) order (the
@@ -790,6 +1124,10 @@ def reduce_events(events: Iterable[ExtraEvent], cfg: Config, stats: Counter, *,
     qualifying or not, are added to signins[ip] = [fail, ok] (an empty IP is skipped)."""
     if not presorted:
         events = sorted(events, key=lambda e: (episode_key(e), e.ts, e.id))
+    # marks (design 0.1.7 6.4): folded into `marks` (artex.XMarks); "mark" / "mark_id"
+    # events never become episodes
+    from .artex import tap
+    events = tap(events, marks)
     out = []
     for d in episodes(events, cfg, stats):
         stats[f"episodes_{d['source']}"] += 1

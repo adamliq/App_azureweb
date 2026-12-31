@@ -70,3 +70,47 @@ def test_agw_scenario_scores_ignore_traffic_features_and_s(tmp_path):
     assert off_["classify"]["counts"]["react"]["s_fired"] == 0
     assert _decisions(on) == _decisions(off_)
     assert golden_of(on)["hifi"] == golden_of(off_)["hifi"]
+
+
+def test_default_demo_has_no_artex_entries():
+    """Review R44: the default demo gains an empty report.artex (sources only)."""
+    a = load_report(DEMO)["artex"]
+    assert a["workers"] == [] and a["names"]["tokens"] == [] and a["generic"] == []
+    assert a["sources"]["aks_audit"] == "not_in_run" and a["gaps"] == ["smb"]
+
+
+def _full_decisions(report: dict) -> dict:
+    g = golden_of(report)
+    return {"sessions": g["sessions"], "hifi": g["hifi"], "cisa": g["cisa"],
+            "campaigns": sorted((c["id"], sorted(c.get("ips") or ()))
+                                for c in report.get("campaigns") or ())}
+
+
+def test_agw_scenario_decisions_ignore_marks(tmp_path):
+    """Design 12.3 for items 9 and 10: with marks off (marks_enabled false) every score,
+    verdict, tier, campaign, execution label, AI state, High-fidelity row and CISA id is the
+    same as with marks on, extras included; only report.artex differs."""
+    from webprint.cli import main
+    d = tmp_path / "agw"
+    assert main(["synth", "--scenario", "agw-artex", "--out", str(d)]) == 0
+    base = json.loads((d / "config.json").read_text())
+    reps = []
+    for name, cfg in (("on", base), ("off", dict(base, marks_enabled=False))):
+        (d / f"{name}.json").write_text(json.dumps(cfg))
+        st = str(d / f"state-{name}")
+        assert main(["baseline", str(d / "baseline.jsonl"), "--state", st,
+                     "--config", str(d / f"{name}.json")]) == 0
+        main(["detect", str(d / "live.jsonl"), str(d / "extras.jsonl"), "--state", st,
+              "--report", str(d / f"{name}.report.json"), "--detail"])
+        reps.append(json.loads((d / f"{name}.report.json").read_text()))
+    on, off = reps
+    assert on["artex"]["workers"] and off["artex"]["workers"] == []
+    assert off["artex"]["missing"] == ["marks_off"]
+    assert _full_decisions(on) == _full_decisions(off)
+    for r in (on, off):
+        for row in r["ips"]["rows"]:
+            row.pop("artex", None)
+        for c in r.get("campaigns") or ():
+            c.pop("artex", None)
+    assert on["ips"] == off["ips"]
+    assert on["anomalies"] == off["anomalies"]

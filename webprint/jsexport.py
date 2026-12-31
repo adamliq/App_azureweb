@@ -21,7 +21,7 @@ from .config import Config, EXEC_FIELDS
 
 FILES = ("config.json", "tables.json", "library.json", "catalogue.json", "vectors.json",
          "classify_vectors.json", "xmetric_vectors.json", "classify_rules.json",
-         "react_vectors.json", "hifi_vectors.json")
+         "react_vectors.json", "hifi_vectors.json", "marks_vectors.json")
 _COMPACT = ("xmetric_vectors.json", "react_vectors.json", "hifi_vectors.json")
 
 
@@ -54,7 +54,13 @@ def tables() -> dict:
     from .aggregate import _IV_EDGES
     return {"log1p_qn": log1p, "iv_edges": [float.hex(x) for x in _IV_EDGES],
             "assets": assets_constants(), "context": context_constants(),
-            "traffic": traffic_constants()}
+            "traffic": traffic_constants(), "marks": _marks_constants()}
+
+
+def _marks_constants() -> dict:
+    """ARTEX marks grammar and tables (design 0.1.7 sections 6, 7; artex.constants)."""
+    from . import artex
+    return artex.constants()
 
 
 def traffic_constants() -> dict:
@@ -409,6 +415,8 @@ def write(out: Path) -> list[Path]:
     docs["classify_rules.json"] = classify_table()
     docs["react_vectors.json"] = react_vectors()
     docs["hifi_vectors.json"] = hifi_vectors()
+    from . import artex
+    docs["marks_vectors.json"] = artex.vectors()
     paths = []
     for name in FILES:
         p = out / name

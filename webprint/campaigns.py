@@ -30,7 +30,7 @@ from typing import Iterable, Sequence
 
 from . import cisa as _cisa
 from .rollup import tooling_of_event, tooling_union
-from .config import EXTRA_CATEGORIES, KILL_CHAIN, Config, subnet_of
+from .config import EXTRA_CATEGORIES, KILL_CHAIN, MARKS_ONLY_SOURCES, Config, subnet_of
 from .sketch import HyperLogLog, hash32
 
 HLL_P = 8
@@ -621,8 +621,9 @@ def kill_chain(web: dict[str, float], events: Sequence[dict], success: dict, cfg
 
 
 def missing_sources(counts: dict) -> list[str]:
-    """Extra sources with no records at all in the run."""
-    return [s for s in EXTRA_CATEGORIES if not counts.get(s)]
+    """Extra sources with no records at all in the run (the kill-chain sources: the
+    marks-only sources of design 0.1.7 7.4 feed no stage, so they are never "missing")."""
+    return [s for s in EXTRA_CATEGORIES if s not in MARKS_ONLY_SOURCES and not counts.get(s)]
 
 
 def report_dict(ps, c: Campaign, new: set | None, anomalies: dict[str, list[str]],

@@ -79,6 +79,34 @@ def _react(a: dict) -> dict:
                              for x in ex.get("labels") or ())}
 
 
+def _artex(report: dict, pick: str | None) -> dict | None:
+    """ARTEX marks as counts and normalised classes only (design 0.1.7 11.3): never a worker
+    ID, a literal token, a loot path, a host or an address."""
+    a = report.get("artex")
+    if not isinstance(a, dict):
+        return None
+    ws = a.get("workers") or []
+    nm = a.get("names") or {}
+    toks = nm.get("tokens") or []
+    ips = {ip for d in toks for ip in d.get("ips") or ()}
+    wips = {ip for w in ws for ip in w.get("ips") or ()}
+    return {
+        "workers": {"shown": len(ws), "strong": sum(1 for w in ws if w.get("conf") == "strong"),
+                    "scores": sorted((w.get("score") or 0 for w in ws), reverse=True),
+                    "with_task_path": sum(1 for w in ws if w.get("task")),
+                    "with_loot": sum(1 for w in ws if w.get("loot")),
+                    "addresses": len(wips), "only_focus": bool(wips) and wips == {pick},
+                    "suppressed": a.get("suppressed")},
+        "names": {"classes": len(toks),
+                  "requests": sum(d.get("count") or 0 for d in toks),
+                  "strong_classes": sum(1 for d in toks if d.get("conf") == "strong"),
+                  "addresses": len(ips), "only_focus": bool(ips) and ips == {pick},
+                  "authorized": len(nm.get("authorized") or ()),
+                  "benign": len(nm.get("benign") or ())},
+        "generic": {"prefixes": len(a.get("generic") or ()),
+                    "named": sum(1 for g in a.get("generic") or () if g.get("named"))}}
+
+
 def summarise(report: dict, ip: str | None = None, elapsed: dict | None = None) -> dict:
     """The aggregates of one report (kinds, ids, counts; never a value of the input)."""
     ps = report.get("parse_stats") or {}
@@ -126,7 +154,7 @@ def summarise(report: dict, ip: str | None = None, elapsed: dict | None = None) 
         "sessions": report.get("sessions"), "requests": report.get("requests"),
         "anomalies": len(report.get("anomalies") or ()),
         "top": top, "focus": focus,
-        "artex": None,          # worker ids and name tokens: later 0.1.7 stage
+        "artex": _artex(report, pick),
         "timings_s": elapsed or {},
     }
 

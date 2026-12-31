@@ -46,7 +46,8 @@ from .config import (AGW_CATS, NetClassifier, extra_category, strip_ip_port, ua_
 from .sketch import hash32
 from .route import (FLAG_BIT, FLAGS, PAYLOAD_KINDS, api_route, classify, normalise_path,  # noqa: F401
                     payload_shape3, payload_shape4, query_keys, query_pollution, redact_query, redact_raw_path, redact_url, redacted_path,
-                    split_url, strip_port, template)
+                    split_url, strip_port, template, payload_kinds)
+from .marks import gate, web_marks
 from .waf import (MAX_MATCH_VARS, WafHit, WafVerdict, agw_action, agw_rule, normalise_action,
                   normalise_mode, parse_rule_name, redact_match_value)
 
@@ -149,6 +150,8 @@ class WebRequest(NamedTuple):
     hset: int = 0               # hash of the sorted request-header names (APIM), 0 = none
     hpres: int = 0              # expected headers present (HPRES_BITS) + source bits 13-15
     pstat: int = 0              # payload entropy / repetitiveness (route.payload_shape4)
+    marks: str = ""             # ARTEX-style worker IDs / name tokens taken before redaction
+                                #   (marks.web_marks; design 0.1.7 sections 6, 7): tokens only
 
     @property
     def status_class(self) -> str:
@@ -831,6 +834,27 @@ def _pshape(path: str, rawq: str, qd, stats) -> tuple[int, int, int, int]:
     return ps, pe, pst, qp
 
 
+_B_SQLI = FLAG_BIT["payload:sqli"]
+
+
+@lru_cache(maxsize=16)
+def _mexcl(extra: tuple) -> frozenset:
+    return frozenset(extra)
+
+
+def _marks(path: str, rawq: str, qd, bits: int, cfg, stats) -> str:
+    """The marks of a request before redaction (design 0.1.7 6.2, 7.1): tokens of the decoded
+    path and query values only (marks.web_marks); '' with marks off. A query redacted upstream
+    (the digest marker) is not read."""
+    if not cfg.marks_enabled:
+        return ""
+    m = web_marks(path, rawq, bool(qd), bool(bits & _B_SQLI), stats,
+                  _mexcl(tuple(cfg.worker_excl_extra)) if cfg.worker_excl_extra else frozenset())
+    if m:
+        stats["marks_requests"] += 1
+    return m
+
+
 def _web(method: str, path: str, rawq: str, cfg, operation: str = ""):
     """Shared route work: (route, ids, query keys, flag bits, sensitive family, stored path)."""
     route, ids = template(path)
@@ -909,7 +933,8 @@ def _afd(rec, props, ctx: _Ctx, stats, keep: bool):
         result,
         _istr(_str(pop)) if pop else "", split_url(ref)[0] if ref else "", "", "", "", "", "",
         bh, bp, "", None, flags | bits, family, resource_id=_resource_id(_str(rid)),
-        pshape=ps, penc=pe, qpol=qp, hpres=(HP_AFD | HP_REFERER) if ref else HP_AFD, pstat=pst)
+        pshape=ps, penc=pe, qpol=qp, hpres=(HP_AFD | HP_REFERER) if ref else HP_AFD, pstat=pst,
+        marks=_marks(path, rawq, qd, bits, ctx.cfg, stats))
 
 
 def _waf(rec, props, ctx: _Ctx, stats, keep: bool):
@@ -956,7 +981,7 @@ def _waf(rec, props, ctx: _Ctx, stats, keep: bool):
                   normalise_mode(_str(mode)), _intern(rule), ruleset, version, group, rule_id,
                   act, host, redacted_path(path), query_keys(rawq), cip, sip, tuple(names),
                   tuple(values), _resource_id(_str(rid)), pshape=ps, penc=pe, qpol=qp,
-                  pstat=pst)
+                  pstat=pst, marks=_marks(path, rawq, None, _waf_bits(path, rawq), ctx.cfg, _SINK))
 
 
 def _apim(rec, props, ctx: _Ctx, stats, keep: bool):
@@ -1028,7 +1053,7 @@ def _apim(rec, props, ctx: _Ctx, stats, keep: bool):
         "", "", "", "", split_url(ref)[0] if ref else "", api, op, sub_s,
         _istr(_str(product)) if product else "", _str(user), bh, bp, "", None, flags | bits,
         family, resource_id=_resource_id(_str(rid)), pshape=ps, penc=pe, qpol=qp, hset=hset,
-        hpres=hpres, pstat=pst)
+        hpres=hpres, pstat=pst, marks=_marks(path, rawq, qd, bits, ctx.cfg, stats))
 
 
 _SUCCESS_RESULTS = frozenset({"", "success", "succeeded", "ok"})
@@ -1079,7 +1104,8 @@ def _app(rec, props, ctx: _Ctx, stats, keep: bool):
         _int(scbytes), _float(taken), ua[:MAX_UA], fam, cip, "", "", "", "", "", False, None,
         "", "", "", "", "", "", "", split_url(ref)[0] if ref else "", "", "", "", "", user,
         "", "", comp, None, flags | bits, family, resource_id=_resource_id(_str(rid)),
-        pshape=ps, penc=pe, qpol=qp, hpres=hp, pstat=pst)
+        pshape=ps, penc=pe, qpol=qp, hpres=hp, pstat=pst,
+        marks=_marks(path, rawq, qd, bits, ctx.cfg, stats))
 
 
 _AGW_NO_ERROR = frozenset({"", "ERRORINFO_NO_ERROR", "NoError"})
@@ -1162,7 +1188,7 @@ def _agw(rec, props, ctx: _Ctx, stats, keep: bool):
         tls_version(_str(sslproto)) if sslproto else "", _istr(_str(ja4)) if ja4 else "", "",
         "", "", "", "", "", "", "", "", bh, "", "", None, flags | bits, family,
         resource_id=_resource_id(_str(rid)), pshape=ps, penc=pe, waf_mode=mode, qpol=qp,
-        pstat=pst)
+        pstat=pst, marks=_marks(path, rawq, qd, bits, ctx.cfg, stats))
 
 
 # "<data> found within [VAR:name:value]" (Log Analytics DetailedData) and "Matched Data: <x>
@@ -1277,7 +1303,16 @@ def _agwf(rec, props, ctx: _Ctx, stats, keep: bool):
     return WafHit(hid, ts, txid, _resource(_str(rid)), _istr(_str(policy)), mode, rule,
                   ruleset, version, group, rule_id, act, host, redacted_path(path),
                   query_keys(rawq), cip, "", names, values, _resource_id(_str(rid)), pshape=ps,
-                  penc=pe, src="agwf", qpol=qp, pstat=pst)
+                  penc=pe, src="agwf", qpol=qp, pstat=pst,
+                  marks=_marks(path, rawq, None, _waf_bits(path, rawq), ctx.cfg, _SINK))
+
+
+def _waf_bits(path: str, rawq: str) -> int:
+    """The SQL injection bit of a WAF row's requestUri (its marks read SQL identifiers only
+    then); the full classification runs on the access row."""
+    if not rawq or not gate(rawq):
+        return 0
+    return _B_SQLI if "sqli" in payload_kinds(path, rawq) else 0
 
 
 _NORMALISERS = {"afd": _afd, "waf": _waf, "apim": _apim, "app": _app, "agw": _agw,

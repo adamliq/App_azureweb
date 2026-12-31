@@ -76,7 +76,10 @@ SENTINEL = "~end"
 DROP = "~drop"
 
 WEB_CATS = ("afd", "waf", "apim", "app", "agw", "agwf")
-EXTRA_SOURCES = ("mde_proc", "kv", "aad_audit", "aad_signin", "graph")
+EXTRA_SOURCES = ("mde_proc", "kv", "aad_audit", "aad_signin", "graph", "aks_audit", "dns")
+# marks-only sources (design 0.1.7 7.4): SPL keeps only the rows whose named fields pass the
+# marks gate (R14), and the Splunk app reads them only when they are on in Settings (R41)
+MARKS_ONLY_SOURCES = ("aks_audit", "dns")
 
 # == parser._FIELDS (tests/test_ir.py asserts it): a parser change that adds a field fails the
 # test until the IR is versioned.
@@ -124,7 +127,8 @@ CATEGORY_NAME = {"afd": "FrontDoorAccessLog", "waf": "FrontDoorWebApplicationFir
                  "agw": "ApplicationGatewayAccessLog", "agwf": "ApplicationGatewayFirewallLog",
                  "mde_proc": "AdvancedHunting-DeviceProcessEvents", "kv": "AuditEvent",
                  "aad_audit": "AuditLogs", "aad_signin": "SignInLogs",
-                 "graph": "MicrosoftGraphActivityLogs"}
+                 "graph": "MicrosoftGraphActivityLogs", "aks_audit": "kube-audit-admin",
+                 "dns": "DNSQueryLogs"}
 # Log Analytics spellings the parser maps to a canonical field (parser._canon): exact names
 # (TimeGenerated, _ResourceId) and the AzureDiagnostics type suffixes. A real key of the
 # canonical name wins over these.
@@ -178,7 +182,7 @@ EXTRA_SLOTS: dict[str, tuple[Slot, ...]] = {
     "mde_proc": TIME_SLOTS + (
         _p("InitiatingProcessFileName"), _p("InitiatingProcessParentFileName"), _p("FileName"),
         _p("DeviceName"), _p("ProcessCommandLine"), _p("ReportId"), _p("DeviceId"),
-        _p("AccountName")),
+        _p("AccountName"), _p("FolderPath"), _p("InitiatingProcessCommandLine")),
     "kv": TIME_SLOTS + (
         _r("resourceId", "ResourceId"), _r("operationName", "OperationName"),
         _p("httpStatusCode"), _r("resultSignature", lookup="exact"),
@@ -197,6 +201,20 @@ EXTRA_SLOTS: dict[str, tuple[Slot, ...]] = {
         _p("responseStatusCode", "ResponseStatusCode"), _p("ipAddress", "IPAddress"),
         _p("appId", "AppId"), _p("servicePrincipalId", "ServicePrincipalId"),
         _p("userId", "UserId"), _p("requestId", "RequestId")),
+    # AKS control-plane audit (design 0.1.7 7.4): the diagnostic-setting shapes carry the event
+    # as JSON text in properties.log / log_s, reduced to the keys extras._aks reads (never
+    # requestObject / responseObject); the resource tables (AKSAudit, AKSAuditAdmin) as columns
+    "aks_audit": TIME_SLOTS + (
+        _p("log", type="akslog"), _r("log_s", lookup="exact", type="akslog"),
+        _r("ObjectRef", lookup="get", type="aksref"), _r("Verb", lookup="get"),
+        _r("User", lookup="get", type="aksuser"), _r("SourceIps", lookup="get", type="first"),
+        _r("RequestUri", lookup="get", type="path"),
+        _r("ResponseStatus", lookup="get", type="aksstatus"), _r("AuditId", lookup="get")),
+    # DNS queries (DNSQueryLogs, AZFWDnsQuery, AzureFirewallDnsProxy msg_s)
+    "dns": TIME_SLOTS + (
+        _r("QueryName", lookup="get"), _r("QueryType", lookup="get"),
+        _r("ResponseCode", lookup="get"), _r("SourceIpAddress", lookup="get"),
+        _r("SourceIp", lookup="get"), _r("msg_s", lookup="exact"), _r("QueryId", lookup="get")),
 }
 EXTRA_FIELDS = {s: tuple(f"{x.level}.{x.name}" for x in v) for s, v in EXTRA_SLOTS.items()}
 
@@ -220,6 +238,10 @@ KNOWN_DIFFERENCES = {
                            "raw.records - ir.records == raw.skipped_category",
     "parse_stats.skipped_category": "the same records",
     "parse_stats.string_properties": "the IR has no properties object to count",
+    "parse_stats.extras_rejected_aks": "AKS audit rows whose object and request fields fail "
+                                       "the marks gate never leave Splunk (design 0.1.7 7.4, "
+                                       "R14); raw.records - ir.records also counts them",
+    "parse_stats.extras_rejected_dns": "the same for DNS query rows",
 }
 
 
@@ -356,10 +378,77 @@ def _reduce_rid(v) -> str:
     return cell(v).lower()
 
 
-_REDUCERS = {"rid": _reduce_rid, "headers": _reduce_headers, "matches": _reduce_matches,
+_AKS_REF_KEYS = ("name", "namespace", "resource")
+_MARK_GATE = ""          # set below from marks.SPL_GATE_SRC (the SPL match() regex)
+
+
+def _ks(v):
+    """A JSON scalar as json_extract leaves it (objects and arrays dropped)."""
+    return v if isinstance(v, (str, int, float, bool)) or v is None else None
+
+
+def _reduce_akslog(v) -> str:
+    """An AKS audit event (JSON text) reduced to the keys extras._aks reads, every key present
+    (null when absent), in a fixed order; the request path without its query; '' when the
+    text is not a JSON object. requestObject and responseObject never leave Splunk."""
+    d = _maybe_json(v)
+    if not isinstance(d, dict):
+        return ""
+    ref = d.get("objectRef") if isinstance(d.get("objectRef"), dict) else {}
+    u = d.get("user") if isinstance(d.get("user"), dict) else {}
+    st = d.get("responseStatus") if isinstance(d.get("responseStatus"), dict) else {}
+    ips = d.get("sourceIPs")
+    uri = _ks(d.get("requestURI"))
+    return _compact({
+        "auditID": _ks(d.get("auditID")), "verb": _ks(d.get("verb")),
+        "requestURI": uri.split("?", 1)[0] if isinstance(uri, str) else uri,
+        "stageTimestamp": _ks(d.get("stageTimestamp")),
+        "requestReceivedTimestamp": _ks(d.get("requestReceivedTimestamp")),
+        "objectRef": {k: _ks(ref.get(k)) for k in _AKS_REF_KEYS},
+        "user": {"username": _ks(u.get("username"))},
+        "sourceIPs": [_ks(ips[0]) if isinstance(ips, list) and ips else None],
+        "responseStatus": {"code": _ks(st.get("code"))}})
+
+
+def _reduce_keys(keys):
+    def red(v) -> str:
+        d = _maybe_json(v)
+        if not isinstance(d, dict):
+            return ""
+        return _compact({k: _ks(d.get(k)) for k in keys})
+    return red
+
+
+def _reduce_first(v) -> str:
+    """The first source address of an AKS row (a JSON array, or text with commas)."""
+    d = _maybe_json(v)
+    if isinstance(d, list):
+        return _compact([_ks(d[0]) if d else None])
+    if isinstance(d, str) and d:
+        return _compact([d.split(",", 1)[0].strip()])
+    return ""
+
+
+def _reduce_path(v) -> str:
+    s_ = cell(v)
+    return s_.split("?", 1)[0]
+
+
+_REDUCERS = {"akslog": _reduce_akslog, "aksref": _reduce_keys(_AKS_REF_KEYS),
+             "aksuser": _reduce_keys(("username",)), "aksstatus": _reduce_keys(("code",)),
+             "first": _reduce_first, "path": _reduce_path,
+             "rid": _reduce_rid, "headers": _reduce_headers, "matches": _reduce_matches,
              "present": _reduce_present,
              "agwdata": _reduce_agwdata,
              "lasterror": _reduce_lasterror, "targets": _reduce_targets}
+
+
+def _spl_gate_regex() -> str:
+    from .marks import SPL_GATE_SRC
+    return SPL_GATE_SRC
+
+
+_MARK_GATE = _spl_gate_regex()
 
 
 # ========================================================================= projection
@@ -405,14 +494,37 @@ def _s(v) -> str:
     return ""
 
 
+def mark_gate_values(src: str, vals: Sequence) -> list:
+    """The projected values the SPL marks gate tests (design 0.1.7 6.2, R14): the Key Vault
+    object id, the Entra audit targets, the AKS object and request fields, the DNS names."""
+    sl = EXTRA_SLOTS[src]
+    names = {"kv": ("id",), "aad_audit": ("targetResources",),
+             "aks_audit": ("log", "log_s", "ObjectRef", "RequestUri"),
+             "dns": ("QueryName", "msg_s")}.get(src, ())
+    out = []
+    for i, x in enumerate(sl):
+        if x.name in names and vals[i] is not None:
+            v = vals[i]
+            out.append(v if isinstance(v, str) else _compact(v))
+    return out
+
+
+def mark_gate(src: str, vals: Sequence) -> bool:
+    from .marks import spl_gate
+    return any(spl_gate(v) for v in mark_gate_values(src, vals))
+
+
 def extra_drop(src: str, vals: Sequence, ioc: str = "", ipset_hit: bool = False) -> str:
     """The counter SPL rejects an extra-source row under ('' to keep it): the string tests of
     extras._kv and extras._audit, on the projected values. A row with a CISA indicator cell or
-    a listed address in an IP field is always kept (the extras keep rule, DESIGN.md 26.3)."""
+    a listed address in an IP field is always kept (the extras keep rule, DESIGN.md 26.3), and
+    so is a row whose named fields pass the marks gate (design 0.1.7 6.2: `wp_mark`)."""
     if ioc or ipset_hit:
         return ""
     sl = EXTRA_SLOTS[src]
     idx = {x.name: i for i, x in enumerate(sl)}
+    if src in ("kv", "aad_audit") and mark_gate(src, vals):
+        return ""
     if src == "kv":
         if "/VAULTS/" not in _s(vals[idx["resourceId"]]).upper():
             return "extras_rejected_kv_resource"
@@ -472,6 +584,8 @@ def project_record(rec: dict, matcher=_DEFAULT) -> list[str] | None:
     for slot in EXTRA_SLOTS[src]:
         v = _x_lookup(props if slot.level == "p" else rec, slot)
         vals.append(v)
+    if src in MARKS_ONLY_SOURCES and not mark_gate(src, vals):
+        return None          # SPL keeps only the marks-gate hits of these sources (R14)
     ioc = _ioc_cell(m, rec, src) if m is not None else ""
     drop = extra_drop(src, vals, ioc, m is not None and not ioc and m.ipset_hit(rec, src))
     if drop:
@@ -492,7 +606,7 @@ _BOOLS = {"true": True, "false": False}
 
 
 def _decode(t: str, s: str):
-    if t == "rid" or t == "lastseg" or t == "present":
+    if t == "rid" or t == "lastseg" or t == "present" or t == "path":
         return s
     if t == "bool":
         return _BOOLS.get(s.lower(), s)
@@ -920,7 +1034,11 @@ def spl(table: dict | None = None) -> dict[str, str]:
     m["webprint_sourcetype"] = 'sourcetype="mscs:azure:eventhub"'
     m["webprint_base"] = "`webprint_index` `webprint_sourcetype`"
     m["webprint_web_terms"] = _terms(CATEGORY_ALIASES)
-    m["webprint_extra_terms"] = _terms(EXTRA_CATEGORY_ALIASES)
+    # the marks-only sources (AKS audit, DNS) are off by default in the app (design 0.1.7
+    # R41): webprint_extra_terms leaves them out; webprint_extra_terms_marks adds them
+    m["webprint_extra_terms"] = _terms({k: v for k, v in EXTRA_CATEGORY_ALIASES.items()
+                                        if v not in MARKS_ONLY_SOURCES})
+    m["webprint_extra_terms_marks"] = _terms(EXTRA_CATEGORY_ALIASES)
     m["webprint_records"] = (
         'eval wp_b=coalesce(json_extract(_raw, "body"), _raw) '
         '| eval wp_rec=case(isnotnull(json_extract(wp_b, "category")), wp_b, '
@@ -1027,7 +1145,27 @@ def spl(table: dict | None = None) -> dict[str, str]:
     kv = {x.name: x for x in EXTRA_SLOTS["kv"]}
     au = {x.name: x for x in EXTRA_SLOTS["aad_audit"]}
     endash = 'urldecode("%E2%80%93")'
-    drop = ('eval wp_drop=if(isnull(wp_ioc) AND isnull(wp_xipset), case('
+    # wp_mark (design 0.1.7 6.2, R14): a Key Vault or audit row whose named fields pass the
+    # marks gate is never a ~drop row; AKS and DNS rows that fail it are not kept at all
+    gre = _spl_str(_MARK_GATE)
+    xslot = {s: {x.name: x for x in EXTRA_SLOTS[s]} for s in ("kv", "aad_audit", "aks_audit",
+                                                               "dns")}
+
+    def gate_of(src: str) -> str:
+        from .marks import spl_gate  # noqa: F401  (the Python twin of this test)
+        parts = []
+        for f in {"kv": ("id",), "aad_audit": ("targetResources",),
+                  "aks_audit": ("log", "log_s", "ObjectRef", "RequestUri"),
+                  "dns": ("QueryName", "msg_s")}[src]:
+            parts.append(f'match(coalesce({_spl_x_value(xslot[src][f])}, ""), {gre})')
+        return " OR ".join(parts)
+
+    mark = ('eval wp_mark=case(' + ", ".join(
+        f'cat=="{s_}" AND ({gate_of(s_)}), 1' for s_ in ("kv", "aad_audit", "aks_audit", "dns"))
+        + ', true(), null())')
+    mfilter = ('where NOT (' + " OR ".join(f'cat=="{s_}"' for s_ in MARKS_ONLY_SOURCES)
+               + ') OR isnotnull(wp_mark)')
+    drop = ('eval wp_drop=if(isnull(wp_ioc) AND isnull(wp_xipset) AND isnull(wp_mark), case('
             f'cat=="kv" AND isnull(mvfind(upper(trim(coalesce({_spl_x_value(kv["resourceId"])}, ""))), '
             '"/VAULTS/")), "extras_rejected_kv_resource", '
             f'cat=="kv" AND NOT {_spl_in("lower(trim(coalesce(" + _spl_x_value(kv["operationName"]) + ", \"\")))", _KV_READ_LOWER)}, '
@@ -1041,6 +1179,29 @@ def spl(table: dict | None = None) -> dict[str, str]:
         v = _spl_x_value(slot)
         if slot.type == "targets":       # wp_tr: the first four targets (evaluated before)
             return 'if(isnull(wp_tr), null(), "[" . mvjoin(wp_tr, ",") . "]")'
+        if slot.type == "akslog":        # [unverified SPL: the docker e2e checks it]
+            def g(k):
+                return f'json_extract({v}, "{k}")'
+            ref = "json_object(" + ", ".join(f'"{k}", {g("objectRef." + k)}'
+                                             for k in _AKS_REF_KEYS) + ")"
+            return (f'if(isnull({v}), null(), json_object("auditID", {g("auditID")}, '
+                    f'"verb", {g("verb")}, "requestURI", '
+                    f'mvindex(split({g("requestURI")}, "?"), 0), '
+                    f'"stageTimestamp", {g("stageTimestamp")}, '
+                    f'"requestReceivedTimestamp", {g("requestReceivedTimestamp")}, '
+                    f'"objectRef", {ref}, "user", json_object("username", '
+                    f'{g("user.username")}), "sourceIPs", json_array({g("sourceIPs{0}")}), '
+                    f'"responseStatus", json_object("code", {g("responseStatus.code")})))')
+        if slot.type in ("aksref", "aksuser", "aksstatus"):
+            keys = {"aksref": _AKS_REF_KEYS, "aksuser": ("username",),
+                    "aksstatus": ("code",)}[slot.type]
+            return (f'if(isnull({v}), null(), json_object(' + ", ".join(
+                f'"{k}", json_extract({v}, "{k}")' for k in keys) + "))")
+        if slot.type == "first":
+            return (f'if(isnull({v}), null(), json_array(coalesce(json_extract({v}, "{{0}}"), '
+                    f'trim(mvindex(split({v}, ","), 0)))))')
+        if slot.type == "path":
+            return f'mvindex(split({v}, "?"), 0)'
         return v
 
     tslot = next(x for x in EXTRA_SLOTS["aad_audit"] if x.type == "targets")
@@ -1070,7 +1231,8 @@ def spl(table: dict | None = None) -> dict[str, str]:
                                    f"| {xpre}")
     m["webprint_cisa_extras"] = cisa_spl.extras_block(
         cm, lambda src, path: ([_cisa_x_value(src, path)], []), _cisa_x_value)
-    m["webprint_ir_extras_project"] = (f"{drop} | {xtr} | eval " + ", ".join(xslots) +
+    m["webprint_ir_extras_project"] = (f"{mark} | {mfilter} | {drop} | {xtr} | eval "
+                                       + ", ".join(xslots) +
                                        f' | eval cat=if(isnull(wp_drop), cat, "{DROP}")')
     m["webprint_ir_extras"] = ("`webprint_ir_extras_pre` | `webprint_cisa_extras` "
                                "| `webprint_ir_extras_project` `webprint_ir_tail`")
@@ -1082,7 +1244,8 @@ def spl(table: dict | None = None) -> dict[str, str]:
     # bare terms but not a quoted phrase, so a hyphenated category is a TERM().
     m["webprint_extras_census"] = (
         "tstats count where `webprint_base` (" + " OR ".join(
-            f"TERM({n})" if "-" in n else n for n in sorted(set(EXTRA_CATEGORY_ALIASES)))
+            f"TERM({n})" if "-" in n else n for n in sorted(
+                k for k, v in EXTRA_CATEGORY_ALIASES.items() if v not in MARKS_ONLY_SOURCES))
         + ") by _time span=1h")
     m["webprint_skew"] = (
         "`webprint_base` `webprint_web_terms` | `webprint_records` | head 5000 "
@@ -1281,6 +1444,15 @@ def schema() -> dict:
                        "first spelling of a name wins",
             "lasterror": "{\"reason\", \"source\"} of APIM lastError",
             "targets": "the first four Entra audit targets (JSON array), as they are",
+            "akslog": "an AKS audit event reduced to auditID, verb, requestURI (no query), "
+                      "stageTimestamp, requestReceivedTimestamp, objectRef {name, namespace, "
+                      "resource}, user {username}, sourceIPs [first], responseStatus {code}; "
+                      "every key present (null when absent); JSON, parsed",
+            "aksref": "{name, namespace, resource} of an AKS ObjectRef column; JSON, parsed",
+            "aksuser": "{username} of an AKS User column; JSON, parsed",
+            "aksstatus": "{code} of an AKS ResponseStatus column; JSON, parsed",
+            "first": "[the first address] of an AKS SourceIps column; JSON, parsed",
+            "path": "a request URI without its query; text",
             "ioc": "slot f29 (IR 3) of every row: '' or '<table tag>|<id>[@a](;<id>[@a])*' "
                    "(CISA indicators, <= 64, sorted by id number); written back as the "
                    "record key webprintCisa ('' when empty or absent, so an IR record is "

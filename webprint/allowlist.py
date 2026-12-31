@@ -769,9 +769,36 @@ def _strip(report: dict) -> set:
     t = (report.get("ips") or {}).get("totals")
     if isinstance(t, dict):
         t.pop("allowlisted", None)
+    for d in _artex_items(report):
+        d.pop("allowlisted", None)
     report.pop("allowlist", None)
     ti.discard(None)
     return ti
+
+
+def _artex_items(report: dict) -> list:
+    """The report.artex entries that carry addresses (workers, name tokens, generic
+    prefixes; design 0.1.7 7.3)."""
+    a = report.get("artex")
+    if not isinstance(a, dict):
+        return []
+    names = a.get("names") if isinstance(a.get("names"), dict) else {}
+    out = []
+    for lst in (a.get("workers"), names.get("tokens"), names.get("benign"), a.get("generic")):
+        if isinstance(lst, list):
+            out.extend(d for d in lst if isinstance(d, dict))
+    return out
+
+
+def _artex_allow(report: dict, m: "Matcher") -> None:
+    """The authorised-tester rule for the allow-list (design 0.1.7 7.3, R26): a worker ID, a
+    name token or a prefix seen only from allow-listed addresses is marked allowlisted: the
+    UI lists it under "authorised testing" ("matches an authorised tester entry; check it is
+    your test"). Marks stay leads; nothing else changes."""
+    for d in _artex_items(report):
+        ips = [ip for ip in d.get("ips") or () if isinstance(ip, str) and ip]
+        if ips and all(m.find(ip) is not None for ip in ips):
+            d["allowlisted"] = True
 
 
 def threat_list_digest(threat_ips: Iterable[str]) -> str:
@@ -809,6 +836,7 @@ def apply(report: dict, entries, threat_ips: Sequence[str] | None = None) -> dic
             r["allowlist"] = {"net": e["net"], "conflict": []}
         elif m_exp.find(r.get("ip")) is not None:
             exp_hit.add(r.get("ip"))
+    _artex_allow(report, m_act)
     for a in report.get("anomalies") or ():
         k = _mark_key(a)
         if k is None:

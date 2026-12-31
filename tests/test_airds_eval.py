@@ -51,5 +51,9 @@ def test_airds_generic_properties():
         assert s["ai"] != "confirmed"
     # Detection-mode matches are never blocks: what was blocked is at most the Prevention rows
     assert res["top"][0]["waf"]["detect"] >= 0
+    # marks (design 0.1.7 11.3): checks, never tuning targets
+    ax = res["artex"]
+    assert ax["workers"]["shown"] >= 1 and ax["workers"]["only_focus"]
+    assert ax["names"]["classes"] >= 1 and ax["names"]["only_focus"]
     if before is not None:
         assert _git_status() == before

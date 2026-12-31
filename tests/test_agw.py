@@ -351,7 +351,7 @@ def test_scenario_agent_is_the_top_threat(scenario):
     cs = [s for a in an for s in a["signals"] if s["kind"] == "credential_stuffing"]
     assert any("login_post_repeat" in s["tags"] for s in cs)            # review R33
     # Detection mode: only the Prevention-hour requests were blocked
-    assert top["waf"]["detect"] > 100 and top["waf"]["block"] == 14
+    assert top["waf"]["detect"] > 100 and top["waf"]["block"] == 15     # 14 + the 7.6 probe
     # whole seconds: no pause timing
     for a in an:
         c = a["classification"]

@@ -1203,6 +1203,84 @@
    "type": "int"
   },
   {
+   "default": true,
+   "exec": false,
+   "name": "marks_enabled",
+   "type": "bool"
+  },
+  {
+   "default": 2,
+   "exec": false,
+   "name": "worker_show_min",
+   "type": "int"
+  },
+  {
+   "default": 2,
+   "exec": false,
+   "name": "worker_strong_min",
+   "type": "int"
+  },
+  {
+   "default": 50,
+   "exec": false,
+   "name": "worker_near",
+   "type": "int"
+  },
+  {
+   "default": 86400.0,
+   "exec": false,
+   "name": "worker_first_within_s",
+   "type": "float"
+  },
+  {
+   "default": 86400.0,
+   "exec": false,
+   "name": "worker_lifetime_s",
+   "type": "float"
+  },
+  {
+   "default": 600.0,
+   "exec": false,
+   "name": "worker_multi_host_s",
+   "type": "float"
+  },
+  {
+   "default": 200,
+   "exec": false,
+   "name": "worker_ns_max_ids",
+   "type": "int"
+  },
+  {
+   "default": 5,
+   "exec": false,
+   "name": "worker_ns_min_ips",
+   "type": "int"
+  },
+  {
+   "default": [],
+   "exec": false,
+   "name": "worker_excl_extra",
+   "type": "list"
+  },
+  {
+   "default": 64,
+   "exec": false,
+   "name": "marks_ids_max",
+   "type": "int"
+  },
+  {
+   "default": 500,
+   "exec": false,
+   "name": "marks_report_max",
+   "type": "int"
+  },
+  {
+   "default": 20000,
+   "exec": false,
+   "name": "marks_extra_max",
+   "type": "int"
+  },
+  {
    "default": "raise",
    "exec": false,
    "name": "ai_reaction_mode",
@@ -1382,7 +1460,9 @@
     "kv",
     "aad_audit",
     "aad_signin",
-    "graph"
+    "graph",
+    "aks_audit",
+    "dns"
    ],
    "exec": false,
    "name": "extra_categories",

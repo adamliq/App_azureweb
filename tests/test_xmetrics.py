@@ -226,15 +226,19 @@ def test_open_session_overhead_is_small():
 
 def test_schema_2_round_trip_and_schema_1_reads_as_older():
     a = _agg(_stream(random.Random(12), 40))
-    assert SCHEMA_VERSION == 2 and a.xm["v"] == xmetrics.XM_VERSION
+    assert SCHEMA_VERSION == 3 and a.xm["v"] == xmetrics.XM_VERSION     # 3: marks (0.1.7)
     d = json.loads(json.dumps(a.to_dict()))
-    assert d["v"] == 2 and SessionAgg.from_dict(d) == a
+    assert d["v"] == 3 and SessionAgg.from_dict(d) == a
+    d2 = dict(d)
+    d2.pop("marks")
+    d2["v"] = 2
+    assert SessionAgg.from_dict(d2).marks == {}                 # schema 2 reads, no marks
     d.pop("xm")
     d["v"] = 1
     old = SessionAgg.from_dict(d)
     assert old.xm is None and metrics(old, Config()) is None
     assert completeness(None, True, {})["missing"] == ["older_aggregate"]
-    d["v"] = 3
+    d["v"] = 4
     with pytest.raises(ValueError):
         SessionAgg.from_dict(d)
 

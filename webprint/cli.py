@@ -1005,6 +1005,13 @@ def _print_hifi_line(report: dict, out, cfg=None) -> None:
               file=out)
     else:
         print("  High-fidelity IPs: none", file=out)
+    a = report.get("artex")
+    if isinstance(a, dict) and (a.get("workers") or (a.get("names") or {}).get("tokens")):
+        ws = a.get("workers") or []
+        nt = (a.get("names") or {}).get("tokens") or []
+        print(f"  ARTEX-like marks (leads, not attribution): {len(ws)} worker ID(s) "
+              f"({sum(1 for w in ws if w.get('conf') == 'strong')} strong), {len(nt)} "
+              "self-naming token class(es); never a score input", file=out)
 
 
 def _allow_mark(r: dict) -> str | None:

@@ -350,6 +350,15 @@ def _suppressed(sup: dict, x: str, cat: str) -> bool:
     return b in sup and (sup[b] is None or cat in sup[b])
 
 
+def _hits_marks(hits) -> str:
+    """The marks of the first firewall row that has any (the rows of one request share one
+    requestUri; review R25: counted once)."""
+    for h in hits:
+        if h.marks:
+            return h.marks
+    return ""
+
+
 def _hits_ioc(hits) -> list[str]:
     return [x for h in hits if h.ioc for x in h.ioc.split(";")]
 
@@ -388,7 +397,8 @@ def _waf_only(hits: Sequence[WafHit], cfg: "Config") -> WebRequest:
                    ids, 403 if v.blocked else 0, client_ip=h0.client_ip, socket_ip=h0.socket_ip,
                    tracking_ref=h0.tracking_ref, waf=v, flags=bits | B_WAF_ONLY, sensitive=family,
                    resource_id=h0.resource_id, ioc=cisa.merge("", _hits_ioc(hits)),
-                   pshape=h0.pshape, penc=h0.penc, qpol=h0.qpol, pstat=h0.pstat)
+                   pshape=h0.pshape, penc=h0.penc, qpol=h0.qpol, pstat=h0.pstat,
+                   marks=_hits_marks(hits))
     return finalize(premark(r, cfg))
 
 
@@ -448,6 +458,12 @@ def join_t_group(items: Sequence[Item], cfg: "Config", stats: Counter) -> list[W
                 # the WAF rows' text indicators (details) belong to the request they judged
                 afd = [a._replace(waf=v, ioc=cisa.merge(a.ioc, hio)) if hio else
                        a._replace(waf=v) for a in afd]
+                # marks are counted once per joined request (design 0.1.7 R25): the access
+                # row's own, else (its query not logged) the first firewall row's
+                if not afd[0].marks:
+                    hm = _hits_marks(near)
+                    if hm:
+                        afd[0] = afd[0]._replace(marks=hm)
         if apim:
             # several access rows for one reference should not happen; the first one joins
             afd[0] = afd[0]._replace(origin_status=apim[0].status, origin_rid=(

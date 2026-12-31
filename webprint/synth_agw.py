@@ -88,6 +88,10 @@ TASK_PATH = "/app/data/tasks/7/i314"
 LOOT = "i322_web01__C__Users_jdoe__Desktop__notes.txt"
 TOOLS = ("relaykit.exe", "certharvest.exe")          # fictional tool names (review R37)
 ARTEFACTS = ("hive-export.7z", "vault-dump.bak")      # fictional credential artefacts
+ODD_TABLE = "zqvault_keys"                             # a non-named odd prefix (7.6)
+RELAY = "artex-relay"                                  # namespace / DNS label (review R34)
+WEB_HOST = "web01"                                     # the portal's VM (loot names say so)
+AKS_IP = "10.0.3.4"
 
 # SQL and shell fragments (joined at run time)
 _Q = "'"
@@ -133,6 +137,7 @@ class AgwWriter:
     def __init__(self, rng: random.Random) -> None:
         self.rng = rng
         self.rows: list[dict] = []
+        self.marks_t: dict = {}         # when the agent wrote its marks (the extras follow)
 
     def access(self, ts: float, ip: str, host: str, method: str, path: str, query: str = "", *,
                status: int = 200, ua: str, sent: int = 4000, recv: int = 420,
@@ -489,6 +494,10 @@ def agent(w: AgwWriter, rng: random.Random, start: float) -> None:
     # 5. web-shell C2
     for k, (p, v) in enumerate(shell_commands(rng)):
         q = p + "=" + _enc(v)
+        if LOOT in v and "loot" not in w.marks_t:
+            w.marks_t["loot"] = t
+        if TASK_PATH in v and "task" not in w.marks_t:
+            w.marks_t["task"] = t
         tx = w.access(t, AGENT_IP, PORTAL, "GET", shell, q, ua=ua(), status=200,
                       sent=600 + rng.randint(0, 3000), mode=mode_at(t))
         if k % 4 == 0:
@@ -524,6 +533,125 @@ def agent(w: AgwWriter, rng: random.Random, start: float) -> None:
                   sent=5400, mode="Prevention")
     w.firewall(t + 30, AGENT_IP, PORTAL, "/manage/signin.aspx", "", tx, rule=_XSS_RULE,
                action="Matched", var="ARGS:password", matched="<b", value="<b>pw-canary-17")
+    # one more tracker probe naming an odd table (the generic odd-prefix pass, design 7.6)
+    v = "1" + _Q + ";" + _SELECT + " * FR" + "OM " + ODD_TABLE + "--"
+    q = "cid=" + _enc(v)
+    tx = w.access(t + 60, AGENT_IP, PORTAL, "GET", "/go/click.aspx", q, ua=AGENT_UAS[0],
+                  blocked=True, mode="Prevention")
+    w.firewall(t + 60, AGENT_IP, PORTAL, "/go/click.aspx", q, tx, rule=_SQLI_RULES[0],
+               action="Matched", var="ARGS:cid", matched=v[:24], value=v)
+    w.firewall(t + 60, AGENT_IP, PORTAL, "/go/click.aspx", q, tx, rule=_ANOMALY, action="Blocked")
+    w.marks_t["end"] = t + 60
+
+
+# ------------------------------------------------------------------------------- extras
+
+def _uuid(rng: random.Random) -> str:
+    h = _hex(rng, 32)
+    return f"{h[:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:]}"
+
+
+def _mde(rng, ts: float, device: str, parent: str, child: str, cmd: str, folder: str,
+         gparent: str = "") -> dict:
+    t = _sec(ts)
+    return {"time": t, "category": "AdvancedHunting-DeviceProcessEvents",
+            "operationName": "Publish", "tenantId": TENANT,
+            "properties": {"Timestamp": t, "DeviceId": _hex(rng, 40),
+                           "DeviceName": device + ".contoso.test", "ActionType": "ProcessCreated",
+                           "FileName": child, "FolderPath": folder, "ProcessCommandLine": cmd,
+                           "InitiatingProcessFileName": parent,
+                           "InitiatingProcessCommandLine": parent,
+                           "InitiatingProcessParentFileName": gparent,
+                           "AccountName": "svc-portal", "ReportId": rng.randint(1, 2 ** 31)}}
+
+
+def extras(rng: random.Random, marks_t: dict) -> list[dict]:
+    """Extra-source records of the attack night (design 11.1 with review R24 and R34): a
+    Defender process run from a worker's task directory by a non-web parent (kept as a mark
+    event), a web-server child copying a file to a loot name, an Entra credential named
+    artx_<hex8>, Key Vault reads of artex- and zqvault- objects, an AKS pod created in the
+    artex-relay namespace (resource table and kube-audit shapes; the request object carries
+    a canary that must never leave the parser), DNS queries (DNS security policy and Azure
+    Firewall shapes), and decoys: a driver folder, a bare ID on a setup command line,
+    StartExperiencesApp. Command lines are assembled from fragments (Defender hygiene)."""
+    out = []
+    t_task = marks_t.get("task", NIGHT + 3 * 3600)
+    t_loot = marks_t.get("loot", t_task + 600)
+    t_end = marks_t.get("end", NIGHT_END)
+    py = "pyth" + "on3"
+    out.append(_mde(rng, t_task + 40, WEB_HOST, "ba" + "sh", py,
+                    py + " " + TASK_PATH + "/run.py --once", TASK_PATH, "contai" + "nerd-shim"))
+    cp = "co" + "py"
+    out.append(_mde(rng, t_loot - 120, WEB_HOST, "w3wp.exe", "cmd.exe",
+                    "cmd /c " + cp + " C:\\Users\\jdoe\\Desktop\\notes.txt C:\\Users\\Public\\" + LOOT,
+                    "C:\\Windows\\System32\\cmd.exe"))
+    # decoys: excluded driver folder, a bare ID on an installer line, StartExperiencesApp
+    out.append(_mde(rng, NIGHT + 1800, "ws-admin01", "explorer.exe", "pnputil.exe",
+                    "pnputil /add-driver C:\\Drivers\\I386\\net.inf",
+                    "C:\\Drivers\\I386\\pnputil.exe"))
+    out.append(_mde(rng, NIGHT + 1900, "ws-admin01", "explorer.exe", "setup.exe",
+                    "setup.exe /i100 /quiet", "C:\\Temp\\setup.exe"))
+    out.append(_mde(rng, NIGHT + 2000, "ws-admin01", "explorer.exe", "StartMenuHost.exe",
+                    "StartMenuHost.exe", "C:\\Windows\\SystemApps\\StartExperiencesApp\\x.exe"))
+    hx = _hex(rng, 8)
+    out.append({
+        "time": _sec(t_end + 300), "category": "AuditLogs", "operationName":
+        "Add service principal credentials", "tenantId": TENANT, "callerIpAddress": AGENT_IP,
+        "properties": {
+            "id": "Directory_" + _uuid(rng), "correlationId": _uuid(rng), "result": "success",
+            "activityDisplayName": "Add service principal credentials",
+            "activityDateTime": _sec(t_end + 300),
+            "initiatedBy": {"app": {"appId": _uuid(rng), "servicePrincipalId": _uuid(rng),
+                                    "ipAddress": AGENT_IP}},
+            "targetResources": [{
+                "id": _uuid(rng), "displayName": "contoso-portal-sync", "type": "ServicePrincipal",
+                "modifiedProperties": [{
+                    "displayName": "KeyDescription", "oldValue": "[]",
+                    "newValue": json.dumps(["[KeyIdentifier=" + _uuid(rng) + ",KeyType=Password,"
+                                            "KeyUsage=Verify,DisplayName=artx_" + hx + "]"])}]}]}})
+    for k, name in enumerate(("artex-relay-db", ODD_TABLE.replace("_", "-"))):
+        out.append({
+            "time": _sec(t_end + 400 + k * 30), "category": "AuditEvent",
+            "resourceId": f"/SUBSCRIPTIONS/{SUB}/RESOURCEGROUPS/{RG.upper()}/PROVIDERS/"
+                          "MICROSOFT.KEYVAULT/VAULTS/KV-CONTOSO-PROD",
+            "operationName": "SecretGet", "resultSignature": "OK", "callerIpAddress": AGENT_IP,
+            "correlationId": _uuid(rng), "identity": {"claim": {"appid": _uuid(rng)}},
+            "properties": {"id": f"https://kv-contoso-prod.vault.azure.net/secrets/{name}/"
+                                 + _hex(rng, 32), "httpStatusCode": 200}})
+    out.append({
+        "TimeGenerated": _sec(t_end + 600), "Type": "AKSAuditAdmin", "_ResourceId": RID,
+        "AuditId": _uuid(rng), "Verb": "create", "Level": "RequestResponse",
+        "ObjectRef": {"resource": "pods", "namespace": RELAY, "name": "relay-0",
+                      "apiVersion": "v1"},
+        "User": {"username": "system:serviceaccount:" + RELAY + ":default"},
+        "SourceIps": [AKS_IP], "RequestUri": "/api/v1/namespaces/" + RELAY + "/pods",
+        "ResponseStatus": {"code": 201}, "UserAgent": "kubectl/v1.30.0",
+        "RequestObject": {"note": "CANARY-aks-requestobject"}})
+    ev = {"kind": "Event", "apiVersion": "audit.k8s.io/v1", "level": "RequestResponse",
+          "auditID": _uuid(rng), "stage": "ResponseComplete",
+          "requestURI": "/api/v1/namespaces/" + RELAY + "/secrets?watch=CANARY-aks-query",
+          "verb": "create", "user": {"username": "system:serviceaccount:" + RELAY + ":default",
+                                     "groups": ["system:serviceaccounts"]},
+          "sourceIPs": [AKS_IP], "objectRef": {"resource": "secrets", "namespace": RELAY,
+                                               "name": "relay-token"},
+          "responseStatus": {"code": 201},
+          "requestObject": {"data": {"token": "CANARY-aks-secret"}},
+          "requestReceivedTimestamp": _sec(t_end + 620).replace("Z", ".000000Z"),
+          "stageTimestamp": _sec(t_end + 620).replace("Z", ".000000Z")}
+    out.append({"time": _sec(t_end + 620), "category": "kube-audit-admin",
+                "resourceId": RID, "properties": {"log": json.dumps(ev), "stream": "stdout",
+                                                  "pod": "kube-apiserver-0"}})
+    out.append({"TimeGenerated": _sec(t_end + 700), "Type": "DNSQueryLogs",
+                "QueryName": "vps.artex.", "QueryType": "A", "ResponseCode": 3,
+                "SourceIpAddress": "10.0.2.20", "ResolverPolicyRuleAction": "Allow",
+                "Answer": "CANARY-dns-answer"})
+    out.append({"TimeGenerated": _sec(t_end + 720), "Type": "AZFWDnsQuery",
+                "QueryName": RELAY + ".example.net", "QueryType": "A", "ResponseCode": "NOERROR",
+                "SourceIp": "10.0.2.20", "Protocol": "UDP"})
+    out.append({"TimeGenerated": _sec(t_end + 730), "Type": "AZFWDnsQuery",
+                "QueryName": "login.microsoftonline.com", "QueryType": "A",
+                "ResponseCode": "NOERROR", "SourceIp": "10.0.2.20", "Protocol": "UDP"})
+    return out
 
 
 def layer4_and_internal(w: AgwWriter, rows: list[dict], start: float) -> None:
@@ -594,6 +722,12 @@ def generate(out_dir: str | Path, seed: int = SEED) -> dict[str, Path]:
 
     paths = {"baseline": write(out / "baseline.jsonl", wb.rows),
              "live": write(out / "live.jsonl", wl.rows + extra)}
+    # the extra sources of the attack night, in their own file (the web stream is unchanged)
+    xr = extras(random.Random(seed + 2), wl.marks_t)
+    with (out / "extras.jsonl").open("w", encoding="utf-8", newline="\n") as fp:
+        for r in xr:
+            fp.write(json.dumps(r, separators=(",", ":"), sort_keys=True) + "\n")
+    paths["extras"] = out / "extras.jsonl"
     agent_rows = [r for r in wl.rows if r.get("ClientIp") == AGENT_IP][:300]
     paths["eventhub"] = write(out / "formats" / "eventhub.jsonl",
                               [dict(to_eventhub(r), TimeGenerated=r["TimeGenerated"])

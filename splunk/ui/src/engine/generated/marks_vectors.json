@@ -1,0 +1,1400 @@
+{
+ "build": {
+  "campaigns": {
+   "C1": {
+    "conf": "strong",
+    "generic": 1,
+    "names": 1,
+    "strong": 2,
+    "workers": 3
+   }
+  },
+  "ips": {
+   "10.0.2.20": {
+    "best": "strong",
+    "names": [
+     "artex-relay"
+    ],
+    "strong": 0,
+    "workers": []
+   },
+   "10.0.3.4": {
+    "best": "strong",
+    "names": [
+     "artex-relay"
+    ],
+    "strong": 0,
+    "workers": []
+   },
+   "203.0.113.77": {
+    "best": "strong",
+    "names": [
+     "artx_<hex8>"
+    ],
+    "strong": 2,
+    "workers": [
+     "i314",
+     "i329",
+     "i322"
+    ]
+   }
+  },
+  "report": {
+   "caveats": [
+    "worker-ID-like token; lead, not attribution",
+    "self-naming token (client-written; not attribution evidence)",
+    "marks never change a score, verdict, tier or campaign",
+    "absence is not evidence"
+   ],
+   "config": {
+    "marks_extra_max": 20000,
+    "marks_ids_max": 64,
+    "marks_report_max": 500,
+    "worker_first_within_s": 86400.0,
+    "worker_lifetime_s": 86400.0,
+    "worker_multi_host_s": 600.0,
+    "worker_near": 50,
+    "worker_ns_max_ids": 200,
+    "worker_ns_min_ips": 5,
+    "worker_show_min": 2,
+    "worker_strong_min": 2
+   },
+   "extras_ids_over": 0,
+   "gaps": [
+    "smb"
+   ],
+   "generic": [
+    {
+     "authorized": null,
+     "conf": "low",
+     "examples": [
+      "artex_drop_1"
+     ],
+     "ips": [
+      "10.0.2.20",
+      "10.0.3.4",
+      "203.0.113.77"
+     ],
+     "kinds": [
+      "aks_audit",
+      "dns",
+      "web:sql"
+     ],
+     "named": true,
+     "prefix": "artex",
+     "wording": "the same unusual prefix in several source kinds; generic pattern, lower confidence"
+    }
+   ],
+   "layout": [
+    {
+     "device": "web01",
+     "id": "i314",
+     "text": "ARTEX worker layout seen on host web01 (heuristic; not counted as AI tooling)"
+    }
+   ],
+   "loot": [
+    {
+     "host": "web01",
+     "id": "i322",
+     "n": 1,
+     "path": "C:\\x.txt"
+    }
+   ],
+   "names": {
+    "authorized": [],
+    "benign": [
+     {
+      "authorized": null,
+      "because": [],
+      "campaigns": [],
+      "class": "pentest-N-qN",
+      "conf": "lead",
+      "count": 1,
+      "first": 1794689009.0,
+      "ips": [
+       "198.51.100.200"
+      ],
+      "last": 1794689009.0,
+      "literals": [
+       "pentest-2026-q4"
+      ],
+      "note": "could be your own penetration test; add the tester to cisa_authorized or the allow-list",
+      "sources": [
+       "web:agw"
+      ],
+      "wording": "self-naming token (client-written; not attribution evidence)"
+     }
+    ],
+    "by_ip": {
+     "10.0.2.20": {
+      "classes": [
+       "artex-relay"
+      ],
+      "count": 2,
+      "note": "most of an agent's requests carry no name (Cruz, 25 Dec 2026): the requests without the name are the rest of this address's activity",
+      "pivot": "ip:10.0.2.20"
+     },
+     "10.0.3.4": {
+      "classes": [
+       "artex-relay"
+      ],
+      "count": 2,
+      "note": "most of an agent's requests carry no name (Cruz, 25 Dec 2026): the requests without the name are the rest of this address's activity",
+      "pivot": "ip:10.0.3.4"
+     },
+     "198.51.100.200": {
+      "classes": [
+       "pentest-N-qN"
+      ],
+      "count": 1,
+      "note": "most of an agent's requests carry no name (Cruz, 25 Dec 2026): the requests without the name are the rest of this address's activity",
+      "pivot": "ip:198.51.100.200"
+     },
+     "203.0.113.77": {
+      "classes": [
+       "artx_<hex8>"
+      ],
+      "count": 1,
+      "note": "most of an agent's requests carry no name (Cruz, 25 Dec 2026): the requests without the name are the rest of this address's activity",
+      "pivot": "ip:203.0.113.77"
+     }
+    },
+    "caveat": "client-written; not attribution evidence; absence is not evidence",
+    "tokens": [
+     {
+      "authorized": null,
+      "because": [
+       "cross_source",
+       "odd_prefix"
+      ],
+      "campaigns": [],
+      "class": "artex-relay",
+      "conf": "strong",
+      "count": 2,
+      "first": 1794689090.0,
+      "ips": [
+       "10.0.2.20",
+       "10.0.3.4"
+      ],
+      "last": 1794689095.0,
+      "literals": [
+       "artex-relay"
+      ],
+      "sources": [
+       "aks_audit",
+       "dns"
+      ],
+      "wording": "self-naming token (client-written; not attribution evidence)"
+     },
+     {
+      "authorized": null,
+      "because": [
+       "with_workers"
+      ],
+      "campaigns": [
+       "C1"
+      ],
+      "class": "artx_<hex8>",
+      "conf": "strong",
+      "count": 1,
+      "first": 1794689060.0,
+      "ips": [
+       "203.0.113.77"
+      ],
+      "last": 1794689060.0,
+      "literals": [
+       "artx_3f9a1c2e"
+      ],
+      "sources": [
+       "web:agw"
+      ],
+      "wording": "self-naming token (client-written; not attribution evidence)"
+     }
+    ]
+   },
+   "parts_over": 0,
+   "sources": {
+    "web": {
+     "agw": 7
+    }
+   },
+   "suppressed": {
+    "app_namespace": 0,
+    "authorized": 0,
+    "not_attack_like": 1
+   },
+   "truncated": 0,
+   "version": 1,
+   "workers": [
+    {
+     "authorized": null,
+     "campaigns": [
+      "C1"
+     ],
+     "conf": "strong",
+     "evidence": [
+      "multi_host",
+      "concurrent",
+      "task_path"
+     ],
+     "first": 1794689000.0,
+     "hosts": [
+      "portal.contoso.test",
+      "web01"
+     ],
+     "id": "i314",
+     "ips": [
+      "203.0.113.77"
+     ],
+     "keyword": false,
+     "last": 1794689040.0,
+     "loot": [],
+     "missing": [
+      "short_run"
+     ],
+     "reasons": [
+      "task_path",
+      "near_id",
+      "multi_host"
+     ],
+     "requests": 2,
+     "score": 5,
+     "sources": [
+      "web:agw",
+      "mde_proc"
+     ],
+     "task": "7",
+     "wording": "worker-ID-like token; lead, not attribution"
+    },
+    {
+     "authorized": null,
+     "campaigns": [
+      "C1"
+     ],
+     "conf": "lead",
+     "evidence": [
+      "keyword"
+     ],
+     "first": 1794689060.0,
+     "hosts": [
+      "portal.contoso.test"
+     ],
+     "id": "i329",
+     "ips": [
+      "203.0.113.77"
+     ],
+     "keyword": true,
+     "last": 1794689060.0,
+     "loot": [],
+     "missing": [
+      "short_run"
+     ],
+     "reasons": [
+      "keyword",
+      "near_id"
+     ],
+     "requests": 1,
+     "score": 3,
+     "sources": [
+      "web:agw"
+     ],
+     "task": "",
+     "wording": "worker-ID-like token; lead, not attribution"
+    },
+    {
+     "authorized": null,
+     "campaigns": [
+      "C1"
+     ],
+     "conf": "strong",
+     "evidence": [
+      "multi_host",
+      "concurrent"
+     ],
+     "first": 1794689030.0,
+     "hosts": [
+      "portal.contoso.test",
+      "web01"
+     ],
+     "id": "i322",
+     "ips": [
+      "203.0.113.77"
+     ],
+     "keyword": false,
+     "last": 1794689030.0,
+     "loot": [
+      {
+       "host": "web01",
+       "n": 1,
+       "path": "C:\\x.txt"
+      }
+     ],
+     "missing": [
+      "short_run"
+     ],
+     "reasons": [
+      "near_id",
+      "multi_host"
+     ],
+     "requests": 1,
+     "score": 2,
+     "sources": [
+      "web:agw",
+      "mde_proc"
+     ],
+     "task": "",
+     "wording": "worker-ID-like token; lead, not attribution"
+    }
+   ],
+   "workers_authorized": []
+  },
+  "sessions": [
+   [
+    "ip:203.0.113.77",
+    "s1",
+    {
+     "l": [
+      [
+       "i322",
+       "web01",
+       "C:\\x.txt",
+       1
+      ]
+     ],
+     "n": {
+      "artx_<hex8>": [
+       1,
+       1794689060.0,
+       1794689060.0,
+       16,
+       1,
+       [
+        "artx_3f9a1c2e"
+       ]
+      ]
+     },
+     "q": {
+      "artex_drop_1": 1
+     },
+     "w": {
+      "i314": [
+       1,
+       1794689000.0,
+       1794689000.0,
+       5,
+       "7",
+       16,
+       [
+        "portal.contoso.test"
+       ]
+      ],
+      "i322": [
+       1,
+       1794689030.0,
+       1794689030.0,
+       12,
+       "",
+       16,
+       [
+        "portal.contoso.test"
+       ]
+      ],
+      "i329": [
+       1,
+       1794689060.0,
+       1794689060.0,
+       6,
+       "",
+       16,
+       [
+        "portal.contoso.test"
+       ]
+      ]
+     }
+    }
+   ],
+   [
+    "ip:198.51.100.10",
+    "s2",
+    {
+     "w": {
+      "i48213": [
+       1,
+       1794689005.0,
+       1794689005.0,
+       0,
+       "",
+       16,
+       [
+        "portal.contoso.test"
+       ]
+      ]
+     }
+    }
+   ],
+   [
+    "ip:198.51.100.200",
+    "s3",
+    {
+     "n": {
+      "pentest-N-qN": [
+       1,
+       1794689009.0,
+       1794689009.0,
+       16,
+       0,
+       [
+        "pentest-2026-q4"
+       ]
+      ]
+     }
+    }
+   ]
+  ],
+  "x": [
+   [
+    [
+     "mde_proc",
+     1794689040.0,
+     "",
+     "",
+     "web01",
+     "w:i314!t7"
+    ],
+    [
+     "dns",
+     1794689090.0,
+     "10.0.2.20",
+     "",
+     "",
+     "n:artex-relay;p:artex"
+    ],
+    [
+     "aks_audit",
+     1794689095.0,
+     "10.0.3.4",
+     "",
+     "",
+     "n:artex-relay;p:artex"
+    ]
+   ],
+   {
+    "i314": [
+     1,
+     1794689040.0,
+     1794689040.0,
+     [
+      "web01"
+     ],
+     64
+    ],
+    "i322": [
+     1,
+     1794689045.0,
+     1794689045.0,
+     [
+      "web01"
+     ],
+     64
+    ]
+   },
+   {
+    "artex": [
+     2,
+     1536,
+     1794689090.0,
+     1794689095.0,
+     [
+      "10.0.2.20",
+      "10.0.3.4"
+     ]
+    ]
+   },
+   0,
+   0
+  ]
+ },
+ "class": [
+  [
+   "artx_3f9a1c2e",
+   "artx_<hex8>"
+  ],
+  [
+   "artex_drop_12",
+   "artex_drop_N"
+  ],
+  [
+   "pentest-2026-q4",
+   "pentest-N-qN"
+  ],
+  [
+   "artex",
+   "artex"
+  ],
+  [
+   "artx_12345678",
+   "artx_N"
+  ],
+  [
+   "artex-relay-db",
+   "artex-relay-db"
+  ],
+  [
+   "artx_3F9A1C2E",
+   "artx_NFNANCNE"
+  ]
+ ],
+ "gate": [
+  [
+   "/app/data/tasks/7/i314",
+   true,
+   true
+  ],
+  [
+   "C:\\Windows\\Temp\\i329\\artex_relay.log",
+   true,
+   true
+  ],
+  [
+   "type C:\\Users\\Public\\i322_web01__C__Users_jdoe__Desktop__notes.txt",
+   true,
+   true
+  ],
+  [
+   "/downloads/drivers/I386/readme.txt",
+   true,
+   true
+  ],
+  [
+   "/support/StartExperiencesApp/faq",
+   true,
+   true
+  ],
+  [
+   "0x9fa3artx77e2c41b",
+   true,
+   true
+  ],
+  [
+   "i686",
+   true,
+   true
+  ],
+  [
+   "v=i64",
+   true,
+   true
+  ],
+  [
+   "/item/i48213",
+   true,
+   true
+  ],
+  [
+   "/reports/pentest-2026-q4.pdf",
+   true,
+   true
+  ],
+  [
+   "1' UNION SELECT 'artx_3f9a1c2e',NULL--",
+   true,
+   true
+  ],
+  [
+   "xY9_artx_k2LmQ0pZ7aa",
+   true,
+   true
+  ],
+  [
+   "abc318",
+   false,
+   false
+  ],
+  [
+   "0xi318f",
+   true,
+   false
+  ],
+  [
+   "i0164",
+   true,
+   true
+  ],
+  [
+   "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhcnRleCJ9.c2lnbmF0dXJlX2FydGV4",
+   false,
+   false
+  ],
+  [
+   "Ab9C_i123_xYz8Lm",
+   true,
+   true
+  ],
+  [
+   "artx9f2e",
+   true,
+   true
+  ],
+  [
+   "artexpert",
+   true,
+   true
+  ],
+  [
+   "ARTEX-Relay",
+   true,
+   true
+  ],
+  [
+   "artex_drop_12",
+   true,
+   true
+  ],
+  [
+   "artex_aaaaaaaaaaaaaaaaaaaa",
+   true,
+   true
+  ],
+  [
+   "x_artex",
+   true,
+   true
+  ],
+  [
+   "startexperienceartex",
+   true,
+   true
+  ],
+  [
+   "3f2504e0-4f89-11d3-9a0c-0305e82c3301/i314",
+   true,
+   true
+  ],
+  [
+   "i314\n",
+   true,
+   true
+  ],
+  [
+   "i314\r\n",
+   true,
+   true
+  ],
+  [
+   "i314\u2028",
+   true,
+   true
+  ],
+  [
+   "i314\u0085",
+   true,
+   true
+  ],
+  [
+   "\uff49\uff13\uff11\uff14",
+   false,
+   false
+  ],
+  [
+   "\u017fartex",
+   true,
+   true
+  ],
+  [
+   "artex\u212a",
+   true,
+   true
+  ],
+  [
+   "\u0130314",
+   false,
+   false
+  ],
+  [
+   "a\u00a0i314",
+   true,
+   true
+  ],
+  [
+   "\ufeffi314",
+   true,
+   true
+  ],
+  [
+   "i314\u001c",
+   true,
+   true
+  ],
+  [
+   "C__Users_bob__x.txt",
+   false,
+   false
+  ],
+  [
+   "/i12345678",
+   true,
+   true
+  ],
+  [
+   "pentest-canary-run",
+   true,
+   true
+  ],
+  [
+   "tasks/0/i99",
+   true,
+   true
+  ],
+  [
+   "\\\\srv\\share\\tasks\\12\\i0042\\out",
+   true,
+   true
+  ],
+  [
+   "i322_web01__C__Users__alice__OneDrive - Contoso__a@b.example__x.txt",
+   true,
+   true
+  ],
+  [
+   "i322_mac01__Users__alice__eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.sig_x",
+   true,
+   true
+  ]
+ ],
+ "keep": [
+  [
+   "w:i314",
+   "mark_id"
+  ],
+  [
+   "w:i314!t7",
+   "mark"
+  ],
+  [
+   "n:artex",
+   "mark"
+  ],
+  [
+   "p:zq",
+   ""
+  ],
+  [
+   "w:i314!k;p:x",
+   "mark"
+  ],
+  [
+   "",
+   ""
+  ]
+ ],
+ "loot": [
+  [
+   "C__Users_bob__x.txt",
+   "C:\\Users_<user>\\x.txt"
+  ],
+  [
+   "C__Users__alice__OneDrive - Contoso__x.docx",
+   "C:\\Users\\<user>\\OneDrive - Contoso\\x.docx"
+  ],
+  [
+   "Users__alice__Library__a.txt",
+   "Users\\<user>\\Library\\a.txt"
+  ],
+  [
+   "home__bob__.ssh__id",
+   "home\\<user>\\.ssh\\id"
+  ],
+  [
+   "D__data__a@b.example",
+   "D:\\data\\{email}"
+  ],
+  [
+   "C__x__eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.sig",
+   "C:\\x\\{jwt}"
+  ],
+  [
+   "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "{token}"
+  ]
+ ],
+ "prefix": [
+  [
+   "zqvault_keys",
+   "zqvault"
+  ],
+  [
+   "users_x",
+   ""
+  ],
+  [
+   "artex-relay",
+   "artex"
+  ],
+  [
+   "abc_x",
+   ""
+  ],
+  [
+   "averyveryverylongprefix_x",
+   ""
+  ],
+  [
+   "Zqvault-Keys",
+   "zqvault"
+  ],
+  [
+   "",
+   ""
+  ]
+ ],
+ "scan": [
+  [
+   "/app/data/tasks/7/i314",
+   [
+    [
+     [
+      "i314",
+      "7",
+      false
+     ]
+    ],
+    [],
+    []
+   ]
+  ],
+  [
+   "C:\\Windows\\Temp\\i329\\artex_relay.log",
+   [
+    [
+     [
+      "i329",
+      "",
+      true
+     ]
+    ],
+    [],
+    [
+     [
+      "artex_relay",
+      "artex_relay"
+     ]
+    ]
+   ]
+  ],
+  [
+   "type C:\\Users\\Public\\i322_web01__C__Users_jdoe__Desktop__notes.txt",
+   [
+    [
+     [
+      "i322",
+      "",
+      false
+     ]
+    ],
+    [
+     [
+      "i322",
+      "web01",
+      "C:\\Users_<user>\\Desktop\\notes.txt"
+     ]
+    ],
+    []
+   ]
+  ],
+  [
+   "/downloads/drivers/I386/readme.txt",
+   [
+    [],
+    [],
+    []
+   ]
+  ],
+  [
+   "/support/StartExperiencesApp/faq",
+   [
+    [],
+    [],
+    []
+   ]
+  ],
+  [
+   "0x9fa3artx77e2c41b",
+   [
+    [],
+    [],
+    []
+   ]
+  ],
+  [
+   "i686",
+   [
+    [],
+    [],
+    []
+   ]
+  ],
+  [
+   "v=i64",
+   [
+    [],
+    [],
+    []
+   ]
+  ],
+  [
+   "/item/i48213",
+   [
+    [
+     [
+      "i48213",
+      "",
+      false
+     ]
+    ],
+    [],
+    []
+   ]
+  ],
+  [
+   "/reports/pentest-2026-q4.pdf",
+   [
+    [],
+    [],
+    [
+     [
+      "pentest-2026-q4",
+      "pentest-N-qN"
+     ]
+    ]
+   ]
+  ],
+  [
+   "1' UNION SELECT 'artx_3f9a1c2e',NULL--",
+   [
+    [],
+    [],
+    [
+     [
+      "artx_3f9a1c2e",
+      "artx_<hex8>"
+     ]
+    ]
+   ]
+  ],
+  [
+   "xY9_artx_k2LmQ0pZ7aa",
+   [
+    [],
+    [],
+    []
+   ]
+  ],
+  [
+   "abc318",
+   [
+    [],
+    [],
+    []
+   ]
+  ],
+  [
+   "0xi318f",
+   [
+    [],
+    [],
+    []
+   ]
+  ],
+  [
+   "i0164",
+   [
+    [
+     [
+      "i0164",
+      "",
+      false
+     ]
+    ],
+    [],
+    []
+   ]
+  ],
+  [
+   "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhcnRleCJ9.c2lnbmF0dXJlX2FydGV4",
+   [
+    [],
+    [],
+    []
+   ]
+  ],
+  [
+   "Ab9C_i123_xYz8Lm",
+   [
+    [],
+    [],
+    []
+   ]
+  ],
+  [
+   "artx9f2e",
+   [
+    [],
+    [],
+    []
+   ]
+  ],
+  [
+   "artexpert",
+   [
+    [],
+    [],
+    []
+   ]
+  ],
+  [
+   "ARTEX-Relay",
+   [
+    [],
+    [],
+    [
+     [
+      "artex-relay",
+      "artex-relay"
+     ]
+    ]
+   ]
+  ],
+  [
+   "artex_drop_12",
+   [
+    [],
+    [],
+    [
+     [
+      "artex_drop_12",
+      "artex_drop_N"
+     ]
+    ]
+   ]
+  ],
+  [
+   "artex_aaaaaaaaaaaaaaaaaaaa",
+   [
+    [],
+    [],
+    [
+     [
+      "artex",
+      "artex"
+     ]
+    ]
+   ]
+  ],
+  [
+   "x_artex",
+   [
+    [],
+    [],
+    [
+     [
+      "artex",
+      "artex"
+     ]
+    ]
+   ]
+  ],
+  [
+   "startexperienceartex",
+   [
+    [],
+    [],
+    [
+     [
+      "artex",
+      "artex"
+     ]
+    ]
+   ]
+  ],
+  [
+   "3f2504e0-4f89-11d3-9a0c-0305e82c3301/i314",
+   [
+    [
+     [
+      "i314",
+      "",
+      false
+     ]
+    ],
+    [],
+    []
+   ]
+  ],
+  [
+   "i314\n",
+   [
+    [],
+    [],
+    []
+   ]
+  ],
+  [
+   "i314\r\n",
+   [
+    [],
+    [],
+    []
+   ]
+  ],
+  [
+   "i314\u2028",
+   [
+    [],
+    [],
+    []
+   ]
+  ],
+  [
+   "i314\u0085",
+   [
+    [],
+    [],
+    []
+   ]
+  ],
+  [
+   "\uff49\uff13\uff11\uff14",
+   [
+    [],
+    [],
+    []
+   ]
+  ],
+  [
+   "\u017fartex",
+   [
+    [],
+    [],
+    [
+     [
+      "artex",
+      "artex"
+     ]
+    ]
+   ]
+  ],
+  [
+   "artex\u212a",
+   [
+    [],
+    [],
+    [
+     [
+      "artex",
+      "artex"
+     ]
+    ]
+   ]
+  ],
+  [
+   "\u0130314",
+   [
+    [],
+    [],
+    []
+   ]
+  ],
+  [
+   "a\u00a0i314",
+   [
+    [],
+    [],
+    []
+   ]
+  ],
+  [
+   "\ufeffi314",
+   [
+    [],
+    [],
+    []
+   ]
+  ],
+  [
+   "i314\u001c",
+   [
+    [],
+    [],
+    []
+   ]
+  ],
+  [
+   "C__Users_bob__x.txt",
+   [
+    [],
+    [],
+    []
+   ]
+  ],
+  [
+   "/i12345678",
+   [
+    [],
+    [],
+    []
+   ]
+  ],
+  [
+   "pentest-canary-run",
+   [
+    [],
+    [],
+    [
+     [
+      "pentest-canary-run",
+      "pentest-canary-run"
+     ]
+    ]
+   ]
+  ],
+  [
+   "tasks/0/i99",
+   [
+    [
+     [
+      "i99",
+      "0",
+      false
+     ]
+    ],
+    [],
+    []
+   ]
+  ],
+  [
+   "\\\\srv\\share\\tasks\\12\\i0042\\out",
+   [
+    [
+     [
+      "i0042",
+      "12",
+      false
+     ]
+    ],
+    [],
+    []
+   ]
+  ],
+  [
+   "i322_web01__C__Users__alice__OneDrive - Contoso__a@b.example__x.txt",
+   [
+    [
+     [
+      "i322",
+      "",
+      false
+     ]
+    ],
+    [
+     [
+      "i322",
+      "web01",
+      "C:\\Users\\<user>\\OneDrive"
+     ]
+    ],
+    []
+   ]
+  ],
+  [
+   "i322_mac01__Users__alice__eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.sig_x",
+   [
+    [],
+    [],
+    []
+   ]
+  ]
+ ],
+ "web": [
+  [
+   [
+    "/go/click.aspx",
+    "cid=1%27%3BCREATE%20TABLE%20artex_drop_3(c1%20int)--",
+    false,
+    true
+   ],
+   "n:artex_drop_3;q:artex_drop_3"
+  ],
+  [
+   [
+    "/x",
+    "password=pentest_summer&q=i314",
+    false,
+    false
+   ],
+   "n:~pentest_summer;w:i314"
+  ],
+  [
+   [
+    "/x",
+    "q=i314&q=i315",
+    true,
+    false
+   ],
+   ""
+  ],
+  [
+   [
+    "/x",
+    "c=%2569314",
+    false,
+    false
+   ],
+   ""
+  ],
+  [
+   [
+    "/item/i48213",
+    "",
+    false,
+    false
+   ],
+   "w:i48213"
+  ],
+  [
+   [
+    "/go/click.aspx",
+    "cid=1%27%3BSELECT%20%2A%20FROM%20zqvault_keys--",
+    false,
+    true
+   ],
+   "q:zqvault_keys"
+  ],
+  [
+   [
+    "/f.ashx",
+    "q=C%3A%5CWindows%5CTemp%5Ci329%5Cartex_relay.log",
+    false,
+    false
+   ],
+   "n:artex_relay;w:i329!k"
+  ],
+  [
+   [
+    "/a%252Fi314",
+    "",
+    false,
+    false
+   ],
+   "w:i314"
+  ],
+  [
+   [
+    "/x",
+    "state=xY9_artx_k2LmQ0pZ7aa&token=artx_3f9a1c2e",
+    false,
+    false
+   ],
+   "n:~artx_<hex8>"
+  ]
+ ]
+}
