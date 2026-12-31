@@ -20,16 +20,23 @@ from . import react as RX
 AIFID_VERSION = 1
 CORROBORATORS = ("intel", "campaign", "analyst", "ja4")
 NOTE = RX.NOTE
+
+
+def _one_of(ids) -> str:
+    return "; ".join(C.R["corroborator"][c] for c in ids)
+
+
+# the corroborators in the order the texts list them (the closest to the address first)
+_COR_LIST = _one_of(("intel", "campaign", "analyst", "ja4"))
 NEXT = {
     "confirmed": "the highest tier: host telemetry recorded the tool; it does not prove the "
                  "whole activity was autonomous",
     "no_adaptive": "an AI tier needs adaptive automation at medium or above on observed "
                    "evidence first",
-    "k0": "low needs one external corroborator: an attributed CISA address, AI tooling recorded "
-          "on the campaign by host telemetry, or an analyst label",
-    "k0_rf": "low needs one external corroborator (an attributed CISA address, host tooling on "
-             "the campaign, or an analyst label); with the reaction pattern it would then be "
-             "medium",
+    "k0": "low needs one external corroborator, one of: " + _COR_LIST,
+    "k0_rf": "low needs one external corroborator; with the reaction pattern it would then be "
+             "medium. One of: " + _COR_LIST,
+    "k0_alone": "medium needs one external corroborator, one of: " + _COR_LIST,
     "k1": "medium needs a second corroborator, or the reaction pattern (pause, rephrase, "
           "follow) on the same session",
     "capped": "telemetry completeness caps the confidence; more complete logs (millisecond "
@@ -37,6 +44,7 @@ NEXT = {
     "medium": "medium is the most web logs support; AI tooling recorded needs Defender process "
               "telemetry joined to the campaign",
 }
+EFFECTS = ("none", "raised", "capped", "behaviour_only")
 
 
 def _pct(x) -> str:
@@ -51,11 +59,20 @@ def _think_text(t: dict) -> str:
     pool = {"block": "WAF blocks or 403s", "error": "404s and other request errors",
             "both": "failures"}.get(t.get("pool"), "failures")
     n = t.get("n") or 0
-    med = "median" if n <= 32 else "median of the first 32"
-    txt = (f"paused {_s(t.get('median_s'))} ({med}) after {C.num(n)} {pool}; "
+    # the median over all reactions: exact while every reaction was sampled, else the
+    # histogram bin it falls in (consistent with the 1-10 s share beside it)
+    lo, hi = t.get("median_lo_s"), t.get("median_hi_s")
+    if n <= RX.SAMPLES or lo is None:
+        med = _s(t.get("median_s"))
+    elif hi is None:
+        med = f"over {C.num(lo)} s"
+    else:
+        med = f"{C.num(lo)}-{C.num(hi)} s"
+    txt = (f"median pause {med} after {C.num(n)} {pool}; "
            f"{_pct(t.get('llm_share'))} in 1-10 s; CV {C.num(t.get('cv'))}")
     if t.get("ok_n"):
-        txt += f"; {_pct(t.get('ok_fast_share'))} of reactions to successes under 1 s"
+        txt += (f"; under 1 s: {_pct(t.get('ok_fast_share'))} of reactions to successes, "
+                f"{_pct(t.get('fail_fast_share'))} after failures")
     return txt
 
 
@@ -134,7 +151,7 @@ def reasons(report: Mapping, ip: str, cfg=None) -> dict:
     conf = None
     present: list = []
     adaptive = None
-    raised = capped = False
+    raised = capped = alone = False
     for a in anoms:
         ex = (a.get("classification") or {}).get("execution") or {}
         for lab in ex.get("labels") or ():
@@ -154,6 +171,7 @@ def reasons(report: Mapping, ip: str, cfg=None) -> dict:
         if isinstance(rx, dict):
             raised = raised or rx.get("effect") == "raised"
             capped = capped or rx.get("effect") == "capped"
+            alone = alone or rx.get("effect") == "behaviour_only"
     best = _best(anoms)
     rxr = cl.get("react") if isinstance(cl.get("react"), dict) else None
     fired, not_fired, contra = [], [], []
@@ -220,7 +238,8 @@ def reasons(report: Mapping, ip: str, cfg=None) -> dict:
     elif not met:
         nxt = NEXT["no_adaptive"]
     elif not present:
-        nxt = NEXT["k0_rf"] if rf_any else NEXT["k0"]
+        nxt = (NEXT["k0_alone"] if conf is not None else
+               NEXT["k0_rf"] if rf_any else NEXT["k0"])
     elif capped:
         nxt = NEXT["capped"]
     elif conf == "medium":
@@ -233,6 +252,9 @@ def reasons(report: Mapping, ip: str, cfg=None) -> dict:
             "corroborators": {"present": [c for c in CORROBORATORS if c in present],
                               "absent": [c for c in CORROBORATORS if c not in present]},
             "precondition": {"adaptive": adaptive, "met": met},
-            "raised": raised, "missing": missing, "next": nxt, "note": NOTE,
+            "raised": raised,
+            "effect": ("raised" if raised else "capped" if capped else
+                       "behaviour_only" if alone else "none"),
+            "missing": missing, "next": nxt, "note": NOTE,
             "sessions": {"assessed": (rxr or {}).get("sessions", 0),
                          "family": (rxr or {}).get("family", 0)}}

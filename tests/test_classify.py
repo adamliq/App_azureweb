@@ -46,25 +46,41 @@ def _labels(ex) -> dict:
 
 # ------------------------------------------------------------------ demo scenarios (H.2)
 
-def test_artex_full_chain_is_adaptive_attack_high_ai_unconfirmed(demo):
+ALONE = ("High-confidence automated attack with adaptive behaviour; AI assistance suspected "
+         "(low: failure-conditioned reaction pattern: pause after failures, rephrased after "
+         "blocks, new parameter after errors; behaviour only, observed, not proof).")
+
+
+def _behaviour_only(ex):
+    """The planner's AI state with no corroborator in the demo: "AI assistance suspected" at
+    low from the reaction signals alone (the user's decision of 2026-12-31)."""
+    assert ex["primary"] == "ai_suspected" and ex["ai"] == "suspected"
+    lab = next(x for x in ex["labels"] if x["label"] == "ai_suspected")
+    assert lab["confidence"] == "low" and lab["score"] == 0
+    assert lab["evidence"] == [{"k": "reaction", "v": "T+P+F"}]
+    assert ex["react"]["effect"] == "behaviour_only"
+    assert _labels(ex)["adaptive"] == "high"
+
+
+def test_artex_full_chain_is_adaptive_attack_high_ai_suspected_low(demo):
     a = _anoms(demo, "ip:203.0.113.150")[0]
     c = a["classification"]
     assert c["attack"] == {**c["attack"], "tier": "high", "basis": "analyst", "outcome": "confirmed"}
     ex = c["execution"]
-    assert ex["primary"] == "adaptive" and ex["ai"] == "unconfirmed"
+    _behaviour_only(ex)
     assert _labels(ex)["scripted"] == "high"
     # the user agent is a claim, never AI evidence
     assert any(x["kind"] == "agent_ua" and x["value"] == "artex" for x in ex["claims"])
-    assert c["statement"] == ("High-confidence automated attack with adaptive behaviour; "
-                              "AI involvement unconfirmed.")
+    assert c["statement"] == ALONE
     acts = a["analysis"]["recommended_actions"]
-    assert any(x.startswith("Adaptive automated attack (AI involvement unconfirmed)") for x in acts)
+    assert any(x.startswith("Adaptive automated attack (AI involvement suspected)") for x in acts)
 
 
 def test_artex_web_only_is_adaptive_and_indicated(demo):
     a = _anoms(demo, "ip:198.51.100.160")[0]
     c = a["classification"]
-    assert c["execution"]["primary"] == "adaptive" and c["execution"]["ai"] == "unconfirmed"
+    _behaviour_only(c["execution"])
+    assert c["statement"] == ALONE
     assert c["attack"]["tier"] == "high" and c["attack"]["outcome"] in ("indicated", "attempted")
     assert c["attack"]["outcome"] != "confirmed"
 
@@ -84,9 +100,15 @@ def test_vuln_scanner_is_scripted_not_adaptive(demo):
 def test_benign_lookalikes_never_reach_an_ai_tier_or_interactive_high(demo):
     cells = [r["cls"] for r in demo["results"]]
     assert len(cells) == demo["sessions"]
-    for c in cells:
-        assert c["ai"] == "u"
+    planner = {"ip:203.0.113.150", "ip:198.51.100.160"}
+    for r in demo["results"]:
+        c = r["cls"]
+        if r["entity"] in planner:          # the behaviour-only low of the planner only
+            assert c["ai"] == "s" and "ai_suspected:l" in c["l"], r["entity"]
+        else:
+            assert c["ai"] == "u", r["entity"]
         assert "interactive:h" not in c["l"] and "ai_suspected:h" not in c["l"]
+        assert "ai_suspected:m" not in c["l"]
     partner = [r["cls"] for r in demo["results"] if "partner-initech" in r["entity"]]
     assert partner and all(c["a"] in ("none", "low") for c in partner)
     assert any(c["p"] == "scripted" for c in partner)
@@ -389,14 +411,18 @@ def test_llm_clamp_notes_unsupported_ai_attribution(demo):
                          summary="An autonomous AI agent ran this AI-driven intrusion.")
     _finish_classification(r, [a])
     assert a["classification"]["llm_note"] == CR.LLM_NOTE
-    assert a["classification"]["execution"]["ai"] == "unconfirmed"
+    # the summary never changes the execution axis (behaviour-only low from the engine)
+    assert a["classification"]["execution"]["ai"] == "suspected"
     a["analysis"]["summary"] = "Adaptive automated attack; AI involvement unconfirmed."
     _finish_classification(r, [a])
     assert "llm_note" not in a["classification"]
     p = build_prompt(a, primary_type(a))
     ev = json.loads(p.split("<evidence>\n", 1)[1].split("\n</evidence>", 1)[0])
     cl = ev["classification"]
-    assert cl["statement"].endswith("AI involvement unconfirmed.")
+    # the reaction line is withheld from the model (DESIGN.md 30, R4)
+    assert cl["statement"].endswith("AI assistance suspected (low: behavioural reaction "
+                                    "evidence (details withheld)).")
+    assert "failure-conditioned" not in p
     assert set(cl) <= {"statement", "attack", "execution", "completeness"}
     assert "metrics" not in cl and all("evidence" not in x for x in cl["execution"]["labels"])
 

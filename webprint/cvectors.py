@@ -319,6 +319,17 @@ def rule_vectors(seed: int = 29, n_random: int = 40) -> dict:
         c = {"execution": {"ai": ai}}
         C.llm_clamp(c, summary)
         llm.append({"ai": ai, "summary": summary, "note": c.get("llm_note")})
+    # the behaviour-only low (reaction signals alone) supports no attribution; a corroborated
+    # suspicion keeps the summary without a note (execution.react.effect, `effect` here)
+    for ai, summary, eff in (("suspected", "An AI-driven agent probed the site.",
+                              "behaviour_only"),
+                             ("suspected", "AI involvement suspected (low); no proof.",
+                              "behaviour_only"),
+                             ("suspected", "An AI-driven agent probed the site.", "raised"),
+                             ("suspected", "An AI-driven agent probed the site.", "none")):
+        c = {"execution": {"ai": ai, "react": {"effect": eff}}}
+        C.llm_clamp(c, summary)
+        llm.append({"ai": ai, "effect": eff, "summary": summary, "note": c.get("llm_note")})
     # values in texts ({=cfg} placeholders): large, integral and fractional
     nums = [[x, C.num(x)] for x in (0, 7, -3, 3.5, -0.0, 1e15, 999999999999999.0, 1e16,
                                     123456789012345678.0, 1e21, 1e22, 2.5e-7, 300.0)]

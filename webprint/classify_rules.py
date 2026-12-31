@@ -29,7 +29,7 @@ a label alone; nothing written by the client is ever AI evidence (``CLAIM_NOTE``
 """
 from __future__ import annotations
 
-RULES_VERSION = 2
+RULES_VERSION = 3
 
 LABELS = ("interactive", "scripted", "adaptive", "ai_suspected", "ai_confirmed")
 BEHAVIOUR = ("adaptive", "scripted", "interactive")       # the execution phrase, in this order
@@ -245,12 +245,17 @@ CORROBORATOR = {
     "campaign": "AI tooling recorded on the campaign by host telemetry",
     "analyst": "analyst label",
 }
-# The reaction-to-failures family (DESIGN.md 30): never a corroborator (not counted in k); a
-# fired family raises a corroborated low ai_suspected to medium ("raise") or does nothing
-# ("off"), and is listed under `because` with this line
-REACTION_MODES = ("raise", "off")
+# The reaction-to-failures family (DESIGN.md 30): never a corroborator (not counted in k). In
+# mode "raise" (the default) a fired family alone gives ai_suspected at low (behaviour only,
+# never above REACT_ALONE_MAX) and raises a corroborated low to medium; "strict" only raises
+# (no label from the family alone); "off" does nothing. It is listed under `because` with
+# REACT_TEXT (with corroborators) or REACT_ALONE_TEXT (alone)
+REACTION_MODES = ("raise", "strict", "off")
+REACT_ALONE_MAX = "low"
 REACT_TEXT = ("failure-conditioned reaction pattern: {signals}; observed behaviour, "
               "not proof")
+REACT_ALONE_TEXT = ("failure-conditioned reaction pattern: {signals}; behaviour only, "
+                    "observed, not proof")
 REACT_NAMES = {"think": "pause after failures", "rephrase": "rephrased after blocks",
                "follow": "new parameter after errors"}
 # host evidence of AI tooling: CISA categories that name the tool on a host, and their weight
@@ -333,4 +338,5 @@ def table() -> dict:
             "templates": TEMPLATES, "pack": dict(PACK), "tc_null": TC_NULL,
             "llm_attribution": LLM_ATTRIBUTION, "llm_note": LLM_NOTE,
             "reaction_modes": list(REACTION_MODES), "react_text": REACT_TEXT,
+            "react_alone_text": REACT_ALONE_TEXT, "react_alone_max": REACT_ALONE_MAX,
             "react_names": dict(REACT_NAMES)}

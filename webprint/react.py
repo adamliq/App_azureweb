@@ -5,7 +5,10 @@ Three sub-signals, each with a state from ``fired | band | not_fired | contra | 
 
 * **think** (T): the pause after a WAF block or 403 (else after 404 / other 4xx and APIM key
   errors) falls in the 1-10 s band with moderate variation, *and* the client reacts faster
-  after successes (the failure contrast): a planner that pauses because something failed;
+  after successes (the failure contrast: most successes answered under 1 s, the failures'
+  median in a higher bin and their sub-second share at least ``react_fast_gap`` lower; or the
+  failure median at least ``react_contrast`` x the success median): a planner that pauses
+  because something failed, not a tool that sleeps the same way after every request;
 * **rephrase** (P): after a WAF block the next attack on the route family has a new shape
   (not a re-encoding, not a payload seen on another route, not another attack class);
 * **follow** (F): after a request-shape error (400, 405, 411, 412, 415, 422 or an APIM
@@ -14,8 +17,9 @@ Three sub-signals, each with a state from ``fired | band | not_fired | contra | 
 
 The family fires on two of three with no contra (backoff, script, fixed sleep, human pauses,
 payload replay, parameter mining, an interactive primary). It is observed client behaviour,
-never proof: it only raises an already corroborated ``ai_suspected`` from low to medium
-(``classify.execution``), never creates one, and never changes a score, verdict or campaign.
+never proof: alone (on an adaptive session) it gives ``ai_suspected`` at low ("behaviour only"),
+and it raises a corroborated low to medium (``classify.execution``, ``ai_reaction_mode``
+"raise"; "strict" only raises); it never changes a score, verdict or campaign.
 
 Everything is a pure function of the session's ``xm["react"]`` and a few metrics, with
 comparisons, integer sums, +, -, *, / and ``sqrt`` only, then ``round``: the JS twin is
@@ -63,8 +67,9 @@ MISSING_TEXT = {
     "no_waf": "no WAF log for this address's requests: blocks are seen as 403 only, no rule ids",
     "no_host_telemetry": "AI tooling recorded needs Defender process telemetry (mde_proc) "
                          "joined to the campaign; none joined for this address",
-    "no_external_corroborator": "reaction signals fired; no external corroborator, so no AI "
-                                "tier",
+    "no_external_corroborator": "reaction signals fired, but no external corroborator: "
+                                "behaviour alone supports AI assistance suspected at low "
+                                "at most",
 }
 NOTE = "observed client behaviour; not proof of AI involvement"
 # the packed per-session form (two uint32 words in JS; one int here): bit offsets
@@ -77,9 +82,10 @@ _T = {"missing": 0, "not_fired": 1, "band": 2, "fired": 3, "script": 4, "fixed":
 _T_OF = {v: k for k, v in _T.items()}
 _PF = {"missing": 0, "not_fired": 1, "fired": 2, "contra": 3}
 _PF_OF = {v: k for k, v in _PF.items()}
-_EFF = {"none": 0, "raised": 1, "capped": 2}
+_EFF = {"none": 0, "raised": 1, "capped": 2, "behaviour_only": 3}
 _EFF_OF = {v: k for k, v in _EFF.items()}
 BIN_EDGES = (0.25, 0.5, 1.0, 2.0, 4.0, 7.0, 10.0, 20.0, 60.0)
+SAMPLES = 32             # reactions sampled per pool (xmetrics.REACT_SAMPLES): median_s, p10, p90
 
 
 def _r(x: float, nd: int) -> float:
@@ -164,7 +170,8 @@ def _think(rx: dict, feats: dict, cfg) -> dict:
     blk, err = pools.get("block"), pools.get("error")
     mn = int(_cfg(cfg, "react_min_n"))
     out = {"state": "missing", "reason": None, "pool": None, "n": 0, "median_s": None,
-           "p10_s": None, "p90_s": None, "cv": None, "llm_share": None, "ok_n": 0,
+           "p10_s": None, "p90_s": None, "median_lo_s": None, "median_hi_s": None, "cv": None,
+           "llm_share": None, "fail_fast_share": None, "ok_n": 0,
            "ok_fast_share": None, "overlap": 0, "retries_excluded": 0, "no_latency": 0,
            "missing": []}
     if blk is None and err is None:
@@ -215,6 +222,12 @@ def _think(rx: dict, feats: dict, cfg) -> dict:
     h = p["hist"]
     llm = h[3] + h[4] + h[5] + h[6]
     out["llm_share"] = _r(llm / n, 3)
+    out["fail_fast_share"] = _r((h[0] + h[1] + h[2]) / n, 3)
+    # the median over all reactions, as a histogram bin (the sampled median_s covers the
+    # first REACT_SAMPLES per pool only)
+    fb = _median_bin(h, n)
+    out["median_lo_s"] = 0.0 if fb == 0 else BIN_EDGES[fb - 1]
+    out["median_hi_s"] = BIN_EDGES[fb] if fb < len(BIN_EDGES) else None
     # a contra in any pool with enough reactions vetoes (R10), except the error pool's
     # machine-speed answer to 404s and other 4xx when the block pool is the one evaluated:
     # every scan tool, a planner's included, walks through 404s at machine speed
@@ -241,11 +254,16 @@ def _think(rx: dict, feats: dict, cfg) -> dict:
             out["missing"].append("few_successes")
             return out
         fast = okh[0] + okh[1] + okh[2]
+        ffast = h[0] + h[1] + h[2]
         okb = _median_bin(okh, ok_n)
-        fb = _median_bin(h, n)
         lo_fail = 0.0 if fb == 0 else BIN_EDGES[fb - 1]
         hi_ok = BIN_EDGES[okb] if okb < len(BIN_EDGES) else None
-        if (fast >= _cfg(cfg, "react_ok_fast_share") * ok_n
+        # the contrast: successes answered under 1 s while the failures are slower (their
+        # median in a higher bin, and a clear gap between the two sub-second shares), or the
+        # failure median at least react_contrast x the success median. A tool that sleeps the
+        # same way after every request, whatever the outcome, shows no contrast (R-a)
+        if ((fast >= _cfg(cfg, "react_ok_fast_share") * ok_n and fb > okb
+             and fast * n - ffast * ok_n >= _cfg(cfg, "react_fast_gap") * ok_n * n)
                 or (hi_ok is not None and lo_fail >= _cfg(cfg, "react_contrast") * hi_ok)):
             out["state"] = "fired"
         else:
@@ -467,7 +485,7 @@ def contra_of(c: dict) -> list:
 
 def tally_new() -> dict:
     return {"assessed": 0, "family": 0, "partial": 0, "think": 0, "rephrase": 0, "follow": 0,
-            "raised": 0, "contra": {c: 0 for c in CONTRAS}}
+            "raised": 0, "behaviour_only": 0, "contra": {c: 0 for c in CONTRAS}}
 
 
 def tally_add(t: dict, v: int) -> None:
@@ -487,6 +505,8 @@ def tally_add(t: dict, v: int) -> None:
         t["follow"] += 1
     if c["eff"] == "raised":
         t["raised"] += 1
+    elif c["eff"] == "behaviour_only":
+        t["behaviour_only"] += 1
     for k in contra_of(c):
         t["contra"][k] += 1
 
@@ -494,7 +514,8 @@ def tally_add(t: dict, v: int) -> None:
 def config_echo(cfg) -> dict:
     keys = ("react_min_n", "react_script_s", "react_llm_max_s", "react_llm_share",
             "react_cv_min", "react_cv_max", "react_ok_min", "react_ok_fast_share",
-            "react_contrast", "react_lat_ambig_s", "react_backoff_lo", "react_backoff_hi",
+            "react_fast_gap", "react_contrast", "react_lat_ambig_s", "react_backoff_lo",
+            "react_backoff_hi",
             "react_rephrase_window_s", "react_rephrase_min", "react_rephrase_share",
             "react_follow_window_s", "react_follow_new_max", "react_follow_min",
             "react_follow_share", "react_mining_min", "react_apim_validation",

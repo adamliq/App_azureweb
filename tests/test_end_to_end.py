@@ -366,11 +366,42 @@ def test_reaction_family_fires_on_the_planner_only(run):
     rows = (rep.r.get("ips") or {}).get("rows") or []
     n = sum(((r.get("classify") or {}).get("react") or {}).get("family", 0) for r in rows)
     assert rep.r["classify"]["counts"]["react"]["family"] == len(fired) >= n
-    # observed behaviour, never an AI tier on its own (no corroborator in the demo)
+    # no corroborator in the demo: a fired family on an adaptive session gives "AI assistance
+    # suspected" at low only (behaviour only); nowhere else an AI tier
+    alone = set()
     for a in rep.anomalies:
-        if a["entity"] in allowed:
-            ex = a["classification"]["execution"]
+        ex = a["classification"]["execution"]
+        sus = [x for x in ex.get("labels") or () if x["label"] == "ai_suspected"]
+        if a["entity"] not in allowed:
+            assert not sus and ex["ai"] == "unconfirmed", a["entity"]
+            continue
+        if sus:
+            assert ex["ai"] == "suspected" and sus[0]["confidence"] == "low"
+            assert ex["react"]["family"] == "fired" and ex["react"]["effect"] == "behaviour_only"
+            assert sus[0]["score"] == 0 and [e["k"] for e in sus[0]["evidence"]] == ["reaction"]
+            assert sus[0]["because"][0].endswith("behaviour only, observed, not proof")
+            alone.add(a["entity"])
+        else:
             assert ex["ai"] == "unconfirmed" and ex["react"]["effect"] == "none"
+    assert alone == allowed
+    c = rep.r["classify"]["counts"]
+    assert c["ai"]["suspected"] == c["react"]["behaviour_only"] == len(
+        [a for a in rep.anomalies if a["entity"] in alone
+         and a["classification"]["execution"]["ai"] == "suspected"])
+    assert c["react"]["raised"] == 0
+
+
+def test_pause_contrast_ignores_outcome_blind_cadence(run):
+    """R-a: the flood cluster's ~1 s cadence (sleep uniform(0.5, 1.5) after every request,
+    blocked or not) and the reaction look-alikes never fire the pause signal; the planner's
+    sessions keep it. The Burp-Repeater look-alike (192.0.2.45) is the documented gap."""
+    fired_t = {a["entity"] for a in run["rep"].anomalies
+               if (_react_of(a).get("think") or {}).get("state") == "fired"}
+    assert {"ip:203.0.113.150", "ip:198.51.100.160"} <= fired_t
+    assert not [e for e in fired_t if e.startswith("ip:185.220.")], sorted(fired_t)
+    for ip in ("198.51.100.201", "198.51.100.202", "192.0.2.44", "192.0.2.46", "192.0.2.47"):
+        assert "ip:" + ip not in fired_t
+    assert fired_t <= {"ip:203.0.113.150", "ip:198.51.100.160", "ip:192.0.2.45"}, sorted(fired_t)
 
 
 def test_high_fidelity_demo(run):
@@ -392,7 +423,14 @@ def test_high_fidelity_demo(run):
     r150 = aifid.reasons(run["report"], "203.0.113.150")
     assert "no_external_corroborator" in [m["id"] for m in r150["missing"]]
     assert "no_host_telemetry" not in [m["id"] for m in r150["missing"]]
-    assert r150["ceiling"] == "medium" and r150["ai"] == "unconfirmed"
+    assert r150["ceiling"] == "medium" and r150["ai"] == "suspected"
+    for r in (r150, r160):
+        assert r["confidence"] == "low" and r["effect"] == "behaviour_only" and not r["raised"]
+        assert r["next"] == aifid.NEXT["k0_alone"]
+    # the reaction look-alikes stay unlabelled (no adaptive precondition, or a contra)
+    for ip in ("192.0.2.45", "192.0.2.44", "185.220.113.107"):
+        r = aifid.reasons(run["report"], ip)
+        assert r["ai"] == "unconfirmed" and r["confidence"] is None, ip
 
 
 def test_noise_is_never_in_a_kill_chain(run):

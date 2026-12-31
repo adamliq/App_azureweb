@@ -374,7 +374,9 @@ def execution(features: dict, signals, cfg, *, completeness: dict | None = None,
             "against": [], "missing": [], "caveat": R["caveat"]["ai_confirmed"],
             "evidence": [{"k": "tooling", "v": t.get("source")} for t in items][:R["evidence_max"]]}
     # the reaction-to-failures family (DESIGN.md 30): vetoed by an interactive or mixed
-    # behaviour primary; never a corroborator, it only raises a corroborated low to medium
+    # behaviour primary; never a corroborator (not counted in k). Mode "raise": alone it
+    # gives a behaviour-only low, with one corroborator it raises low to medium; "strict":
+    # only the raise; "off": no effect
     rb = features.get("react")
     react = copy.deepcopy(rb) if isinstance(rb, dict) else None
     if react is not None and reason is None and react.get("family") not in ("not_assessed",):
@@ -383,23 +385,28 @@ def execution(features: dict, signals, cfg, *, completeness: dict | None = None,
         if bprim in ("interactive", "mixed"):
             react["family"] = "contra"
             react["reason"] = "interactive"
+    mode = _cfgv(cfg, "ai_reaction_mode")
     rf = (react is not None and react.get("family") == "fired"
-          and _cfgv(cfg, "ai_reaction_mode") == "raise")
+          and mode in ("raise", "strict"))
     ad = labels.get("adaptive")
     if ad is not None and CONF_RANK[ad["confidence"]] >= 2:
         cor = corroborators(cx, ja4_common, campaign_ai, analyst, direct)
-        if cor:
-            conf = "medium" if len(cor) >= 2 else "low"
+        alone = rf and not cor and mode == "raise"
+        if cor or alone:
+            # behaviour only: never above react_alone_max (low)
+            conf = (R["react_alone_max"] if alone else "medium" if len(cor) >= 2 else "low")
             raised = rf and len(cor) == 1
             if raised:
                 conf = "medium"
             conf = _cap(_cap(conf, R["max_confidence"]["ai_suspected"]), cap)
             if raised and react is not None:
                 react["effect"] = "raised" if conf == "medium" else "capped"
+            if alone and react is not None:
+                react["effect"] = "behaviour_only"
             because = [R["corroborator"][c] for c in cor]
             evidence = [{"k": "corroborator", "v": c} for c in cor]
             if rf:
-                because.append(R["react_text"].replace(
+                because.append((R["react_alone_text"] if alone else R["react_text"]).replace(
                     "{signals}", ", ".join(R["react_names"][k] for k in fired_subs(react))))
                 evidence.append({"k": "reaction", "v": letters(react)})
             labels["ai_suspected"] = {
@@ -566,8 +573,13 @@ def set_attack(c: dict, verdict: str | None, signals) -> None:
 
 def llm_clamp(c: dict, summary: str | None) -> None:
     """D.5: the model may not attribute AI beyond the classification; the summary is kept and
-    a note is added."""
-    if c.get("execution", {}).get("ai") == "unconfirmed" and summary and _LLM_RE.search(summary):
+    a note is added. A behaviour-only "AI assistance suspected" (low from the reaction signals
+    alone, no corroborator) supports no attribution either."""
+    ex = c.get("execution") or {}
+    weak = ex.get("ai") == "unconfirmed" or (
+        ex.get("ai") == "suspected"
+        and (ex.get("react") or {}).get("effect") == "behaviour_only")
+    if weak and summary and _LLM_RE.search(summary):
         c["llm_note"] = R["llm_note"]
     else:
         c.pop("llm_note", None)

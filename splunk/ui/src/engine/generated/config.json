@@ -933,6 +933,12 @@
    "type": "float"
   },
   {
+   "default": 0.3,
+   "exec": false,
+   "name": "react_fast_gap",
+   "type": "float"
+  },
+  {
    "default": 2.0,
    "exec": false,
    "name": "react_contrast",

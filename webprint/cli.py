@@ -238,10 +238,12 @@ def build_parser() -> argparse.ArgumentParser:
                         "seen-before or novelty; config from --config; never with --state")
     p.add_argument("--hifi", action="store_true",
                    help="embed the High-fidelity Threat IPs (report.hifi, DESIGN.md section 30)")
-    p.add_argument("--ai-reaction-mode", choices=("raise", "off"),
-                   help="whether the reaction to failures (pause, rephrase, follow) raises "
-                        "'AI assistance suspected' from low to medium (default raise; never "
-                        "above medium, never a score or verdict)")
+    p.add_argument("--ai-reaction-mode", choices=("raise", "strict", "off"),
+                   help="the effect of the reaction to failures (pause, rephrase, follow) on "
+                        "'AI assistance suspected': raise (default) gives low from the "
+                        "reaction alone (behaviour only) and raises a corroborated low to "
+                        "medium; strict only raises a corroborated low; off: none. Never above "
+                        "medium, never a score or verdict")
     _allowlist_flag(p)
     _exec_flags(p)
     _config_flags(p)
@@ -1300,32 +1302,41 @@ def cmd_ips(args) -> int:
             return EXIT_OK
         if args.format != "table":
             raise UsageError("--ai-fidelity prints a table or json")
-        lines = [f"AI fidelity of {args.ip}: {res['ai']}"
-                 + (f" ({res['confidence']})" if res["confidence"] else "")
-                 + f"; ceiling {res['ceiling']} with these data"]
-        for k, title in (("fired", "fired"), ("not_fired", "not fired"),
-                         ("contra", "contradicted"), ("missing", "missing data")):
+        def cap(t: str) -> str:
+            """A sentence start in capitals, as the app's card shows it (R-c)."""
+            return t[:1].upper() + t[1:] if t else t
+
+        ai_txt = {"confirmed": "AI tooling confirmed", "suspected": "AI assistance suspected",
+                  "unconfirmed": "AI involvement unconfirmed"}.get(res["ai"], res["ai"])
+        detail = [res["confidence"]] if res["confidence"] else []
+        if res.get("effect") == "behaviour_only":
+            detail.append("behaviour only")
+        lines = [f"AI fidelity of {args.ip}: {ai_txt}"
+                 + (f" ({', '.join(detail)})" if detail else "")
+                 + f"; ceiling {res['ceiling']} with these data."]
+        for k, title in (("fired", "Fired"), ("not_fired", "Not fired"),
+                         ("contra", "Contradicted"), ("missing", "Missing data")):
             for x in res[k]:
-                lines.append(f"  {title}: {x['id']}: {x['text']}")
+                lines.append(f"  {title}: {x['id']}: {cap(x['text'])}.")
         c = res["corroborators"]
-        lines.append(f"  corroborators: {', '.join(c['present']) or 'none'} "
-                     f"(absent: {', '.join(c['absent']) or 'none'})")
+        lines.append(f"  Corroborators: {', '.join(c['present']) or 'none'} "
+                     f"(absent: {', '.join(c['absent']) or 'none'}).")
         pre = res["precondition"]
-        lines.append(f"  adaptive automation: {pre['adaptive'] or 'not assessed'}"
-                     + ("" if pre["met"] else " (an AI tier needs medium or above)"))
-        lines.append(f"  next: {res['next']}")
-        lines.append(f"  High fidelity: " + ("qualifies: " + ", ".join(fam["families"])
-                                              if len(fam["families"]) >= min_fam
-                                              else f"does not qualify: "
-                                              f"{len(fam['families'])} of "
-                                              f"{min_fam} families"
-                                              + (f" ({', '.join(fam['families'])})"
-                                                 if fam["families"] else "")))
+        lines.append(f"  Adaptive automation: {pre['adaptive'] or 'not assessed'}"
+                     + ("" if pre["met"] else " (an AI tier needs medium or above)") + ".")
+        lines.append(f"  Next: {cap(res['next'])}.")
+        lines.append("  High fidelity: " + ("qualifies: " + ", ".join(fam["families"])
+                                             if len(fam["families"]) >= min_fam
+                                             else "does not qualify: "
+                                             f"{len(fam['families'])} of "
+                                             f"{min_fam} families"
+                                             + (f" ({', '.join(fam['families'])})"
+                                                if fam["families"] else "")) + ".")
         for f in fam["families"]:
-            lines.append(f"    {fam['reasons'][f]}")
+            lines.append(f"    {cap(fam['reasons'][f])}")
         for nt in fam["notes"]:
-            lines.append(f"    note: {nt}")
-        lines.append(f"  {res['note']}")
+            lines.append(f"    Note: {cap(nt)}")
+        lines.append(f"  {cap(res['note'])}.")
         text = "\n".join(lines) + "\n"
         if args.out:
             emit(text)

@@ -7,11 +7,11 @@
  "detects": 3,
  "retainedGrowthMax": 0.1,
  "flood": {
-  "about": "bench/flood_ir.mjs DIR 3000 --max-anomalies 100: the demo IR plus 3 000 sessions that send the same novel requests (the emerging pass links every pair; 3 486 flagged, 100 kept). sha256 made before O5/O6' (a149c1a), regenerated for IPS 4 (the per-IP time lapse) and for the reaction to failures (equal to webprint.ir.run on the same IR). Smallest old space: 947 MB before (fails at 919), 310 MB after (fails at 284).",
+  "about": "bench/flood_ir.mjs DIR 3000 --max-anomalies 100: the demo IR plus 3 000 sessions that send the same novel requests (the emerging pass links every pair; 3 486 flagged, 100 kept). sha256 made before O5/O6' (a149c1a), regenerated for IPS 4 (the per-IP time lapse) and for the reaction to failures, then for the behaviour-only AI low and the sturdier pause contrast (classify rules 3; equal to webprint.ir.run on the same IR). Smallest old space: 947 MB before (fails at 919), 310 MB after (fails at 284).",
   "sessions": 3000,
   "maxAnomalies": 100,
   "totalSessions": 4290,
   "ceilMB": 384,
-  "sha256": "39ccbcb0907a7d567d0f00bd1254fb6bd9acbaf1581a514a8b773ecffd02240e"
+  "sha256": "c147aea36c725c7952f87b6486e6f0b64abd79e0f5440ae82d2b929845ade08a"
  }
 }

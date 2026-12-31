@@ -341,7 +341,8 @@ def address_react(ss: list) -> dict:
     from . import react as RX
     out = {"sessions": 0, "not_assessed": 0, "family": 0, "partial": 0,
            "fired": {"think": 0, "rephrase": 0, "follow": 0},
-           "contra": {c: 0 for c in RX.CONTRAS}, "best": None, "missing": [], "raised": 0}
+           "contra": {c: 0 for c in RX.CONTRAS}, "best": None, "missing": [], "raised": 0,
+           "behaviour_only": 0}
     miss: set = set()
     best_n = 0
     for s in ss:
@@ -366,6 +367,8 @@ def address_react(ss: list) -> dict:
             out["contra"][k] += 1
         if c["eff"] == "raised":
             out["raised"] += 1
+        elif c["eff"] == "behaviour_only":
+            out["behaviour_only"] += 1
         miss.update(c["miss"])
         if n > best_n:
             best_n = n

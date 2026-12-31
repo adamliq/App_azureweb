@@ -921,6 +921,8 @@
   "scripted",
   "interactive"
  ],
+ "react_alone_max": "low",
+ "react_alone_text": "failure-conditioned reaction pattern: {signals}; behaviour only, observed, not proof",
  "react_names": {
   "follow": "new parameter after errors",
   "rephrase": "rephrased after blocks",
@@ -929,6 +931,7 @@
  "react_text": "failure-conditioned reaction pattern: {signals}; observed behaviour, not proof",
  "reaction_modes": [
   "raise",
+  "strict",
   "off"
  ],
  "tc_null": 127,
@@ -993,5 +996,5 @@
   "likely_malicious": "high",
   "suspicious": "medium"
  },
- "version": 2
+ "version": 3
 }

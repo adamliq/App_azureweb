@@ -1706,7 +1706,8 @@ def expectations(days: int = 10) -> tuple[tuple[Expectation, ...], tuple[Expecta
                     max_verdict=LM, not_react=True, react_contra=("human",)),
         # Burp-Repeater style: a person whose pauses fall in the planner band and whose open
         # page calls the API right after successes. The family can fire (a documented gap,
-        # DESIGN.md 30); without a corroborator it never gives an AI tier
+        # DESIGN.md 30); its timing is not adaptive automation at medium, so no AI tier (not
+        # even the behaviour-only low)
         Expectation("fp_repeater_human", (f"ip:{FP_REPEATER_IP}",), (), (), require_flag=False,
                     max_verdict=LM, not_react=True, gap=True),
         Expectation("fp_waf_fp_user", (f"ip:{FP_WAF_FP_IP}",), (), (), require_flag=False,

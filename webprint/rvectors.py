@@ -119,6 +119,23 @@ def every_request_sleep(sleep, seed=3, n=40) -> list:
     return rows
 
 
+def outcome_blind_cadence(fail=(0.65, 1.65), ok=(0.45, 1.45), seed=11, n=80) -> list:
+    """A flood-like tool with a ~1 s cadence that ignores the outcome (R-a): most successes
+    are followed in under a second and the failures only slightly slower, so the old
+    sub-second-share test alone saw a contrast; the gap between the two sub-second shares is
+    small, so the pause signal must not fire."""
+    rng = random.Random(seed)
+    rows, t = [], T0
+    for i in range(n):
+        if i % 2:
+            rows.append(blocked(t, "/search", 7100 + i, 9100 + i))
+            t += 0.004 + rng.uniform(*fail)
+        else:
+            rows.append(req(t, f"/q{i}", 200))
+            t += 0.04 + rng.uniform(*ok)
+    return rows
+
+
 def _payload_list() -> list[str]:
     """Six SQL-injection-like values of distinct shapes, built from fragments at run time."""
     q = chr(39)
@@ -171,6 +188,8 @@ def _hand() -> list[dict]:
     add("fixed_sleep", every_request_sleep(lambda r: 3.0), expect={"think": "contra:fixed"})
     add("jittered_sleep_every_request", every_request_sleep(lambda r: r.uniform(1, 10)),
         expect={"think": "band"})
+    add("outcome_blind_cadence", outcome_blind_cadence(),
+        expect={"think": "band:pauses_after_successes"})
     add("sub_second", every_request_sleep(lambda r: r.uniform(0.05, 0.6)),
         expect={"think": "contra:script"})
     add("human", every_request_sleep(lambda r: r.uniform(15, 90)),

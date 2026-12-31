@@ -29,11 +29,12 @@ def _sig(kind: str) -> dict:
 
 
 def _react(family="fired", think="fired", rephrase="fired", follow="fired", reason=None,
-           effect="none") -> dict:
+           effect="none", n=12) -> dict:
     def sub(st):
         return {"state": st, "reason": None if st != "contra" else "script", "missing": [],
-                "n": 12, "median_s": 3.1, "llm_share": 0.8, "cv": 0.4, "ok_n": 9,
-                "ok_fast_share": 0.7, "pool": "block", "after_block": 8, "rephrased": 5,
+                "n": n, "median_s": 3.1 if n <= 32 else 0.68, "median_lo_s": 2.0,
+                "median_hi_s": 4.0, "llm_share": 0.8, "fail_fast_share": 0.1, "cv": 0.4,
+                "ok_n": 9, "ok_fast_share": 0.7, "pool": "block", "after_block": 8, "rephrased": 5,
                 "routes": 3, "reencoded": 2, "replayed": 0, "rule_shift": 0, "basis": "shape",
                 "follows": 2, "revisited": 3, "shape_errors": 4}
     return {"v": RX.REACT_VERSION, "family": family, "reason": reason, "think": sub(think),
@@ -185,7 +186,13 @@ def _hand() -> list[dict]:
     case("aifid_raised", [_row(ip, ai="suspected", react="fired")],
          [_anom(ip, WEB, ai="suspected", suspected="medium", cors=("intel",),
                 react=_react(effect="raised"))])
+    # mode strict (or the family on another session): fired, no corroborator, no tier
     case("aifid_k0_rf", [_row(ip, react="fired")], [_anom(ip, WEB, react=_react())])
+    # mode raise: the family alone gives ai_suspected low, behaviour only (74 reactions: the
+    # pause line shows the median bin over all of them, not the sampled median)
+    case("aifid_k0_alone", [_row(ip, ai="suspected", react="fired")],
+         [_anom(ip, WEB, ai="suspected", suspected="low",
+                react=_react(effect="behaviour_only", n=74))])
     case("aifid_no_adaptive", [_row(ip)], [_anom(ip, WEB, adaptive="low", react=_react(
         family="partial", rephrase="not_fired", follow="missing"))])
     case("aifid_contra", [_row(ip)], [_anom(ip, WEB, react=_react(

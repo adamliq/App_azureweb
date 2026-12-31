@@ -10,6 +10,7 @@ import json
 import pytest
 
 from webprint import aifid, hifi, hvectors as HV
+from webprint import classify as C
 from webprint import allowlist as AL
 from webprint.config import NetClassifier
 
@@ -173,6 +174,23 @@ def test_aifid_reason_lists():
     r = _reasons("aifid_k0_rf")
     assert r["ai"] == "unconfirmed" and "no_external_corroborator" in [m["id"] for m in r["missing"]]
     assert "with the reaction pattern it would then be medium" in r["next"]
+    assert r["effect"] == "none"
+    # mode raise, the family alone (the user's decision of 2026-12-31): low, behaviour only
+    r = _reasons("aifid_k0_alone")
+    assert r["ai"] == "suspected" and r["confidence"] == "low" and not r["raised"]
+    assert r["effect"] == "behaviour_only" and r["corroborators"]["present"] == []
+    assert r["next"] == aifid.NEXT["k0_alone"] and r["next"].startswith("medium needs one "
+                                                                         "external corroborator")
+    for c in ("intel", "campaign", "analyst", "ja4"):            # the real corroborators
+        assert C.R["corroborator"][c] in r["next"]
+    m = {x["id"]: x["text"] for x in r["missing"]}
+    assert "low at most" in m["no_external_corroborator"] and "no AI tier" not in m[
+        "no_external_corroborator"]
+    think = next(f["text"] for f in r["fired"] if f["id"] == "think")
+    assert think.startswith("median pause 2-4 s after 74 ") and "0.68" not in think   # R-b
+    assert "under 1 s: 70% of reactions to successes, 10% after failures" in think
+    assert "median pause 3.1 s after 12 " in next(f["text"] for f in _reasons("aifid_raised")[
+        "fired"] if f["id"] == "think")
     r = _reasons("aifid_no_adaptive")
     assert not r["precondition"]["met"] and r["next"] == aifid.NEXT["no_adaptive"]
     r = _reasons("aifid_contra")
@@ -216,7 +234,9 @@ def test_cli_ips(tmp_path, capsys):
     assert out.startswith("ip,webprint_hifi,") and ",telemetry.report," not in out
     assert main(["ips", "--report", str(p), "--ip", "203.0.113.150", "--ai-fidelity"]) == 0
     out = capsys.readouterr().out
-    assert "AI fidelity of 203.0.113.150: unconfirmed" in out and "fired: think" in out
+    assert "AI fidelity of 203.0.113.150: AI involvement unconfirmed" in out
+    assert "  Fired: think: Median pause " in out                    # sentence starts (R-c)
+    assert out.rstrip().endswith("Observed client behaviour; not proof of AI involvement.")
     assert "High fidelity: qualifies: telemetry, web" in out
     assert main(["ips", "--report", str(p), "--ip", "203.0.113.150", "--ai-fidelity",
                  "--format", "json"]) == 0
@@ -257,3 +277,31 @@ def test_cli_uses_the_runs_own_floors(tmp_path, capsys):
     ui = (Path(__file__).resolve().parents[1] / "splunk/ui/src/ui/model/hifi.js").read_text()
     for k in hifi.REPORT_CFG_KEYS:                           # the app reads the same keys
         assert f'"{k}"' in ui or f"{k}:" in ui, k
+
+
+def test_families_independent_of_ai_state():
+    """The AI state (none, behaviour-only low, raised medium, confirmed) and the reaction
+    block never change an address's High-fidelity families, its order or the block list."""
+    import copy
+    for c in HV.cases():
+        base = hifi.evaluate(c["report"], c["threat_ips"], c["cfg"] or None)
+        for ai, conf, eff in (("unconfirmed", None, "none"), ("suspected", "low", "behaviour_only"),
+                              ("suspected", "medium", "raised"), ("confirmed", "high", "none")):
+            rep = copy.deepcopy(c["report"])
+            for row in rep["ips"]["rows"]:
+                row.setdefault("classify", {})["ai"] = ai
+            for a in rep["anomalies"]:
+                ex = a.setdefault("classification", {}).setdefault("execution", {})
+                ex["ai"] = ai
+                ex["labels"] = [x for x in ex.get("labels") or ()
+                                if x.get("label") not in ("ai_suspected", "ai_confirmed")]
+                if conf:
+                    ex["labels"].append({"label": "ai_" + ai, "confidence": conf,
+                                         "evidence": [{"k": "reaction", "v": "T+P+F"}]})
+                if isinstance(ex.get("react"), dict):
+                    ex["react"]["effect"] = eff
+            got = hifi.evaluate(rep, c["threat_ips"], c["cfg"] or None)
+            strip = [(r["ip"], r["families"], r["blocklist"]) for r in got["rows"]]
+            assert strip == [(r["ip"], r["families"], r["blocklist"]) for r in base["rows"]], \
+                (c["name"], ai, conf)
+            assert got["near"] == base["near"] and got["considered"] == base["considered"]

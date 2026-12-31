@@ -17641,6 +17641,7 @@
      "primary": "unknown",
      "r24h_max": 0,
      "react": {
+      "behaviour_only": 0,
       "best": null,
       "contra": {
        "backoff": 0,
@@ -17690,6 +17691,7 @@
      "primary": "scripted",
      "r24h_max": 100,
      "react": {
+      "behaviour_only": 0,
       "best": null,
       "contra": {
        "backoff": 0,
@@ -17755,6 +17757,7 @@
      "primary": "scripted",
      "r24h_max": 615,
      "react": {
+      "behaviour_only": 0,
       "best": null,
       "contra": {
        "backoff": 0,
@@ -17874,6 +17877,7 @@
      "primary": "adaptive",
      "r24h_max": 100,
      "react": {
+      "behaviour_only": 0,
       "best": null,
       "contra": {
        "backoff": 0,
@@ -17990,6 +17994,7 @@
      "primary": "unknown",
      "r24h_max": 15,
      "react": {
+      "behaviour_only": 0,
       "best": null,
       "contra": {
        "backoff": 0,
@@ -18095,6 +18100,7 @@
      "primary": "mixed",
      "r24h_max": 40,
      "react": {
+      "behaviour_only": 0,
       "best": null,
       "contra": {
        "backoff": 0,
@@ -18228,6 +18234,7 @@
      "primary": "ai_suspected",
      "r24h_max": 80,
      "react": {
+      "behaviour_only": 0,
       "best": null,
       "contra": {
        "backoff": 0,
@@ -40086,6 +40093,30 @@
     "ai": "unconfirmed",
     "note": "model summary attributes AI; not supported by evidence",
     "summary": "\u017fcripted; \u212a AI-driven"
+   },
+   {
+    "ai": "suspected",
+    "effect": "behaviour_only",
+    "note": "model summary attributes AI; not supported by evidence",
+    "summary": "An AI-driven agent probed the site."
+   },
+   {
+    "ai": "suspected",
+    "effect": "behaviour_only",
+    "note": null,
+    "summary": "AI involvement suspected (low); no proof."
+   },
+   {
+    "ai": "suspected",
+    "effect": "raised",
+    "note": null,
+    "summary": "An AI-driven agent probed the site."
+   },
+   {
+    "ai": "suspected",
+    "effect": "none",
+    "note": null,
+    "summary": "An AI-driven agent probed the site."
    }
   ],
   "num": [

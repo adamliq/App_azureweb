@@ -200,7 +200,10 @@ def test_preredacted_queries_have_no_shape():
 # --- classification -----------------------------------------------------------------------
 
 def test_modes():
-    assert REACTION_MODES == ("raise", "off")
+    assert REACTION_MODES == ("raise", "strict", "off")
+    assert tuple(C.R["reaction_modes"]) == REACTION_MODES
+    assert C.R["react_alone_max"] == "low"
+    assert RX.SAMPLES == XM.REACT_SAMPLES
     with pytest.raises(ValueError):
         Config(ai_reaction_mode="corroborate")
     with pytest.raises(ValueError):
@@ -231,44 +234,123 @@ def _labels(ex):
     return {x["label"]: x["confidence"] for x in ex["labels"]}
 
 
-def test_reaction_raises_low_to_medium_only():
-    """The reaction family only ever raises a corroborated (k = 1) ai_suspected from low to
-    medium; never without a corroborator, never above medium or the completeness cap, never
-    another label, the attack axis or the primary; mode off changes nothing."""
+def _ladder_run(mode: str, n: int, seed: int):
+    """(case, without react, with a fired family, mode off) over random classify cases."""
     from webprint.cvectors import random_cases
-    rnd = random.Random(301)
-    seen_raise = 0
-    for case in random_cases(rnd, 500):
+    rnd = random.Random(seed)
+    for case in random_cases(rnd, n):
         kw = dict(case["kw"])
         f0 = {k: v for k, v in case["features"].items() if k != "react"}
         f1 = dict(f0, react=_fired_block())
         a = C.classify(f0, case["signals"], Config(), **kw)
-        b = C.classify(f1, case["signals"], Config(), **kw)
+        b = C.classify(f1, case["signals"], Config(ai_reaction_mode=mode), **kw)
         off = C.classify(f1, case["signals"], Config(ai_reaction_mode="off"), **kw)
-        la, lb = _labels(a["execution"]), _labels(b["execution"])
-        assert a["attack"] == b["attack"] == off["attack"]
-        for lab in ("scripted", "interactive", "adaptive", "ai_confirmed"):
-            assert la.get(lab) == lb.get(lab)
+        yield case, kw, a, b, off
+
+
+def _common_ladder_checks(kw, a, b, off):
+    la, lb = _labels(a["execution"]), _labels(b["execution"])
+    assert a["attack"] == b["attack"] == off["attack"]
+    for lab in ("scripted", "interactive", "adaptive", "ai_confirmed"):
+        assert la.get(lab) == lb.get(lab)
+    if "ai_suspected" in lb:
+        assert RANK[lb["ai_suspected"]] >= RANK[la.get("ai_suspected")]
+        assert RANK[lb["ai_suspected"]] <= 2
+        cap = (kw.get("completeness") or {}).get("cap")
+        if cap:
+            assert RANK[lb["ai_suspected"]] <= RANK[cap]
+    assert _labels(off["execution"]) == la
+    assert off["execution"]["primary"] == a["execution"]["primary"]
+    if b["execution"]["primary"] in ("interactive", "mixed"):
+        assert b["execution"]["react"]["family"] == "contra"
+        assert b["execution"]["react"]["reason"] == "interactive"
+        assert "ai_suspected" not in lb or "ai_suspected" in la
+    assert "react" not in a["execution"]
+    return la, lb
+
+
+def test_reaction_strict_raises_low_to_medium_only():
+    """Mode strict: the reaction family only ever raises a corroborated (k = 1) ai_suspected
+    from low to medium; never without a corroborator, never above medium or the completeness
+    cap, never another label, the attack axis or the primary; mode off changes nothing."""
+    seen_raise = 0
+    for case, kw, a, b, off in _ladder_run("strict", 500, 301):
+        la, lb = _common_ladder_checks(kw, a, b, off)
         assert ("ai_suspected" in la) == ("ai_suspected" in lb)     # never creates an AI tier
-        if "ai_suspected" in lb:
-            assert RANK[lb["ai_suspected"]] >= RANK[la["ai_suspected"]]
-            assert RANK[lb["ai_suspected"]] <= 2
-            cap = (kw.get("completeness") or {}).get("cap")
-            if cap:
-                assert RANK[lb["ai_suspected"]] <= RANK[cap]
-            if lb["ai_suspected"] != la["ai_suspected"]:
-                seen_raise += 1
-                assert b["execution"]["react"]["effect"] == "raised"
-                lab = next(x for x in b["execution"]["labels"] if x["label"] == "ai_suspected")
-                assert lab["because"][-1].startswith("failure-conditioned reaction pattern")
-                assert {"k": "reaction", "v": "T+P+F"} in lab["evidence"]
-        assert _labels(off["execution"]) == la
-        assert off["execution"]["primary"] == a["execution"]["primary"] == b["execution"]["primary"]
-        if b["execution"]["primary"] in ("interactive", "mixed"):
-            assert b["execution"]["react"]["family"] == "contra"
-            assert b["execution"]["react"]["reason"] == "interactive"
-        assert "react" not in a["execution"]
+        assert b["execution"]["primary"] == a["execution"]["primary"]
+        if "ai_suspected" in lb and lb["ai_suspected"] != la["ai_suspected"]:
+            seen_raise += 1
+            assert b["execution"]["react"]["effect"] == "raised"
+            lab = next(x for x in b["execution"]["labels"] if x["label"] == "ai_suspected")
+            assert lab["because"][-1].startswith("failure-conditioned reaction pattern")
+            assert {"k": "reaction", "v": "T+P+F"} in lab["evidence"]
     assert seen_raise > 0
+
+
+def test_reaction_raise_ladder():
+    """Mode raise (the default; the user's decision of 2026-12-31): with adaptive automation
+    at medium or above and no interactive / mixed primary, a fired family alone gives
+    ai_suspected at low only ("behaviour only", score 0, evidence {"k": "reaction"}, effect
+    behaviour_only); with one corroborator it raises low to medium; with two it is listed. It
+    never creates a tier without adaptive >= medium, never goes above low alone, never above
+    medium or the completeness cap, and never touches the attack axis or another label."""
+    seen_alone = seen_raise = 0
+    for case, kw, a, b, off in _ladder_run("raise", 600, 301):
+        la, lb = _common_ladder_checks(kw, a, b, off)
+        ad = la.get("adaptive")
+        if "ai_suspected" in lb and "ai_suspected" not in la:
+            seen_alone += 1
+            assert RANK[ad] >= 2
+            assert lb["ai_suspected"] == "low"
+            lab = next(x for x in b["execution"]["labels"] if x["label"] == "ai_suspected")
+            assert lab["score"] == 0
+            assert lab["evidence"] == [{"k": "reaction", "v": "T+P+F"}]
+            assert lab["because"] == ["failure-conditioned reaction pattern: pause after "
+                                      "failures, rephrased after blocks, new parameter after "
+                                      "errors; behaviour only, observed, not proof"]
+            assert b["execution"]["react"]["effect"] == "behaviour_only"
+            if "ai_confirmed" in lb:
+                assert b["execution"]["primary"] == "ai_confirmed"
+            else:
+                assert b["execution"]["primary"] == "ai_suspected"
+                assert b["execution"]["ai"] == "suspected"
+                assert "AI assistance suspected (low: failure-conditioned" in b["statement"]
+        elif "ai_suspected" not in lb:
+            assert RANK[ad] < 2 or b["execution"]["react"]["family"] == "contra"
+        elif lb["ai_suspected"] != la["ai_suspected"]:
+            seen_raise += 1
+            assert b["execution"]["react"]["effect"] == "raised"
+        else:
+            assert b["execution"]["react"]["effect"] in ("none", "capped")
+    assert seen_alone > 0 and seen_raise > 0
+
+
+def test_reaction_alone_needs_adaptive_and_no_veto():
+    """The behaviour-only low needs adaptive >= medium on observed evidence, a fired family
+    (partial and contra give nothing) and mode raise; strict and off give nothing."""
+    from webprint.cvectors import random_cases
+    rnd = random.Random(307)
+    found = 0
+    for case in random_cases(rnd, 600):
+        kw = dict(case["kw"])
+        f0 = {k: v for k, v in case["features"].items() if k != "react"}
+        a = C.classify(f0, case["signals"], Config(), **kw)
+        la = _labels(a["execution"])
+        if (RANK[la.get("adaptive")] < 2 or "ai_suspected" in la
+                or a["execution"]["primary"] in ("interactive", "mixed")):
+            continue
+        found += 1
+        b = C.classify(dict(f0, react=_fired_block()), case["signals"], Config(), **kw)
+        assert _labels(b["execution"]).get("ai_suspected") == "low"
+        for mode in ("strict", "off"):
+            m = C.classify(dict(f0, react=_fired_block()), case["signals"],
+                           Config(ai_reaction_mode=mode), **kw)
+            assert "ai_suspected" not in _labels(m["execution"])
+        for fam in ("partial", "contra", "not_fired"):
+            blk = dict(_fired_block(), family=fam)
+            m = C.classify(dict(f0, react=blk), case["signals"], Config(), **kw)
+            assert "ai_suspected" not in _labels(m["execution"])
+    assert found > 0
 
 
 def test_reaction_never_changes_scores():
@@ -306,3 +388,58 @@ def test_prompt_withholds_reaction_details():
     assert "3.21" not in p and "failure-conditioned" not in p and '"react"' not in p
     assert analyst.REACT_WITHHELD in p and "an attributed CISA address" in p
     assert '"reaction"' not in p
+
+
+def test_think_contrast_needs_slower_failures():
+    """R-a: an outcome-blind ~1 s cadence (most successes followed in under a second, the
+    failures barely slower) is no contrast: the old sub-second-share test alone fired on it;
+    the failures' median bin must be higher and their sub-second share clearly lower."""
+    s = next(x for x in HAND if x["name"] == "outcome_blind_cadence")
+    t = RV.expected(s)["react"]["think"]
+    assert t["ok_fast_share"] >= 0.5                          # the old test alone would fire
+    assert t["llm_share"] >= 0.6 and t["state"] == "band"
+    assert t["ok_fast_share"] - t["fail_fast_share"] < Config().react_fast_gap
+    # the same stream with the gap requirement off fires: the requirement is what holds it
+    s2 = dict(s, cfg={"react_fast_gap": 0.0})
+    assert RV.expected(s2)["react"]["think"]["state"] == "fired"
+    # the planner keeps firing, with a wide gap
+    p = RV.expected(next(x for x in HAND if x["name"] == "planner"))["react"]["think"]
+    assert p["state"] == "fired" and p["ok_fast_share"] - p["fail_fast_share"] >= 0.5
+
+
+def test_think_median_bin_matches_band_share():
+    """R-b: the reported median bin is the histogram median over all reactions, so a 1-10 s
+    share above one half always puts it inside the band, whatever the sampled median says."""
+    for s in HAND:
+        t = (RV.expected(s)["react"] or {}).get("think")
+        if not isinstance(t, dict) or t.get("llm_share") is None:
+            continue
+        lo, hi = t["median_lo_s"], t["median_hi_s"]
+        if t["llm_share"] > 0.5:
+            assert lo >= 1.0 and hi is not None and hi <= 10.0, (s["name"], t)
+        # with every reaction sampled and an odd count, the exact median is in that bin (an
+        # even count averages the middle two, which may straddle a bin edge)
+        if t["n"] <= RX.SAMPLES and t["n"] % 2 and t["median_s"] is not None:
+            assert lo <= t["median_s"] <= (hi if hi is not None else 1e9), (s["name"], t)
+
+
+def test_prompt_withholds_behaviour_only_label():
+    """The behaviour-only low (no corroborator) is withheld the same way: its only because
+    line and the statement that quotes it become the fixed text; no letters, no values."""
+    from webprint import analyst
+    because = C.R["react_alone_text"].replace("{signals}", "pause after failures, rephrased "
+                                              "after blocks")
+    a = {"session_id": "s", "entity": "ip:203.0.113.9", "display": "203.0.113.9",
+         "kind": "ip", "types": ["OUTLIER"], "signals": [],
+         "features": {"r60": 3, "react": {"think": {"median_s": 3.21, "n": 17}}},
+         "classification": {"statement": "Adaptive automation; AI assistance suspected (low: "
+                                         + because + ").",
+                            "execution": {"primary": "ai_suspected", "ai": "suspected", "labels": [
+                                {"label": "ai_suspected", "confidence": "low", "score": 0,
+                                 "because": [because],
+                                 "evidence": [{"k": "reaction", "v": "T+P"}]}],
+                                "react": {"family": "fired", "effect": "behaviour_only"}}}}
+    p = analyst.build_prompt(a, "OUTLIER")
+    assert "failure-conditioned" not in p and "behaviour only, observed" not in p
+    assert "3.21" not in p and '"react"' not in p and '"reaction"' not in p and "T+P" not in p
+    assert analyst.REACT_WITHHELD in p

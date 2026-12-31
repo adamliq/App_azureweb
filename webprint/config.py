@@ -440,7 +440,7 @@ def extra_category(raw: str) -> str:
 # ----------------------------------------------------------------------------------- Config
 
 # Execution settings: they change speed and memory, never a result, so they are not saved.
-REACTION_MODES = ("raise", "off")
+REACTION_MODES = ("raise", "strict", "off")
 
 
 def check_react(c) -> None:
@@ -451,8 +451,8 @@ def check_react(c) -> None:
         raise ValueError("react_cv_min must be >= 0 and below react_cv_max")
     if not 0 < c.react_backoff_lo < c.react_backoff_hi:
         raise ValueError("react_backoff_lo must be > 0 and below react_backoff_hi")
-    for k in ("react_llm_share", "react_ok_fast_share", "react_rephrase_share",
-              "react_follow_share"):
+    for k in ("react_llm_share", "react_ok_fast_share", "react_fast_gap",
+              "react_rephrase_share", "react_follow_share"):
         v = getattr(c, k)
         if not 0 <= v <= 1:
             raise ValueError(f"{k} must be in [0, 1]")
@@ -674,6 +674,7 @@ class Config:
     react_cv_max: float = 0.9         # CV above (with a human-band share): irregular, a person
     react_ok_min: int = 5             # reactions to 2xx/3xx needed for the contrast
     react_ok_fast_share: float = 0.5  # share of sub-second reactions to 2xx/3xx: the contrast
+    react_fast_gap: float = 0.3       # and: that share minus the failures' sub-second share
     react_contrast: float = 2.0       # or: failure median >= this x the success median bin edge
     react_lat_ambig_s: float = 0.5    # a reaction whose latencies exceed this is ambiguous
     react_backoff_lo: float = 1.6     # consecutive failure gap ratios in [lo, hi]: backoff
@@ -688,8 +689,9 @@ class Config:
     react_mining_min: int = 10
     react_apim_validation: list[str] = field(default_factory=lambda: [
         "validate-parameters", "validate-content", "validate-headers"])
-    ai_reaction_mode: str = "raise"   # "raise": the reaction family raises a corroborated low
-                                      #   ai_suspected to medium; "off": no effect
+    ai_reaction_mode: str = "raise"   # "raise": the reaction family alone gives ai_suspected
+                                      #   at low (behaviour only) and raises a corroborated low
+                                      #   to medium; "strict": only the raise; "off": no effect
     # High-fidelity Threat IPs (DESIGN.md 30)
     hifi_min_families: int = 2
     hifi_web_min_signals: int = 2
