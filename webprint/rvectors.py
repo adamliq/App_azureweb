@@ -119,6 +119,40 @@ def every_request_sleep(sleep, seed=3, n=40) -> list:
     return rows
 
 
+def _payload_list() -> list[str]:
+    """Six SQL-injection-like values of distinct shapes, built from fragments at run time."""
+    q = chr(39)
+    return ["1" + q + " o" + "r 1=1", "1" + q + ") an" + "d x(5)", "1" + q + ";" + "-" + "-",
+            "1" + q + " un" + "ion se" + "lect 1,2", "(" + q + "a" + q + ")=" + q + "a",
+            "1 an" + "d 1=2"]
+
+
+def cachebuster_replay(pause=None, seed=8) -> list:
+    """A script replaying one payload list on four routes, every request carrying a random
+    8-character cache-buster; with `pause`, a uniform sleep after each block (its successes
+    stay fast). Shapes come from route.payload_shape3 over the real (runtime-built) query."""
+    from urllib.parse import quote
+
+    from .route import payload_shape3
+    rng = random.Random(seed)
+    alnum = "abcdefghijklmnopqrstuvwxyz0123456789"
+    rows, t = [], T0
+    for i in range(12):
+        rows.append(req(t, f"/r{i}", 200))
+        t += rng.uniform(0.2, 0.6)
+    for rt in range(4):
+        route = f"/app/page{rt}.aspx"
+        for p in _payload_list():
+            cb = "".join(rng.choice(alnum) for _ in range(8))
+            ps, pe, _ = payload_shape3(route, "id=" + quote(p, safe="") + "&cb=" + cb)
+            rows.append(blocked(t, route, ps, pe, qk=("cb", "id")))
+            t += 0.004 + (rng.uniform(*pause) if pause else 0.3)
+        for k in range(2):
+            rows.append(req(t, f"/ok{rt}{k}", 200))
+            t += rng.uniform(0.2, 0.6)
+    return rows
+
+
 def _hand() -> list[dict]:
     S = []
 
@@ -190,6 +224,12 @@ def _hand() -> list[dict]:
             rows.append(blocked(x, f"/f{rt}", 3000 + p, 4000 + p))
             x += 0.3
     add("fuzzer_replay", rows, expect={"rephrase": "contra:replay"})
+    # the same payload list with a random cache-buster on every request (review F1), and a
+    # pause after each block: real shapes, so the nonce must not make each request new
+    for name, pause in (("fuzzer_replay_cachebuster", None),
+                        ("fuzzer_replay_cachebuster_pauses", (1.5, 5.0))):
+        add(name, cachebuster_replay(pause), expect={"rephrase": "contra:replay"}
+            if pause is None else {"rephrase": "contra:replay", "family": "contra"})
     # re-encodings only (same shape, new raw form)
     rows, x = [], t + 0.5
     for rt in range(3):
@@ -338,4 +378,10 @@ def shape_cases() -> list[dict]:
     ex = "".join(PAYLOAD_EXEMPLAR[k] for k in sorted(PAYLOAD_EXEMPLAR)[:2])
     cases.append(("/p", "q=" + quote(ex, safe="") + "&r="))
     cases.append(("/p", "q=" + quote(ex, safe="") + "&r=1"))
+    # opaque tokens (review F1): cache-busters, ids, timestamps, mixed runs inside a value
+    for v in ("x7k2m9pq", "abcdefgh", "12345678", "1699999999123", "3f2a-9c1d-11ee-8b4f",
+              "2026-01-01T10:00:00", "Ab12", "abc", "1234567", "a.b", "........", "x7k2m9p%71",
+              "0x41" + q1 + "z", "%41b1", "ab%2712", "a\x01b\x02c\x03"):
+        cases.append(("/p", "id=1%27&cb=" + v))
+    return [{"path": p, "rawq": q} for p, q in cases]
     return [{"path": p, "rawq": q} for p, q in cases]

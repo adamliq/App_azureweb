@@ -116,6 +116,14 @@ def _best(anoms: list):
     return best
 
 
+def _cfg_int(cfg, k: str, default: int) -> int:
+    """A floor from a Config, a dict (hifi.report_cfg, the app's hifiCfg) or the default."""
+    if cfg is None:
+        return default
+    v = cfg.get(k, default) if isinstance(cfg, dict) else getattr(cfg, k, default)
+    return int(v)
+
+
 def reasons(report: Mapping, ip: str, cfg=None) -> dict:
     """The AI-fidelity reason list of one address (design 4.4)."""
     rows = (report.get("ips") or {}).get("rows") or []
@@ -173,12 +181,12 @@ def reasons(report: Mapping, ip: str, cfg=None) -> dict:
     if isinstance(best, dict):
         codes += RX.missing_codes(best)
         t = best.get("think") if isinstance(best.get("think"), dict) else {}
-        ctx["few_failures"] = (t.get("n") or 0, int(getattr(cfg, "react_min_n", 6) if cfg else 6))
-        ctx["few_successes"] = (t.get("ok_n") or 0, int(getattr(cfg, "react_ok_min", 5) if cfg else 5))
+        ctx["few_failures"] = (t.get("n") or 0, _cfg_int(cfg, "react_min_n", 6))
+        ctx["few_successes"] = (t.get("ok_n") or 0, _cfg_int(cfg, "react_ok_min", 5))
         ctx["no_latency"] = (t.get("no_latency") or 0, 0)
         p = best.get("rephrase") if isinstance(best.get("rephrase"), dict) else {}
         ctx["few_blocks"] = (p.get("after_block") or 0,
-                             int(getattr(cfg, "react_rephrase_min", 4) if cfg else 4))
+                             _cfg_int(cfg, "react_rephrase_min", 4))
     elif rxr is not None:
         codes += list(rxr.get("missing") or ())
     ps = report.get("parse_stats") or {}

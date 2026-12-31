@@ -54,7 +54,7 @@ async function jsx() {
     `export { assetTime, multiDayOf } from ${src("ui/components/AssetDetail.jsx")};`,
     `export { hostChipText } from ${src("ui/views/investigate.jsx")};`,
     `export { resourceNote, hifiNoteText, whyTitle } from ${src("ui/views/ips.jsx")};`,
-    `export { aifHeader, hifiLine } from ${src("ui/components/AiFidelity.jsx")};`,
+    `export { aifHeader, hifiLine, toolingLine } from ${src("ui/components/AiFidelity.jsx")};`,
     `export { reactLine } from ${src("ui/views/overview.jsx")};`,
     `export { parseHash, hashOf, esMarksPref, setEsMarksPref } from ${src("ui/app.jsx")};`,
     `export { esTipText } from ${src("ui/views/assets.jsx")};`,
@@ -1395,6 +1395,35 @@ test("the #graph hash: parseHash validates it, hashOf writes the view's state, a
   assert.equal(hashOf("graph", {}), "#graph");
 });
 
+test("AI-fidelity texts: engine corroborator labels, the pause median, the allow-list note, the tooling line, sentences (review)", async () => {
+  const { hifiNoteText, toolingLine } = await jsx();
+  const { CORR_LABEL, reactLines, sentence, AIFID_TOOLING_LINE, AIFID_TOOLING_JOINED } = await import("../src/ui/labels.js");
+  const rules = JSON.parse(readFileSync(join(UI, "src", "engine", "generated", "classify_rules.json"), "utf8"));
+  // the labels are the engine's classify_rules.CORROBORATOR texts: intel is a CISA-listed peer, never threat intel
+  assert.deepEqual({ ...CORR_LABEL }, rules.corroborator);
+  assert.equal(CORR_LABEL.intel, "CISA-listed address on the direct peer");
+  assert.match(CORR_LABEL.ja4, /^CISA-listed TLS fingerprint \(JA4\)/);
+  for (const v of Object.values(CORR_LABEL)) assert.doesNotMatch(v, /threat intel/i);
+  // the pause median: of the first 32 samples when there were more
+  const rx = (n) => ({ think: { state: "fired", pool: "block", n, median_s: 0.68, llm_share: 0.73, cv: 0.712 } });
+  assert.match(reactLines(rx(74))[0].text, /^Paused 0\.68 s \(median of the first 32, 74 WAF blocks or 403s;/);
+  assert.match(reactLines(rx(32))[0].text, /^Paused 0\.68 s \(median, 32 WAF blocks or 403s;/);
+  // the High-fidelity note's allow-list sentence: only with an applied list, per mode
+  const h = { available: true, n: 1, considered: 623, near: 33, min: 2, hidden: 0 };
+  const head = "1 of 623 listed addresses have at least two independent strong signal families (33 have one).";
+  assert.equal(hifiNoteText({ ...h, applied: false, allowlisted: "show" }), head);
+  assert.equal(hifiNoteText({ ...h, applied: true, allowlisted: "show" }), head + " Allow-listed addresses are shown.");
+  assert.equal(hifiNoteText({ ...h, applied: true, allowlisted: "hide" }), head + " Allow-listed addresses without a conflict are hidden.");
+  assert.equal(hifiNoteText({ ...h, hidden: 2, applied: true, allowlisted: "hide" }), head + " 2 allow-listed addresses are hidden.");
+  // the host-telemetry line follows the missing data
+  assert.equal(toolingLine({ ceiling: "medium", missing: [{ id: "no_host_telemetry" }] }), AIFID_TOOLING_LINE);
+  assert.equal(toolingLine({ ceiling: "medium", missing: [] }), AIFID_TOOLING_JOINED);
+  assert.equal(toolingLine({ ceiling: "high", missing: [] }), "");
+  // stand-alone texts start with a capital
+  assert.equal(sentence("observed client behaviour; not proof of AI involvement"), "Observed client behaviour; not proof of AI involvement");
+  assert.equal(sentence(""), "");
+});
+
 test("High fidelity and AI fidelity in the app: the preset, the columns, the exports, the card, the session lines (DESIGN.md 30)", async () => {
   const { ipColumns, hifiNoteText, whyTitle, aifHeader, hifiLine, reactLine } = await jsx();
   const { exportHifi, evaluate } = await import("../src/engine/hifi.js");
@@ -1421,7 +1450,7 @@ test("High fidelity and AI fidelity in the app: the preset, the columns, the exp
   const h = m.ipsHifi();
   const ev = evaluate(r, null, { hifi_min_families: 2, hifi_web_min_signals: 2 });
   assert.equal(h.n, 1); assert.equal(h.near, ev.near); assert.equal(h.considered, ev.considered); assert.equal(h.hidden, 0);
-  assert.equal(hifiNoteText(h), `1 of ${ev.considered} listed addresses have at least two independent strong signal families (${ev.near} have one). Allow-listed addresses without a conflict are hidden.`);
+  assert.equal(hifiNoteText(h), `1 of ${ev.considered} listed addresses have at least two independent strong signal families (${ev.near} have one).`);   // no list applied: no allow-list sentence
   // the exports: engine bytes, run id in the file names only, a count (no address) for the toast
   for (const f of ["csv", "txt", "lookup"]) {
     const x = m.ipsHifiExport({ format: f });
@@ -1472,7 +1501,7 @@ test("High fidelity and AI fidelity in the app: the preset, the columns, the exp
   const a = r.anomalies.find((x) => x.entity === "ip:203.0.113.150" && x.classification?.execution?.react?.family === "fired");
   const lines = reactLines(a.classification.execution.react);
   assert.deepEqual(lines.map((l) => [l.id, l.word]), [["think", "fired"], ["rephrase", "fired"], ["follow", "fired"]]);
-  assert.match(lines[0].text, /^Paused 0\.68 s \(median, 74 WAF blocks or 403s; 73% in 1\u201310 s; CV 0\.712\); 83% of 66 reactions to successes under 1 s$/);
+  assert.match(lines[0].text, /^Paused 0\.68 s \(median of the first 32, 74 WAF blocks or 403s; 73% in 1\u201310 s; CV 0\.712\); 83% of 66 reactions to successes under 1 s$/);
   assert.equal(lines[1].text, "Rephrased 16 of 35 blocked attempts on 5 routes (12 re-encodings, 0 replays)");
   assert.equal(lines[2].text, "Added a new parameter after 6 of 6 revisited request-shape errors (52 errors)");
   const IP = /\b\d{1,3}(?:\.\d{1,3}){3}\b/;

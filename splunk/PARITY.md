@@ -462,6 +462,17 @@ texts go through `classify.num`, so `1.0` prints as Python's `1.0`; the High-fid
 lookup use CRLF, cells lose control characters and are cut at 512 code points, and the block
 list sorts by `allowlist.keyOf`.
 
+Review fixes (same stage): the class strings treat opaque tokens as one class `w` (a whole value
+of at least 8 letters, digits and `-._~:`, or a mixed letter-digit run), so a random cache-buster
+no longer makes every request a new shape; `rawClass` splits on percent escapes
+(`/(%[0-9A-Fa-f]{2})/`, the same pieces as Python's `re.split`) so an escape never joins a run,
+and builds the class string without placeholder characters (the bundles stay printable ASCII).
+The High-fidelity `web` family also needs `hifi.web_score` (`webScore`, the analyst's
+`heuristicRisk` over the anomaly without the excluded signals, the CISA factors and pattern, and
+the campaign's kill-chain and success factors) at likely malicious; `generated/react_vectors.json`
+(`fuzzer_replay_cachebuster*`, token shape cases) and `hifi_vectors.json`
+(`web_verdict_*`) carry the cases.
+
 Memory: `MEM.version` 3 adds `MEM.react` (4 400 B, the open-session worst case; measured 4 218 B
 in Node with every ring full, above the design's 1 200 B, which counted the buffers only) charged
 `P x MEM.react` in `parts.fixed` (review R14: the batch sessionizer keeps one open session per

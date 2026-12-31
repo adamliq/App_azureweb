@@ -158,7 +158,7 @@ test("High fidelity: preset, Why and AI fidelity columns, downloads equal Python
   try {
     const { ctx, page, errors } = await openUi(browser, srv);
     await hifiPreset(page);
-    assert.match(await page.textContent('[data-testid="ips-hifi-note"]'), /^1 of \d+ listed addresses have at least two independent strong signal families \(\d+ have one\)\. Allow-listed addresses without a conflict are hidden\.$/);
+    assert.match(await page.textContent('[data-testid="ips-hifi-note"]'), /^1 of \d+ listed addresses have at least two independent strong signal families \(\d+ have one\)\.$/);   // no allow-list applied: no allow-list sentence
     assert.equal(await page.getAttribute(".wp-vt", "aria-rowcount"), "2");
     assert.equal(await page.textContent('[data-testid="ips-why"]'), "telemetryweb");
     const whyTitle = await page.getAttribute('.wp-vt-row [role=cell]:has([data-testid="ips-why"])', "title");
@@ -202,16 +202,19 @@ test("High fidelity: preset, Why and AI fidelity columns, downloads equal Python
     assert.match(await page.textContent('[data-testid="inv-aifid"]'), /fired.*Pause after failures: paused 1\.53 s/s);
     assert.match(await page.textContent('[data-testid="inv-aifid"]'), /missing.*AI tooling recorded needs Defender process telemetry/s);
     assert.match(await page.textContent('[data-testid="aif-hifi"]'), /^High fidelity: Does not qualify: [01] of 2 families/);
-    assert.match(await page.textContent('[data-testid="aif-note"]'), /observed client behaviour; not proof of AI involvement/);
+    assert.match(await page.textContent('[data-testid="aif-note"]'), /^Observed client behaviour; not proof of AI involvement\.$/);
+    assert.equal(await page.textContent('[data-testid="aif-tooling"]'), "AI tooling recorded needs host telemetry (Defender) joined to the campaign.");
     await search(page, "203.0.113.150");
     await page.waitForFunction(() => /Qualifies: telemetry, web/.test(document.querySelector('[data-testid="aif-hifi"]')?.textContent || ""));
     assert.match(await page.textContent('[data-testid="aif-hifi"]'), /client-written categories \(string, ua\)/);
+    // Defender process telemetry is joined to this address's campaign and recorded no AI tooling
+    assert.equal(await page.textContent('[data-testid="aif-tooling"]'), "Host process telemetry is joined for this campaign and recorded no AI tooling.");
 
     // Anomalies: the session panel's reaction lines
     await VIEWS[2][1](page);
     const sr = await page.textContent('[data-testid="session-react"]');
     assert.match(sr, /Reaction to failures/);
-    assert.match(sr, /fired.*Pause after failures: Paused 0\.68 s \(median, 74 WAF blocks or 403s/s);
+    assert.match(sr, /fired.*Pause after failures: Paused 0\.68 s \(median of the first 32, 74 WAF blocks or 403s/s);
     assert.match(sr, /Rephrased after a WAF block: Rephrased 16 of 35 blocked attempts on 5 routes/);
     assert.match(sr, /Followed an error: Added a new parameter after 6 of 6/);
     assert.match(sr, /not proof of AI involvement/);

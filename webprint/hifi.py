@@ -13,7 +13,10 @@ evidence families are strong. Each piece of evidence feeds at most one family:
   telemetry (``outcome.level == "confirmed"``). A full kill chain is campaign context only;
 * ``web``: the address's non-claim attack signals (no CISA, threat-intel, user-agent or
   kill-chain-derived ones) reach the high tier with at least ``hifi_web_min_signals`` distinct
-  kinds, and its verdict is likely malicious.
+  kinds, its verdict is likely malicious, and one of its anomalies is likely malicious on its
+  web evidence alone (``web_score``: the heuristic risk without the excluded signals, the CISA
+  factors and the campaign's kill-chain and success factors), so the evidence of the other
+  two families never also supplies the web verdict.
 
 The execution axis (AI state) is never a family: it is shown next to a row as information.
 This is a view and an export: nothing here changes a score, a verdict or a campaign.
@@ -31,6 +34,7 @@ import time
 from typing import Mapping, Sequence
 
 from . import allowlist as AL
+from . import analyst as A
 from . import cisa as CI
 from . import classify as C
 
@@ -72,6 +76,26 @@ def _cfg(cfg, k, default):
     if isinstance(cfg, dict):
         return cfg.get(k, default)
     return getattr(cfg, k, default)
+
+
+REPORT_CFG_KEYS = ("hifi_min_families", "hifi_web_min_signals", "react_min_n", "react_ok_min",
+                   "react_rephrase_min")
+
+
+def report_cfg(report: Mapping) -> dict:
+    """The run's own floors, as the report echoes them in classify.config (review: the CLI
+    without --config selects what the app selects; twin of ui/model/hifi.js hifiCfg)."""
+    cl = report.get("classify") if isinstance(report.get("classify"), dict) else {}
+    c = cl.get("config") if isinstance(cl.get("config"), dict) else {}
+    out: dict = {}
+    for k in REPORT_CFG_KEYS[:2]:
+        v = c.get(k)
+        out[k] = v if isinstance(v, int) and not isinstance(v, bool) else 2
+    for k in REPORT_CFG_KEYS[2:]:
+        v = c.get(k)
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            out[k] = v
+    return out
 
 
 def _ident(x) -> str:
@@ -119,6 +143,32 @@ def _claim_cats(row: Mapping) -> list:
     return sorted(c for c in (cx.get("categories") or {}) if c not in ("ip", "ja4"))
 
 
+# campaign fields whose factors come from host telemetry or campaign success, never web
+# evidence of this address (the telemetry family, or context only)
+_CAMPAIGN_EXCLUDED = ("kill_chain", "full_chain", "full_chain_inferred", "success")
+
+
+def web_score(a: Mapping, cfg=None) -> int:
+    """The heuristic risk of one anomaly over its web evidence only (review F2): without the
+    WEB_EXCLUDED signals, the CISA factors and the CISA pattern, and without the campaign's
+    kill-chain and success factors. The web family needs it at the likely-malicious level, so
+    a threat-intel hit, a CISA match or a host-telemetry join can never also supply the
+    verdict the web family asks for."""
+    x = {k: v for k, v in a.items() if k not in ("cisa", "campaign", "signals",
+                                                 "matched_patterns")}
+    x["signals"] = [sg for sg in (a.get("signals") or ()) if isinstance(sg, dict)
+                    and sg.get("kind") not in WEB_EXCLUDED
+                    and isinstance(sg.get("severity"), (int, float))
+                    and not isinstance(sg.get("severity"), bool)]
+    x["matched_patterns"] = [m for m in (a.get("matched_patterns") or ())
+                             if isinstance(m, dict) and m.get("id") != "cisa_artex_ioc"]
+    camp = a.get("campaign")
+    if isinstance(camp, dict) and camp:
+        x["campaign"] = {k: v for k, v in camp.items() if k not in _CAMPAIGN_EXCLUDED}
+    return A.heuristic_risk(x, None, int(_cfg(cfg, "campaign_min_keys",
+                                               A.DEFAULT_CAMPAIGN_MIN_KEYS)))
+
+
 def families(row: Mapping, anoms: Sequence[Mapping], ctx_ips, ti_cls, cfg=None,
              prev_ti=None) -> dict:
     """{family: reason line} of the strong families of one row, plus "_notes"."""
@@ -158,7 +208,8 @@ def families(row: Mapping, anoms: Sequence[Mapping], ctx_ips, ti_cls, cfg=None,
                     and sg.get("kind") not in C.R["claim_attack_signals"]})
     need = int(_cfg(cfg, "hifi_web_min_signals", 2))
     if (row.get("verdict") == "likely_malicious" and C.tier_signals(sigs, None) == "high"
-            and len(kinds) >= need):
+            and len(kinds) >= need
+            and any(A.verdict_of(web_score(a, cfg)) == "likely_malicious" for a in anoms)):
         shown = ", ".join(_ident(k) for k in kinds[:5]) + (", ..." if len(kinds) > 5 else "")
         out["web"] = ("Web attack evidence: likely malicious, attack tier high; "
                       f"{len(kinds)} non-claim attack signals ({shown})")

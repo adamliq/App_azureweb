@@ -332,12 +332,13 @@ def build_parser() -> argparse.ArgumentParser:
                     "(DESIGN.md section 30)",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description="The Threat IPs of a report. --high-fidelity keeps the addresses with at "
-                    "least two\nindependent evidence families: listed (an attributed CISA "
-                    "address or threat\nintelligence), telemetry (an outcome confirmed by host "
-                    "telemetry) and web (high-tier\nattack signals that are not client claims, "
-                    "verdict likely malicious). The AI state is\nshown for information and is "
-                    "never a selection criterion. Nothing here changes a\nscore, a verdict or "
-                    "a campaign.",
+                    "least two\nindependent evidence families: listed (threat intelligence, or a strong CISA\n"
+                    "address or JA4 hit, which the vendored table never gives), telemetry (an "
+                    "outcome\nconfirmed by host telemetry) and web (high-tier attack signals "
+                    "that are not\nclient claims, likely malicious on the web evidence alone). "
+                    "The AI state is shown\nfor information and is never a selection criterion. "
+                    "Without --config the run's\nown floors (report classify.config) apply. "
+                    "Nothing here changes a score, a\nverdict or a campaign.",
         epilog="examples:\n"
                "  webprint ips --report live.report.json --high-fidelity\n"
                "  webprint ips --report live.report.json --high-fidelity --format txt "
@@ -957,17 +958,23 @@ def _print_threat_ips(ips, out, n: int = 10, context=None) -> None:
               file=out)
 
 
-def _print_hifi_line(report: dict, out) -> None:
-    """One line after the Threat IPs: the High-fidelity count (DESIGN.md section 30)."""
+def _print_hifi_line(report: dict, out, cfg=None) -> None:
+    """One line after the Threat IPs: the High-fidelity count (DESIGN.md section 30), with the
+    run's own floors (report.classify.config) unless a config is given."""
     ips = report.get("ips")
     if not isinstance(ips, dict) or not isinstance(ips.get("totals"), dict):
         return
     from . import hifi
-    h = report.get("hifi") if isinstance(report.get("hifi"), dict) else hifi.evaluate(report)
+    if cfg is None:
+        cfg = hifi.report_cfg(report)
+    h = (report.get("hifi") if isinstance(report.get("hifi"), dict)
+         else hifi.evaluate(report, None, cfg))
     n = len(h.get("rows") or ())
+    k = int(hifi._cfg(cfg, "hifi_min_families", 2))
     if n:
-        print(f"  High-fidelity IPs: {n} (two or more independent families). Export: webprint "
-              "ips --report R --high-fidelity --format txt", file=out)
+        print(f"  High-fidelity IPs: {n} ({'two' if k == 2 else k} or more independent "
+              "families). Export: webprint ips --report R --high-fidelity --format txt",
+              file=out)
     else:
         print("  High-fidelity IPs: none", file=out)
 
@@ -1263,7 +1270,9 @@ def cmd_ips(args) -> int:
         raise UsageError(f"--report {args.report}: {e}") from None
     if not isinstance(report, dict) or not isinstance(report.get("anomalies"), list):
         raise UsageError(f"--report {args.report}: not a webprint report")
-    cfg = make_config(args) if args.config else None
+    # without --config, the run's own floors as the report echoes them (what the app uses)
+    cfg = make_config(args) if args.config else hifi.report_cfg(report)
+    min_fam = int(hifi._cfg(cfg, "hifi_min_families", 2))
     threat = _lines(args.threat_ips) if args.threat_ips else None
     if args.allowlist:
         AL.apply(report, allowlist_from_args(args.allowlist), threat_ips=threat)
@@ -1306,11 +1315,10 @@ def cmd_ips(args) -> int:
                      + ("" if pre["met"] else " (an AI tier needs medium or above)"))
         lines.append(f"  next: {res['next']}")
         lines.append(f"  High fidelity: " + ("qualifies: " + ", ".join(fam["families"])
-                                              if len(fam["families"]) >= (
-                                                  cfg.hifi_min_families if cfg else 2)
+                                              if len(fam["families"]) >= min_fam
                                               else f"does not qualify: "
                                               f"{len(fam['families'])} of "
-                                              f"{cfg.hifi_min_families if cfg else 2} families"
+                                              f"{min_fam} families"
                                               + (f" ({', '.join(fam['families'])})"
                                                  if fam["families"] else "")))
         for f in fam["families"]:
@@ -1364,7 +1372,7 @@ def cmd_ips(args) -> int:
         emit(json.dumps(report.get("ips"), indent=1, sort_keys=True, ensure_ascii=True) + "\n")
         return EXIT_OK
     _print_threat_ips(report.get("ips"), out, n=args.limit, context=report.get("context"))
-    _print_hifi_line(report, out)
+    _print_hifi_line(report, out, cfg)
     return EXIT_OK
 
 

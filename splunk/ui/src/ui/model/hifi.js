@@ -7,6 +7,7 @@
 
 import { evaluate, exportHifi, fileName, familiesOf, FAMILIES, FAMILY_NAME } from "../../engine/hifi.js";
 import { reasons as aifidReasons } from "../../engine/aifid.js";
+import { hasAllowlist } from "./allowlist.js";
 
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 const rowsOf = (r) => (isObj(r?.ips) && Array.isArray(r.ips.rows) ? r.ips.rows : null);
@@ -49,12 +50,14 @@ export function hifiOf(r, { threatIps = null, cfg = null, allowlisted = "hide" }
 
 /** What the preset's note and the export buttons need, without the rows: {available, n, considered,
  * near, min, truncated, caveats, blocklist (addresses the IP list would hold), hidden (allow-listed
- * qualifying addresses the hide mode leaves out)} */
+ * qualifying addresses the hide mode leaves out), allowlisted (the mode), applied (an allow-list is
+ * applied to the report)} */
 export function hifiSummary(r, opts = {}) {
   const h = hifiOf(r, opts);
   if (!h.available) return { available: false };
   const shown = hifiOf(r, { ...opts, allowlisted: "show" });
   return { available: true, n: h.rows.length, considered: h.considered, near: h.near, min: h.min, truncated: h.truncated,
+    allowlisted: opts.allowlisted === "show" ? "show" : "hide", applied: hasAllowlist(r),
     caveats: h.caveats, blocklist: h.rows.filter((x) => x.blocklist === "yes").length,
     hidden: Math.max(0, shown.rows.length - h.rows.length),
     // the reasons list under the table (the keyboard path to the Why cells' titles), capped

@@ -162,6 +162,30 @@ def test_shape_classes():
     assert payload_shape3("/r", "") == (0, 0, False)
 
 
+def test_shape_ignores_opaque_tokens():
+    """Review F1: a random cache-buster, id or timestamp is one class, so a payload list
+    replayed with a fresh nonce on every request keeps its shapes; the payload's own
+    punctuation still separates rephrasings, and percent escapes never join a token."""
+    q = chr(39)
+    base = "id=" + _pct("1" + q + " " + "o" + "r" + " 1=1")
+    shapes = {payload_shape3("/r", base + "&cb=" + cb)[:2] for cb in
+              ("x7k2m9pq", "abcdefgh", "12345678", "q9w8e7r6t5", "zz00zz00")}
+    assert len(shapes) == 1
+    assert len({payload_shape3("/r", base + "&rid=" + v)[0] for v in
+                ("3f2a-9c1d-11ee-8b4f", "0000-ab12-ffff-9999", "2026-01-01T10:00:00")}) == 1
+    assert class_shape("x7k2", False) == class_shape("9z9", False) == "w"
+    assert class_shape("a.b", False) == "a.a" and class_shape("........", False) == "."
+    other = "id=" + _pct("1" + q + ")" + " " + "an" + "d" + " x(5)") + "&cb=x7k2m9pq"
+    assert payload_shape3("/r", other)[0] != payload_shape3("/r", base + "&cb=x7k2m9pq")[0]
+    assert raw_class("%271") == "%a9" and raw_class("%27x1") == "%aw"   # escapes stay apart
+    assert raw_class("%2F") != raw_class("%2f")
+    s = RV.cachebuster_replay((1.5, 5.0))
+    b = RV.expected({"name": "cb", "cfg": {}, "view": ["ip", "ip:203.0.113.9", "203.0.113.9", []],
+                     "requests": s, "expect": {}})["react"]
+    assert b["rephrase"]["state"] == "contra" and b["rephrase"]["reason"] == "replay"
+    assert b["family"] != "fired"
+
+
 def test_preredacted_queries_have_no_shape():
     """A query redacted upstream (R2) is recognised and gives no shape; an ordinary one does."""
     from webprint.route import redact_query

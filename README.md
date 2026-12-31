@@ -444,9 +444,9 @@ feeds at most one family:
 
 | Family | Strong when | Never counts |
 |---|---|---|
-| `listed` (external listing) | a CISA hit on the connecting address (category `ip`, attributed, not shared egress, not authorized) or on a JA4 fingerprint (high or medium confidence), or threat intelligence: the static threat list, WEB-031, Splunk `ip_intel`, ES threat activity (the same rules as the allow-list conflicts) | CISA hits in client-written categories (user agent, string, query, header, tool, ...): they are the same request text as the web evidence |
+| `listed` (external listing) | threat intelligence: the static threat list, WEB-031, Splunk `ip_intel`, ES threat activity (the same rules as the allow-list conflicts); or CISA hits on the connecting address (category `ip`, attributed, not shared egress, not authorized) or its JA4 fingerprint (high or medium confidence) whose strength, recomputed over those two categories only, is strong (a high-confidence hit, or medium hits in both). The vendored CISA table has only low-confidence `ip` and medium `ja4` indicators, so a CISA hit alone never makes this family strong: in practice it comes from threat intelligence | CISA hits in client-written categories (user agent, string, query, header, tool, ...): they are the same request text as the web evidence |
 | `telemetry` (post-compromise) | one of the address's own anomalies has an outcome confirmed by host telemetry | a full kill chain alone (campaign context), any status code |
-| `web` (web attack evidence) | high attack tier from at least 2 distinct attack signals that are not claims, CISA, threat intel or kill-chain derived, and verdict likely malicious | the verdict alone, user agents |
+| `web` (web attack evidence) | high attack tier from at least 2 distinct attack signals that are not claims, CISA, threat intel or kill-chain derived, verdict likely malicious, and likely malicious on the web evidence alone (the risk score recomputed without the CISA, threat-intel and campaign kill-chain or success factors) | the verdict alone, user agents, a verdict reached only through a listing or host telemetry |
 
 A note gives "N of M listed addresses have at least two independent strong signal families (K
 have one)". The **Why** column shows the families as chips, with the reason lines in the cell's

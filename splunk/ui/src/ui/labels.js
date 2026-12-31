@@ -3,6 +3,7 @@
 // tools/ui_tables.mjs); this file adds the plain-English labels. test/ui.test.mjs checks that every
 // kind, pattern and stage the engine knows has a label here.
 import T from "./tables.gen.json" with { type: "json" };
+import CR from "../engine/generated/classify_rules.json" with { type: "json" };
 
 export const TABLES = T;
 
@@ -281,6 +282,11 @@ export const REACT_SUB_NOTE = {
 export const REACT_STATE_WORD = { fired: "fired", not_fired: "not fired", band: "not fired", contra: "contradicted", missing: "missing" };
 export const REACT_NOTE = "observed client behaviour; not proof of AI involvement";
 export const AIFID_TOOLING_LINE = "AI tooling recorded needs host telemetry (Defender) joined to the campaign.";
+export const AIFID_TOOLING_JOINED = "Host process telemetry is joined for this campaign and recorded no AI tooling.";
+/** The AI corroborators' texts, from the engine's rule table (classify_rules.CORROBORATOR) */
+export const CORR_LABEL = Object.freeze({ ...CR.corroborator });
+/** A text shown as a sentence on its own: first letter upper-case */
+export const sentence = (t) => { const s = String(t ?? ""); return s ? s[0].toUpperCase() + s.slice(1) : ""; };
 export const REACT_CONTRA_TEXT = { script: "reactions under 1 s: a script's pace", fixed: "a fixed sleep between requests (low variation)",
   human: "long, irregular pauses: a person's pace", backoff: "exponential backoff: a retry library",
   replay: "the same payloads replayed across routes: a payload list", mining: "many new parameter names after successes: parameter mining",
@@ -302,7 +308,7 @@ export function reactLines(rx, missingText = null) {
     if (st === "contra") text = REACT_CONTRA_TEXT[x.reason] || "contradicted";
     else if (st === "missing") text = (x.missing || []).map((c) => (missingText ? missingText(c, rx) : c)).join("; ") || "not measured";
     else if (id === "think") {
-      text = `Paused ${rnum(x.median_s)} s (median, ${rcnt(x.n)} ${REACT_POOL[x.pool] || "failures"}; ${rpct(x.llm_share)} in 1\u201310 s; CV ${rnum(x.cv, 3)})`
+      text = `Paused ${rnum(x.median_s)} s (${x.n > 32 ? "median of the first 32" : "median"}, ${rcnt(x.n)} ${REACT_POOL[x.pool] || "failures"}; ${rpct(x.llm_share)} in 1\u201310 s; CV ${rnum(x.cv, 3)})`
         + (x.ok_n ? `; ${rpct(x.ok_fast_share)} of ${rcnt(x.ok_n)} reactions to successes under 1 s` : "")
         + (st === "band" ? (x.reason === "pauses_after_successes" ? "; but also after successes" : "; too few successes to compare") : "");
     } else if (id === "rephrase") {

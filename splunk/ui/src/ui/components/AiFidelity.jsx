@@ -7,10 +7,8 @@
 import { useContext } from "preact/hooks";
 import { Ctx } from "../app.jsx";
 import { Card, useAsync } from "./basic.jsx";
-import { AI_LABEL, REACT_SUB_LABEL, REACT_SUB_NOTE, REACT_NOTE, AIFID_TOOLING_LINE, HIFI_FAMILY_SHORT, BLOCKLIST_LABEL, reactLines } from "../labels.js";
+import { AI_LABEL, REACT_SUB_LABEL, REACT_SUB_NOTE, REACT_NOTE, AIFID_TOOLING_LINE, AIFID_TOOLING_JOINED, CORR_LABEL, HIFI_FAMILY_SHORT, BLOCKLIST_LABEL, reactLines, sentence } from "../labels.js";
 import { MISSING_TEXT } from "../../engine/react.js";
-
-const CORR_LABEL = { intel: "threat intelligence", campaign: "AI tooling on the campaign (host telemetry)", analyst: "analyst label", ja4: "attributed CISA address or JA4" };
 const MARK = { fired: "\u2713", not_fired: "\u2013", contra: "\u2715", missing: "?" };
 
 /** One item: the state word (with a mark) and its text */
@@ -37,6 +35,13 @@ export function hifiLine(h) {
   return `Does not qualify: ${h.families.length} of ${h.min} families${fams ? ` (${fams})` : ""}`;
 }
 
+/** The host-telemetry line: needed (no_host_telemetry missing), joined with no AI tooling, or
+ * nothing when tooling was recorded (the header says so) */
+export function toolingLine(x) {
+  if ((x?.missing || []).some((m) => m.id === "no_host_telemetry")) return AIFID_TOOLING_LINE;
+  return x?.ceiling === "high" ? "" : AIFID_TOOLING_JOINED;
+}
+
 export function AiFidelityCard({ ip }) {
   const { api, run, alGen = 0, ctxGen = 0 } = useContext(Ctx);
   const can = !!run && api.can("ipAiFidelity");
@@ -60,18 +65,18 @@ export function AiFidelityCard({ ip }) {
               {x.contra.map((f) => <StateItem key={`c${f.id}`} state="contra" word="contradicted" label={REACT_SUB_LABEL[f.id] || "Reaction pattern"} text={f.text} />)}</ul>
               : <p class="wp-small wp-muted" style={{ margin: 0 }}>None.</p>}</div>
           <div><h3>Missing data</h3>
-            {x.missing.length ? <ul class="wp-aif-list" aria-label="Missing data">{x.missing.map((m) => <StateItem key={m.id} state="missing" word="missing" text={m.text} />)}</ul>
+            {x.missing.length ? <ul class="wp-aif-list" aria-label="Missing data">{x.missing.map((m) => <StateItem key={m.id} state="missing" word="missing" text={sentence(m.text)} />)}</ul>
               : <p class="wp-small wp-muted" style={{ margin: 0 }}>Nothing missing.</p>}</div>
         </div>
         <div class="wp-small" data-testid="aif-corr">Corroborators (not claims): {x.corroborators.present.length ? x.corroborators.present.map((c) => CORR_LABEL[c] || c).join(", ") : "none"}
           {" \u00b7 "}adaptive automation: {x.precondition.adaptive || "not assessed"}{x.precondition.met ? "" : " (an AI tier needs medium or above)"}</div>
         <div class="wp-small" data-testid="aif-next">Next: {x.next}.</div>
-        <div class="wp-small wp-muted">{AIFID_TOOLING_LINE}</div>
+        {toolingLine(x) && <div class="wp-small wp-muted" data-testid="aif-tooling">{toolingLine(x)}</div>}
         <div class="wp-small" data-testid="aif-hifi"><b>High fidelity:</b> {hifiLine(h)}{h.blocklist && h.qualifies ? ` \u00b7 IP list: ${BLOCKLIST_LABEL[h.blocklist] || h.blocklist}` : ""}
           {h.families.length + (h.notes || []).length > 0 && <ul style={{ margin: "2px 0 0 18px", padding: 0 }}>
             {h.families.map((f) => <li key={f}>{h.reasons[f]}</li>)}
             {(h.notes || []).map((n) => <li key={n} class="wp-muted">{n}</li>)}</ul>}</div>
-        <div class="wp-small wp-muted" data-testid="aif-note">{x.note || REACT_NOTE}.</div>
+        <div class="wp-small wp-muted" data-testid="aif-note">{sentence(x.note || REACT_NOTE)}.</div>
       </div>
     </Card>
   );

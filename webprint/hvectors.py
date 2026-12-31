@@ -126,6 +126,15 @@ def _hand() -> list[dict]:
     case("intel_splunk_ti", [_row(ip, ctx={"ti": {"hit": True}})], [_anom(ip, WEB)])
     case("intel_es_activity", [_row(ip, ctx={"tm": 2})], [_anom(ip, WEB)])
     case("intel_context_ips", [_row(ip)], [_anom(ip, WEB)], ctx_ips={ip: {"ti": 1}})
+    # review F2: the evidence of another family never also supplies the web verdict
+    case("web_verdict_from_intel_only", [_row(ip)],
+         [_anom(ip, ("threat_intel_ip", "payload_pattern", "waf_attack"))])
+    case("web_verdict_from_kill_chain_only", [_row(ip, campaigns=["K0021"])],
+         [_anom(ip, ("payload_pattern", "waf_attack"), outcome="confirmed",
+                campaign={"id": "K0021", "kill_chain": {"full_chain": True, "events": [
+                    {"source": "mde_proc"}]}, "success": {"login_ok": 1}})])
+    case("web_verdict_own", [_row(ip)],
+         [_anom(ip, ("threat_intel_ip", "payload_pattern", "waf_attack", "aspnet_probe"))])
     case("cisa_ip_weak", [_row(ip, cisa=_cisa([CISA_IP], cats={"ip": 3}))], [_anom(ip, WEB)])
     case("cisa_ip_ja4_medium", [_row(ip, cisa=_cisa([CISA_IP, CISA_JA4],
                                                      cats={"ip": 3, "ja4": 3}))],

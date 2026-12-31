@@ -41,6 +41,20 @@ def test_families():
     assert _fams("three_families") == {ip: ["listed", "telemetry", "web"]}
 
 
+def test_web_verdict_is_independent_of_other_families():
+    """Review F2: a threat-intel hit or a host-telemetry kill chain that lifts the row to likely
+    malicious never also supplies the web family's verdict."""
+    ip = "203.0.113.150"
+    assert hifi.families_of(CASES["web_verdict_from_intel_only"]["report"], ip)["families"] \
+        == ["listed"]
+    assert hifi.families_of(CASES["web_verdict_from_kill_chain_only"]["report"],
+                            ip)["families"] == ["telemetry"]
+    assert _fams("web_verdict_own") == {ip: ["listed", "web"]}
+    a = CASES["web_verdict_from_intel_only"]["report"]["anomalies"][0]
+    from webprint import analyst as A
+    assert A.heuristic_risk(a) >= 7 > hifi.web_score(a)
+
+
 def test_cisa_counts_only_attributed_network_categories():
     """Claim categories (ua, string, ...) never list an address; ip/ja4 strength is recomputed
     over those categories only, and the vendored ip hits are low confidence."""
@@ -213,3 +227,33 @@ def test_cli_ips(tmp_path, capsys):
     p2 = _write(tmp_path, "web_only")
     assert main(["ips", "--report", str(p2), "--high-fidelity", "--format", "txt"]) == 0
     assert capsys.readouterr().out == ""
+
+
+def test_cli_uses_the_runs_own_floors(tmp_path, capsys):
+    """Review: without --config, `webprint ips` (selection, exports, AI fidelity, summary line)
+    uses the floors the report echoes in classify.config, as the app's hifiCfg does."""
+    from pathlib import Path
+
+    from webprint.cli import main
+    rep = json.loads(json.dumps(CASES["web_only"]["report"]))
+    ip = "203.0.113.150"
+    p = tmp_path / "r.json"
+    p.write_text(json.dumps(rep))
+    assert main(["ips", "--report", str(p), "--high-fidelity", "--format", "txt"]) == 0
+    assert capsys.readouterr().out == ""                    # default: two families
+    rep["classify"] = {"config": {"hifi_min_families": 1, "react_min_n": 9}}
+    p.write_text(json.dumps(rep))
+    assert hifi.report_cfg(rep) == {"hifi_min_families": 1, "hifi_web_min_signals": 2,
+                                    "react_min_n": 9}
+    want = hifi.export(hifi.evaluate(rep, None, {"hifi_min_families": 1})["rows"], "txt", {})
+    assert main(["ips", "--report", str(p), "--high-fidelity", "--format", "txt"]) == 0
+    assert capsys.readouterr().out == want == ip + "\n"
+    assert main(["ips", "--report", str(p), "--ip", ip, "--ai-fidelity"]) == 0
+    assert "High fidelity: qualifies: web" in capsys.readouterr().out
+    rep["ips"]["totals"] = {"ips": 1}
+    p.write_text(json.dumps(rep))
+    assert main(["ips", "--report", str(p)]) == 0
+    assert "High-fidelity IPs: 1 (1 or more independent families)" in capsys.readouterr().out
+    ui = (Path(__file__).resolve().parents[1] / "splunk/ui/src/ui/model/hifi.js").read_text()
+    for k in hifi.REPORT_CFG_KEYS:                           # the app reads the same keys
+        assert f'"{k}"' in ui or f"{k}:" in ui, k

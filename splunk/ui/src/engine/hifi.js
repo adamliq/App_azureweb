@@ -5,7 +5,8 @@
 // strength recomputed over those categories; or threat intelligence through
 // allowlist.intelReasons), telemetry (one of the address's own anomalies has an outcome confirmed
 // by host telemetry) and web (non-claim attack signals at the high tier, at least
-// hifi_web_min_signals kinds, verdict likely malicious). The AI state is never a family. A view
+// hifi_web_min_signals kinds, verdict likely malicious, and one anomaly likely malicious on its web
+// evidence alone: webScore). The AI state is never a family. A view
 // and an export: nothing here changes a score, a verdict or a campaign. Pure functions of the
 // report, byte for byte with Python (generated/hifi_vectors.json).
 
@@ -14,6 +15,7 @@ import { parseOne, netContains } from "./target.js";
 import { NetClassifier } from "./net.js";
 import { matcherOfIds, strengthOf } from "./cisa.js";
 import { RULES as R, tierSignals } from "./classify.js";
+import { heuristicRisk, verdictOf, DEFAULT_CAMPAIGN_MIN_KEYS } from "./analyst.js";
 import { cmpStr, cpSlice } from "./pystr.js";
 import { reprFloat } from "./pyfmt.js";
 
@@ -80,6 +82,23 @@ function claimCats(row) {
   return Object.keys(cx.categories || {}).filter((c) => c !== "ip" && c !== "ja4").sort(cmpStr);
 }
 
+// campaign fields whose factors come from host telemetry or campaign success (hifi._CAMPAIGN_EXCLUDED)
+const CAMPAIGN_EXCLUDED = new Set(["kill_chain", "full_chain", "full_chain_inferred", "success"]);
+
+/** hifi.web_score (review F2): one anomaly's heuristic risk over its web evidence only */
+export function webScore(a, cfg = null) {
+  const x = {};
+  for (const [k, v] of Object.entries(a)) if (!["cisa", "campaign", "signals", "matched_patterns"].includes(k)) x[k] = v;
+  x.signals = (a.signals || []).filter((sg) => isObj(sg) && !WEB_EXCLUDED.has(sg.kind) && typeof sg.severity === "number");
+  x.matched_patterns = (a.matched_patterns || []).filter((m) => isObj(m) && m.id !== "cisa_artex_ioc");
+  const camp = a.campaign;
+  if (isObj(camp) && Object.keys(camp).length) {
+    x.campaign = {};
+    for (const [k, v] of Object.entries(camp)) if (!CAMPAIGN_EXCLUDED.has(k)) x.campaign[k] = v;
+  }
+  return heuristicRisk(x, null, Math.trunc(cfgv(cfg, "campaign_min_keys", DEFAULT_CAMPAIGN_MIN_KEYS)));
+}
+
 /** hifi.families: {family: reason line} of one row's strong families, plus _notes */
 export function families(row, anoms, ctxIps, tiCls, cfg = null, prevTi = null) {
   const out = {};
@@ -108,7 +127,8 @@ export function families(row, anoms, ctxIps, tiCls, cfg = null, prevTi = null) {
   const kinds = [...new Set(sigs.filter((sg) => R.attack_signals.includes(sg.kind) && !R.claim_attack_signals.includes(sg.kind))
     .map((sg) => sg.kind))].sort(cmpStr);
   const need = Math.trunc(cfgv(cfg, "hifi_web_min_signals", 2));
-  if (row.verdict === "likely_malicious" && tierSignals(sigs, null) === "high" && kinds.length >= need) {
+  if (row.verdict === "likely_malicious" && tierSignals(sigs, null) === "high" && kinds.length >= need
+      && anoms.some((a) => verdictOf(webScore(a, cfg)) === "likely_malicious")) {
     const shown = kinds.slice(0, 5).map(ident).join(", ") + (kinds.length > 5 ? ", ..." : "");
     out.web = `Web attack evidence: likely malicious, attack tier high; ${kinds.length} non-claim attack signals (${shown})`;
   }

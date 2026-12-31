@@ -426,7 +426,7 @@ export const SHAPE_CACHE = 4096, SHAPE_RAW_MAX = 512, SHAPE_VALUE_MAX = 128, SHA
 const WS_RUN = /[ \t\n\r\f\v]+/g;
 const RUN = /([\s\S])\1+/g;
 const NON_ASCII = /[^\x00-\x7f]/gu;
-const ESC = /%[0-9A-Fa-f]{2}/g;
+const ESC = /%[0-9A-Fa-f]{2}/;
 const UPPER = /[A-Z]/g;
 
 function classTable(keepCase) {
@@ -444,20 +444,44 @@ function classTable(keepCase) {
 }
 const CLS_LOWER = classTable(false), CLS_CASE = classTable(true);
 
+// route.TOKEN_MIN / _classes (review F1): a whole value of >= 8 letters, digits and -._~: is one
+// class w; inside any value, a run of letters and digits that mixes both is one class w too.
+export const TOKEN_MIN = 8;
+const TOKEN = new RegExp(`^(?=[^A-Za-z0-9]*[A-Za-z0-9])[A-Za-z0-9._~:-]{${TOKEN_MIN},}$`);
+const ALNUM = /[A-Za-z0-9]+/g;
+const ESC_SPLIT = /(%[0-9A-Fa-f]{2})/;
+
+/** route._classes: the uncollapsed class string (tokens as w) */
+function classes(text, keepCase, whole) {
+  text = text.replace(NON_ASCII, "\u0000");
+  if (whole && TOKEN.test(text)) return "w";
+  const t = keepCase ? CLS_CASE : CLS_LOWER;
+  const tr = (x) => { let s = ""; for (let i = 0; i < x.length; i++) s += t[x.charCodeAt(i)]; return s; };
+  let out = "", last = 0;
+  for (const m of text.matchAll(ALNUM)) {
+    if (/[0-9]/.test(m[0]) && /[A-Za-z]/.test(m[0])) {
+      out += tr(text.slice(last, m.index)) + "w";
+      last = m.index + m[0].length;
+    }
+  }
+  return out + tr(text.slice(last));
+}
+
 /** route.class_shape: the character-class string of `text`, runs collapsed */
 export function classShape(text, keepCase = false) {
   if (!text) return "";
-  text = text.replace(NON_ASCII, "\u0000");
-  const t = keepCase ? CLS_CASE : CLS_LOWER;
-  let s = "";
-  for (let i = 0; i < text.length; i++) s += t[text.charCodeAt(i)];
-  return s.replace(RUN, "$1");
+  return classes(text, keepCase, true).replace(RUN, "$1");
 }
 
-/** route.raw_class: the raw-form class string (penc) */
+/** route.raw_class: the raw-form class string (penc); a percent escape is %a / %A, never in a token */
 export function rawClass(text) {
-  if (text.includes("%")) text = text.replace(ESC, (m) => (/[A-F]/.test(m) ? "%H" : "%h"));
-  return classShape(text, true);
+  if (!text.includes("%") || !ESC.test(text)) return classShape(text, true);
+  let out = "";
+  text.split(ESC_SPLIT).forEach((part, i) => {
+    if (i % 2) out += /[A-F]/.test(part) ? "%A" : "%a";
+    else if (part) out += classes(part, true, false);
+  });
+  return out.replace(RUN, "$1");
 }
 
 const asciiLower = (s) => s.replace(UPPER, (c) => String.fromCharCode(c.charCodeAt(0) + 32));

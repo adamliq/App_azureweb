@@ -518,32 +518,67 @@ _CLS_LOWER = _class_table(False)
 _CLS_CASE = _class_table(True)
 
 
-def class_shape(text: str, keep_case: bool = False) -> str:
-    """The character-class string of `text`, runs collapsed: [a-z] a ([A-Z] A with keep_case,
-    else a), [0-9] 9, ASCII whitespace _, other ASCII punctuation itself, anything else u."""
-    if not text:
-        return ""
+# Tokens (review F1): a value that is one opaque token (a cache-buster, a nonce, a session or
+# request id, a timestamp) changes on every request, so its exact classes would make every
+# request a new shape and hide a replayed payload list. A whole value of at least 8 letters,
+# digits and -._~: is one class w; inside any value, a run of letters and digits that mixes
+# both is one class w too. No attack payload is such a token, and a payload's punctuation and
+# whitespace (what a rephrasing changes) are kept.
+TOKEN_MIN = 8
+_TOKEN_RE = re.compile(r"(?=[^A-Za-z0-9]*[A-Za-z0-9])[A-Za-z0-9._~:-]{%d,}" % TOKEN_MIN)
+_ALNUM_RE = re.compile(r"[A-Za-z0-9]+")
+_HAS_DIGIT = re.compile(r"[0-9]")
+_HAS_ALPHA = re.compile(r"[A-Za-z]")
+
+
+def _classes(text: str, keep_case: bool, whole: bool) -> str:
+    """The uncollapsed class string of `text` (ASCII after the non-ASCII mapping): a whole-value
+    token (with `whole`) or each mixed letter-digit run becomes w, the rest goes through the
+    table."""
     if not text.isascii():
         text = _NON_ASCII.sub("\x00", text)          # -> "u" through the table
-    s = text.translate(_CLS_CASE if keep_case else _CLS_LOWER)
-    return _RUN_RE.sub(r"\1", s)
+    if whole and _TOKEN_RE.fullmatch(text):
+        return "w"
+    t = _CLS_CASE if keep_case else _CLS_LOWER
+    out = []
+    i = 0
+    for m in _ALNUM_RE.finditer(text):
+        g = m.group(0)
+        if _HAS_DIGIT.search(g) and _HAS_ALPHA.search(g):
+            out.append(text[i:m.start()].translate(t))
+            out.append("w")
+            i = m.end()
+    out.append(text[i:].translate(t))
+    return "".join(out)
+
+
+def class_shape(text: str, keep_case: bool = False) -> str:
+    """The character-class string of `text`, runs collapsed: [a-z] a ([A-Z] A with keep_case,
+    else a), [0-9] 9, ASCII whitespace _, other ASCII punctuation itself, anything else u; an
+    opaque token (a whole value of >= 8 letters, digits and -._~:, or a run mixing letters and
+    digits) w."""
+    if not text:
+        return ""
+    return _RUN_RE.sub(r"\1", _classes(text, keep_case, True))
 
 
 _ESC_RE = re.compile(r"%[0-9A-Fa-f]{2}")
-
-
-def _esc(m) -> str:
-    t = m.group(0)
-    return "%H" if any("A" <= c <= "F" for c in t) else "%h"
+_ESC_SPLIT = re.compile(r"(%[0-9A-Fa-f]{2})")
 
 
 def raw_class(text: str) -> str:
-    """The raw-form class string (penc): each percent escape becomes %h (%H with an upper-case
-    hex digit), then class_shape with case kept, so %27, %2527, %2F, %2f, '+' and '%20' all
-    differ while two values of the same classes do not."""
-    if "%" in text:
-        text = _ESC_RE.sub(_esc, text)
-    return class_shape(text, True)
+    """The raw-form class string (penc): each percent escape is %a (%A with an upper-case hex
+    digit; never part of a token), the text between escapes is classed with case kept, so %27,
+    %2527, %2F, %2f, '+' and '%20' all differ while two values of the same classes do not."""
+    if "%" not in text or not _ESC_RE.search(text):
+        return class_shape(text, True)
+    out = []
+    for i, part in enumerate(_ESC_SPLIT.split(text)):
+        if i % 2:
+            out.append("%A" if any("A" <= c <= "F" for c in part) else "%a")
+        elif part:
+            out.append(_classes(part, True, False))
+    return _RUN_RE.sub(r"\1", "".join(out))
 
 
 def _ascii_lower(s: str) -> str:

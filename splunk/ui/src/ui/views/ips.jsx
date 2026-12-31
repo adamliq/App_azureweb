@@ -482,7 +482,13 @@ function CtxLists({ api, run, ctxGen, c, onInvestigate }) {
 export function hifiNoteText(h) {
   if (!h?.available) return "";
   return `${fmtNum(h.n)} of ${fmtNum(h.considered)} listed addresses have at least ${h.min === 2 ? "two" : fmtNum(h.min)} independent strong signal families (${fmtNum(h.near)} have one).`
-    + (h.hidden ? ` ${fmtNum(h.hidden)} allow-listed ${h.hidden === 1 ? "address is" : "addresses are"} hidden.` : " Allow-listed addresses without a conflict are hidden.");
+    + hifiAllowNote(h);
+}
+/** The allow-list sentence of the note: only with an applied list; hidden ones counted in the hide mode */
+function hifiAllowNote(h) {
+  if (!h.applied) return "";
+  if (h.allowlisted === "show") return " Allow-listed addresses are shown.";
+  return h.hidden ? ` ${fmtNum(h.hidden)} allow-listed ${h.hidden === 1 ? "address is" : "addresses are"} hidden.` : " Allow-listed addresses without a conflict are hidden.";
 }
 
 /** The High-fidelity bar: the note, the caveats and the Export disclosure (CSV, IP list, Splunk
@@ -531,9 +537,9 @@ function Disclosure({ testid, summary, children }) {
   return <details class="wp-details" data-testid={testid} open={open} onToggle={(e) => setOpen(e.currentTarget.open)}><summary>{summary}</summary>{open && children}</details>;
 }
 const FAMILY_HELP = {
-  listed: "an attributed CISA address or a high or medium JA4 indicator, or threat intelligence (static list, WEB-031, Splunk ip_intel or ES threat activity). CISA hits in client-written text count as web evidence, not as a listing.",
+  listed: "threat intelligence (static list, WEB-031, Splunk ip_intel or ES threat activity), or CISA hits on the connecting address (attributed) or its JA4 whose strength, recomputed over those two categories only, is strong. With the vendored CISA table (address indicators low, JA4 medium) that does not happen, so in practice this family comes from threat intelligence. CISA hits in client-written text count as web evidence, not as a listing.",
   telemetry: "one of the address's own sessions has an outcome confirmed by host telemetry. A campaign's kill chain alone is context only; a status code is never proof.",
-  web: "likely malicious, attack tier high on at least two non-claim attack signals (user agents, CISA and intel signals excluded).",
+  web: "likely malicious, also on the web evidence alone, attack tier high on at least two non-claim attack signals (user agents, CISA and intel signals and kill-chain factors excluded).",
 };
 
 export function IpsView() {

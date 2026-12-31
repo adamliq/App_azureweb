@@ -6573,6 +6573,14 @@ and `WebRequest` gains `pshape` and `penc` as its last two fields.
   (review R1). Re-encoding, re-ordering and case changes change `penc` but not `pshape`; a
   value-only change in the same classes changes neither (counted `identical`, the conservative
   side).
+* **Opaque tokens** (review F1): a whole value of at least 8 letters, digits and `-._~:` (a
+  cache-buster, a nonce, a request id, a timestamp) is the single class `w`, and inside any
+  value a run of letters and digits that mixes both is `w` too, in both forms (a percent
+  escape never joins a run). Otherwise a random `cb=` parameter would make every request a
+  new shape: a payload list replayed with a fresh nonce would count `rephrased` instead of
+  `replayed`, and identical retries would enter the pause pool. The payload's punctuation and
+  whitespace, which a rephrasing changes, are kept. Vectors: `rvectors` `fuzzer_replay_cachebuster`
+  (with and without pauses after blocks: `contra: replay`) and the token `shape_cases`.
 * A query already redacted upstream (the `webprintquerydigest` marker, or every value empty or
   exactly the `PAYLOAD_EXEMPLAR` fixed point of `redact_query`) gives `(0, 0)` and counts
   `f_q_preredacted` (R2). Zero shapes count `noshape`, never `identical`, `repeated` or
@@ -6704,9 +6712,9 @@ one:
 
 | family | strong when | never counts |
 |---|---|---|
-| `listed` | CISA hits in category `ip` (attributed, not shared egress, not authorized) or `ja4` (high or medium, not a common JA4), with the strength recomputed over those categories only; or threat intelligence through `allowlist.intel_reasons` (static `threat_ips`, WEB-031, Splunk `ip_intel`, ES threat activity), the same rules as the allow-list's conflicts (29.5) | every other CISA category: client-written request text, the same evidence as the web family and the kill chain's web stages |
+| `listed` | CISA hits in category `ip` (attributed, not shared egress, not authorized) or `ja4` (high or medium, not a common JA4), with the strength recomputed over those categories only and only when that strength is `strong` (a high hit, or medium hits in both categories; the vendored table's `ip` indicators are all low and its `ja4` ones medium, so with it a CISA hit alone never lists an address and the family comes from threat intelligence in practice); or threat intelligence through `allowlist.intel_reasons` (static `threat_ips`, WEB-031, Splunk `ip_intel`, ES threat activity), the same rules as the allow-list's conflicts (29.5) | every other CISA category: client-written request text, the same evidence as the web family and the kill chain's web stages |
 | `telemetry` | an anomaly of this address with `outcome.level == "confirmed"` | `full_chain_observed` alone (per campaign; context only), any status code |
-| `web` | `tier_signals` over the address's attack signals without `cisa_ioc`, `threat_intel_ip`, `agent_ua`, `scanner_ua` and `stage_progression` is high, with at least `hifi_web_min_signals` (2) distinct kinds, and the row's verdict is likely malicious | the verdict alone |
+| `web` | `tier_signals` over the address's attack signals without `cisa_ioc`, `threat_intel_ip`, `agent_ua`, `scanner_ua` and `stage_progression` is high, with at least `hifi_web_min_signals` (2) distinct kinds, the row's verdict is likely malicious, and `hifi.web_score` of one of its anomalies (the heuristic risk without those signals, the CISA factors and pattern, and the campaign's kill-chain and success factors) is likely malicious too, so a threat-intel hit or a telemetry join never also supplies the web verdict | the verdict alone |
 
 A row qualifies with `hifi_min_families` (2). CISA and threat intelligence are one family
 because ES feeds re-ingest CISA advisories and `ip_intel` comes back as WEB-031. A full kill
