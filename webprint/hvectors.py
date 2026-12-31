@@ -193,6 +193,17 @@ def _hand() -> list[dict]:
     case("aifid_k0_alone", [_row(ip, ai="suspected", react="fired")],
          [_anom(ip, WEB, ai="suspected", suspected="low",
                 react=_react(effect="behaviour_only", n=74))])
+    # review F1: one session corroborated (medium), another behaviour only: the address is
+    # never described as behaviour only
+    case("aifid_mixed_corroborated", [_row(ip, ai="suspected", react="fired")],
+         [_anom(ip, WEB, ai="suspected", suspected="medium", cors=("campaign", "ja4"),
+                react=_react(effect="none")),
+          _anom(ip, WEB, ai="suspected", suspected="low", start=900.0,
+                react=_react(effect="behaviour_only", n=20))])
+    # review F3: the family fired but adaptive is below medium: the blocker is the
+    # precondition, not a missing corroborator
+    case("aifid_rf_no_adaptive", [_row(ip, react="fired")],
+         [_anom(ip, WEB, adaptive="low", react=_react())])
     case("aifid_no_adaptive", [_row(ip)], [_anom(ip, WEB, adaptive="low", react=_react(
         family="partial", rephrase="not_fired", follow="missing"))])
     case("aifid_contra", [_row(ip)], [_anom(ip, WEB, react=_react(

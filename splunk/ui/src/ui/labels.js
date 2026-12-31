@@ -124,7 +124,9 @@ export function execCell(ex) {
   const p = ex.primary || ex.p;
   const lab = (ex.labels || []).find((l) => l.label === p);
   const conf = lab ? lab.confidence : (ex.l || []).find((x) => x.startsWith(`${p}:`))?.split(":")[1];
-  const c = conf ? ({ l: "low", m: "medium", h: "high" }[conf] || conf) : "";
+  let c = conf ? ({ l: "low", m: "medium", h: "high" }[conf] || conf) : "";
+  // a low from the reaction signals alone is marked as on every other surface
+  if (c && p === "ai_suspected" && ex.react?.effect === "behaviour_only") c = `${c}, ${BEHAVIOUR_ONLY}`;
   return `${EXEC_SHORT[p] || p}${c ? ` · ${c}` : ""}`;
 }
 /** An address or campaign mix {primary, exec: {label: sessions}, sessions}: the primary with its share,

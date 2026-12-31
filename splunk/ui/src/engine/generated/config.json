@@ -945,6 +945,18 @@
    "type": "float"
   },
   {
+   "default": 0.2,
+   "exec": false,
+   "name": "react_slow_share",
+   "type": "float"
+  },
+  {
+   "default": 0.5,
+   "exec": false,
+   "name": "react_slow_delta",
+   "type": "float"
+  },
+  {
    "default": 0.5,
    "exec": false,
    "name": "react_lat_ambig_s",

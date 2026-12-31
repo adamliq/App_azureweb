@@ -30,6 +30,10 @@ export const NEXT = {
   medium: "medium is the most web logs support; AI tooling recorded needs Defender process telemetry joined to the campaign",
 };
 export const EFFECTS = ["none", "raised", "capped", "behaviour_only"];
+// no_external_corroborator when the reaction pattern gave no label (ai_reaction_mode strict, or
+// a completeness cap): the shared text's "low at most" would read as reachable
+export const NO_COR_NO_LABEL = "reaction signals fired, but no external corroborator: behaviour alone gave no AI tier "
+  + "here (strict reaction mode or a telemetry cap)";
 const CONF_RANK = { low: 1, medium: 2, high: 3 };
 const rank = (c) => (c ? CONF_RANK[c] || 0 : 0);
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -182,9 +186,11 @@ export function reasons(report, ip, cfg = null) {
   });
   if (ai !== "confirmed" && !host) codes.push("no_host_telemetry");
   const rfAny = anoms.some((a) => { const r = reactOf(a); return r !== null && r.family === "fired"; });
-  if (rfAny && !present.length && ai !== "confirmed") codes.push("no_external_corroborator");
-  const missing = RX.MISSING_CODES.filter((c) => codes.includes(c)).map((c) => ({ id: c, text: missingText(c, ctx) }));
   const met = rank(adaptive) >= 2;
+  // only when the precondition holds: below it the blocker is the adaptive label (`next`)
+  if (rfAny && !present.length && ai !== "confirmed" && met) codes.push("no_external_corroborator");
+  const missing = RX.MISSING_CODES.filter((c) => codes.includes(c)).map((c) => ({ id: c,
+    text: c === "no_external_corroborator" && !alone ? NO_COR_NO_LABEL : missingText(c, ctx) }));
   let nxt;
   if (ai === "confirmed") nxt = NEXT.confirmed;
   else if (!met) nxt = NEXT.no_adaptive;
@@ -196,6 +202,6 @@ export function reasons(report, ip, cfg = null) {
     fired, not_fired: notFired, contra,
     corroborators: { present: CORROBORATORS.filter((c) => present.includes(c)), absent: CORROBORATORS.filter((c) => !present.includes(c)) },
     precondition: { adaptive, met }, raised,
-    effect: raised ? "raised" : capped ? "capped" : alone ? "behaviour_only" : "none", missing, next: nxt, note: NOTE,
+    effect: raised ? "raised" : capped ? "capped" : alone && !present.length ? "behaviour_only" : "none", missing, next: nxt, note: NOTE,
     sessions: { assessed: rxr !== null ? (rxr.sessions ?? 0) : 0, family: rxr !== null ? (rxr.family ?? 0) : 0 } };
 }

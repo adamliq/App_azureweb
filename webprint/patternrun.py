@@ -719,7 +719,8 @@ class PatternRun:
             out.setdefault(self.member_of[j], []).append({
                 "cls": x.cls, "start": x.start, "end": x.end, "entity": x.entity,
                 "net": _ckey(x.entity, cfg), "requests": x.requests, "seq": xr[0], "lim": xr[1],
-                "host": xr[3], "sigs": x.signals})
+                "host": xr[3], "sigs": x.signals,
+                "rx": getattr(x, "rx", 0)})
         return out
 
     # ---------------------------------------------------------------- per anomaly

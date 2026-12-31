@@ -113,13 +113,16 @@ CAMPAIGN_EXPECT = {
     "interactive": ("interactive", "unconfirmed"), "interactive vetoed by scripted high": ("unknown", "unconfirmed"),
     "conflicting": ("mixed", "unconfirmed"), "tooling on the host": ("ai_confirmed", "confirmed"),
     "artefact path only": ("ai_confirmed", "confirmed"), "suspected members and claims": ("ai_suspected", "suspected"),
+    "behaviour-only members stay low": ("ai_suspected", "suspected"),
+    "one corroborated and one behaviour-only member": ("ai_suspected", "suspected"),
+    "two corroborated and one behaviour-only member": ("ai_suspected", "suspected"),
 }
 
 
 def test_campaign_vectors_cover_every_primary():
     cfg = Config()
     cases = campaign_cases()
-    assert len(cases) == 16
+    assert len(cases) == 19
     seen = set()
     for case in cases:
         out = RU.campaign(case["members"], cfg, tooling=case["tooling"],
@@ -252,3 +255,21 @@ def test_adjust_follows_a_tier_move():
     assert sum(tiers.values()) == 2
     day = rep["classify"]["series"]["scales"]["86400"]["rows"]
     assert sum(sum(r[1:-1]) for r in day) == 2
+
+
+def test_campaign_behaviour_only_members_never_medium():
+    """Review F1: behaviour alone supports only low; a campaign of behaviour-only members (no
+    external corroborator on any) stays low, and medium needs two corroborated members."""
+    cfg = Config()
+    want = {"suspected members and claims": "medium", "behaviour-only members stay low": "low",
+            "one corroborated and one behaviour-only member": "low",
+            "two corroborated and one behaviour-only member": "medium"}
+    for case in campaign_cases():
+        if case["name"] not in want:
+            continue
+        out = RU.campaign(case["members"], cfg, tooling=case["tooling"],
+                          kill_chain=case["kill_chain"], cisa=case["cisa"])
+        lab = next(x for x in out["labels"] if x["label"] == "ai_suspected")
+        assert lab["confidence"] == want[case["name"]], case["name"]
+        if "behaviour-only" in case["name"]:
+            assert any("behaviour only" in b for b in lab["because"])

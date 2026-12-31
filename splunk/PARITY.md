@@ -362,7 +362,7 @@ the demo the only changed existing field is `ips.version` (2 -> 3).
 
 | Check | Where | Result |
 |---|---|---|
-| 16 campaign cases (every primary, rotation inside / at / past the window and on another host, sequence repeats, overlap, conflicting, tooling high / file-only / weak join, suspected members with claims), 7 address cases, the series with an analyse_all move, the tooling union and tooling events | `classify.test.mjs` against `generated/classify_vectors.json` (`rollups`) | pass |
+| 19 campaign cases (every primary, rotation inside / at / past the window and on another host, sequence repeats, overlap, conflicting, tooling high / file-only / weak join, suspected members with claims, behaviour-only members), 7 address cases, the series with an analyse_all move, the tooling union and tooling events | `classify.test.mjs` against `generated/classify_vectors.json` (`rollups`) | pass |
 | Demo report and targeted report byte-identical with the rollups | `test_demo_report_identical`, `test_targeted_identical`, `engine.test.mjs` | pass |
 | Campaign ids, membership and scores unchanged against the committed demo; series sums equal the session matrix; claims never create an AI tier; removing tooling never confirms (property loops) | `tests/test_rollup.py` | pass |
 
@@ -490,6 +490,19 @@ sub-second share gap `react_fast_gap` (0.3), tested in integers as `fast*n - ffa
 gap*okN*n` so both engines decide the same on the boundary; `think` gains `median_lo_s`,
 `median_hi_s` and `fail_fast_share` in Python's key order; `tally` and `rollup.addressReact`
 count `behaviour_only`; the config echo lists `react_fast_gap` after `react_ok_fast_share`.
+Review fixes: `xmetrics.js` counts reactions to successes only once `rm` exists (a failure was
+reacted to), as Python's `self.rm`; `react.js` `slowRank` (pairs failure / slow success, failure
+in a higher bin minus lower) gates both contrast branches when the slow successes reach
+`react_slow_share` (0.2) of `okN`, as `slowRank >= react_slow_delta * n * slow` (same float order
+as Python); the config echo lists `react_slow_share`, `react_slow_delta` after `react_contrast`.
+`rollup.campaign` reads each member's `rxl` / `rxh` (members built in `patternrun.js` as in
+Python) and keeps the campaign `ai_suspected` at low unless two members are corroborated.
+`aifid.js` adds `no_external_corroborator` only with the precondition met, uses
+`NO_COR_NO_LABEL` when no behaviour-only label exists, and gives `effect` `behaviour_only` only
+without a corroborator. Vectors: `react_vectors.json` (`crawl_then_sleep_1_3`,
+`crawl_then_sleep_2_8`, `subresource_crawler`), `classify_vectors.json` rollups (three
+behaviour-only campaign cases), `hifi_vectors.json` (`aifid_mixed_corroborated`,
+`aifid_rf_no_adaptive`).
 `aifid.js`: `EFFECTS`, the `effect` field, `NEXT` k0 / k0_rf / k0_alone built from the rule
 table's corroborator texts, and the pause line with the bin median beyond 32 reactions.
 Vectors: `react_vectors.json` (`outcome_blind_cadence`), `hifi_vectors.json` (`aifid_k0_alone`),
@@ -500,7 +513,12 @@ the added fields.
 Golden changes in this stage: the demo with `report_max_anomalies = 7` (`engine.test.mjs`)
 `54022b89...` -> `f6030bcb...` (471 flagged, 464 cut; computed by `webprint.ir.run` with the same
 config, and the JS engine gives the same bytes); T-MEM 100k `8e8fa459...` -> `5bb288c1...`, flood
-`704581dd...` -> `39ccbcb0...` (the flood equals `webprint.ir.run` on the same IR). The 100k
+`704581dd...` -> `39ccbcb0...` (the flood equals `webprint.ir.run` on the same IR). Review fixes of
+the behaviour-only low (same-phase success reactions, the slow-success contrast, the campaign
+roll-up): O6′ `9a892818...` -> `fca4246b...` (equal to `webprint.ir.run`), T-MEM 100k
+`1e386f97...` -> `e7784113...`, flood `c147aea3...` -> `01b4f4d8...` (equal to
+`webprint.ir.run`); the 100k pre-existing Python/JS difference below is the same set of 325
+paths before and after these fixes. The 100k
 bench IR (`bench/gen_ir.sh 100000 --split`) has one pre-existing difference, the same before and
 after this stage (checked on the parent of stage A): Python flags one more session
 (`key:contoso-apim/mobile-app`, an OUTLIER at nn 0.686), so one `related` list differs; the

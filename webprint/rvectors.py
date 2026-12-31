@@ -136,6 +136,43 @@ def outcome_blind_cadence(fail=(0.65, 1.65), ok=(0.45, 1.45), seed=11, n=80) -> 
     return rows
 
 
+def crawl_then_sleep(sleep, seed=1, recon=20, attack=40, ok_share=0.2) -> list:
+    """A fast crawl of 2xx at machine speed, then an attack phase with the same outcome-blind
+    sleep after every request, blocked or not: the fast successes come from the crawl, the
+    attack phase pauses alike after both outcomes, so the pause signal must not fire."""
+    rng = random.Random(seed)
+    rows, t = [], T0
+    for i in range(recon):
+        rows.append(req(t, f"/r{i}", 200))
+        t += rng.uniform(0.1, 0.6)
+    for i in range(attack):
+        if rng.random() < ok_share:
+            rows.append(req(t, f"/a{i}", 200))
+        else:
+            rows.append(blocked(t, f"/app/p{i % 4}.aspx", 7000 + i, 9000 + i))
+        t += 0.004 + sleep(rng)
+    return rows
+
+
+def subresource_crawler(seed=1, n=50, block_p=0.5) -> list:
+    """A crawler that sleeps uniform(1, 3) s per page and fetches one sub-resource right after
+    each 200 page (not after a blocked one): half the successes are answered fast for a reason
+    that has nothing to do with failures, so the pause signal must not fire."""
+    rng = random.Random(seed)
+    rows, t = [], T0
+    for i in range(n):
+        if rng.random() < block_p:
+            rows.append(blocked(t, f"/app/p{i % 5}.aspx", 7000 + i, 9000 + i))
+            t += 0.004
+        else:
+            rows.append(req(t, f"/page{i}", 200))
+            t += 0.04 + rng.uniform(0.05, 0.3)
+            rows.append(req(t, f"/static/a{i}.js", 200))
+            t += 0.04
+        t += rng.uniform(1, 3)
+    return rows
+
+
 def _payload_list() -> list[str]:
     """Six SQL-injection-like values of distinct shapes, built from fragments at run time."""
     q = chr(39)
@@ -189,6 +226,12 @@ def _hand() -> list[dict]:
     add("jittered_sleep_every_request", every_request_sleep(lambda r: r.uniform(1, 10)),
         expect={"think": "band"})
     add("outcome_blind_cadence", outcome_blind_cadence(),
+        expect={"think": "band:pauses_after_successes"})
+    add("crawl_then_sleep_1_3", crawl_then_sleep(lambda r: r.uniform(1, 3)),
+        expect={"think": "band:pauses_after_successes"})
+    add("crawl_then_sleep_2_8", crawl_then_sleep(lambda r: r.uniform(2, 8), seed=2),
+        expect={"think": "band"})
+    add("subresource_crawler", subresource_crawler(),
         expect={"think": "band:pauses_after_successes"})
     add("sub_second", every_request_sleep(lambda r: r.uniform(0.05, 0.6)),
         expect={"think": "contra:script"})

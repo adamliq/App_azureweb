@@ -71,7 +71,7 @@ export function AiFidelityCard({ ip }) {
         </div>
         <div class="wp-small" data-testid="aif-corr">Corroborators (not claims): {x.corroborators.present.length ? x.corroborators.present.map((c) => CORR_LABEL[c] || c).join(", ") : "none"}
           {" \u00b7 "}adaptive automation: {x.precondition.adaptive || "not assessed"}{x.precondition.met ? "" : " (an AI tier needs medium or above)"}</div>
-        <div class="wp-small" data-testid="aif-next">Next: {x.next}.</div>
+        <div class="wp-small" data-testid="aif-next">Next: {sentence(x.next)}.</div>
         {toolingLine(x) && <div class="wp-small wp-muted" data-testid="aif-tooling">{toolingLine(x)}</div>}
         <div class="wp-small" data-testid="aif-hifi"><b>High fidelity:</b> {hifiLine(h)}{h.blocklist && h.qualifies ? ` \u00b7 IP list: ${BLOCKLIST_LABEL[h.blocklist] || h.blocklist}` : ""}
           {h.families.length + (h.notes || []).length > 0 && <ul style={{ margin: "2px 0 0 18px", padding: 0 }}>

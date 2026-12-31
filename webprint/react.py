@@ -7,8 +7,11 @@ Three sub-signals, each with a state from ``fired | band | not_fired | contra | 
   errors) falls in the 1-10 s band with moderate variation, *and* the client reacts faster
   after successes (the failure contrast: most successes answered under 1 s, the failures'
   median in a higher bin and their sub-second share at least ``react_fast_gap`` lower; or the
-  failure median at least ``react_contrast`` x the success median): a planner that pauses
-  because something failed, not a tool that sleeps the same way after every request;
+  failure median at least ``react_contrast`` x the success median; and, when at least
+  ``react_slow_share`` of the reactions to successes take 1 s or more, the failures slower
+  than those too, a rank contrast of at least ``react_slow_delta``; reactions to successes
+  count only after the session's first failure): a planner that pauses because something
+  failed, not a tool that sleeps the same way after every request;
 * **rephrase** (P): after a WAF block the next attack on the route family has a new shape
   (not a re-encoding, not a payload seen on another route, not another attack class);
 * **follow** (F): after a request-shape error (400, 405, 411, 412, 415, 422 or an APIM
@@ -165,6 +168,16 @@ def _pool_contra(p: dict, cv, cfg) -> str | None:
     return None
 
 
+def _slow_rank(h: list, okh: list) -> int:
+    """Pairs (failure, success reaction of 1 s or more) with the failure in a higher bin minus
+    those with it in a lower bin; 0 when no success reaction took 1 s or more."""
+    d = 0
+    for j in range(3, len(okh)):
+        if okh[j]:
+            d += okh[j] * (sum(h[j + 1:]) - sum(h[:j]))
+    return d
+
+
 def _think(rx: dict, feats: dict, cfg) -> dict:
     pools = rx.get("pools") or {}
     blk, err = pools.get("block"), pools.get("error")
@@ -262,9 +275,17 @@ def _think(rx: dict, feats: dict, cfg) -> dict:
         # median in a higher bin, and a clear gap between the two sub-second shares), or the
         # failure median at least react_contrast x the success median. A tool that sleeps the
         # same way after every request, whatever the outcome, shows no contrast (R-a)
-        if ((fast >= _cfg(cfg, "react_ok_fast_share") * ok_n and fb > okb
-             and fast * n - ffast * ok_n >= _cfg(cfg, "react_fast_gap") * ok_n * n)
-                or (hi_ok is not None and lo_fail >= _cfg(cfg, "react_contrast") * hi_ok)):
+        # And when at least react_slow_share of the reactions to successes take 1 s or more:
+        # the failures are slower than those too (a rank contrast over the bins, ties
+        # neutral). A tool whose fast successes come from elsewhere (a sub-resource fetched
+        # after each page) but that pauses alike after both outcomes shows none; a fast crawl
+        # before the first failure is not counted at all (xmetrics)
+        if (((fast >= _cfg(cfg, "react_ok_fast_share") * ok_n and fb > okb
+              and fast * n - ffast * ok_n >= _cfg(cfg, "react_fast_gap") * ok_n * n)
+                or (hi_ok is not None and lo_fail >= _cfg(cfg, "react_contrast") * hi_ok))
+                and (ok_n - fast < _cfg(cfg, "react_slow_share") * ok_n
+                     or _slow_rank(h, okh)
+                     >= _cfg(cfg, "react_slow_delta") * n * (ok_n - fast))):
             out["state"] = "fired"
         else:
             out["state"] = "band"
@@ -514,7 +535,9 @@ def tally_add(t: dict, v: int) -> None:
 def config_echo(cfg) -> dict:
     keys = ("react_min_n", "react_script_s", "react_llm_max_s", "react_llm_share",
             "react_cv_min", "react_cv_max", "react_ok_min", "react_ok_fast_share",
-            "react_fast_gap", "react_contrast", "react_lat_ambig_s", "react_backoff_lo",
+            "react_fast_gap", "react_contrast", "react_slow_share", "react_slow_delta",
+            "react_lat_ambig_s",
+            "react_backoff_lo",
             "react_backoff_hi",
             "react_rephrase_window_s", "react_rephrase_min", "react_rephrase_share",
             "react_follow_window_s", "react_follow_new_max", "react_follow_min",

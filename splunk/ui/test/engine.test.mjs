@@ -174,7 +174,8 @@ test("end to end: the demo IR gives the Python engine's report and tune, byte fo
 test("O6': a low report cap keeps the same anomalies and campaign lists as selecting after building all", { timeout: 600_000 }, async () => {
   // golden: the canonical report of the demo IR with report_max_anomalies = 7, made before the
   // running top-K (a149c1a; regenerated for IPS 4, the per-IP time lapse, for the reaction to
-  // failures, and for the behaviour-only AI low with the sturdier pause contrast: python
+  // failures, for the behaviour-only AI low with the sturdier pause contrast, and for its review
+  // fixes (same-phase success reactions, the slow-success contrast): python
   // webprint.ir.run with the same config); 471 sessions are flagged, so 464 are cut
   const mpath = join(DEMO, "manifest.json");
   if (!existsSync(mpath)) return;
@@ -188,5 +189,5 @@ test("O6': a low report cap keeps the same anomalies and campaign lists as selec
   const rep = s.model(r.runId).r;
   assert.equal(rep.anomalies.length, 7);
   assert.equal(rep.anomalies_truncated, 464);
-  assert.equal(sha(s.exportRun({ runId: r.runId, format: "canonical" }).text), "9a8928185e975be7cb4cee027dc1b5a3cdefb290e1011c8d96346600f90b200d");
+  assert.equal(sha(s.exportRun({ runId: r.runId, format: "canonical" }).text), "fca4246b28d52a3b351139f652e1a86899377a15687e7455bd2153f0353a9866");
 });

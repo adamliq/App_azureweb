@@ -22,7 +22,7 @@ export const anomalyTable = (onInvestigate, withCisa = true, listed = false) => 
     title: (r) => `${VERDICT_LABEL[r.verdict] || r.verdict || ""}${r.allowlist ? ` \u00b7 ${r.allowlist === "conflict" ? "Allow-listed, conflict (shown)" : "Allow-listed"}` : ""}` },
   { key: "attack", label: "Attack", width: 132, render: (r) => <AttackCell a={r.attack} />, title: (r) => attackTitle(r.attack) },
   { key: "exec", label: "Execution", width: 132, render: (r) => (r.exec ? <span>{r.exec}</span> : <span class="wp-muted">{"\u2013"}</span>),
-    title: () => "How the session was run (per session). Descriptive only: never changes the risk or the verdict." },
+    title: (r) => `${r.exec ? `${r.exec}. ` : ""}How the session was run (per session). Descriptive only: never changes the risk or the verdict.` },
   { key: "ai", label: "AI", width: 104, render: (r) => (r.ai ? <span class={r.ai === "confirmed" ? "wp-ai-tag" : r.ai === "unconfirmed" ? "wp-muted" : ""}>{AI_SHORT[r.ai] || r.ai}</span> : <span class="wp-muted">{"\u2013"}</span>),
     title: (r) => (r.ai ? `${AI_LABEL[r.ai] || r.ai}. Only host telemetry records AI tooling; user agents and payload wording are client claims.` : "not classified in this report") },
   { key: "cisa", label: "CISA", width: 104, render: (r) => (r.cisa ? <CisaBadge c={r.cisa} compact /> : ""), title: (r) => (r.cisa ? cisaTitle(r.cisa) : "no CISA rule indicator") },

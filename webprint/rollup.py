@@ -187,10 +187,16 @@ def campaign(ms: list, cfg, *, tooling=(), kill_chain: dict | None = None,
             "ai_confirmed", tconf, len(tl),
             [f"{t['source']} on {t['host'] or '?'}: {', '.join(t['ids'])} (campaign join)"
              for t in tl[:R["because_max"]]])
+    # a behaviour-only member (react effect behaviour_only, no external corroborator) counts
+    # toward low only: medium needs two members that each have an external corroborator
     sus = sum(1 for c in cells if c["ai"] == "s")
     if sus and "ai_confirmed" not in labels:
-        labels["ai_suspected"] = _lab("ai_suspected", "medium" if sus >= 2 else "low", sus,
-                                      [f"{sus} member session(s) with suspected AI assistance"])
+        bo = sum(1 for m, c in zip(ms, cells) if c["ai"] == "s" and _behaviour_only(m))
+        because = [f"{sus} member session(s) with suspected AI assistance"]
+        if bo:
+            because.append(f"{bo} of them behaviour only (no external corroborator)")
+        labels["ai_suspected"] = _lab("ai_suspected", "medium" if sus - bo >= 2 else "low",
+                                      sus, because)
     reason = None
     i, s = labels.get("interactive"), labels.get("scripted")
     if (i is not None and s is not None and C.CONF_RANK[i["confidence"]] >= 2
@@ -227,6 +233,13 @@ def campaign(ms: list, cfg, *, tooling=(), kill_chain: dict | None = None,
 
 
 RANK3 = (None, "low", "medium", "high")
+
+
+def _behaviour_only(m: dict) -> bool:
+    """A member whose ai_suspected rests on reaction signals alone (react.pack effect)."""
+    from . import react as RX
+    c = RX.unpack(m.get("rx") or 0)
+    return c is not None and c["eff"] == "behaviour_only"
 
 
 def statement(c: dict) -> str:

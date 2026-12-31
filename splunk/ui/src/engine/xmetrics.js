@@ -476,8 +476,10 @@ export class XAcc {
     const latJ = lat > 0 && lat <= LAT_MAX_MS ? lat : 0.0;
     if (t0 === T_OK && !late) {
       const d = ts - this.pend;
-      // an identical repeat after a success is polling, not a reaction
-      if (d >= 0.0 && !(host === pv[1] && route === pv[2] && method === pv[3] && sameKeys(qk, pv[4])
+      // an identical repeat after a success is polling, not a reaction; reactions to successes
+      // count only once a failure has been reacted to (this.rm): the contrast compares the same
+      // phase, not a fast crawl before the first failure
+      if (d >= 0.0 && this.rm !== null && !(host === pv[1] && route === pv[2] && method === pv[3] && sameKeys(qk, pv[4])
           && dbl === pv[5] && r.pshape === this.pps)) {
         if (this.okh === null) this.okh = new Uint32Array(NBINS);
         this.okh[reactBin(d)]++;

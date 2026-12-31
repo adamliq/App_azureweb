@@ -200,7 +200,7 @@ test("High fidelity: preset, Why and AI fidelity columns, downloads equal Python
     assert.equal(await page.textContent('[data-testid="aif-head"]'), "AI assistance suspected (low, behaviour only) \u00b7 highest reachable from web logs: medium");
     assert.equal(await page.locator('[data-testid="inv-aifid"] [data-testid="aif-fired"]').count(), 3);
     assert.match(await page.textContent('[data-testid="inv-aifid"]'), /fired.*Pause after failures: median pause 2-4 s after 67 WAF blocks or 403s/s);
-    assert.match(await page.textContent('[data-testid="aif-next"]'), /^Next: medium needs one external corroborator, one of: /);
+    assert.match(await page.textContent('[data-testid="aif-next"]'), /^Next: Medium needs one external corroborator, one of: /);
     assert.match(await page.textContent('[data-testid="inv-aifid"]'), /missing.*AI tooling recorded needs Defender process telemetry/s);
     assert.match(await page.textContent('[data-testid="aif-hifi"]'), /^High fidelity: Does not qualify: [01] of 2 families/);
     assert.match(await page.textContent('[data-testid="aif-note"]'), /^Observed client behaviour; not proof of AI involvement\.$/);

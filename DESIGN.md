@@ -3886,7 +3886,10 @@ everything below is additive. The rules follow from what web logs can and cannot
   "raise", the fired family on an adaptive session (medium or above, not vetoed as interactive
   or mixed) also gives `ai_suspected` at **low** without a corroborator, marked "behaviour only".
   Behaviour alone supports only low; medium still needs an external corroborator, and
-  `ai_reaction_mode` "strict" restores the rule above (no label without a corroborator);
+  `ai_reaction_mode` "strict" restores the rule above (no label without a corroborator). The
+  campaign roll-up keeps this: a behaviour-only member (`react.effect = "behaviour_only"`, read
+  from the member's packed reaction word) counts toward low only, so the campaign label is medium
+  only with two members that each have an external corroborator (review F1);
 * user agents, referers, AI-like wording and prompt-injection text are written by the client.
   They are listed under `claims[]` with the note "client-written; not attribution evidence" and
   never set an execution tier (they can move `scripted`/`interactive` by at most one weight-1
@@ -6661,7 +6664,18 @@ state is `band` ("pauses after successes too", or `few_successes`). The gap chec
 residual R-a) keeps an outcome-blind ~1 s cadence from firing: the demo flood bot
 `185.220.113.107` (`sleep uniform(0.5, 1.5)`) has 58 % of its reactions to successes and 40 % of
 those to failures under a second, a gap of 0.18, so it stays `band`; the ARTEX sessions have
-gaps of 0.56 and 0.69. `think` carries `median_s` (the median of the first 32 samples),
+gaps of 0.56 and 0.69. Two more requirements (review F2) keep fast successes that have nothing
+to do with failure handling from making a contrast: reactions to successes are counted only after
+the session's first failure has been reacted to, so a fast 2xx crawl before an attack phase that
+then sleeps alike after every request (blocked or not) does not count; and when at least
+`react_slow_share` (0.2) of the reactions to successes take 1 s or more, the failures must also be
+slower than those: over the bins, the pairs (failure, slow success) with the failure in a higher
+bin minus those with it in a lower bin are at least `react_slow_delta` (0.5, in [-1, 1]; -1 turns
+it off) times `n * slow`. A crawler that sleeps 1–3 s per page and fetches one to three
+sub-resources right after each page (not after a blocked one) shows 25–50 % slow successes in the
+same bins as its failures, so it stays `band`. Known limit: four or more fast follow-ups per page
+(slow share under 0.2) pass this test. The ARTEX sessions keep firing (9 % and 17 % slow
+successes, none of them before their first failure). `think` carries `median_s` (the median of the first 32 samples),
 `median_lo_s` / `median_hi_s` (the histogram bin holding the median over all reactions) and
 `fail_fast_share`.
 
@@ -6706,6 +6720,15 @@ reaction is never a corroborator and never counted in k (R7). The `because` line
 (`react_alone_text`) for the behaviour-only low; the evidence item is `{"k": "reaction", "v":
 "T+P+F"}` (letters only). The caveat keeps "a careful human or a well-built tool".
 
+Campaigns (`rollup.campaign`, both engines): the member dicts carry the packed reaction word
+(`rx`; `rxl` / `rxh` in JS). Of the `sus` members with `ai = s`, `bo` are behaviour only; the
+campaign `ai_suspected` is medium only when `sus - bo >= 2` (two corroborated members), else low,
+and when `bo > 0` its `because` adds "{bo} of them behaviour only (no external corroborator)".
+Before this (review F1) two behaviour-only sessions, even from one address, made a medium
+campaign label with no external evidence. Vectors: `behaviour-only members stay low`, `one
+corroborated and one behaviour-only member` (low), `two corroborated and one behaviour-only
+member` (medium).
+
 Modes (`ai_reaction_mode`, `--ai-reaction-mode`): `raise` (the table above), `strict` (the first
 0.1.6 behaviour: k = 0 gives no label whether or not the family fired) and `off` (the
 measurements and the evidence are kept and have no effect on labels). `RULES_VERSION` is 3
@@ -6736,7 +6759,14 @@ AI involvement". For a behaviour-only low the next step is "medium needs one ext
 corroborator, one of: CISA-listed address on the direct peer; AI tooling recorded on the
 campaign by host telemetry; analyst label; CISA-listed TLS fingerprint (JA4), not common in the
 run", and `no_external_corroborator` reads "reaction signals fired, but no external
-corroborator: behaviour alone supports AI assistance suspected at low at most". The pause line
+corroborator: behaviour alone supports AI assistance suspected at low at most". That code is
+listed only when the adaptive precondition holds (below it the blocker is the precondition,
+given by `next`), and when the family fired but gave no label (`strict` mode, or a telemetry
+cap) it reads "reaction signals fired, but no external corroborator: behaviour alone gave no AI
+tier here (strict reaction mode or a telemetry cap)" (`aifid.NO_COR_NO_LABEL`; review F3).
+`effect` is `behaviour_only` only when no session of the address has an external corroborator:
+a corroborated label on another session (possibly medium) is never described as behaviour only
+(review F1; vector `aifid_mixed_corroborated`). The pause line
 gives the exact median up to 32 reactions; with more, it gives the histogram bin of the median
 over all reactions, so it agrees with the band share (R-b): "median pause 2-4 s after 74 WAF
 blocks or 403s; 73% in 1-10 s; CV 0.712; under 1 s: 83% of reactions to successes, 27% after
@@ -6794,7 +6824,8 @@ user uploads. It must not be registered as a threat-intelligence source, because
 * Config (echoed in `report.classify.config`, exported to `generated/config.json`):
   `react_min_n` 6, `react_script_s` 1.0, `react_llm_max_s` 10.0, `react_llm_share` 0.6,
   `react_cv_min` 0.15, `react_cv_max` 0.9, `react_ok_min` 5, `react_ok_fast_share` 0.5,
-  `react_fast_gap` 0.3, `react_contrast` 2.0, `react_lat_ambig_s` 0.5, `react_backoff_lo` / `_hi` 1.6 / 2.4,
+  `react_fast_gap` 0.3, `react_contrast` 2.0, `react_slow_share` 0.2, `react_slow_delta` 0.5,
+  `react_lat_ambig_s` 0.5, `react_backoff_lo` / `_hi` 1.6 / 2.4,
   `react_rephrase_window_s` 120, `react_rephrase_min` 4, `react_rephrase_share` 0.4,
   `react_follow_window_s` 120, `react_follow_new_max` 3, `react_follow_min` 2,
   `react_follow_share` 0.3, `react_mining_min` 10, `react_apim_validation`,

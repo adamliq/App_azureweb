@@ -451,11 +451,13 @@ def check_react(c) -> None:
         raise ValueError("react_cv_min must be >= 0 and below react_cv_max")
     if not 0 < c.react_backoff_lo < c.react_backoff_hi:
         raise ValueError("react_backoff_lo must be > 0 and below react_backoff_hi")
-    for k in ("react_llm_share", "react_ok_fast_share", "react_fast_gap",
+    for k in ("react_llm_share", "react_ok_fast_share", "react_fast_gap", "react_slow_share",
               "react_rephrase_share", "react_follow_share"):
         v = getattr(c, k)
         if not 0 <= v <= 1:
             raise ValueError(f"{k} must be in [0, 1]")
+    if not -1 <= c.react_slow_delta <= 1:
+        raise ValueError("react_slow_delta must be in [-1, 1] (-1: off)")
     if c.ai_reaction_mode not in REACTION_MODES:
         raise ValueError(f"ai_reaction_mode must be one of {', '.join(REACTION_MODES)}")
     if not 1 <= int(c.hifi_min_families) <= 3:
@@ -676,6 +678,9 @@ class Config:
     react_ok_fast_share: float = 0.5  # share of sub-second reactions to 2xx/3xx: the contrast
     react_fast_gap: float = 0.3       # and: that share minus the failures' sub-second share
     react_contrast: float = 2.0       # or: failure median >= this x the success median bin edge
+    react_slow_share: float = 0.2     # when this share of success reactions take >= 1 s:
+    react_slow_delta: float = 0.5     # the failures slower than those too (rank contrast in
+                                      # [-1, 1]; -1: off)
     react_lat_ambig_s: float = 0.5    # a reaction whose latencies exceed this is ambiguous
     react_backoff_lo: float = 1.6     # consecutive failure gap ratios in [lo, hi]: backoff
     react_backoff_hi: float = 2.4

@@ -362,10 +362,21 @@ SUS = cls_of("ai_suspected", [("scripted", "high"), ("adaptive", "medium"),
 
 
 def mem(cls: int, start: float, end: float, entity: str, net: str | None = None,
-        requests: int = 10, seq=None, lim=None, host="www.example.com", sigs=()) -> dict:
-    return {"cls": cls, "start": start, "end": end, "entity": entity,
-            "net": net if net is not None else entity, "requests": requests, "seq": seq,
-            "lim": lim, "host": host, "sigs": list(sigs)}
+        requests: int = 10, seq=None, lim=None, host="www.example.com", sigs=(),
+        rx: int = 0) -> dict:
+    out = {"cls": cls, "start": start, "end": end, "entity": entity,
+           "net": net if net is not None else entity, "requests": requests, "seq": seq,
+           "lim": lim, "host": host, "sigs": list(sigs)}
+    if rx:
+        # the packed reaction result: one int (Python lives) and two uint32 words (JS lives)
+        out.update(rx=rx, rxl=rx & 0xFFFFFFFF, rxh=rx >> 32)
+    return out
+
+
+def _rx_behaviour_only() -> int:
+    from . import react as RX
+    return RX.pack({"family": "fired", "effect": "behaviour_only",
+                    "think": {"state": "fired", "median_s": 4.2, "n": 12}})
 
 
 T0 = 1_797_206_400.0
@@ -377,7 +388,7 @@ TL_WEAK = dict(TL_HASH, join="low", ts=T0 + 990.0)
 
 
 def campaign_cases() -> list:
-    """16 campaigns (member cls, starts, sequences, limit events, tooling)."""
+    """19 campaigns (member cls, starts, sequences, limit events, tooling)."""
     t = T0
     c = []
 
@@ -435,6 +446,17 @@ def campaign_cases() -> list:
         mem(cls_of("scripted", [("scripted", "medium")], "low", outcome="confirmed"), t + 400,
             t + 410, "ip:s3", sigs=["scripted_client"])],
         cisa={"categories": {"ua": 40, "string": 3, "ip": 2}, "ids": ["c261455:CISA-004"]})
+    # behaviour-only members (reaction signals alone) never make a medium campaign label
+    bo = _rx_behaviour_only()
+    add("behaviour-only members stay low", [
+        mem(SUS, t, t + 100, "ip:203.0.113.150", rx=bo),
+        mem(SUS, t + 200, t + 300, "ip:203.0.113.150", rx=bo)])
+    add("one corroborated and one behaviour-only member", [
+        mem(SUS, t, t + 100, "ip:u1"),
+        mem(SUS, t + 200, t + 300, "ip:u2", rx=bo)])
+    add("two corroborated and one behaviour-only member", [
+        mem(SUS, t, t + 100, "ip:v1"), mem(SUS, t + 50, t + 150, "ip:v2"),
+        mem(SUS, t + 200, t + 300, "ip:v3", rx=bo)])
     return c
 
 

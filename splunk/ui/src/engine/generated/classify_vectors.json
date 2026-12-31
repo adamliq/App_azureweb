@@ -20003,6 +20003,333 @@
      "version": 1
     },
     "tooling": []
+   },
+   {
+    "cisa": null,
+    "kill_chain": null,
+    "members": [
+     {
+      "cls": 671412332,
+      "end": 1797206500.0,
+      "entity": "ip:203.0.113.150",
+      "host": "www.example.com",
+      "lim": null,
+      "net": "ip:203.0.113.150",
+      "requests": 10,
+      "rx": 403011612,
+      "rxh": 0,
+      "rxl": 403011612,
+      "seq": null,
+      "sigs": [],
+      "start": 1797206400.0
+     },
+     {
+      "cls": 671412332,
+      "end": 1797206700.0,
+      "entity": "ip:203.0.113.150",
+      "host": "www.example.com",
+      "lim": null,
+      "net": "ip:203.0.113.150",
+      "requests": 10,
+      "rx": 403011612,
+      "rxh": 0,
+      "rxl": 403011612,
+      "seq": null,
+      "sigs": [],
+      "start": 1797206600.0
+     }
+    ],
+    "name": "behaviour-only members stay low",
+    "out": {
+     "ai": "suspected",
+     "attack": {
+      "outcome": null,
+      "tier": "high",
+      "tiers": {
+       "high": 2,
+       "low": 0,
+       "medium": 0,
+       "none": 0
+      }
+     },
+     "claims": [],
+     "coordination": {
+      "entities": 1,
+      "networks": 1,
+      "rotate_after_limit": 0,
+      "seq_rep_networks": null,
+      "seq_repeat": 0,
+      "seq_repeat_share": null,
+      "sess_overlap_max": 1,
+      "sessions": 2
+     },
+     "exec_mix": {
+      "ai_suspected": 2
+     },
+     "labels": [
+      {
+       "against": [],
+       "because": [
+        "20 of 20 requests from scripted member sessions"
+       ],
+       "caveat": "may have been written or run with AI help; web logs cannot tell",
+       "confidence": "medium",
+       "label": "scripted",
+       "missing": [],
+       "score": 2
+      },
+      {
+       "against": [],
+       "because": [
+        "2 member session(s) with adaptive automation (at least medium)"
+       ],
+       "caveat": "conventional scanners can also adapt; not evidence of AI",
+       "confidence": "medium",
+       "label": "adaptive",
+       "missing": [],
+       "score": 2
+      },
+      {
+       "against": [],
+       "because": [
+        "2 member session(s) with suspected AI assistance",
+        "2 of them behaviour only (no external corroborator)"
+       ],
+       "caveat": "behaviour alone supports only low confidence; corroboration is indirect; reaction timing and rephrasing are consistent with a model in the loop but also with a careful human or a well-built tool",
+       "confidence": "low",
+       "label": "ai_suspected",
+       "missing": [],
+       "score": 2
+      }
+     ],
+     "primary": "ai_suspected",
+     "statement": "High-confidence automated attack with adaptive behaviour; AI assistance suspected (low: 2 member session(s) with suspected AI assistance; 2 of them behaviour only (no external corroborator)).",
+     "tooling": [],
+     "unknown_reason": null,
+     "unknown_share": 0.0,
+     "version": 1
+    },
+    "tooling": []
+   },
+   {
+    "cisa": null,
+    "kill_chain": null,
+    "members": [
+     {
+      "cls": 671412332,
+      "end": 1797206500.0,
+      "entity": "ip:u1",
+      "host": "www.example.com",
+      "lim": null,
+      "net": "ip:u1",
+      "requests": 10,
+      "seq": null,
+      "sigs": [],
+      "start": 1797206400.0
+     },
+     {
+      "cls": 671412332,
+      "end": 1797206700.0,
+      "entity": "ip:u2",
+      "host": "www.example.com",
+      "lim": null,
+      "net": "ip:u2",
+      "requests": 10,
+      "rx": 403011612,
+      "rxh": 0,
+      "rxl": 403011612,
+      "seq": null,
+      "sigs": [],
+      "start": 1797206600.0
+     }
+    ],
+    "name": "one corroborated and one behaviour-only member",
+    "out": {
+     "ai": "suspected",
+     "attack": {
+      "outcome": null,
+      "tier": "high",
+      "tiers": {
+       "high": 2,
+       "low": 0,
+       "medium": 0,
+       "none": 0
+      }
+     },
+     "claims": [],
+     "coordination": {
+      "entities": 2,
+      "networks": 2,
+      "rotate_after_limit": 0,
+      "seq_rep_networks": null,
+      "seq_repeat": 0,
+      "seq_repeat_share": null,
+      "sess_overlap_max": 1,
+      "sessions": 2
+     },
+     "exec_mix": {
+      "ai_suspected": 2
+     },
+     "labels": [
+      {
+       "against": [],
+       "because": [
+        "20 of 20 requests from scripted member sessions"
+       ],
+       "caveat": "may have been written or run with AI help; web logs cannot tell",
+       "confidence": "medium",
+       "label": "scripted",
+       "missing": [],
+       "score": 2
+      },
+      {
+       "against": [],
+       "because": [
+        "2 member session(s) with adaptive automation (at least medium)"
+       ],
+       "caveat": "conventional scanners can also adapt; not evidence of AI",
+       "confidence": "medium",
+       "label": "adaptive",
+       "missing": [],
+       "score": 2
+      },
+      {
+       "against": [],
+       "because": [
+        "2 member session(s) with suspected AI assistance",
+        "1 of them behaviour only (no external corroborator)"
+       ],
+       "caveat": "behaviour alone supports only low confidence; corroboration is indirect; reaction timing and rephrasing are consistent with a model in the loop but also with a careful human or a well-built tool",
+       "confidence": "low",
+       "label": "ai_suspected",
+       "missing": [],
+       "score": 2
+      }
+     ],
+     "primary": "ai_suspected",
+     "statement": "High-confidence automated attack with adaptive behaviour; AI assistance suspected (low: 2 member session(s) with suspected AI assistance; 1 of them behaviour only (no external corroborator)).",
+     "tooling": [],
+     "unknown_reason": null,
+     "unknown_share": 0.0,
+     "version": 1
+    },
+    "tooling": []
+   },
+   {
+    "cisa": null,
+    "kill_chain": null,
+    "members": [
+     {
+      "cls": 671412332,
+      "end": 1797206500.0,
+      "entity": "ip:v1",
+      "host": "www.example.com",
+      "lim": null,
+      "net": "ip:v1",
+      "requests": 10,
+      "seq": null,
+      "sigs": [],
+      "start": 1797206400.0
+     },
+     {
+      "cls": 671412332,
+      "end": 1797206550.0,
+      "entity": "ip:v2",
+      "host": "www.example.com",
+      "lim": null,
+      "net": "ip:v2",
+      "requests": 10,
+      "seq": null,
+      "sigs": [],
+      "start": 1797206450.0
+     },
+     {
+      "cls": 671412332,
+      "end": 1797206700.0,
+      "entity": "ip:v3",
+      "host": "www.example.com",
+      "lim": null,
+      "net": "ip:v3",
+      "requests": 10,
+      "rx": 403011612,
+      "rxh": 0,
+      "rxl": 403011612,
+      "seq": null,
+      "sigs": [],
+      "start": 1797206600.0
+     }
+    ],
+    "name": "two corroborated and one behaviour-only member",
+    "out": {
+     "ai": "suspected",
+     "attack": {
+      "outcome": null,
+      "tier": "high",
+      "tiers": {
+       "high": 3,
+       "low": 0,
+       "medium": 0,
+       "none": 0
+      }
+     },
+     "claims": [],
+     "coordination": {
+      "entities": 3,
+      "networks": 3,
+      "rotate_after_limit": 0,
+      "seq_rep_networks": null,
+      "seq_repeat": 0,
+      "seq_repeat_share": null,
+      "sess_overlap_max": 2,
+      "sessions": 3
+     },
+     "exec_mix": {
+      "ai_suspected": 3
+     },
+     "labels": [
+      {
+       "against": [],
+       "because": [
+        "30 of 30 requests from scripted member sessions"
+       ],
+       "caveat": "may have been written or run with AI help; web logs cannot tell",
+       "confidence": "medium",
+       "label": "scripted",
+       "missing": [],
+       "score": 2
+      },
+      {
+       "against": [],
+       "because": [
+        "3 member session(s) with adaptive automation (at least medium)"
+       ],
+       "caveat": "conventional scanners can also adapt; not evidence of AI",
+       "confidence": "high",
+       "label": "adaptive",
+       "missing": [],
+       "score": 3
+      },
+      {
+       "against": [],
+       "because": [
+        "3 member session(s) with suspected AI assistance",
+        "1 of them behaviour only (no external corroborator)"
+       ],
+       "caveat": "behaviour alone supports only low confidence; corroboration is indirect; reaction timing and rephrasing are consistent with a model in the loop but also with a careful human or a well-built tool",
+       "confidence": "medium",
+       "label": "ai_suspected",
+       "missing": [],
+       "score": 3
+      }
+     ],
+     "primary": "ai_suspected",
+     "statement": "High-confidence automated attack with adaptive behaviour; AI assistance suspected (medium: 3 member session(s) with suspected AI assistance; 1 of them behaviour only (no external corroborator)).",
+     "tooling": [],
+     "unknown_reason": null,
+     "unknown_share": 0.0,
+     "version": 1
+    },
+    "tooling": []
    }
   ],
   "series": {
@@ -20269,6 +20596,41 @@
     ],
     [
      1797206400.0,
+     10,
+     671412332
+    ],
+    [
+     1797206600.0,
+     10,
+     671412332
+    ],
+    [
+     1797206400.0,
+     10,
+     671412332
+    ],
+    [
+     1797206600.0,
+     10,
+     671412332
+    ],
+    [
+     1797206400.0,
+     10,
+     671412332
+    ],
+    [
+     1797206450.0,
+     10,
+     671412332
+    ],
+    [
+     1797206600.0,
+     10,
+     671412332
+    ],
+    [
+     1797206400.0,
      100,
      671180812
     ],
@@ -20475,7 +20837,7 @@
          0,
          0,
          0,
-         3,
+         10,
          0,
          1,
          4,
@@ -20498,7 +20860,7 @@
          19,
          0,
          0,
-         3052
+         3122
         ],
         [
          21,
@@ -20576,7 +20938,7 @@
          0,
          0,
          0,
-         3,
+         10,
          0,
          1,
          2,
@@ -20599,7 +20961,7 @@
          14,
          0,
          0,
-         1303
+         1373
         ],
         [
          1068,
@@ -21184,7 +21546,7 @@
         0,
         0,
         0,
-        3,
+        10,
         0,
         0,
         4,
@@ -21207,7 +21569,7 @@
         19,
         0,
         0,
-        3052
+        3122
        ],
        [
         21,
@@ -21285,7 +21647,7 @@
         0,
         0,
         0,
-        3,
+        10,
         0,
         0,
         2,
@@ -21308,7 +21670,7 @@
         14,
         0,
         0,
-        1303
+        1373
        ],
        [
         1068,

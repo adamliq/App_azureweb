@@ -586,8 +586,10 @@ class XAcc:
         if t0 == T_OK and not late:
             d = ts - self.pend
             # an identical repeat after a success is polling, not a reaction (as identical
-            # retries after a failure are never thinking)
-            if d >= 0.0 and not (host == self.ph and route == self.pr and method == self.pm
+            # retries after a failure are never thinking); reactions to successes count only
+            # once a failure has been reacted to (self.rm): the contrast compares the same
+            # phase, not a fast crawl before the first failure
+            if d >= 0.0 and self.rm is not None and not (host == self.ph and route == self.pr and method == self.pm
                                  and qk == self.pq and dbl == self.pd
                                  and r.pshape == self.pps):
                 okh = self.okh

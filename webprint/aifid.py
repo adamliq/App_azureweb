@@ -45,6 +45,10 @@ NEXT = {
               "telemetry joined to the campaign",
 }
 EFFECTS = ("none", "raised", "capped", "behaviour_only")
+# no_external_corroborator when the reaction pattern gave no label (ai_reaction_mode strict,
+# or a completeness cap): the shared text's "low at most" would read as reachable
+NO_COR_NO_LABEL = ("reaction signals fired, but no external corroborator: behaviour alone gave "
+                   "no AI tier here (strict reaction mode or a telemetry cap)")
 
 
 def _pct(x) -> str:
@@ -224,15 +228,18 @@ def reasons(report: Mapping, ip: str, cfg=None) -> dict:
                             .get("react"), dict)
                  and a["classification"]["execution"]["react"].get("family") == "fired"
                  for a in anoms)
-    if rf_any and not present and ai != "confirmed":
+    met = C.CONF_RANK[adaptive] >= 2
+    # only when the precondition holds: below it the blocker is the adaptive label (`next`)
+    if rf_any and not present and ai != "confirmed" and met:
         codes.append("no_external_corroborator")
     seen = set()
     missing = []
     for c in RX.MISSING_CODES:
         if c in codes and c not in seen:
             seen.add(c)
-            missing.append({"id": c, "text": _missing_text(c, ctx)})
-    met = C.CONF_RANK[adaptive] >= 2
+            txt = (NO_COR_NO_LABEL if c == "no_external_corroborator" and not alone
+                   else _missing_text(c, ctx))
+            missing.append({"id": c, "text": txt})
     if ai == "confirmed":
         nxt = NEXT["confirmed"]
     elif not met:
@@ -253,8 +260,10 @@ def reasons(report: Mapping, ip: str, cfg=None) -> dict:
                               "absent": [c for c in CORROBORATORS if c not in present]},
             "precondition": {"adaptive": adaptive, "met": met},
             "raised": raised,
+            # behaviour only when no session of the address has an external corroborator: a
+            # corroborated label (possibly medium) is never described as behaviour only
             "effect": ("raised" if raised else "capped" if capped else
-                       "behaviour_only" if alone else "none"),
+                       "behaviour_only" if alone and not present else "none"),
             "missing": missing, "next": nxt, "note": NOTE,
             "sessions": {"assessed": (rxr or {}).get("sessions", 0),
                          "family": (rxr or {}).get("family", 0)}}

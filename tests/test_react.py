@@ -399,12 +399,41 @@ def test_think_contrast_needs_slower_failures():
     assert t["ok_fast_share"] >= 0.5                          # the old test alone would fire
     assert t["llm_share"] >= 0.6 and t["state"] == "band"
     assert t["ok_fast_share"] - t["fail_fast_share"] < Config().react_fast_gap
-    # the same stream with the gap requirement off fires: the requirement is what holds it
-    s2 = dict(s, cfg={"react_fast_gap": 0.0})
+    # the same stream with the gap requirement (and the slow-success rank contrast, which
+    # also holds it) off fires: the requirements are what hold it
+    s2 = dict(s, cfg={"react_fast_gap": 0.0, "react_slow_delta": -1.0})
     assert RV.expected(s2)["react"]["think"]["state"] == "fired"
     # the planner keeps firing, with a wide gap
     p = RV.expected(next(x for x in HAND if x["name"] == "planner"))["react"]["think"]
     assert p["state"] == "fired" and p["ok_fast_share"] - p["fail_fast_share"] >= 0.5
+
+
+def test_think_contrast_same_phase_and_slow_successes():
+    """Review F2: fast successes from elsewhere do not make a contrast when the client pauses
+    alike after both outcomes. A fast crawl before the attack phase is not counted (reactions
+    to successes count only after the first failure); a sub-resource fetched right after each
+    page leaves many slow successes, and the failures must then be slower than those too. The
+    planners (fast successes after failures, none slow) keep firing."""
+    for name in ("crawl_then_sleep_1_3", "crawl_then_sleep_2_8"):
+        s = next(x for x in HAND if x["name"] == name)
+        t = RV.expected(s)["react"]["think"]
+        assert t["state"] == "band" and t["ok_n"] <= 5, (name, t)
+        assert t["ok_fast_share"] in (None, 0.0)
+    s = next(x for x in HAND if x["name"] == "subresource_crawler")
+    t = RV.expected(s)["react"]["think"]
+    assert t["ok_fast_share"] >= 0.5 and t["state"] == "band", t
+    assert t["reason"] == "pauses_after_successes"
+    # with the slow-success contrast off the old contrast fires: the requirement holds it
+    for cfg in ({"react_slow_delta": -1.0}, {"react_slow_share": 1.0}):
+        assert RV.expected(dict(s, cfg=cfg))["react"]["think"]["state"] == "fired", cfg
+    for seed in range(1, 6):
+        rows = RV.planner(seed)
+        s = {"name": "p", "cfg": {}, "view": ["ip", "ip:203.0.113.9", "203.0.113.9", []],
+             "requests": rows, "expect": {}}
+        assert RV.expected(s)["react"]["think"]["state"] == "fired", seed
+    assert RX._slow_rank([0] * 10, [5, 0, 0, 0, 0, 0, 0, 0, 0, 0]) == 0
+    assert RX._slow_rank([0, 0, 0, 0, 4, 0, 0, 0, 0, 0], [0, 0, 0, 2, 0, 0, 0, 0, 0, 0]) == 8
+    assert RX._slow_rank([0, 0, 0, 4, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 2, 0, 0, 0, 0, 0]) == -8
 
 
 def test_think_median_bin_matches_band_share():

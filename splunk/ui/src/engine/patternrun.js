@@ -662,7 +662,7 @@ export class PatternRun {
       const cid = this.memberOf.get(j);
       if (!out.has(cid)) out.set(cid, []);
       out.get(cid).push({ cls: x.cls, start: x.start, end: x.end, entity: x.entity, net: clusterKey(x.entity, cfg),
-        requests: x.requests, seq: xr[0], lim: xr[1], host: xr[3], sigs: x.signals });
+        requests: x.requests, seq: xr[0], lim: xr[1], host: xr[3], sigs: x.signals, rxl: x.rxl || 0, rxh: x.rxh || 0 });
     }
     return out;
   }

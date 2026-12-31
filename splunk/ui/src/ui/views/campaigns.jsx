@@ -93,7 +93,7 @@ export function CampaignsView() {
           <button class="wp-btn sm" type="button" onClick={() => { setFocus((f) => ({ ...f, filter: { campaign: c.id } })); setTab("anomalies"); }}>Open its anomalies</button>
           <button class="wp-btn sm" type="button" onClick={() => showGraph({ scope: "campaign", campaign: c.id })}>Show in graph</button>
           <button class="wp-btn sm" type="button" onClick={() => setSel(null)}>Close</button></>}
-        sub={`${c.new === null ? "New or seen before: not compared (no baseline; campaigns from this run only)" : c.new ? "New" : "Seen before"}${c.classification ? `, ${EXEC_LABEL[c.classification.primary] || c.classification.primary}, ${AI_LABEL[c.classification.ai] || ""}` : c.agentic ? ", adaptive automation (AI involvement unconfirmed)" : ""}${c.machine_speed ? ", machine speed" : ""}. ${plural(c.sessions, "session")} from ${plural(c.entities, "entity", "entities")} in ${plural(c.networks, "network")} over ${plural((c.days || []).length, "day")} (${fmtTime(c.first_seen)} \u2192 ${fmtTime(c.last_seen)}).`}>
+        sub={`${c.new === null ? "New or seen before: not compared (no baseline; campaigns from this run only)" : c.new ? "New" : "Seen before"}${c.classification ? `, ${campaignExecAi(c.classification)}` : c.agentic ? ", adaptive automation (AI involvement unconfirmed)" : ""}${c.machine_speed ? ", machine speed" : ""}. ${plural(c.sessions, "session")} from ${plural(c.entities, "entity", "entities")} in ${plural(c.networks, "network")} over ${plural((c.days || []).length, "day")} (${fmtTime(c.first_seen)} \u2192 ${fmtTime(c.last_seen)}).`}>
         {c.classification && <CampaignClassification cl={c.classification} />}
         <h3>Kill chain</h3>
         <KillChain campaign={c} />
@@ -114,4 +114,10 @@ export function CampaignsView() {
       </Card>
     </div>
   );
+}
+
+/** "Adaptive automation, AI involvement unconfirmed"; an AI-suspected primary is not repeated */
+function campaignExecAi(cl) {
+  const p = EXEC_LABEL[cl.primary] || cl.primary, ai = AI_LABEL[cl.ai] || "";
+  return !ai || ai === p ? p : `${p}, ${ai}`;
 }

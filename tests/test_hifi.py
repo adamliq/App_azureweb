@@ -191,6 +191,20 @@ def test_aifid_reason_lists():
     assert "under 1 s: 70% of reactions to successes, 10% after failures" in think
     assert "median pause 3.1 s after 12 " in next(f["text"] for f in _reasons("aifid_raised")[
         "fired"] if f["id"] == "think")
+    # review F1: a corroborated medium on one session, behaviour only on another: not
+    # described as behaviour only
+    r = _reasons("aifid_mixed_corroborated")
+    assert r["confidence"] == "medium" and r["effect"] == "none"
+    assert r["corroborators"]["present"] == ["campaign", "ja4"]
+    assert "no_external_corroborator" not in [m["id"] for m in r["missing"]]
+    # review F3: below the adaptive precondition the blocker is the precondition, not a
+    # missing corroborator; with the family fired but no label (strict), the text says so
+    r = _reasons("aifid_rf_no_adaptive")
+    assert not r["precondition"]["met"] and r["next"] == aifid.NEXT["no_adaptive"]
+    assert "no_external_corroborator" not in [m["id"] for m in r["missing"]]
+    m = {x["id"]: x["text"] for x in _reasons("aifid_k0_rf")["missing"]}
+    assert m["no_external_corroborator"] == aifid.NO_COR_NO_LABEL
+    assert "low at most" not in m["no_external_corroborator"]
     r = _reasons("aifid_no_adaptive")
     assert not r["precondition"]["met"] and r["next"] == aifid.NEXT["no_adaptive"]
     r = _reasons("aifid_contra")

@@ -235,10 +235,10 @@ test("UI labels: every execution primary, label and unknown reason has a label",
 
 import * as RU from "../src/engine/rollup.js";
 
-test("rollup vectors: campaign classification (16 campaigns) equals Python's", () => {
+test("rollup vectors: campaign classification (19 campaigns) equals Python's", () => {
   const cfg = new Config();
   const V5 = V.rollups;
-  assert.equal(V5.campaigns.length, 16);
+  assert.equal(V5.campaigns.length, 19);
   const prim = new Set();
   for (const c of V5.campaigns) {
     const out = plain(RU.campaign(c.members, cfg, { tooling: c.tooling, killChain: c.kill_chain, cisa: c.cisa }));

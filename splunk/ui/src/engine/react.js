@@ -125,6 +125,20 @@ function poolContra(p, cv, cfg) {
   return null;
 }
 
+/** react._slow_rank: pairs (failure, success reaction of 1 s or more) with the failure in a
+ * higher bin minus those with it in a lower bin; 0 when no success reaction took 1 s or more */
+function slowRank(h, okh) {
+  let d = 0;
+  for (let j = 3; j < okh.length; j++) {
+    if (!okh[j]) continue;
+    let hi = 0, lo = 0;
+    for (let i = j + 1; i < h.length; i++) hi += h[i];
+    for (let i = 0; i < j; i++) lo += h[i];
+    d += okh[j] * (hi - lo);
+  }
+  return d;
+}
+
 function think(rx, feats, cfg) {
   const pools = rx.pools || {};
   const blk = nn(pools.block), err = nn(pools.error);
@@ -211,9 +225,16 @@ function think(rx, feats, cfg) {
     // a higher bin, and a clear gap between the two sub-second shares), or the failure median at
     // least react_contrast x the success median. A tool that sleeps the same way after every
     // request, whatever the outcome, shows no contrast (R-a)
-    if ((fast >= cfg.react_ok_fast_share * okN && fb > okb
-         && fast * n - ffast * okN >= cfg.react_fast_gap * okN * n)
-        || (hiOk !== null && loFail >= cfg.react_contrast * hiOk)) out.state = "fired";
+    // And when at least react_slow_share of the reactions to successes take 1 s or more: the
+    // failures are slower than those too (a rank contrast over the bins, ties neutral). A tool
+    // whose fast successes come from elsewhere (a sub-resource fetched after each page) but that
+    // pauses alike after both outcomes shows none; a fast crawl before the first failure is not
+    // counted at all (xmetrics)
+    if (((fast >= cfg.react_ok_fast_share * okN && fb > okb
+          && fast * n - ffast * okN >= cfg.react_fast_gap * okN * n)
+         || (hiOk !== null && loFail >= cfg.react_contrast * hiOk))
+        && (okN - fast < cfg.react_slow_share * okN
+            || slowRank(h, okh) >= cfg.react_slow_delta * n * (okN - fast))) out.state = "fired";
     else {
       out.state = "band";
       out.reason = "pauses_after_successes";
@@ -423,7 +444,7 @@ export function tallyAdd(t, lo, hi) {
 
 export const ECHO_KEYS = ["react_min_n", "react_script_s", "react_llm_max_s", "react_llm_share",
   "react_cv_min", "react_cv_max", "react_ok_min", "react_ok_fast_share",
-  "react_fast_gap", "react_contrast", "react_lat_ambig_s", "react_backoff_lo", "react_backoff_hi",
+  "react_fast_gap", "react_contrast", "react_slow_share", "react_slow_delta", "react_lat_ambig_s", "react_backoff_lo", "react_backoff_hi",
   "react_rephrase_window_s", "react_rephrase_min", "react_rephrase_share",
   "react_follow_window_s", "react_follow_new_max", "react_follow_min",
   "react_follow_share", "react_mining_min", "react_apim_validation",

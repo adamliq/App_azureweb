@@ -13,7 +13,7 @@ import { build } from "esbuild";
 import { ReportModel, csvCell, parseReportText, netOf, SORT_KEYS } from "../src/ui/model/report.js";
 import { Api, NotAvailable } from "../src/ui/model/api.js";
 import { fmtNum, fmtScore, fmtPct, fmtTime, fmtDay, fmtBytes, fmtDur, fmtMs, rungLabel, storageLabel, DASH } from "../src/ui/format.js";
-import { SIGNAL_LABEL, STAGE_LABEL, TABLES, patternInfo, sigLabel, humanize, sourceLabel, execMixCell, claimsText, accountsText, tcInputLabel, IP_FILTERS } from "../src/ui/labels.js";
+import { SIGNAL_LABEL, STAGE_LABEL, TABLES, patternInfo, sigLabel, humanize, sourceLabel, execMixCell, execCell, claimsText, accountsText, tcInputLabel, IP_FILTERS } from "../src/ui/labels.js";
 import { rawEventsSpl } from "../src/ui/env.js";
 import { sha256Hex } from "../src/ui/demo.js";
 import { pca, lasso, inPolygon, PointGrid, mulberry32, layoutGraph } from "../src/render/compute.js";
@@ -1523,4 +1523,11 @@ test("High fidelity and AI fidelity in the app: the preset, the columns, the exp
   const fired = m.anomalies({ filter: { react: "fired" }, limit: 5000 });
   assert.equal(fired.total, r.anomalies.filter((x) => x.classification?.execution?.react?.family === "fired").length);
   assert.ok(fired.total > 0);
+});
+
+test("execCell marks a behaviour-only AI-suspected low (review F4a)", () => {
+  const lab = (c) => [{ label: "ai_suspected", confidence: c }];
+  assert.equal(execCell({ primary: "ai_suspected", labels: lab("low"), react: { effect: "behaviour_only" } }), "AI suspected · low, behaviour only");
+  assert.equal(execCell({ primary: "ai_suspected", labels: lab("medium"), react: { effect: "raised" } }), "AI suspected · medium");
+  assert.equal(execCell({ primary: "adaptive", labels: [{ label: "adaptive", confidence: "high" }], react: { effect: "behaviour_only" } }), "adaptive · high");
 });

@@ -110,6 +110,12 @@ export function toolingUnion(cur, add) {
 const lab = (label, confidence, score, because, against = [], missing = []) => ({ label, confidence, score,
   because: [...because], against: [...against], missing: [...missing], caveat: R.caveat[label] });
 
+/** rollup._behaviour_only: a member whose ai_suspected rests on reaction signals alone */
+function behaviourOnly(m) {
+  const c = RX.unpack(m.rxl || 0, m.rxh || 0);
+  return c !== null && c.eff === "behaviour_only";
+}
+
 /** rollup.campaign: campaigns[].classification from this run's member sessions */
 export function campaign(ms, cfg, { tooling = [], killChain = null, cisa = null } = {}) {
   const n = ms.length;
@@ -154,9 +160,14 @@ export function campaign(ms, cfg, { tooling = [], killChain = null, cisa = null 
     labels.ai_confirmed = lab("ai_confirmed", tconf, tl.length,
       tl.slice(0, R.because_max).map((t) => `${t.source} on ${t.host || "?"}: ${t.ids.join(", ")} (campaign join)`));
   }
+  // a behaviour-only member (react effect behaviour_only, no external corroborator) counts
+  // toward low only: medium needs two members that each have an external corroborator
   const sus = cells.filter((c) => c.ai === "s").length;
   if (sus && !labels.ai_confirmed) {
-    labels.ai_suspected = lab("ai_suspected", sus >= 2 ? "medium" : "low", sus, [`${sus} member session(s) with suspected AI assistance`]);
+    const bo = ms.filter((m, i) => cells[i].ai === "s" && behaviourOnly(m)).length;
+    const because = [`${sus} member session(s) with suspected AI assistance`];
+    if (bo) because.push(`${bo} of them behaviour only (no external corroborator)`);
+    labels.ai_suspected = lab("ai_suspected", sus - bo >= 2 ? "medium" : "low", sus, because);
   }
   let reason = null;
   const li = labels.interactive, ls = labels.scripted;
