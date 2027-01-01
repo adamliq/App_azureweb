@@ -189,7 +189,7 @@ function mockSplunk({ events = 100, k = 10, perSlice = null, slow = 0 } = {}) {
 
 test("mock Splunk k > 1: the probe runs first, k reaches the estimate once, the extras census is counted", async () => {
   const f = mockSplunk({ events: 100, k: 10 });
-  const src = new SplunkSource({ client: f.client });
+  const src = new SplunkSource({ irJobs: false, edgePad: false, client: f.client });
   const plan = await src.plan({ purpose: "live", earliest: T0, latest: T0 + 7200, extras: true });
   assert.match(f.searches[0], /streamstats count as wp_ev/, "the probe runs before the census");
   assert.deepEqual(plan.kProbe, { events: 100, records: 1000, k: 10 });
@@ -200,20 +200,21 @@ test("mock Splunk k > 1: the probe runs first, k reaches the estimate once, the 
   assert.equal(plan.liveEstRows, plan.estRows, "a full window's census already counts its extras");
   assert.ok(f.searches.includes(extrasCensusSearch()));
   assert.equal(SplunkSource.planSearches({ purpose: "live", extras: true }), 4);
-  assert.equal(SplunkSource.planSearches({ purpose: "baseline", extras: true }), 2, "a baseline plan runs no probe");
-  // the default baseline sample is not moved by the probe: no probe search, one row per event
-  // (as before the guard), also after a live plan measured k = 10
+  // P4: a baseline plan runs the probe as well (k = 10 would otherwise fetch ten times its rows)
+  assert.equal(SplunkSource.planSearches({ purpose: "baseline", extras: true }), 3, "a baseline plan runs the probe");
   const n0 = f.searches.length;
   const bp = await src.plan({ purpose: "baseline", earliest: T0, latest: T0 + 7200, extras: true });
-  assert.equal(f.searches.slice(n0).filter((q) => /streamstats count as wp_ev/.test(q)).length, 0);
-  assert.equal(bp.rowsPerEvent, 1);
-  assert.equal(bp.kProbe, undefined);
-  assert.equal(bp.id, (await new SplunkSource({ client: f.client, probeK: false }).plan({ purpose: "baseline", earliest: T0, latest: T0 + 7200, extras: true })).id);
+  assert.equal(f.searches.slice(n0).filter((q) => /streamstats count as wp_ev/.test(q)).length, 1);
+  assert.equal(bp.rowsPerEvent, 10);
+  assert.deepEqual(bp.kProbe, { events: 100, records: 1000, k: 10 });
+  // probeK false keeps the old plan (one row per event)
+  const bp1 = await new SplunkSource({ irJobs: false, edgePad: false, client: f.client, probeK: false }).plan({ purpose: "baseline", earliest: T0, latest: T0 + 7200, extras: true });
+  assert.equal(bp1.rowsPerEvent, 1);
   // the slices hold what the probe measured: the first slice's rows match its padded estimate
   const got = await collect(src, plan, { purpose: "live" });
   assert.equal(got.rows > 0, true);
   // a failed probe is not fatal: one row per event, and a warning
-  const bad = new SplunkSource({ client: new SplunkClient({ csrf: CSRF, backoffMs: 1, retries: 0, fetchImpl: async (url, init) => {
+  const bad = new SplunkSource({ irJobs: false, edgePad: false, client: new SplunkClient({ csrf: CSRF, backoffMs: 1, retries: 0, fetchImpl: async (url, init) => {
     const q = Object.fromEntries(new URLSearchParams(init.body)).search;
     if (/streamstats/.test(q)) return new Response("nope", { status: 500 });
     return f.fetchImpl(url, init);
@@ -227,7 +228,7 @@ test("mock Splunk k > 1: the probe runs first, k reaches the estimate once, the 
 
 test("mock Splunk k > 1: the live limit refuses inside collect before any slice is fetched; override runs", async () => {
   const f = mockSplunk({ events: 1000, k: 500 });        // 1 000 000 rows per hour
-  const src = new SplunkSource({ client: f.client });
+  const src = new SplunkSource({ irJobs: false, edgePad: false, client: f.client });
   const budget = { bytes: 2 * GiB, source: "test" };
   const guard = (allow = null) => (plan) => preflight(plan, { budget, base: {}, allow });
   await assert.rejects(collect(src, { earliest: T0, latest: T0 + 7200 }, { purpose: "live", preflight: guard() }), (e) => {
@@ -244,7 +245,7 @@ test("mock Splunk k > 1: the live limit refuses inside collect before any slice 
   assert.equal(f.searches.filter((q) => /webprint_ir_(web|extras)/.test(q)).length, 0, "nothing was fetched");
   // under the limit but over the budget: refused as well
   const g = mockSplunk({ events: 100, k: 10 });
-  const s2 = new SplunkSource({ client: g.client });
+  const s2 = new SplunkSource({ irJobs: false, edgePad: false, client: g.client });
   await assert.rejects(collect(s2, { earliest: T0, latest: T0 + 7200 }, { purpose: "live", preflight: (p) => preflight(p, { budget: { bytes: 1000 }, base: {} }) }),
     (e) => e.detail.code === "over_budget" && e.detail.verdict === "block");
   assert.equal(g.searches.filter((q) => /webprint_ir_(web|extras)/.test(q)).length, 0);
@@ -259,7 +260,7 @@ test("mock Splunk k > 1: the watchdog aborts during the fetch through the chaine
   // the census undercounts (k probe says 1) but each slice brings 40 000 rows: the slice-0 re-check
   // and the byte counts push the projection over the budget while slice 1 is still streaming
   const f = mockSplunk({ events: 1, k: 1, perSlice: 40_000, slow: 1 });
-  const src = new SplunkSource({ client: f.client, sliceRows: 1 });
+  const src = new SplunkSource({ irJobs: false, edgePad: false, client: f.client, sliceRows: 1 });
   const warns = [];
   const wd = new Watchdog({ budget: { bytes: 60 * 2 ** 20, source: "test" }, base: {}, warn: (c) => warns.push(c) });
   const outer = new AbortController();
@@ -347,7 +348,7 @@ test("engine: a tiny budget stops detect (state, cfg, runs, threat_ips unchanged
   await assert.rejects(s.detect({ files: man.live.map(file), detail: true }), (e) => e.detail.code === "mem_watchdog");
   s.memEnv = {};
   const big = mockSplunk({ events: 1000, k: 500 });
-  await assert.rejects(s.detect({ plan: { earliest: T0, latest: T0 + 7200 }, detail: true }, { source: new SplunkSource({ client: big.client }) }),
+  await assert.rejects(s.detect({ plan: { earliest: T0, latest: T0 + 7200 }, detail: true }, { source: new SplunkSource({ irJobs: false, edgePad: false, client: big.client }) }),
     (e) => e.detail.code === "over_limit");
   assert.equal(big.searches.filter((q) => /webprint_ir_(web|extras)/.test(q)).length, 0, "refused before any fetch");
   assert.deepEqual([...s.runs.keys()], two);

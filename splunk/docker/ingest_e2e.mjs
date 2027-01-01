@@ -68,10 +68,12 @@ const wantN = [...want.values()].reduce((a, n) => a + n, 0);
 const out = { window: LIVE, expected: wantN, modes: {} };
 let ok = true;
 
-for (const mode of ["export", "job"]) {
+// export and job: the 0.1.7 paths (padded slices); jobs: the 0.1.8 job path (IR slices as
+// quota-sized normal jobs paged as bytes, the pad at block edges)
+for (const mode of ["export", "job", "jobs"]) {
   const client = new SplunkClient({ splunkdPath: BASE, app: APP, user: "admin", fetchImpl, pageSize: 50_000 });
-  const src = new SplunkSource({ client, mode, macros: args.includes("--inline-macros") ? macros() : null,
-                                 sliceRows: 20_000 });
+  const src = new SplunkSource({ client, macros: args.includes("--inline-macros") ? macros() : null, sliceRows: 20_000,
+                                 ...(mode === "jobs" ? {} : { mode, irJobs: false, edgePad: false }) });
   const t0 = performance.now();
   const plan = await src.plan({ purpose: "live", earliest: LIVE[0], latest: LIVE[1], extras: true });
   const tPlan = performance.now();
@@ -99,7 +101,7 @@ out.ok = ok;
 writeFileSync(join(WORK, "ingest_e2e.json"), JSON.stringify(out, null, 1) + "\n");
 if (process.env.RESULTS) {
   const { appendFileSync } = await import("node:fs");
-  const row = (k, m) => `| ${k === "export" ? "export (\`search/v2/jobs/export\`)" : "search jobs (CSV pages of 50 000)"} | ${m.slices} (${m.complete}) | ${m.rows_streamed} | ${m.outside_window} | ${m.records} | ${out.expected} | ${m.equal ? "yes" : "**no**"} | ${m.rows_per_s} | ${m.fetch_s} |`;
+  const row = (k, m) => `| ${k === "export" ? "export (\`search/v2/jobs/export\`)" : k === "job" ? "search jobs (CSV pages of 50 000)" : "0.1.8 job path (quota-sized jobs, edge pad)"} | ${m.slices} (${m.complete}) | ${m.rows_streamed} | ${m.outside_window} | ${m.records} | ${out.expected} | ${m.equal ? "yes" : "**no**"} | ${m.rows_per_s} | ${m.fetch_s} |`;
   appendFileSync(process.env.RESULTS, ["", "## Step 5b: the browser ingest layer (`ingest_e2e.mjs`, Node)", "",
     `\`SplunkSource\` (splunk/ui/src/ingest) planned the live day from the census and skew searches (pad ${out.modes.export?.pad} s, \`sliceRows\` 20 000 to force several slices),`,
     "streamed every slice through the row splitter, and `readIr` read the chunks back. The records must equal `ir.project_record` on the same synth files (multiset, keys sorted).", "",

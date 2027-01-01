@@ -575,6 +575,28 @@ def test_fetch_with_a_target(tmp_path, monkeypatch):
         ir.fetch("https://splunk:8089", 0, 3600, tmp_path / "y", auth="x", target=["10.0.0.0/8"])
 
 
+def test_fetch_edge_pad_disjoint_time_slices_keep_the_whole_window(tmp_path, monkeypatch):
+    # 0.1.8 (design 4.5, R3): the browser's edge-padded plan; the web _time ranges are disjoint
+    # and cover [earliest - pad, latest + pad); every web file keeps the whole window
+    seen = []
+
+    def fake(url, search, earliest, latest, **kw):
+        seen.append((search, earliest, latest))
+        yield b"cat,f00\r\n~end,\r\n"
+
+    monkeypatch.setattr(ir, "export_search", fake)
+    e, l = 1797206400.0, 1797206400.0 + 7200
+    res = ir.fetch("https://splunk:8089", e, l, tmp_path, auth="x", slice_s=3600, pad=600, edge_pad=True)
+    web = [(a, b) for s, a, b in seen if s == "`webprint_ir_web`"]
+    assert web == [(e - 600, e + 3000), (e + 3000, e + 6600), (e + 6600, l + 600)]
+    ext = [(a, b) for s, a, b in seen if s == "`webprint_ir_extras`"]
+    assert ext == [(e - 600, e + 4200), (e + 3000, l + 600)], "the extras keep the per-slice pad"
+    for p in res["files"]:
+        meta = json.loads(Path(p).read_text().splitlines()[0][4:])
+        if meta["kind"] == "web":
+            assert meta["window"] == [e, l]
+
+
 def test_fetch_and_run_cli_refuse_a_bad_target(tmp_path, capsys):
     assert ir.main(["fetch", "--url", "https://x:8089", "--earliest", "0", "--latest", "1",
                     "--out", str(tmp_path), "--target-ip", "1.2.3.4:80"]) == 2

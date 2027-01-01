@@ -5,7 +5,9 @@
 // (the `#wp` window line, the header and whole rows) to the caller as it arrives.
 import { SplunkClient } from "./rest.js";
 import { SplunkSource } from "./splunk.js";
-import { runPlan } from "./source.js";
+import { runPlan, Adaptive } from "./source.js";
+import { scrubText } from "./scrub.js";
+import { JOBS } from "./quota.js";
 
 /** splunkd proxy path for SplunkClient: same-origin, so an absolute URL becomes its path. */
 export function proxyPath(p) {
@@ -56,6 +58,13 @@ export const HOLD_BYTES = 256 * 2 ** 20;
  *   watchdog: an engine/watchdog.js Watchdog, told the fetched rows and bytes at every chunk;
  *     when it trips, the fetch is aborted through an AbortController chained to `signal` (so the
  *     other slice's fetch stops and its search job is cancelled) and its error is thrown
+ *
+ * 0.1.8 (design 6 and 7): the plan's quota-derived concurrency (adaptive: down after a 429, a 503
+ * or a long queue wait); progress `sub.fetch` {slice: [i, n], rows, rowsEst, bytes, etaS, rate,
+ * jobs: {running, queued, paging, limit}, retries, waits, finalized, truncated, requeued, k}
+ * built from numbers and fixed words only (no address, no search text, no user or role name);
+ * every warning text that may carry Splunk text goes through scrubText; `finally` deletes every
+ * job of the build still alive (10 s cap).
  */
 export async function collect(source, plan, { purpose, signal, progress = () => {}, concurrency = 2, preflight = null, watchdog = null,
   onText = null, holdBytes = HOLD_BYTES, ...opts } = {}) {
@@ -73,6 +82,7 @@ export async function collect(source, plan, { purpose, signal, progress = () => 
   else if (plan.rowsPerEvent > 1) progress({ stage: "plan", quiet: true, detail: `${plan.rowsPerEvent} records per event` });
   // the refusal comes before any fetch (a pre-planned plan is checked here as well)
   if (preflight) await preflight(plan);
+  source.beginBuild?.();
   // a tripped watchdog aborts every slice of the plan, not only the one that tripped it
   const ctl = new AbortController();
   const onOuter = () => ctl.abort(signal.reason);
@@ -88,7 +98,7 @@ export async function collect(source, plan, { purpose, signal, progress = () => 
     }
   };
   // the k re-check: measured rows of the web slices done against their padded estimate
-  let measRows = 0, measEst = 0, revised = false;
+  let measRows = 0, measEst = 0, revised = false, measuredOnce = false;
   const dec = new TextDecoder("utf-8");
   const bySlice = new Map();           // slice id → its chunks (bytes when streaming, else text)
   let held = 0;                         // streaming: bytes fetched and not yet handed on
@@ -97,19 +107,63 @@ export async function collect(source, plan, { purpose, signal, progress = () => 
   const est = Number(plan.estRows);
   const live = new Map();                       // slice id → [rows, bytes] delivered by its current attempt
   let liveRows = 0, liveBytes = 0;
-  const sub = () => ({ slices: [done, total], bytes: liveBytes, ...(pages ? { pages } : {}), ...(source.mode ? { mode: source.mode } : {}) });
+  // 0.1.8: the job path's counters (progress sub.fetch)
+  const C = Math.max(1, Number(plan.concurrency) > 0 ? Number(plan.concurrency) : concurrency);
+  const adaptive = plan.concurrency ? new Adaptive(C) : null;
+  const jobState = new Map();                   // slice id → "queued" | "running" | "paging"
+  let retries = 0, finalized = 0, truncated = 0, requeued = 0, lastWait = null, rowsEst = Number.isFinite(est) && est > 0 ? est : null;
+  const t0 = Date.now();
+  let rate = null, lastT = t0, lastRows = 0;
+  const speed = () => {
+    const now = Date.now(), dt = (now - lastT) / 1000;
+    if (dt < 1) return;
+    const r = Math.max(0, liveRows - lastRows) / dt;
+    const a = 1 - Math.exp(-dt / 30);            // EWMA over about 30 s
+    rate = rate === null ? r : rate + a * (r - rate);
+    lastT = now; lastRows = liveRows;
+  };
+  const fetchSub = () => {
+    speed();
+    let running = 0, queued = 0, paging = 0;
+    for (const v of jobState.values()) { if (v === "queued") queued++; else if (v === "paging") paging++; else running++; }
+    const rem = rowsEst !== null ? Math.max(0, rowsEst - liveRows) : null;
+    const etaS = (done >= 2 || Date.now() - t0 >= 20000) && rate > 0 && rem !== null ? Math.round(rem / rate) : null;
+    return { slice: [done, total], rows: liveRows, rowsEst: rowsEst !== null ? Math.round(rowsEst) : null, bytes: liveBytes, etaS,
+      rate: rate === null ? null : Math.round(rate), jobs: { running, queued, paging, limit: adaptive ? adaptive.limit() : C },
+      retries: (source.client?.retryCount || 0) + retries, waits: lastWait, finalized, truncated, requeued, k: Number(plan.rowsPerEvent) || 1 };
+  };
+  const sub = () => ({ slices: [done, total], bytes: liveBytes, ...(pages ? { pages } : {}), ...(source.mode ? { mode: source.mode } : {}), fetch: fetchSub() });
   progress({ stage: "fetch", unit: "rows", done: 0, ...(Number.isFinite(est) && est > 0 ? { total: est, totalKind: "estimate" } : {}), sub: sub(),
     detail: `${total} slice${total === 1 ? "" : "s"}` });
   if (plan.sampled) progress({ stage: "fetch", warn: { code: "sampled", text: `the window is larger than the row budget; sampling ${plan.blocks?.length ?? "some"} time blocks (about ${fmtN(est)} rows)` } });
   if (plan.overBudget) progress({ stage: "fetch", warn: { code: "over_budget", text: "no block fits the row budget; the newest block alone is fetched" } });
   // the Splunk source reports its search jobs, result pages and the export → jobs fallback here
-  const hooks = { onJob: source.onJob, onPage: source.onPage, onWarn: source.onWarn };
-  source.onJob = (slice, j) => progress({ stage: "fetch", quiet: true, sub: { splunk: { sid: String(j.sid || ""), state: j.state || "", pct: Math.round((j.progress || 0) * 100), events: j.events || 0, results: j.results || 0 } } });
-  source.onPage = () => { pages++; progress({ stage: "fetch", quiet: true, sub: sub() }); };
-  source.onWarn = (m) => progress({ stage: "fetch", quiet: true, sub: sub(), warn: { code: "fallback", text: m } });
+  const hooks = { onJob: source.onJob, onPage: source.onPage, onWarn: source.onWarn, plannedMaxCount: source.plannedMaxCount };
+  const client = source.client || null;
+  const clientHooks = client ? { onWait: client.onWait } : null;
+  source.plannedMaxCount = plan.maxCount ?? null;
+  // the sid is our own text (webprint_ir_<random>_<n>_<attempt>), never an address or a hash
+  source.onJob = (slice, j) => {
+    const st = String(j.state || "");
+    jobState.set(slice.id, st === "QUEUED" ? "queued" : st === "DONE" ? "paging" : "running");
+    progress({ stage: "fetch", quiet: true, sub: { splunk: { sid: String(j.sid || ""), state: st, pct: Math.round((j.progress || 0) * 100), events: j.events || 0, results: j.results || 0 }, fetch: fetchSub() } });
+  };
+  source.onPage = (slice) => { pages++; if (slice?.id) jobState.set(slice.id, "paging"); progress({ stage: "fetch", quiet: true, sub: sub() }); };
+  source.onWarn = (m) => progress({ stage: "fetch", quiet: true, sub: sub(), warn: { code: "fallback", text: scrubText(m) } });
+  if (client) {
+    client.onWait = (w) => {
+      lastWait = { code: String(w.code), s: Number(w.s) || 0 };
+      // a busy search head or a long queue: one search fewer for a minute
+      if (adaptive && (w.code === "http_429" || w.code === "http_503" || (w.code === "queued" && w.s > JOBS.QUEUE_SLOW_S))) adaptive.down();
+      progress({ stage: "fetch", quiet: true, sub: sub() });
+    };
+  }
+  const sem = source.semaphore || null;
+  const semN = sem ? sem.n : null;
+  if (sem && C > sem.n) sem.n = C;
   let res;
   try {
-    res = await runPlan(source, plan, { ...opts, concurrency, signal: ctl.signal, semaphore: source.semaphore || null,
+    res = await runPlan(source, plan, { ...opts, concurrency: C, adaptive, signal: ctl.signal, semaphore: sem,
       onChunk: (c, slice) => {
         if (guardErr) throw guardErr;
         if (!bySlice.has(slice.id)) bySlice.set(slice.id, []);
@@ -123,29 +177,57 @@ export async function collect(source, plan, { purpose, signal, progress = () => 
         progress({ stage: "fetch", done: liveRows, sub: sub(), count: null });
       },
       onDiscard: (slice) => {
+        jobState.delete(slice.id);
         if (streaming) for (const b of bySlice.get(slice.id) || []) held -= b.length;
         bySlice.delete(slice.id);
         const l = live.get(slice.id);
         if (l) { liveRows -= l[0]; liveBytes -= l[1]; live.delete(slice.id); }
         progress({ stage: "fetch", done: liveRows, sub: sub(), quiet: true });
       },
-      onRetry: (slice, attempt, why, ms) => progress({ stage: "fetch", quiet: true, detail: `waiting ${Math.round(ms / 1000)} s before retry`,
-        warn: { code: "retry", key: slice.id, text: `slice ${slice.id}: ${String(why || "error").slice(0, 80)}; retry ${attempt + 1} in ${Math.round(ms / 1000)} s` } }),
-      onSplit: (slice, parts) => {
+      onRetry: (slice, attempt, why, ms) => {
+        retries++;
+        jobState.delete(slice.id);
+        progress({ stage: "fetch", quiet: true, detail: `waiting ${Math.round(ms / 1000)} s before retry`, sub: sub(),
+          warn: { code: "retry", key: slice.id, text: `slice ${slice.id}: ${scrubText(String(why || "error")).slice(0, 80)}; retry ${attempt + 1} in ${Math.round(ms / 1000)} s` } });
+      },
+      onFault: (e) => {
+        if (adaptive && (e?.status === 429 || e?.status === 503 || e?.code === "queued")) adaptive.down();
+      },
+      onRequeue: (slice, n) => {
+        requeued++;
+        jobState.delete(slice.id);
+        progress({ stage: "fetch", quiet: true, sub: sub(), warn: { code: "requeued", key: slice.id,
+          text: `slice ${slice.id}: Splunk kept refusing or dropping its search; it runs again later (${n} of ${JOBS.SLICE_RETRIES})` } });
+      },
+      onSplit: (slice, parts, why = "finalized") => {
         total += parts.length - 1;          // done never passes total
-        progress({ stage: "fetch", quiet: true, sub: sub(), warn: { code: "split", key: slice.id, text: `slice ${slice.id} split in two (Splunk finalized the search)` } });
+        jobState.delete(slice.id);
+        if (why === "truncated") truncated++; else finalized++;
+        progress({ stage: "fetch", quiet: true, sub: sub(), warn: { code: why === "truncated" ? "truncated" : "split", key: slice.id,
+          text: why === "truncated" ? `slice ${slice.id} split in two (the search reached its result limit; rows re-fetched)`
+            : `slice ${slice.id} split in two (Splunk finalized the search; rows re-fetched)` } });
       },
       onSlice: (r) => {
         done++; rows += r.rows || 0; bytes += r.bytes || 0;
+        jobState.delete(r.slice.id);
         const w = r.slice.window ? r.slice.window[1] - r.slice.window[0] : 0;
         if (r.slice.kind === "web" && r.slice.estRows > 0 && w > 0) {
           measRows += r.rows || 0;
-          measEst += r.slice.estRows * (r.slice.latest - r.slice.earliest) / w;
+          // an edge-padded slice's estimate is already its fetch (its own _time range)
+          const sliceEst = r.slice.edgePad ? r.slice.estRows : r.slice.estRows * (r.slice.latest - r.slice.earliest) / w;
+          measEst += sliceEst;
+          // the measured rows per event and bytes per row after the first web slice (the next
+          // plan sizes its slices with them; this one is revised through the watchdog's ratio)
+          if (!measuredOnce && typeof source.measured === "function" && plan.rowsPerEvent > 0 && (r.rows || 0) > 0) {
+            measuredOnce = true;
+            source.measured(r.rows || 0, sliceEst / plan.rowsPerEvent, r.bytes || 0, (Date.now() - t0) / 1000);
+          }
           const ratio = measEst > 0 ? measRows / measEst : 1;
           watchdog?.revise(ratio);
           // more than 1.5x off the estimate (k moved, or wider hours): re-projected, once
           if (!revised && (ratio > 1.5 || ratio < 1 / 1.5) && Number.isFinite(est) && est > 0) {
             revised = true;
+            rowsEst = est * ratio;
             progress({ stage: "fetch", quiet: true, total: Math.round(est * ratio), totalKind: "estimate",
               warn: { code: "estimate_revised", text: `the first slice held ${ratio.toFixed(1)}x the estimated rows; the estimate is now about ${fmtN(est * ratio)} rows` } });
           }
@@ -174,11 +256,16 @@ export async function collect(source, plan, { purpose, signal, progress = () => 
   } catch (e) {
     throw guardErr || e;
   } finally {
+    // every job of the build still alive is deleted (a cancel, a failure, a watchdog stop; after
+    // a success there is none): at most 10 s, then ttl and auto_cancel reap the rest
+    try { await source.cleanup?.({ capMs: 10000 }); } catch { /* best effort */ }
     Object.assign(source, hooks);
+    if (client) Object.assign(client, clientHooks);
+    if (sem && semN !== null) sem.n = semN;
     signal?.removeEventListener?.("abort", onOuter);
   }
   if (guardErr) throw guardErr;
-  progress({ stage: "fetch", done: rows, count: { rowsFetched: rows, bytesFetched: bytes } });
+  progress({ stage: "fetch", done: rows, sub: sub(), count: { rowsFetched: rows, bytesFetched: bytes } });
   let texts = null;
   if (!streaming) {
     texts = [];

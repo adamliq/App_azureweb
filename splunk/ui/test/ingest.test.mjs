@@ -454,13 +454,13 @@ test("rest: job fallback pages CSV in order with one header and deletes the job"
 test("SplunkSource: plan from census and skew; export → job fallback; finalized slices split", async () => {
   // plan
   const fake = new FakeSplunk({ results: 50 });
-  const src = new SplunkSource({ client: client(fake) });
+  const src = new SplunkSource({ irJobs: false, edgePad: false, client: client(fake) });
   const plan = await src.plan({ purpose: "live", earliest: T0, latest: T0 + 7200, extras: true });
   assert.deepEqual(plan.census, [[T0, 100], [T0 + 3600, 50]]);
   assert.equal(plan.pad, 3600);
   assert.equal(plan.suggestedPad, 460);
   assert.equal(plan.padWarning, undefined);
-  const s1 = new SplunkSource({ client: client(new FakeSplunk()), padOverride: 300 });
+  const s1 = new SplunkSource({ irJobs: false, edgePad: false, client: client(new FakeSplunk()), padOverride: 300 });
   const p1 = await s1.plan({ purpose: "live", earliest: T0, latest: T0 + 7200 });
   assert.equal(p1.pad, 300);
   assert.match(p1.padWarning, /up to 400 s/);
@@ -471,7 +471,7 @@ test("SplunkSource: plan from census and skew; export → job fallback; finalize
 
   // a slice whose export loses its sentinel twice: retried, then jobs; partial output discarded
   const f2 = new FakeSplunk({ results: 40, exportCut: 5 });
-  const s2 = new SplunkSource({ client: client(f2) });
+  const s2 = new SplunkSource({ irJobs: false, edgePad: false, client: client(f2) });
   const discarded = [];
   const chunks = [];
   const slice = { id: "web-00000", kind: "web", earliest: 0, latest: 4000, window: [100, 3900], estRows: 40 };
@@ -486,7 +486,7 @@ test("SplunkSource: plan from census and skew; export → job fallback; finalize
 
   // export blocked (405): jobs from the first attempt
   const f3 = new FakeSplunk({ results: 5, exportStatus: 405 });
-  const s3 = new SplunkSource({ client: client(f3) });
+  const s3 = new SplunkSource({ irJobs: false, edgePad: false, client: client(f3) });
   const r3 = await runSlice(s3, slice, { backoffMs: 1 });
   assert.equal(r3.rows, 5);
   assert.equal(r3.attempts, 1);
@@ -494,7 +494,7 @@ test("SplunkSource: plan from census and skew; export → job fallback; finalize
 
   // finalized job: the slice is halved, both halves run, results in plan order
   const f4 = new FakeSplunk({ results: 7, jobFinalize: 1 });
-  const s4 = new SplunkSource({ client: client(f4), mode: "job" });
+  const s4 = new SplunkSource({ irJobs: false, edgePad: false, client: client(f4), mode: "job" });
   const p4 = { slices: [{ ...slice, window: [0, 3600], earliest: -300, latest: 3900 },
                         { ...slice, id: "web-00001", window: [3600, 7200], earliest: 3300, latest: 7500 }] };
   const res = await runPlan(s4, p4, { concurrency: 1, backoffMs: 1 });

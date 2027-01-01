@@ -1005,6 +1005,54 @@ unchanged). The design's budget (50 ms for 2 500 x 20 000 hits) is **not** met: 
 address parsing in `tiParse`/`scope` and string sanitising (`clean`) of every row. Build runs
 once per run, after the analysis, in the engine worker.
 
+## The Splunk job path: quotas, time-outs and faults (0.1.8 stage A, mock Splunk)
+
+`splunk/ui/tools/bl_scale.mjs` runs a baseline build against the mock Splunk
+(`splunk/ui/test/mock/`) in a child process: a week of the demo's live rows, Splunk's role
+quotas, jobs that scan 30 000 events/s, an export that goes silent until done (as a slow search
+does behind a proxy), and with `--faults` the faults of a bad day: 3 % of dispatches answered
+408 (half after the job was made), 2 % of pages answered 408, 2 % of pages cut mid-body, 0.5 %
+stalled for 30 s, 2 jobs lost after 60 % of their pages, and a 60 s 429 storm (Retry-After: 2)
+20 s in. `--check` compares the kept rows (those whose record time is in their slice's window)
+with the mock's own count. "Before" is the 0.1.7 tree (`--src`), "after" this tree. Node 22, one
+machine, the mock and the client on the same cores.
+
+| Case | Build | Time | Rows fetched (re-sent) | Splunk disk, peak | Client RSS, peak | Jobs left | Kept = expected |
+|---|---|---|---|---|---|---|---|
+| 10M, admin | 0.1.7 | 295 s | 12.38M (19.3 %) | 1 274 MB | 1 338 MB | 0 | (9 999 805) |
+| 10M, admin | 0.1.8 | 114 s | 10.00M (0 %) | 181 MB | 303 MB | 0 | yes |
+| 10M, user (100 MB, 3 searches), faults | 0.1.7 | failed after 31 s: the first 429 (HTTP 429 - ERROR: Search not executed) | - | - | 56 MB | 0 | - |
+| 10M, user, faults | 0.1.8 | 350 s | 10.10M (0.99 %, the 2 lost jobs) | 71 MB | 438 MB | 0 | yes |
+| 50M (5M events, k = 10), admin | 0.1.7 | 1 248 s | 50.76M (1.5 %) | 8 244 MB | 8 844 MB | 0 | (49 998 981) |
+| 50M, admin, faults | 0.1.8 | 747 s | 50.10M (0.2 %, the 2 lost jobs) | 222 MB | 591 MB | 0 | yes |
+
+* **Plan.** 0.1.7 cuts the week into 14-18 slices of about 700 000 rows (3.6M at k = 10), two at
+  a time, with a pad of 3600 s on each side of every slice; the export is cut by the idle
+  proxy, and it falls back to jobs of up to 3.6M rows. 0.1.8 reads the role quota and sizes the
+  slices: 111 848 rows for admin (the 64 MiB hold), 69 905 for a 100 MB user (80 % of the disk
+  over C = 2), 4 jobs at a time for admin; the pad is fetched once per block (no re-sent rows).
+* **408 and 429.** 0.1.7 gives up on the first 429 of a user's job quota. 0.1.8 retries every
+  408 and reset in place (dispatch by its own sid: a lost reply finds the job, never a second
+  one; a page resumes at its first undelivered row), and the 60 s storm costs 6 refused
+  requests (one shared cool-down that grows over every worker, one probe per cool-down) where a
+  per-request Retry-After of 2 s would have cost about 60. The retry budget (60) bounds retries
+  without progress: each completed slice gives one back, so 81 retries over 528 slices pass, and a
+  storm or a Splunk that keeps dropping the searches still fails cleanly.
+* **Memory.** The client holds one slice of text at a time per job: the 50M build peaks at 591 MB
+  RSS (0.1.7: 8.8 GB, pages of 3.6M-row jobs) and 222 MB of the user's Splunk disk (0.1.7: 8.2
+  GB, over any role's quota but admin's).
+* **Leak found on the way.** `sleep()` (rest.js) and `Semaphore.acquire` (context.js) left an
+  abort listener on the build's signal per call; 0.1.7's 50M build reached 2 100 of them (Node
+  warns at 1 500). They now remove it (test: `jobs.test.mjs`, "sleep and Semaphore waits").
+
+Exactness with faults (`splunk/ui/tools/bl_parity.mjs`, 800 000 events, faults on: resets, 408s,
+idle stalls, 2 lost jobs, a max_count of 60 000 so that 9 jobs are truncated and split, a 429
+storm): the canonical report of the baseline built through the job path, tuned and run on the
+same live IR, has the same sha256 as through today's export path and as from the IR file of the
+padded window: `6c42001a...dc46f` all three (165 sessions, 77 anomalies; the job path fetched
+800 007 rows, the export path 812 093). The docker counterpart is step 5e of `splunk/docker/run_e2e.sh`
+(`splunk/docker/RESULTS.md`).
+
 ## Other checks
 
 * **JIT probe** (16 passes over 64K):

@@ -207,3 +207,34 @@ cloud: error 0, failure 0, future_failure 0, warning 1, success 96, not_applicab
 private_victoria: error 0, failure 0, future_failure 0, warning 1, success 94, not_applicable 148, manual_check 0, skipped 1
   WARNING check_hostnames_and_ips (justified in APPINSPECT.md): PRIVATE IP 169.254.169.254 is found in appserver/static/pages/engine.host.mjs:661 File: appserver/static/pages/engine.host.mjs Line Number: 661 | PRIVATE IP 169.254.169.254 is found in appserver/static/pages/webprint.js:1047 File: appserver/static/pages/webprint.js Line Number: 1047 | PRIVATE IP 203
 ```
+
+## Step 5e: the 0.1.8 job path and role quotas (`jobs_e2e.mjs`, Node)
+
+| step | result | facts |
+|---|---|---|
+| J1 job path = export path (kept records, web and extras) | pass | `{"records":78838,"exportRecords":78838,"missing":0,"extra":0,"slices":15,"exportSlices":14,"quota":{"source":"roles","diskMB":10000,"jobs":50,"running":0,"usedMB":2.4,"concurrency":4,"sliceRows":20000},"rowsFetchedJobs":79717,"rowsFetchedExport":82246,"jobsS":13.6,"exportS":17.5,"jobsLeft":0}` |
+| J2 a 700k-row job with max_count: no cap, id accepted, every row once | pass | `{"rows":700000,"resultCount":700000,"sidAccepted":true,"pages":14,"mb":16}` |
+| J3 forced finalize (recorded; D5 = split and re-run) | pass | `{"finalized":true,"resultCount":71162,"cursorTime":"1970-01-01T00:00:00.000+00:00","minKept":1796601606.99,"maxKept":1797206312.995,"eventsFromFloorCursor":100871,"wholeSecondsSuffix":false}` |
+| J4 DELETE frees the job's disk | pass | `{"diskUsageBefore":69632,"listedAfter":false,"usedMBBefore":27.9,"usedMBAfter":27.8}` |
+| J5a admin reads its roles | pass | `{"source":"roles","diskMB":10000,"jobs":50,"cumJobs":200,"srchMaxTime":null}` |
+| J5b wp_plain: its own role's quota (100 MB, 3 searches) | pass | `{"source":"roles","diskMB":100,"jobs":3}` |
+| J5b2 wp_plain reading another role | pass | `{"status":403}` |
+| J5c wp_q1 (1 search, 20 MB): completes with C = 1, the same records, no job left | pass | `{"error":null,"quota":{"source":"roles","diskMB":20,"jobs":1},"concurrency":1,"sliceRows":27262,"slices":5,"records":22625,"missing":0,"extra":0,"warns":[],"jobsLeft":0}` |
+| J5d wp_q1 with C = 2 (over its 1 search): refused or queued, retried, the same records, no job left | pass | `{"error":null,"concurrency":2,"waits":["queued"],"retries":0,"warns":[],"missing":0,"extra":0,"jobsLeft":0}` |
+
+Reading of step 5e (Splunk 10.6 single instance, the local test container):
+
+* J1: the 0.1.8 job path (IR slices as normal jobs with our own sid, sized from the role quota, pad
+  only at block edges) keeps exactly the records of today's export path over the synth week, web and
+  extras, and fetches fewer rows (the pad is fetched once per block instead of once per slice).
+* J2: `max_count` lifts the results cap (700,000 rows in one job, 14 pages of 50,000). Without it
+  Splunk 10.6 kept all 700,000 as well; `makeresults count=700000` alone is capped at `maxresultrows`
+  (50,000) with a WARN, which the client reads as a truncation (split and re-run).
+* J3 (design D5): a finalized job's `cursorTime` reads `1970-01-01T00:00:00` and the kept rows span
+  the whole window, not a time suffix. A remainder fetch `[earliest, cursorTime)` would therefore
+  lose or duplicate rows, so D5 resolves to "split and re-run" (exact), as R15 requires.
+* J5: a user may read its own roles without `list_roles` (wp_plain: 100 MB, 3 searches); reading
+  another role gives 403 (the defaults path). Splunk gives a user the largest value over its roles
+  and the roles they import, so the 1-search test role imports none. With a stale read (C = 2 for a
+  1-search role) Splunk queues the second search (QUEUED) rather than refusing it; the build waits
+  and completes with the same records and no job left.

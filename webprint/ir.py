@@ -2561,7 +2561,7 @@ def export_search(url: str, search: str, earliest, latest, *, auth: str,
 def fetch(url: str, earliest: float, latest: float, out: str | Path, *, auth: str,
           verify: bool = True, slice_s: float = 3600.0, pad: float = 3600.0,
           extras: bool = True, tries: int = 3, macros: dict | None = None,
-          target=None) -> dict:
+          target=None, edge_pad: bool = False) -> dict:
     """Pull the IR of [earliest, latest) through the REST export, one slice at a time (each
     padded by `pad` seconds of _time, the record-time window applied by the readers), with the
     sentinel checked and an incomplete slice retried. Writes <out>/web-<i>.wpir.csv(.gz) and
@@ -2569,7 +2569,13 @@ def fetch(url: str, earliest: float, latest: float, out: str | Path, *, auth: st
     when `macros` is given, the generated definitions inlined.
 
     `target` (a string or list of addresses/CIDRs, or a target.Target): the web slices come from
-    target_web_search (a superset of the target's rows); the extras stay unfiltered."""
+    target_web_search (a superset of the target's rows); the extras stay unfiltered.
+
+    `edge_pad` (the browser's job path, 0.1.8): the pad only at the window's edges. The web
+    events of [earliest - pad, latest + pad) are fetched in consecutive, disjoint _time slices
+    (no event twice), every file keeping the whole window [earliest, latest): the same record set
+    as the browser's edge-padded plan (a superset of the per-slice pad whenever a record lies
+    further than the pad from its event's _time). The extras keep their per-slice pad."""
     from .target import Target
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
@@ -2580,9 +2586,22 @@ def fetch(url: str, earliest: float, latest: float, out: str | Path, *, auth: st
         cidrs = list(target.cidrs)
     kinds = [("web", "webprint_ir_web")] + ([("extras", "webprint_ir_extras")] if extras else [])
     written = []
+    if edge_pad:
+        # the web slices first, over the padded window in disjoint _time ranges
+        lo, hi_all = float(earliest) - pad, float(latest) + pad
+        t, i = lo, 0
+        web = target_web_search(cidrs) if cidrs is not None else "`webprint_ir_web`"
+        if macros is not None:
+            web = expand_macros(web, macros)
+        while t < hi_all:
+            hi = min(hi_all, t + slice_s)
+            written.append(_fetch_one(url, web, t, hi, (float(earliest), float(latest)), out / f"web-{i:05d}.wpir.csv",
+                                      kind="web", macro="webprint_ir_web", auth=auth, verify=verify, tries=tries, cidrs=cidrs))
+            t, i = hi, i + 1
+        kinds = kinds[1:]
     t = float(earliest)
     i = 0
-    while t < latest:
+    while t < latest and kinds:
         hi = min(float(latest), t + slice_s)
         for kind, macro in kinds:
             search = (target_web_search(cidrs) if cidrs is not None and kind == "web"
@@ -2610,6 +2629,26 @@ def fetch(url: str, earliest: float, latest: float, out: str | Path, *, auth: st
         t = hi
         i += 1
     return {"files": written}
+
+
+def _fetch_one(url, search, a, b, window, p: Path, *, kind, macro, auth, verify, tries, cidrs) -> str:
+    """One edge-padded slice: _time [a, b), the file's window the whole block."""
+    for attempt in range(tries):
+        body = b"".join(export_search(url, search, a, b, auth=auth, verify=verify))
+        text = body.decode("utf-8", errors="surrogatepass")
+        if _has_sentinel(text):
+            break
+        time.sleep(min(30, 2 ** attempt))
+    else:
+        raise FetchError(f"{kind} slice {a}-{b}: no sentinel after {tries} tries")
+    meta = {"ir": IR_VERSION, "kind": kind, "window": [window[0], window[1]], "search": macro,
+            "fetched": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+    if cidrs is not None:
+        meta["target"] = cidrs
+    with open(p, "w", encoding="utf-8", errors="surrogatepass", newline="") as fp:
+        fp.write("#wp " + json.dumps(meta, sort_keys=True, separators=(",", ":")) + "\n")
+        fp.write(text)
+    return str(p)
 
 
 def _has_sentinel(text: str) -> bool:
@@ -2745,6 +2784,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--slice", type=float, default=3600.0)
     p.add_argument("--pad", type=float, default=3600.0, help="seconds of _time around each slice (default 3600: one Event Hub body can span an hour)")
     p.add_argument("--no-extras", action="store_true")
+    p.add_argument("--edge-pad", action="store_true",
+                   help="pad only the window's edges: disjoint _time slices of [earliest - pad, latest + pad), "
+                        "each keeping the whole window (the browser's job path, 0.1.8)")
     p.add_argument("--inline-macros", action="store_true",
                    help="send the generated SPL instead of the app's macros")
     p.add_argument("--target-ip", action="append", metavar="IP|CIDR",
@@ -2879,7 +2921,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             auth = "Basic " + base64.b64encode(f"{a.user}:{pw}".encode()).decode()
         res = fetch(a.url, _ts(a.earliest), _ts(a.latest), a.out, auth=auth,
                     verify=not a.insecure, slice_s=a.slice, pad=a.pad, extras=not a.no_extras,
-                    macros=spl() if a.inline_macros else None, target=tgt)
+                    macros=spl() if a.inline_macros else None, target=tgt, edge_pad=a.edge_pad)
         print(json.dumps(res, sort_keys=True))
         return 0
     return 2

@@ -1,10 +1,17 @@
 // SplunkSource (splunk/DESIGN.md sections 6 and 7.1): census → skew → slices, each slice's IR
 // streamed from search/v2/jobs/export, or from a search job when export does not work here.
+//
+// 0.1.8 (design section 6): the IR slices run as normal search jobs (irJobs), paged as bytes with
+// the idle guard; their size and the concurrency come from the user's role quotas (quota.js,
+// read at plan time, cached for 10 minutes); the pad only at block edges (edgePad); baselines
+// run the k probe too; cleanup() deletes every job of the build still alive.
 import { SplunkClient, SplunkError, isTransient } from "./rest.js";
+import { readQuota, jobSizing, quotaFacts, JOBS } from "./quota.js";
 import { irSearch, censusSearch, extrasCensusSearch, skewSearch, parseCensus, parseSkew, padFromSkew, PAD_DEFAULT,
   kProbeSearch, parseKProbe, kOf } from "./spl.js";
 import { makePlan, applyLimit, DEFAULTS } from "./plan.js";
 import { readAll } from "./gunzip.js";
+import { sleep } from "./rest.js";
 
 /** The most a small search (census, skew, k probe) may return (O13): a census is a few KB a day */
 export const SMALL_MAX = 16 * 2 ** 20;
@@ -39,6 +46,25 @@ export class SplunkSource {
     // (or the k measured from an earlier fetch), so the default baseline sample is unchanged
     this.probeK = o.probeK !== false;
     this.rowsPerEvent = 1;
+    // the job path (0.1.8): IR slices as normal jobs (the IR search ends in table | append, so
+    // export sends nothing until the search is done and an idle-cutting proxy drops it)
+    this.irJobs = o.irJobs !== false;
+    this.edgePad = o.edgePad !== false;
+    this.minSlice = o.minSlice ?? 10;
+    // the quota: read from the role endpoints (o.quota: a fixed record, tests; false: no read,
+    // the "user" defaults); cached per source for quotaCacheMs
+    this.quotaOpt = o.quota ?? null;
+    this.quotaCacheMs = o.quotaCacheMs ?? JOBS.QUOTA_CACHE_S * 1000;
+    this.quota = null;
+    // bytes of a row as sent and as held on the search head's disk (measured after the first
+    // slice; the next plan sizes its slices with them)
+    this.bytesPerRow = o.bytesPerRow ?? null;
+    this.diskBytesPerRow = o.diskBytesPerRow ?? null;
+    this.rowsPerSec = null;
+    this.jobTtl = o.jobTtl ?? JOBS.JOB_TTL_S;
+    this.jobAutoCancel = o.jobAutoCancel ?? JOBS.JOB_AUTO_CANCEL_S;
+    this.nonce = null;
+    this.seq = 0;
     this.log = o.log || (() => {});
     this.fallbackReason = null;
   }
@@ -49,10 +75,52 @@ export class SplunkSource {
       try {
         return dec.decode(await readAll(await this.client.exportCsv(search, { earliest, latest, signal }), { max: SMALL_MAX }));
       } catch (e) {
+        // R21: a reporting search sends nothing until it is done, so a 25 s idle trip is expected
+        // on big windows: this search runs as a job at once (not a retry, not a fault), the
+        // aborted export is closed (Splunk cancels it); the session stays on export
+        if (e?.code === "idle" && e?.name !== "AbortError") {
+          this.client._wait("queued", this.client.idleMs);
+          return dec.decode(await readAll(this.client.jobCsv(search, { earliest, latest, signal }), { max: SMALL_MAX }));
+        }
         if (!this._fallback(e)) throw e;
       }
     }
     return dec.decode(await readAll(this.client.jobCsv(search, { earliest, latest, signal }), { max: SMALL_MAX }));
+  }
+
+  /** The role quota (cached; refresh: read again). Never throws except for an abort. */
+  async readQuota({ signal = null, refresh = false } = {}) {
+    if (this.quotaOpt && typeof this.quotaOpt === "object") return (this.quota = { ...this.quotaOpt });
+    if (this.quotaOpt === false) return (this.quota = { source: "user_default", diskMB: JOBS.QUOTA_USER.disk_mb, jobs: JOBS.QUOTA_USER.jobs, cumJobs: null, srchMaxTime: null, running: 0, usedMB: 0, readAt: Date.now() });
+    if (!refresh && this.quota && Date.now() - this.quota.readAt < this.quotaCacheMs) return this.quota;
+    this.quota = await readQuota(this.client, { signal });
+    return this.quota;
+  }
+
+  /** slice options of a plan from the quota: {sliceRows, concurrency, maxCount} (jobs only) */
+  jobSizing(req, quota) {
+    const base = this.planOpts.sliceRows ?? (req.purpose === "live" ? DEFAULTS.liveSliceRows : DEFAULTS.sliceRows);
+    if (!this.irJobs) return { sliceRows: base, concurrency: 2, maxCount: null };
+    return jobSizing(quota, { purpose: req.purpose, baseRows: base, bytesPerRow: this.bytesPerRow, diskBytesPerRow: this.diskBytesPerRow, rowsPerSec: this.rowsPerSec });
+  }
+
+  /** A new build: a fresh random sid nonce (never a hash of plan inputs, R19) and retry budget. */
+  /** a slice completed: its progress refunds one retry of the build's budget (R18) */
+  sliceDone() { this.client.refund?.(1); }
+
+  beginBuild() {
+    const b = new Uint8Array(4);
+    (globalThis.crypto?.getRandomValues ? globalThis.crypto.getRandomValues(b) : b.forEach((_, i) => { b[i] = Math.floor(Math.random() * 256); }));
+    this.nonce = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+    this.seq = 0;
+    this.client.resetBudget?.();
+  }
+
+  /** Delete every job of this source still alive (cancel, failure, watchdog stop). */
+  async cleanup({ capMs = 10000 } = {}) {
+    // only this build's jobs: the client is shared (a live run and a baseline, context jobs)
+    if (!this.nonce) return 0;
+    return this.client.cleanupJobs?.({ capMs, prefix: `webprint_ir_${this.nonce}_` }) ?? 0;
   }
 
   // export failed in a way jobs may not: switch for the rest of the session
@@ -88,8 +156,9 @@ export class SplunkSource {
     return parseKProbe(await this._small(kProbeSearch(this.macros), { earliest, latest, signal }));
   }
 
-  /** whether plan() runs the k probe for `req` (never for a baseline) */
-  static probes(req, probeK = true) { return !!probeK && req?.purpose !== "baseline"; }
+  /** whether plan() runs the k probe for `req` (0.1.8: baselines too; a k of 10 would
+   * otherwise fetch ten times the planned rows) */
+  static probes(req, probeK = true) { return !!probeK; }
 
   /** The searches plan() runs for `req` (the progress total) */
   static planSearches(req, { probeK = true } = {}) {
@@ -103,6 +172,8 @@ export class SplunkSource {
   async plan(req, { signal, onSearch = null } = {}) {
     const target = Array.isArray(req.target) && req.target.length ? req.target : null;
     if (target && req.purpose === "baseline") throw new Error("a baseline takes no target");
+    // the quota first (REST, not a search): the slice size and the concurrency of the plan
+    const quota = this.irJobs ? await this.readQuota({ signal, refresh: !!req.refreshQuota }) : null;
     let kp = null;
     if (SplunkSource.probes(req, this.probeK)) {
       try { kp = await this.kProbe(req.earliest, req.latest, signal); } catch (e) {
@@ -111,7 +182,10 @@ export class SplunkSource {
       }
       onSearch?.();
     }
-    const census = await this.census(req.earliest, req.latest, signal, target);
+    const pad0 = this.padOverride ?? PAD_DEFAULT;
+    // with the pad at the block edges the census covers the pad hours too (their slices are
+    // sized from it); the blocks are still chosen inside [earliest, latest) only
+    const census = await this.census(this.edgePad ? req.earliest - pad0 : req.earliest, this.edgePad ? req.latest + pad0 : req.latest, signal, target);
     onSearch?.();
     // The skew search samples 5 000 events; the docker run found its extremes (1 069 s) far
     // below the true spread of one Event Hub body (3 542 s), and a pad below the spread drops
@@ -121,8 +195,16 @@ export class SplunkSource {
     onSearch?.();
     const pad = this.padOverride ?? PAD_DEFAULT;
     const k = kp && !kp.error && kp.events > 0 ? kp.k : this.rowsPerEvent;
-    const plan = makePlan(req, { ...this.planOpts, census, pad, rowsPerEvent: k, source: "splunk" });
+    const sizing = this.jobSizing(req, quota);
+    const plan = makePlan(req, { ...this.planOpts, census, pad, rowsPerEvent: k, source: "splunk",
+      ...(this.irJobs ? { sliceRows: sizing.sliceRows, minSlice: this.minSlice } : {}), ...(this.edgePad ? { edgePad: true } : {}) });
     plan.census = census;
+    // additive: the job path of the plan (numbers and fixed words only; no role or user name)
+    if (this.irJobs) {
+      plan.quota = quotaFacts(quota, sizing);
+      plan.concurrency = sizing.concurrency;
+      plan.maxCount = sizing.maxCount;
+    }
     if (kp) plan.kProbe = kp;
     // a targeted plan fetches every extra-source event of the window (T4): count them, so the
     // estimate does not look cheap on a tenant whose Graph or Key Vault logs are large. A full
@@ -143,9 +225,10 @@ export class SplunkSource {
     return plan;
   }
 
-  async open(slice, signal, { attempt = 0 } = {}) {
+  async open(slice, signal, { attempt = 0, plan = null } = {}) {
     const search = irSearch(slice.kind, this.macros, { target: slice.kind === "web" ? slice.target || null : null, cisa: this.cisa, marks: this.marks });
     const range = { earliest: slice.earliest, latest: slice.latest, signal };
+    if (this.irJobs) return this._openJob(search, slice, range, attempt);
     if (this.mode === "export") {
       try {
         return await this.client.exportCsv(search, range);
@@ -155,6 +238,51 @@ export class SplunkSource {
     }
     // progress v2: the job's dispatch state and result pages (collect.js sets the hooks per run)
     return this.client.jobCsv(search, { ...range, onProgress: (j) => this.onJob?.(slice, j), onPage: (p) => this.onPage?.(slice, p) });
+  }
+
+  /** one IR slice as a normal job, paged as bytes (design 6.3-6.4); a disk-quota refusal waits
+   * for our own jobs to be deleted, re-reads the quota and fails clearly when the disk is used
+   * by other searches (R17) */
+  async _openJob(search, slice, range, attempt) {
+    if (!this.nonce) this.beginBuild();
+    const seq = ++this.seq;
+    const maxCount = this.plannedMaxCount ?? null;
+    for (let tries = 0; ; tries++) {
+      const sid = `webprint_ir_${this.nonce}_${seq}_${attempt}${tries ? `_${tries}` : ""}`;
+      const st = this.client.jobStream(search, { ...range, sid, ttl: this.jobTtl, autoCancel: this.jobAutoCancel, maxCount,
+        onProgress: (j) => this.onJob?.(slice, j), onPage: (p) => this.onPage?.(slice, p) });
+      // the job is dispatched in the stream's start(): a refusal shows at the first read
+      const reader = st.getReader();
+      let first;
+      try { first = await reader.read(); } catch (e) {
+        if (e?.code !== "disk_quota" || tries >= 2) throw e;
+        await this._diskWait(range.signal, e);
+        continue;
+      }
+      let pending = first;
+      return new ReadableStream({
+        async pull(c) {
+          const r = pending ?? await reader.read();
+          pending = null;
+          if (r.done) c.close(); else c.enqueue(r.value);
+        },
+        cancel(reason) { return reader.cancel(reason); },
+      });
+    }
+  }
+
+  async _diskWait(signal, err) {
+    // our own jobs hold disk until DELETE: wait (at most 2 minutes) for the others to finish
+    const t0 = Date.now();
+    const ours = () => [...this.client.jobs].filter((s) => s.startsWith(`webprint_ir_${this.nonce}_`)).length;
+    while (ours() > 0 && Date.now() - t0 < 120000) await sleep(500, signal);
+    const q = await this.readQuota({ signal, refresh: true });
+    const free = Math.max(0, q.diskMB - (q.usedMB || 0)) * 2 ** 20 * JOBS.QUOTA_FILL;
+    const need = JOBS.MIN_SLICE_ROWS * (this.diskBytesPerRow || JOBS.DISK_BYTES_PER_ROW_DEFAULT);
+    if (free < need) {
+      throw new SplunkError(`Your Splunk search disk quota (${Math.round(q.diskMB)} MB) is used by other searches; free it or ask an admin`,
+        { code: "disk_quota_full" });
+    }
   }
 
   onIncomplete(slice, attempt) {
@@ -168,9 +296,17 @@ export class SplunkSource {
     return this._fallback(err) || isTransient(err);
   }
 
-  /** Re-estimate after the first slice (rows per census event, section 6.4). */
-  measured(rows, events) {
+  /** Re-estimate after the first slice (rows per census event, section 6.4); the bytes of a
+   * row as Splunk sends it and the job's rate size the next plan's slices. */
+  measured(rows, events, bytes = 0, seconds = 0) {
     if (events > 0) this.rowsPerEvent = kOf(rows, events);
+    if (rows > 1000 && bytes > 0) {
+      this.bytesPerRow = Math.round(bytes / rows);
+      // the result file on the search head holds about what is sent (CSV; a little more for
+      // the job's own fields): the disk estimate takes the larger of the two
+      this.diskBytesPerRow = Math.max(this.bytesPerRow, JOBS.DISK_BYTES_PER_ROW_DEFAULT);
+    }
+    if (rows > 1000 && seconds > 0) this.rowsPerSec = rows / seconds;
     return this.rowsPerEvent;
   }
 }

@@ -1,6 +1,6 @@
 // The memory guard in Chromium (splunk/PERFORMANCE.md "Memory guard") on the UI spec page inside
 // a mock Splunk Web ($C set, ?source=splunk): the test server answers splunkd's export endpoint
-// with a census of Event Hub EVENTS that each hold k > 1 records (the k probe measures them).
+// (and the search jobs the IR slices run as) with a census of Event Hub EVENTS that each hold k > 1 records (the k probe measures them).
 //  1. Analyse one IP without a baseline on an over-limit window: the choices without "Analyse one
 //     IP", the k-adjusted row count, nothing fetched.
 //  2. Analyse on an over-limit window: the probe ran before the census; the choices (Split into
@@ -33,7 +33,29 @@ function splunkd(mock, HEADER, SENTINEL) {
     const form = Object.fromEntries(new URLSearchParams(body));
     const m = /^\/en-US\/splunkd\/__raw\/servicesNS\/[^/]+\/webprint\/(.*)$/.exec(url.pathname);
     const rel = m ? m[1] : url.pathname;
-    if (rel !== "search/v2/jobs/export" || req.method !== "POST") { res.writeHead(404, { "content-type": "text/plain" }).end("not found"); return true; }
+    const json = (code, o) => { res.writeHead(code, { "content-type": "application/json" }).end(JSON.stringify(o)); return true; };
+    // the IR slices run as search jobs (0.1.8): POST search/jobs with our sid, the status, CSV
+    // pages of the results, DELETE; the job's rows are made at dispatch (the mock holds them)
+    mock.jobs ??= new Map();
+    // the role quota (an admin's: the slices' max_count is far above the 400 000 rows of step 3)
+    if (rel === "authentication/current-context") return json(200, { entry: [{ content: { username: "analyst", roles: ["admin"] } }] });
+    if (rel === "authorization/roles/admin") return json(200, { entry: [{ name: "admin", content: { srchDiskQuota: 10000, srchJobsQuota: 50, imported_roles: [] } }] });
+    if (/\/servicesNS\/[^/]+\/-\/search\/jobs$/.test(rel)) return json(200, { entry: [] });
+    const jm = /^search\/(?:v2\/)?jobs\/([^/]+)(\/results|\/control)?$/.exec(rel);
+    if (jm && jm[1] !== "export") {
+      const j = mock.jobs.get(decodeURIComponent(jm[1]));
+      if (!j) return json(404, { messages: [{ type: "FATAL", text: "Unknown sid." }] });
+      if (req.method === "DELETE") { mock.jobs.delete(j.sid); return json(200, {}); }
+      if (jm[2] === "/control") return json(200, {});
+      if (jm[2] === "/results") {
+        const off = Number(url.searchParams.get("offset") || 0), n = Number(url.searchParams.get("count") || 50000);
+        res.writeHead(200, { "content-type": "text/csv" }).end([j.header, ...j.rows.slice(off, off + n)].join("\n") + "\n");
+        return true;
+      }
+      return json(200, { entry: [{ content: { sid: j.sid, dispatchState: "DONE", isDone: true, isFailed: false, isFinalized: false, resultCount: j.rows.length, doneProgress: 1, messages: [] } }] });
+    }
+    const isJob = rel === "search/jobs" && req.method === "POST";
+    if (!isJob && (rel !== "search/v2/jobs/export" || req.method !== "POST")) { res.writeHead(404, { "content-type": "text/plain" }).end("not found"); return true; }
     const q = form.search || "";
     mock.searches.push(q);
     const a = Math.floor(Number(form.earliest_time) / 3600) * 3600, b = Math.ceil(Number(form.latest_time) / 3600) * 3600;
@@ -51,6 +73,13 @@ function splunkd(mock, HEADER, SENTINEL) {
       for (let i = 0; i < n; i++) lines.push(row(i, cat));
       lines.push(SENTINEL + ",".repeat(HEADER.length - 1));
       text = lines.join("\n") + "\n";
+    }
+    if (isJob) {
+      const sid = form.id || `mock_${mock.jobs.size + 1}`;
+      const [header, ...rows] = text.replace(/\n$/, "").split("\n");
+      const cap = Number(form.max_count) > 0 ? Number(form.max_count) : 500000;    // Splunk keeps at most max_count
+      mock.jobs.set(sid, { sid, header, rows: rows.slice(0, cap) });
+      return json(201, { sid });
     }
     res.writeHead(200, { "content-type": "text/csv" }).end(text);
     return true;

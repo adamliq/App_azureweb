@@ -112,7 +112,7 @@ test("runPlan onOrdered: results in key order, a failure wakes every waiting wor
   assert.equal(n, 5);
   const bad = { open: async (s) => { await sleep(s.id === "s0" ? 30 : 1); if (s.id === "s0") throw new TypeError("boom"); return bytesStream(empty); } };
   await assert.rejects(runPlan(bad, { slices: slices.map((s) => ({ ...s, kind: "web", window: [0, 1], earliest: 0, latest: 1 })) },
-    { concurrency: 2, tries: 1, onOrdered: async () => {}, wait: () => true }), /boom/);
+    { concurrency: 2, tries: 1, sliceRetries: 0, onOrdered: async () => {}, wait: () => true }), /boom/);
 });
 
 test("live plans slice by liveSliceRows (100 000 rows); a baseline keeps sliceRows", () => {

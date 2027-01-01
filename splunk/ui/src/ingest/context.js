@@ -26,12 +26,14 @@ export class Semaphore {
     if (signal?.aborted) throw signal.reason ?? new DOMException("aborted", "AbortError");
     if (this.used < this.n) { this.used++; this.peak = Math.max(this.peak, this.used); return () => this._release(); }
     return new Promise((resolve, reject) => {
-      const w = { go: () => { this.used++; this.peak = Math.max(this.peak, this.used); resolve(() => this._release()); } };
-      this.waiting.push(w);
-      signal?.addEventListener("abort", () => {
+      const onAbort = () => {
         const i = this.waiting.indexOf(w);
         if (i >= 0) { this.waiting.splice(i, 1); reject(signal.reason ?? new DOMException("aborted", "AbortError")); }
-      }, { once: true });
+      };
+      // the listener goes once the slot is given (a build's signal sees one wait per slice)
+      const w = { go: () => { signal?.removeEventListener?.("abort", onAbort); this.used++; this.peak = Math.max(this.peak, this.used); resolve(() => this._release()); } };
+      this.waiting.push(w);
+      signal?.addEventListener("abort", onAbort, { once: true });
     });
   }
   _release() { this.used--; const w = this.waiting.shift(); if (w) w.go(); }

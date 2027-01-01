@@ -304,7 +304,7 @@ function fakeSplunk() {
 
 test("SplunkSource: targeted census and web search, unfiltered extras, target on web slices", async () => {
   const f = fakeSplunk();
-  const src = new SplunkSource({ client: f.client });
+  const src = new SplunkSource({ irJobs: false, edgePad: false, client: f.client });
   const cidrs = ["203.0.113.150/32"];
   const got = await collect(src, { earliest: T0, latest: T0 + 7200, target: cidrs }, { purpose: "live" });
   assert.deepEqual(got.plan.target, cidrs);
@@ -322,7 +322,7 @@ test("SplunkSource: targeted census and web search, unfiltered extras, target on
   assert.equal(got.plan.extrasEvents, 15);
   // untargeted plans are unchanged
   const g = fakeSplunk();
-  const plain = await collect(new SplunkSource({ client: g.client }), { earliest: T0, latest: T0 + 7200 }, { purpose: "live" });
+  const plain = await collect(new SplunkSource({ irJobs: false, edgePad: false, client: g.client }), { earliest: T0, latest: T0 + 7200 }, { purpose: "live" });
   assert.equal(plain.plan.target, undefined);
   assert.ok(g.searches.every((s) => !/TERM|cidrmatch|tstats count where/.test(s)));
   // a full live window counts its extras too (inside its census; shown apart, PERFORMANCE.md "Memory guard")

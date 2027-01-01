@@ -661,6 +661,42 @@ T-MEM goldens (`test/fixtures/mem_ceiling.json`) were regenerated: the flood cas
 at 0.1.6 (checked on the 0.1.6 tree with the 0.1.6 bench IR), so it is older than 0.1.7 and is
 not a 0.1.7 regression; it is left for a separate fix.
 
+## 0.1.8 stage A: the Splunk job path (2027-01-01)
+
+The fetch changes how rows come from Splunk, never which records the engine gets. File inputs
+never touch it, so the demo, the goldens and `test_js_parity` are unchanged by construction.
+
+* **Edge pad (design 4.5, R3).** A Splunk plan now pads only at the edges of each block: the
+  events of `[a - pad, b + pad)` are fetched in consecutive, disjoint `_time` slices, each keeping
+  the records whose record time is in the block `[a, b)`. The kept set is that of one fetch of
+  `[a - pad, b + pad)` with window `[a, b)`. It equals today's per-slice-padded set whenever a
+  record lies within the pad of its event's `_time` (the pad is 3600 s; docker step 5e J1 finds
+  the two sets equal on the synth week), and is a superset otherwise (records near an internal slice boundary are no
+  longer lost). No event is fetched twice, so no record is kept twice.
+* **Python `ir fetch`.** Its default is unchanged (slices of `--slice` seconds, each padded). The
+  new `--edge-pad` flag (`fetch(edge_pad=True)`) fetches the web IR the browser's way: disjoint
+  `_time` slices of `[earliest - pad, latest + pad)`, every file keeping the whole window, so a
+  CLI fetch holds the same record set as the browser's job path. The extras keep their per-slice
+  pad in both (a record is kept by exactly one slice's window either way).
+* **Finalized and truncated jobs (D5, R13, R15).** A job Splunk finalized (disk quota, time limit)
+  or one that reached its `max_count` is deleted and its `_time` range halved and run again; its
+  rows never reach the engine. Docker Splunk 10.6 shows why no remainder fetch is used: after a
+  forced finalize, `cursorTime` reads `1970-01-01T00:00:00` and the kept rows are not a time
+  suffix (`splunk/docker/RESULTS.md`, step 5e J3).
+* **Rows per completed unit (R14).** A slice's rows go to the engine only after its last page;
+  a slice that is retried or re-queued drops what it had delivered, and page resume happens only
+  inside one job. Tests: `splunk/ui/test/jobs.test.mjs` (a job lost after 60 % of its pages, 0
+  duplicates; truncation; resets; 408s; a 429 storm; ttl expiry), the mock gate
+  `tools/bl_parity.mjs` (the canonical report of a baseline built through the faulty job path
+  equals the export path's and the file path's), and docker step 5e J1 (the job path's records
+  equal the export path's over the synth week, web and extras).
+
+| Check | Where | Result |
+|---|---|---|
+| Edge-padded slices: disjoint, cover `[a - pad, b + pad)`, a superset of padded slices when the lag exceeds the pad, no duplicates | `splunk/ui/test/jobs.test.mjs` (edge pad), `tests/test_ir.py::test_fetch_edge_pad_disjoint_time_slices_keep_the_whole_window` | pass |
+| The job path's records = the export path's (synth week, web and extras, docker Splunk 10.6) | `splunk/docker/jobs_e2e.mjs` J1 | pass |
+| Report sha: job path with faults = export path = file path (800 000 events; `splunk/PERFORMANCE.md`) | `splunk/ui/tools/bl_parity.mjs` | pass |
+
 ## How to re-run
 
 ```

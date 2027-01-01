@@ -181,6 +181,20 @@ export function makePlan(req, ctx) {
   const slices = [];
   let estRows = 0;
   for (const [a, b] of sel.blocks) {
+    if (o.edgePad) {
+      // 0.1.8 (P4, design 4.5, R3): the pad only at the block's edges. The block's events
+      // [a - pad, b + pad) are cut in consecutive, disjoint _time ranges (no event is fetched
+      // twice); every slice keeps the rows whose record time is in the block [a, b). The kept
+      // set is a single fetch of [a - pad, b + pad) with window [a, b): today's set whenever a
+      // record lies within the pad of its event's _time, a superset otherwise.
+      for (const w of sliceWindows(census, a - pad, b + pad, o)) {
+        slices.push({ id: `web-${String(slices.length).padStart(5, "0")}`, kind: "web",
+          earliest: w.window[0], latest: w.window[1], window: [a, b], estRows: w.estRows, edgePad: true,
+          ...(target ? { target } : {}) });
+      }
+      estRows += rowsIn(census, a, b, o.rowsPerEvent);
+      continue;
+    }
     for (const w of sliceWindows(census, a, b, o)) {
       slices.push({ id: `web-${String(slices.length).padStart(5, "0")}`, kind: "web",
         earliest: w.window[0] - pad, latest: w.window[1] + pad, window: w.window, estRows: w.estRows,
@@ -188,6 +202,7 @@ export function makePlan(req, ctx) {
       estRows += w.estRows;
     }
   }
+  estRows = Math.round(estRows);
   if (req.extras) {
     let n = 0;
     for (const [a, b] of sel.blocks) {
@@ -203,15 +218,16 @@ export function makePlan(req, ctx) {
   let fetchEstRows = 0;
   for (const sl of slices) {
     const w = sl.window[1] - sl.window[0];
-    if (sl.kind === "web" && w > 0) fetchEstRows += sl.estRows * (sl.latest - sl.earliest) / w;
+    if (sl.kind === "web" && sl.edgePad) fetchEstRows += sl.estRows;
+    else if (sl.kind === "web" && w > 0) fetchEstRows += sl.estRows * (sl.latest - sl.earliest) / w;
   }
   const key = JSON.stringify([purpose, earliest, latest, budgetRows === Infinity ? null : budgetRows,
-    !!req.extras, pad, o.sliceRows, o.blockHours, o.idleGap, o.seed, o.rowsPerEvent, census,
+    !!req.extras, pad, o.sliceRows, o.blockHours, o.idleGap, o.seed, o.rowsPerEvent, census, ...(o.edgePad ? ["edge"] : []),
     ...(target ? [target] : [])]);
   return {
     id: `${purpose}-${fnv1a(key)}`, purpose, window: [earliest, latest], pad, slices, estRows,
     sampled: sel.sampled, ...(sel.sampled ? { blocks: sel.blocks } : {}),
-    ...(sel.overBudget ? { overBudget: true } : {}), source: o.source || null,
+    ...(sel.overBudget ? { overBudget: true } : {}), source: o.source || null, ...(o.edgePad ? { edgePad: true } : {}),
     ...(target ? { target } : {}),
     // additive (the id and the slices do not depend on them): the rows per event used, the
     // padded fetch estimate and the live limit
