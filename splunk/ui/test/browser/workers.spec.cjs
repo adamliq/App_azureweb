@@ -108,7 +108,7 @@ test("Workers: the AGW demo, the table, filters, pivots, CISA note, KQL bytes eq
     await page.click("#tab-overview");
     await page.waitForSelector('[data-testid="ov-artex"]');
     assert.match(await page.textContent('[data-testid="ov-artex"]'), new RegExp(`Worker IDs: ${report.artex.workers.length}`));
-    assert.match(await page.textContent('[data-testid="coverage-agw"]'), /AGWAccessLogs.*join rate.*Detection: matches were not blocked.*whole seconds/s);
+    assert.match(await page.textContent('[data-testid="coverage-agw-lines"]'), /AGWAccessLogs.*join rate.*Detection: matches were not blocked.*whole seconds/s);
     assert.match(await page.textContent('[data-testid="coverage-smb"]'), /not readable: gap/);
 
     // the Workers tab after Campaigns

@@ -113,9 +113,10 @@ test("Threat IPs: keyboard, tiles, table sort and filters, a row opens Investiga
   const browser = await launch();
   try {
     const { page, errors } = await openUi(browser, srv);
-    // keyboard: from the Campaigns tab, ArrowRight selects Threat IPs
-    await page.click("#tab-campaigns");
-    await page.focus("#tab-campaigns");
+    // keyboard: from the Workers tab (0.1.7, intentional: Workers now sits between Campaigns and
+    // Threat IPs), ArrowRight selects Threat IPs
+    await page.click("#tab-workers");
+    await page.focus("#tab-workers");
     await page.keyboard.press("ArrowRight");
     await page.waitForFunction(() => document.querySelector("#tab-ips")?.getAttribute("aria-selected") === "true");
     // focus follows the selection (roving tabindex); wait for it rather than sampling once

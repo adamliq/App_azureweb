@@ -22,6 +22,9 @@ import { hasAllowlist, markOf, alMode, alPasses, allowlistInfo, allowlistOf, all
 import { normFilter, hasClientFilter, IPF, CISA_BITS, G_ES, G_LAYERS, G_VERDICTS, G_TYPES, G_TIERS, G_EXEC, G_OUTCOMES, G_AI, G_BASELINE,
   SIG_BITS, SIG_OTHER, RES_PER_IP } from "./graphfilter.js";
 
+/** parse_stats as a plain object: an engine run keeps it as a Map (canonical key order), a
+ * Python report as an object */
+const statsObj = (v) => (v instanceof Map ? Object.fromEntries(v) : v && typeof v === "object" ? v : {});
 const cmpStr = (a, b) => (a < b ? -1 : a > b ? 1 : 0);   // code-point order, as Python sorts
 const num = (x) => (typeof x === "number" && Number.isFinite(x) ? x : null);
 const VERDICT_RANK = { likely_malicious: 3, suspicious: 2, benign: 1 };
@@ -170,7 +173,7 @@ export class ReportModel {
         full_chain: camps.filter((c) => c.kill_chain?.full_chain).length,
         full_chain_inferred: camps.filter((c) => c.kill_chain?.full_chain_inferred).length },
       emerging: (r.emerging || []).length, vanished: (r.vanished || []).length,
-      sources: r.sources || {}, parse_stats: r.parse_stats || {}, score_distribution: r.score_distribution || null,
+      sources: r.sources || {}, parse_stats: statsObj(r.parse_stats), score_distribution: r.score_distribution || null,
       enrichment: r.enrichment ?? null, layers: r.patterns?.layers || [], library_version: r.patterns?.library_version || null,
       hasResults: Array.isArray(r.results) && r.results.length > 0,
       target: r.target && typeof r.target === "object" ? r.target : null,
@@ -247,7 +250,8 @@ export class ReportModel {
     heatEnt.forEach((e, i) => kinds.forEach((s, j) => { const c = e.kinds.get(s) || 0; if (c) cells.push([i, j, c]); }));
     const sources = {};
     // records parsed per source (parse_stats), else the report's per-source count
-    for (const s of [...TABLES.web_sources, ...TABLES.extra_sources]) sources[s] = num(this.r.parse_stats?.[s]) ?? num(this.r.sources?.[s]) ?? 0;
+    const ps = statsObj(this.r.parse_stats);
+    for (const s of [...TABLES.web_sources, ...TABLES.extra_sources]) sources[s] = num(ps[s]) ?? num(this.r.sources?.[s]) ?? 0;
     return { hist, timeline, topEntities, heatmap: { entities: heatEnt.map((e) => e.entity), kinds, cells }, sources,
       thresholds: this.r.thresholds || {} };
   }

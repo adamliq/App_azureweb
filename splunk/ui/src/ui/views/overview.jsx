@@ -237,7 +237,7 @@ export function OverviewView() {
             </span>); })}
           <span class="wp-pill warn" title={SMB_GAP} data-testid="coverage-smb">SMB share names <b>not readable: gap</b></span>
         </div>
-        {agwCoverage(run.sources, run.parse_stats).length > 0 && <ul class="wp-small" data-testid="coverage-agw" style={{ margin: "8px 0 0 18px", padding: 0 }}>
+        {agwCoverage(run.sources, run.parse_stats).length > 0 && <ul class="wp-small" data-testid="coverage-agw-lines" style={{ margin: "8px 0 0 18px", padding: 0 }}>
           {agwCoverage(run.sources, run.parse_stats).map((x) => <li key={x}>{x}</li>)}</ul>}
         {run.classify?.fields && <div class="wp-small" style={{ marginTop: "8px" }} data-testid="coverage-fields">
           Field completeness (share of requests): {Object.entries(run.classify.fields).map(([k, v]) => `${FIELD_LABEL[k] || k} ${fmtNum(100 * v, 0)}%`).join(", ")}.</div>}

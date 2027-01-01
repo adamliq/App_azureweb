@@ -256,3 +256,12 @@ test("Source coverage wording, AGW lines, Workers sources line, campaign text, s
   const ids = TABS.map(([k]) => k);
   assert.equal(ids[ids.indexOf("campaigns") + 1], "workers", "Workers comes after Campaigns");
 });
+
+test("engine runs keep parse_stats as a Map: the summary and Source coverage read it as an object", { skip: !have }, () => {
+  const r = load(AGW);
+  const m = new ReportModel({ ...r, parse_stats: new Map(Object.entries(r.parse_stats)) }, { runId: "run-1", label: "agw", source: "engine", readOnly: false });
+  const s = m.summary();
+  assert.equal(s.parse_stats.agwf, r.parse_stats.agwf);
+  assert.equal(s.parse_stats.agw_join, r.parse_stats.agw_join);
+  assert.equal(m.overview().sources.agwf, r.parse_stats.agwf);
+});

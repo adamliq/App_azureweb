@@ -544,6 +544,6 @@ export const WORKERS_EMPTY = "No worker-ID-like tokens in the ingested fields.";
 export const KQL_WHATS = [["all", "Everything"], ["hifi", "High-fidelity IPs"], ["threats", "Threat IPs (attack tier medium or high)"], ["workers", "Worker IDs"], ["names", "Self-naming tokens"]];
 export const KQL_TABLES = [["all", "All tables"], ["web", "Web gateways (AGW, Front Door, APIM, App Service)"], ["agw", "Application Gateway"], ["afd", "Front Door"], ["apim", "API Management"],
   ["app", "App Service"], ["host", "Defender (host)"], ["identity", "Entra audit"], ["kv", "Key Vault"], ["aks", "AKS audit"], ["dns", "DNS"], ["smb", "SMB (gap check)"]];
-export const KQL_LOOKBACKS = [["run", "The run window (plus and minus a day)"], ["7d", "7 days before the run's end"], ["14d", "14 days"], ["30d", "30 days"]];
+export const KQL_LOOKBACKS = [["run", "Run window \u00b1 1 day"], ["7d", "7 days to the run's end"], ["14d", "14 days"], ["30d", "30 days"]];
 export const KQL_NOTE = "Hunting queries for Microsoft Sentinel / Log Analytics: they read data and change nothing; the analysis stays in Splunk. Only validated addresses, IDs and tokens enter a query.";
 export const kqlToast = (n) => `KQL file with ${n} ${n === 1 ? "query" : "queries"}`;
