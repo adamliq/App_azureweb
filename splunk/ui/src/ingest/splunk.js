@@ -28,6 +28,8 @@ export class SplunkSource {
     this.mode = o.mode || "export";
     this.padOverride = o.padOverride ?? null;
     this.cisa = o.cisa !== false;
+    // the marks-only sources (AKS audit, DNS): read only when Settings turns them on (R41)
+    this.marks = o.marks === true;
     // sliceRows unset: the plan's default for its purpose (DEFAULTS.sliceRows, liveSliceRows live)
     this.planOpts = { ...(o.sliceRows ? { sliceRows: o.sliceRows } : {}), blockHours: o.blockHours ?? DEFAULTS.blockHours,
                       idleGap: o.idleGap ?? DEFAULTS.idleGap, seed: o.seed ?? DEFAULTS.seed,
@@ -127,7 +129,7 @@ export class SplunkSource {
     // live window counts them too (they are inside its census; shown apart in the estimate).
     if (req.extras && (target || req.purpose === "live")) {
       const a = Math.floor(req.earliest / 3600) * 3600, b = Math.ceil(req.latest / 3600) * 3600;
-      const xc = parseCensus(await this._small(extrasCensusSearch(this.macros), { earliest: a, latest: b, signal }));
+      const xc = parseCensus(await this._small(extrasCensusSearch(this.macros, { marks: this.marks }), { earliest: a, latest: b, signal }));
       plan.extrasEvents = xc.reduce((n, [, c]) => n + c, 0);
       plan.extrasEstRows = Math.round(plan.extrasEvents * k);
       onSearch?.();
@@ -142,7 +144,7 @@ export class SplunkSource {
   }
 
   async open(slice, signal, { attempt = 0 } = {}) {
-    const search = irSearch(slice.kind, this.macros, { target: slice.kind === "web" ? slice.target || null : null, cisa: this.cisa });
+    const search = irSearch(slice.kind, this.macros, { target: slice.kind === "web" ? slice.target || null : null, cisa: this.cisa, marks: this.marks });
     const range = { earliest: slice.earliest, latest: slice.latest, signal };
     if (this.mode === "export") {
       try {

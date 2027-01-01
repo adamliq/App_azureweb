@@ -1238,6 +1238,15 @@ def spl(table: dict | None = None) -> dict[str, str]:
                                "| `webprint_ir_extras_project` `webprint_ir_tail`")
     m["webprint_ir_extras_nocisa"] = ("`webprint_ir_extras_pre` | `webprint_ir_extras_project` "
                                       "`webprint_ir_tail_nocisa`")
+    # the same extras IR with the marks-only sources (AKS audit, DNS) read too: the app's
+    # Settings switch (design 0.1.7 R41, off by default), as the _nocisa pair is for cisa
+    m["webprint_ir_extras_pre_marks"] = ("`webprint_base` `webprint_extra_terms_marks` "
+                                         f"| `webprint_records` | {xpre}")
+    m["webprint_ir_extras_marks"] = ("`webprint_ir_extras_pre_marks` | `webprint_cisa_extras` "
+                                     "| `webprint_ir_extras_project` `webprint_ir_tail`")
+    m["webprint_ir_extras_marks_nocisa"] = ("`webprint_ir_extras_pre_marks` "
+                                            "| `webprint_ir_extras_project` "
+                                            "`webprint_ir_tail_nocisa`")
     m["webprint_census"] = "tstats count where `webprint_base` by _time span=1h"   # run as "| `webprint_census`"
     # the extra-source events per hour (run as "| `webprint_extras_census`"): a targeted plan
     # fetches them all (splunk/DESIGN.md 22.3 T4), so its estimate counts them. tstats takes
@@ -1246,6 +1255,10 @@ def spl(table: dict | None = None) -> dict[str, str]:
         "tstats count where `webprint_base` (" + " OR ".join(
             f"TERM({n})" if "-" in n else n for n in sorted(
                 k for k, v in EXTRA_CATEGORY_ALIASES.items() if v not in MARKS_ONLY_SOURCES))
+        + ") by _time span=1h")
+    m["webprint_extras_census_marks"] = (
+        "tstats count where `webprint_base` (" + " OR ".join(
+            f"TERM({n})" if "-" in n else n for n in sorted(EXTRA_CATEGORY_ALIASES))
         + ") by _time span=1h")
     m["webprint_skew"] = (
         "`webprint_base` `webprint_web_terms` | `webprint_records` | head 5000 "
@@ -2457,6 +2470,53 @@ def demo(out: str | Path, seed: int = 7, days: int = 10, workers: int = 1) -> di
 DEMO_TARGET = ("203.0.113.150",)
 
 
+def demo_agw(out: str | Path, workers: int = 1) -> dict:
+    """docs/demo/data/agw (design 0.1.7 D6): the synthetic Application Gateway + ARTEX
+    scenario (synth_agw, its fixed seed) as IR, with its config, the Python report and a
+    manifest in the default demo's shape, for the Workers view and the AGW labels. A second
+    report beside the default demo, so the default estate's ranks stay as they are."""
+    from . import synth_agw
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    tmp = Path(tempfile.mkdtemp(prefix="webprint-demo-agw-"))
+    try:
+        paths = synth_agw.generate(tmp)
+        files = {}
+        srcs = {"baseline": [paths["baseline"]], "baseline_extras": [],
+                "live": [paths["live"]], "live_extras": [paths["extras"]]}
+        for name, src in srcs.items():
+            dst = out / f"{name}.wpir.csv.gz"
+            counts = project_files(src, dst, meta={
+                "kind": "extras" if "extras" in name else "web",
+                "source": f"synth agw-artex seed {synth_agw.SEED}", "purpose": name.split("_")[0]})
+            files[dst.name] = {"rows": counts, "sha256": _sha256(dst)}
+        cfg_text = Path(paths["config"]).read_text(encoding="utf-8")
+        (out / "config.json").write_text(cfg_text, encoding="utf-8")
+        base = [out / "baseline.wpir.csv.gz", out / "baseline_extras.wpir.csv.gz"]
+        live = [out / "live.wpir.csv.gz", out / "live_extras.wpir.csv.gz"]
+        res = run(cfg=json.loads(cfg_text), baseline=base, live=live, workers=workers)
+        canon = canonical(res["report"])
+        rpath = out / "report.py.json.gz"
+        _write_gz(rpath, canon)
+        manifest = {
+            "ir": IR_VERSION, "webprint": __version__, "scenario": "agw-artex",
+            "seed": synth_agw.SEED, "config": "config.json",
+            "baseline": [p.name for p in base], "live": [p.name for p in live],
+            "flow": {"tune_apply": True, "detail": True, "learn": False},
+            "files": files,
+            "report": {"file": rpath.name,
+                       "canonical_sha256": hashlib.sha256(canon.encode("utf-8")).hexdigest(),
+                       "sessions": res["report"].get("sessions"),
+                       "anomalies": len(res["report"].get("anomalies") or [])},
+            "tune": canonical(res["tune"]),
+        }
+        (out / "manifest.json").write_text(json.dumps(manifest, indent=1, sort_keys=True) + "\n",
+                                           encoding="utf-8")
+        return manifest
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def _write_gz(path: Path, text: str) -> None:
     with open(path, "wb") as raw:
         with gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as gz:
@@ -2671,6 +2731,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--seed", type=int, default=7)
     p.add_argument("--days", type=int, default=10)
     p.add_argument("--workers", type=int, default=1)
+    p.add_argument("--no-agw", action="store_true",
+                   help="leave out the Application Gateway + ARTEX demo (<out>/agw)")
     p = sub.add_parser("fetch", help="pull IR slices through the Splunk REST export")
     p.add_argument("--url", required=True, help="splunkd, e.g. https://host:8089")
     p.add_argument("--earliest", required=True)
@@ -2798,6 +2860,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if a.cmd == "demo":
         m = demo(a.out, seed=a.seed, days=a.days, workers=a.workers)
         print(json.dumps(m["report"], sort_keys=True))
+        if not a.no_agw:
+            ma = demo_agw(Path(a.out) / "agw", workers=a.workers)
+            print(json.dumps(ma["report"], sort_keys=True))
         return 0
     if a.cmd == "fetch":
         tgt = _target_arg(a.target_ip)

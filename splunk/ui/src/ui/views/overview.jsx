@@ -4,9 +4,88 @@ import { useContext, useMemo, useState } from "preact/hooks";
 import { Ctx, NoRun } from "../app.jsx";
 import { Card, Tile, useAsync, ErrorNote } from "../components/basic.jsx";
 import { AllowlistBanners, AllowlistToggle } from "../components/Allowlist.jsx";
-import { Chart, histogramOption, timelineOption, rankedBarsOption, heatmapOption, classifySeriesOption } from "../charts.jsx";
+import { Chart, histogramOption, timelineOption, rankedBarsOption, heatmapOption, classifySeriesOption, ipSeriesOption, themeVars, bucketLabel } from "../charts.jsx";
 import { fmtNum } from "../format.js";
-import { TABLES, sourceLabel, SOURCE_NOTE, EXEC_LABEL, TIER_LABEL, UNKNOWN_REASON_LABEL, CLASSIFY_NOTE } from "../labels.js";
+import { marksSourcesOn } from "../prefs.js";
+import { TABLES, sourceLabel, SOURCE_NOTE, EXEC_LABEL, TIER_LABEL, UNKNOWN_REASON_LABEL, CLASSIFY_NOTE, AGW_FORMAT, MARKS_ONLY, SMB_GAP,
+  TRAFFIC_NOTE, HPP_NOTE, UA_SERIES_MISSING, HEADERS_MISSING, ARTEX_NOTE, markSourceLabel } from "../labels.js";
+
+/** The Source coverage pill of one source: "not in this run" for an absent one, and for the
+ * marks-only sources in Splunk also "(off in Settings)" (design 0.1.7 section 14, R41) */
+export function coverageText(s, n, { splunk = false, marksOn = false } = {}) {
+  if (n) return fmtNum(n);
+  return MARKS_ONLY.includes(s) && splunk && !marksOn ? "not in this run (off in Settings)" : "not in this run";
+}
+
+/** The Application Gateway lines of Source coverage (pure; tested): the join rate, the WAF mode,
+ * the whole-second timestamps. [] without AGW rows. */
+export function agwCoverage(sources, ps) {
+  const a = Number(sources?.agw) || 0, f = Number(ps?.agwf) || 0;
+  if (!a && !f) return [];
+  const out = [];
+  if (a) out.push(`Application Gateway access (${AGW_FORMAT.agw}): ${fmtNum(a)} requests${ps?.agw_l4 ? `; ${fmtNum(ps.agw_l4)} layer-4 rows and ${fmtNum(ps.agw_internal || 0)} internal rows dropped` : ""}.`);
+  if (f) out.push(`Application Gateway firewall (${AGW_FORMAT.agwf}): ${fmtNum(f)} rows; join rate: ${fmtNum(ps?.agw_join || 0)} of ${fmtNum(a)} access requests carry joined firewall rows (by transaction id; ${a ? Math.round((100 * (ps?.agw_join || 0)) / a) : 0}%).${ps?.waf_only ? ` ${fmtNum(ps.waf_only)} firewall rows joined no access row.` : ""}`);
+  const det = Number(ps?.waf_mode_detection) || 0;
+  if (det) out.push(`WAF mode: ${fmtNum(det)} rows in Detection mode. Detection: matches were not blocked.${ps?.agw_mode_conflict ? ` ${fmtNum(ps.agw_mode_conflict)} rows disagreed on the mode (the firewall row's action wins).` : ""}`);
+  out.push("Application Gateway logs whole seconds: timing signals that need the order within a second are not measured (\u201ccoarse timestamps\u201d).");
+  return out;
+}
+
+/** The Traffic features card (report.traffic): distinct user agents per bucket with the spikes
+ * ("rose", never "new"), repeated parameter names and header-set coverage. Descriptive only. */
+function TrafficCard({ t, theme }) {
+  const th = useMemo(() => themeVars(), [theme]);
+  const s = t.series;
+  const sec = s.unit === "day" ? 86400 : 3600;
+  const values = useMemo(() => {
+    if (!s.points.length) return [];
+    const max = s.points[s.points.length - 1].b;
+    const v = new Array(max + 1).fill(0);
+    for (const p of s.points) v[p.b] = p.n;
+    return v;
+  }, [t]);
+  const opt = useMemo(() => (values.length ? ipSeriesOption({ values, unit: s.unit, t0: s.b0 * sec, name: "distinct user agents", color: th.s1 }) : null), [values, theme]);
+  const hd = t.headers || {};
+  const logged = Object.entries(hd.logged || {});
+  return (
+    <Card title="Traffic features" sub={TRAFFIC_NOTE} style={{ marginTop: "14px" }}>
+      <div class="wp-grid cols-2" data-testid="ov-traffic">
+        <div>
+          <h3>Distinct user agents per {s.unit}</h3>
+          {opt ? <Chart option={opt} height={150} label={`Distinct user agents per ${s.unit}: ${values.join(", ")}`} /> : <div class="wp-muted wp-small">No user agents in this run.</div>}
+          {s.spikes.length ? <ul class="wp-small" data-testid="ov-traffic-spikes" style={{ margin: "4px 0 0 18px", padding: 0 }}>{s.spikes.map((x) => <li key={x.bucket} class="wp-trend-spike">
+            <span aria-hidden="true">{"\u25b2"} </span>{bucketLabel(s.unit, s.b0 * sec, x.bucket, true)} UTC: {x.text}{x.top_ips?.length ? `; ${x.top_ips_note}: ${x.top_ips.map((i) => i.ip).join(", ")}` : ""}</li>)}</ul>
+            : <p class="wp-small wp-muted" data-testid="ov-traffic-nospike" style={{ margin: "4px 0 0" }}>No bucket rose above its recent median{s.missing.length ? ` (${s.missing.map((m) => UA_SERIES_MISSING[m] || m).join("; ")})` : ""}.</p>}
+        </div>
+        <div>
+          <h3>Repeated parameter names</h3>
+          <p class="wp-small" style={{ margin: 0 }} data-testid="ov-traffic-hpp">{t.hpp ? `${fmtNum(t.hpp.requests)} requests from ${fmtNum(t.hpp.ips)} addresses repeated a parameter name (${fmtNum(t.hpp.conflicting)} with conflicting values).` : "Not in this report."} <span class="wp-muted">{HPP_NOTE}; names only, no values.</span></p>
+          <h3>Header sets</h3>
+          <div class="wp-small" data-testid="ov-traffic-headers">{logged.length
+            ? <>{fmtNum(hd.sets_seen)} distinct header-name sets over {fmtNum(hd.population)} entities; {fmtNum((hd.sets || []).length)} rare. Logged headers: {logged.map(([k, v]) => `${k}: ${v.join(", ") || "none of the expected"}`).join("; ")}.</>
+            : <span class="wp-muted">{HEADERS_MISSING.no_headers}.</span>}
+            {(hd.missing || []).filter((m) => m !== "no_headers").map((m) => <div key={m} class="wp-muted">{HEADERS_MISSING[m] || m}.</div>)}</div>
+          {t.caveats.length > 0 && <p class="wp-small wp-muted" style={{ margin: "6px 0 0" }}>{t.caveats.join("; ")}.</p>}
+        </div>
+      </div>
+    </Card>
+  );
+}
+
+/** The ARTEX marks card: workers by confidence, name classes, the caveat and the Workers link */
+function ArtexCard({ a, setTab }) {
+  const none = !a.workers && !a.names && !a.generic;
+  return (
+    <Card title="ARTEX marks" sub={ARTEX_NOTE} style={{ marginTop: "14px" }}
+      actions={<button class="wp-btn sm" type="button" data-testid="ov-artex-open" onClick={() => setTab("workers")}>Open Workers</button>}>
+      <div data-testid="ov-artex" class="wp-small">
+        {none ? <p style={{ margin: 0 }}>No worker ID or self-naming token in the ingested fields. Absence is not evidence.</p> : <>
+          <p style={{ margin: 0 }}>Worker IDs: <b>{fmtNum(a.workers)}</b> ({fmtNum(a.strong)} strong leads, {fmtNum(a.lead)} leads) {"\u00b7"} name classes: <b>{fmtNum(a.names)}</b>{a.classes.length ? <> (<span class="wp-mono">{a.classes.join(", ")}</span>)</> : ""} {"\u00b7"} generic prefixes (low): {fmtNum(a.generic)}{a.authorized ? ` \u00b7 authorised testing: ${fmtNum(a.authorized)}` : ""}</p></>}
+        <p class="wp-muted" style={{ margin: "4px 0 0" }}>Looked for in: {a.inRun.map(markSourceLabel).join(", ") || "no source in this run"}{(a.gaps || []).includes("smb") ? `. ${SMB_GAP}` : ""}.</p>
+      </div>
+    </Card>
+  );
+}
 
 /** report.classify (DESIGN.md 13.14 I): attack tier by execution primary, unknown shares, caveats */
 /** "Reaction pattern: N sessions (pause n, rephrase n, follow n); raised AI suspicion in k" (DESIGN.md 30) */
@@ -95,7 +174,9 @@ function ClassifySeries({ series }) {
 }
 
 export function OverviewView() {
-  const { api, run, setTab, openSession, theme, setFocus, investigate, alGen = 0, showAl = false } = useContext(Ctx);
+  const { api, run, setTab, openSession, theme, setFocus, investigate, env, alGen = 0, showAl = false } = useContext(Ctx);
+  const tr = useAsync(() => (run?.traffic && api.can("traffic") ? api.q("traffic") : null), [run?.runId]);
+  const ax = useAsync(() => (run?.marks && api.can("artexOverview") ? api.q("artexOverview") : null), [run?.runId]);
   const ov = useAsync(() => (run && api.can("overview") ? api.q("overview", run.allowlist ? { allowlisted: showAl ? "show" : "hide" } : {}) : null), [run?.runId, alGen, showAl]);
   const o = ov.data;
   const opts = useMemo(() => (o ? {
@@ -144,13 +225,20 @@ export function OverviewView() {
       </div>}
       {run.classify ? <ClassificationCard cl={run.classify} onCell={(tier, exec) => filterTo({ scope: "all", tier, exec })} onReact={() => filterTo({ scope: "anomalies", react: "fired" })} />
         : <div class="wp-small wp-muted" style={{ marginTop: "14px" }} data-testid="cls-none">Classification not in this report (engine &lt; 0.2).</div>}
-      {o && <Card title="Source coverage" sub="Records the run parsed per source. A source with none is not connected; the README says what each adds." style={{ marginTop: "14px" }}>
+      {tr.data?.available && <TrafficCard t={tr.data} theme={theme} />}
+      {ax.data?.available && <ArtexCard a={ax.data} setTab={setTab} />}
+      {o && <Card title="Source coverage" sub="Records the run parsed per source. A source with none is not in this run (not connected, or no rows in the window); the README says what each adds." style={{ marginTop: "14px" }}>
         <div class="wp-row" data-testid="coverage">
-          {[...TABLES.web_sources, ...TABLES.extra_sources].map((s) => (
-            <span key={s} class={`wp-pill ${o.sources[s] ? "ok" : "warn"}`} title={SOURCE_NOTE[s]}>
-              {sourceLabel(s)} <b>{o.sources[s] ? fmtNum(o.sources[s]) : "not connected"}</b>
-            </span>))}
+          {[...TABLES.web_sources, ...TABLES.extra_sources].map((s) => {
+            const n = o.sources[s] ?? (s === "agwf" ? run.parse_stats?.agwf : MARKS_ONLY.includes(s) ? run.parse_stats?.[s] : 0);
+            return (
+            <span key={s} class={`wp-pill ${n ? "ok" : "warn"}`} title={SOURCE_NOTE[s]} data-testid={`coverage-${s}`}>
+              {sourceLabel(s)} <b>{coverageText(s, n, { splunk: env?.source === "splunk", marksOn: marksSourcesOn() })}</b>
+            </span>); })}
+          <span class="wp-pill warn" title={SMB_GAP} data-testid="coverage-smb">SMB share names <b>not readable: gap</b></span>
         </div>
+        {agwCoverage(run.sources, run.parse_stats).length > 0 && <ul class="wp-small" data-testid="coverage-agw" style={{ margin: "8px 0 0 18px", padding: 0 }}>
+          {agwCoverage(run.sources, run.parse_stats).map((x) => <li key={x}>{x}</li>)}</ul>}
         {run.classify?.fields && <div class="wp-small" style={{ marginTop: "8px" }} data-testid="coverage-fields">
           Field completeness (share of requests): {Object.entries(run.classify.fields).map(([k, v]) => `${FIELD_LABEL[k] || k} ${fmtNum(100 * v, 0)}%`).join(", ")}.</div>}
         {run.classify?.not_measurable?.length > 0 && <details class="wp-small" style={{ marginTop: "4px" }} data-testid="coverage-nm">

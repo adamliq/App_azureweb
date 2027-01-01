@@ -132,3 +132,55 @@ export async function demoLiveWindow(dataBase) {
     return Array.isArray(w) ? w : null;
   } catch { return null; }
 }
+
+/**
+ * A second demo report (design 0.1.7 D6, 12.1): docs/demo/data/agw/, a synthetic Application
+ * Gateway estate with ARTEX marks, for the Workers view and the AGW labels. Like a targeted
+ * demo run it works on a scratch state (the analyst's config, baseline and tune result are kept
+ * aside and put back, even on failure), builds the scenario's baseline, tunes and detects, and
+ * compares the canonical report with the Python engine's (manifest.report). Without the
+ * browser engine it opens the Python report after checking its digest.
+ */
+export async function runDemoScenario(api, dataBase, { signal = null, phase = () => {} } = {}) {
+  const man = await (await fetch(`${dataBase}manifest.json`, { credentials: "same-origin" })).json();
+  const want = man.report?.canonical_sha256;
+  const engineCan = ["buildBaseline", "tune", "detect", "exportRun", "stashState", "restoreState"].every((m) => api.has(m));
+  const label = man.scenario === "agw-artex" ? "AGW + ARTEX demo" : `demo ${man.scenario || ""}`.trim();
+  if (!engineCan) {
+    phase("report");
+    const text = await readMaybeGzip(await fetchBytes(`${dataBase}${man.report.file}`));
+    const got = await sha256Hex(text);
+    const summary = api.openReport(JSON.parse(text), { label: `${label} (Python report)`, source: "python" });
+    return { summary, badge: got === want ? { ok: true, text: "Python engine report (verified)", detail: `sha-256 ${got}` } : { ok: false, text: "report digest mismatch", detail: `got ${got}, manifest ${want}` } };
+  }
+  const files = async (names) => Promise.all((names || []).map(async (n) => ({ name: n, data: await fetchBytes(`${dataBase}${n}`) })));
+  phase("read");
+  const config = man.config ? await (await fetch(`${dataBase}${man.config}`, { credentials: "same-origin" })).json() : null;
+  const base = await files(man.baseline);
+  const live = await files(man.live);
+  const alOn = api.has("allowlistApply");
+  await api.call("stashState");
+  let run;
+  try {
+    if (api.has("resetConfig")) await api.call("resetConfig");
+    if (config && api.has("setConfig")) await api.call("setConfig", { config, replace: false });
+    phase("baseline");
+    await api.call("buildBaseline", { files: base, name: label, mode: "replace" }, { transfer: base.map((f) => f.data), signal });
+    phase("tune");
+    await api.call("tune", { apply: man.flow?.tune_apply !== false }, { signal });
+    phase("detect");
+    run = await api.call("detect", { files: live, learn: false, detail: man.flow?.detail !== false, ...(alOn ? { allowlist: false } : {}) },
+      { transfer: live.map((f) => f.data), signal });
+  } finally {
+    phase("restore");
+    await api.call("restoreState");
+  }
+  phase("verify");
+  const canon = await api.call("exportRun", { runId: run.runId, format: "canonical", as: "sha256" });
+  const got = canon.sha256 ?? await sha256Hex(canon.text);
+  if (alOn) await api.call("allowlistApply", { runId: run.runId });
+  const summary = await api.openRun(run.runId);
+  return { summary, badge: got === want
+    ? { ok: true, text: `${label} identical to the Python engine`, detail: `sha-256 ${got}` }
+    : { ok: false, text: `${label} differs from the Python engine`, detail: `browser ${got}, Python ${want}` } };
+}

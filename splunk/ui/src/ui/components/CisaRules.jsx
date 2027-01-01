@@ -12,7 +12,7 @@ import { fmtNum, plural, DASH } from "../format.js";
 import { cisaCategory, sourceLabel, CISA_STATUS_NOTE } from "../labels.js";
 import { tableRef, cisaPartial } from "../model/cisa.js";
 
-const SOURCE_ORDER = ["afd", "waf", "apim", "app", "aad_signin", "aad_audit", "kv", "graph", "mde_proc"];
+const SOURCE_ORDER = ["afd", "waf", "agw", "agwf", "apim", "app", "aad_signin", "aad_audit", "kv", "graph", "mde_proc"];
 const SHORT = { afd: "AFD", waf: "WAF", apim: "APIM", app: "App Svc", aad_signin: "Sign-ins", aad_audit: "Entra audit", kv: "Key Vault", graph: "Graph", mde_proc: "Defender" };
 
 /** The coverage matrix as {sources, rows: [[category, [cell | null]]]} (pure; tested). */

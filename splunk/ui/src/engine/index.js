@@ -935,7 +935,8 @@ function coverage(entries) {
   return { v4, v6: v6 <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(v6) : `2^${v6.toString(2).length - 1}+`, broad };
 }
 
-const VIEW_METHODS = ["overview", "anomalies", "facets", "session", "explain", "patterns", "campaigns", "graph", "vectors", "prompt", "lookup", "ips", "ipsSummary", "ipRow", "ipRows", "ipTimeline", "graphFacets", "assets", "ctxSummary", "ctxLists", "ctxPanel", "ctxAssetMarks", "allowlistInfo", "allowlistOf", "allowlistPreviewIp", "ipsHifi", "ipsHifiExport", "ipAiFidelity"];
+const VIEW_METHODS = ["overview", "anomalies", "facets", "session", "explain", "patterns", "campaigns", "graph", "vectors", "prompt", "lookup", "ips", "ipsSummary", "ipRow", "ipRows", "ipTimeline", "graphFacets", "assets", "ctxSummary", "ctxLists", "ctxPanel", "ctxAssetMarks", "allowlistInfo", "allowlistOf", "allowlistPreviewIp", "ipsHifi", "ipsHifiExport", "ipAiFidelity",
+  "traffic", "artex", "artexOverview", "artexLookup", "ipArtex", "kqlExport"];
 
 /** The engine-worker methods (worker/host.js registerMethods): fn(args, host, {signal}) */
 export function engineMethods() {
@@ -994,6 +995,8 @@ export function engineMethods() {
     // cisa_rules empty (Settings > Detection rules off): the `_nocisa` IR searches, so Splunk
     // skips the CISA macros (design 11.4; the slices' ~end tag "off" gives report.cisa off)
     if (host.wpSource && host.args?.cisa !== false) host.wpSource.cisa = ((sess(host).cfg || {}).cisa_rules || []).length > 0;
+    // the marks-only sources (AKS audit, DNS; design 0.1.7 R41): the Settings switch, off by default
+    if (host.wpSource) host.wpSource.marks = (host.wpMarks ?? host.args?.marks) === true;
     // the shared search-job slots of the page (IR slices and context jobs, design ctx UX23)
     if (host.wpSource) host.wpSource.semaphore = (host.wpJobSem ||= new Semaphore(2));
     return host.wpSource;
@@ -1291,6 +1294,9 @@ export function engineMethods() {
     // the Settings value (GB; null for automatic); kept for this engine
     setMemBudget: async (a, host) => { const g = Number(a?.budgetGB); host.wpMemBudgetGB = g > 0 && g <= 64 ? g : null; const s = sess(host); s.memEnv = memEnv(host); return s.memBudget(); },
     exportRun: async (a, host) => { await sess(host).load(a?.runId); return sess(host).exportRun(a || {}); },
+    // the Settings switch for the marks-only sources (AKS audit, DNS; R41): true or false, kept
+    // for this engine; the next Splunk fetch uses the `_marks` extras searches
+    setMarksSources: async (a, host) => { host.wpMarks = a?.on === true; return { on: host.wpMarks }; },
   };
   for (const name of VIEW_METHODS) {
     m[name] = async (a, host) => {

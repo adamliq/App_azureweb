@@ -4,11 +4,17 @@
 import { parseTargets, splitItems, MIN_PREFIX, SEARCH_MIN_PREFIX } from "../../engine/target.js";
 import { parseQuery } from "../../engine/lookup.js";
 import { targetError, targetNotEvaluated, targetPartial, targetWithoutBaseline } from "../labels.js";
+import { isMarkQuery, parseMarkQuery } from "./artex.js";
 
 export { parseQuery };
 
 /** The search box: {ok, query: {kind, cidrs, entity, text}, message} (message only when not ok). */
 export function checkSearch(text) {
+  // the ARTEX pivots (design 0.1.7 section 14): worker:i314 and name:<token>, page-side only
+  if (isMarkQuery(text)) {
+    const m = parseMarkQuery(text);
+    return m.ok ? { ok: true, query: { kind: m.kind, value: m.value }, message: "" } : { ok: false, query: null, message: m.message };
+  }
   const q = parseQuery(text);
   if (q.error) return { ok: false, query: q, message: targetError(q.error, SEARCH_MIN_PREFIX) };
   return { ok: true, query: q, message: "" };

@@ -690,3 +690,16 @@ test("CISA off (design 11.4): the `_nocisa` IR searches, targeted path included"
   assert.ok(!expandMacros("`webprint_ir_web_nocisa`", defs).includes("webprint_cisa"));
   assert.match(expandMacros("`webprint_ir_tail_nocisa`", defs), /f29="off"/);
 });
+
+test("marks-only sources (design 0.1.7 R41): the `_marks` extras and census macros, off by default", () => {
+  assert.equal(irSearch("extras", null, {}), "`webprint_ir_extras`");
+  assert.equal(irSearch("extras", null, { marks: true }), "`webprint_ir_extras_marks`");
+  assert.equal(irSearch("extras", null, { marks: true, cisa: false }), "`webprint_ir_extras_marks_nocisa`");
+  assert.equal(irSearch("web", null, { marks: true }), irSearch("web"), "the web search never changes");
+  const defs = macrosConf();
+  for (const k of ["webprint_ir_extras_marks", "webprint_ir_extras_marks_nocisa", "webprint_ir_extras_pre_marks", "webprint_extras_census_marks"]) assert.ok(defs[k], k);
+  for (const cisa of [true, false]) assert.ok(!irSearch("extras", defs, { marks: true, cisa }).includes("`"), "fully expanded");
+  const on = extrasCensusSearch(defs, { marks: true }), off = extrasCensusSearch(defs);
+  assert.ok(!on.includes("`") && on !== off);
+  assert.ok(on.length > off.length, "the marks census adds the AKS audit and DNS terms");
+});

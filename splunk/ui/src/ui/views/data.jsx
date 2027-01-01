@@ -8,7 +8,7 @@ import { VirtualTable } from "../components/VirtualTable.jsx";
 import { Chart, binsOption } from "../charts.jsx";
 import { fmtNum, fmtBytes, fmtTime, fmtPct, fmtScore, gbPair } from "../format.js";
 import { download, readMaybeGzip, importTextSize, importRefusal } from "../download.js";
-import { runDemo, runDemoTarget, demoLiveWindow } from "../demo.js";
+import { runDemo, runDemoTarget, runDemoScenario, demoLiveWindow } from "../demo.js";
 import { checkTarget, targetEstimateText } from "../model/lookup.js";
 import { targetParams } from "../../engine/target.js";
 import { MemoryGuard } from "../components/MemoryGuard.jsx";
@@ -310,6 +310,14 @@ export function DataView() {
     openSummary(r.summary);
   }, { params: { source: "demo" }, phases: ["read", "baseline", "tune", "detect", "verify"] });
 
+  // the second demo report (design 0.1.7 D6): a synthetic Application Gateway estate with ARTEX marks
+  const demoAgw = () => job("demo", async (signal, track) => {
+    const base = `${globalThis.WEBPRINT_DEMO_DATA || "data/"}agw/`;
+    const r = await runDemoScenario(api, base, { signal, phase: track.phase });
+    setBadge(r.badge);
+    openSummary(r.summary);
+  }, { params: { source: "demo" }, phases: ["read", "baseline", "tune", "detect", "restore", "verify"] });
+
   const bw = () => [toEpoch(bwin.earliest), toEpoch(bwin.latest)];
   const doPlan = () => job("planIr", async (signal) => setPlan(await api.call("planIr", { purpose: "baseline", earliest: toEpoch(bwin.earliest), latest: toEpoch(bwin.latest), budgetRows: budget, extras: true }, { signal })),
     { params: { source: "splunk", window: bw(), budgetRows: budget } });
@@ -405,7 +413,8 @@ export function DataView() {
           <button class="wp-btn sm" type="button" disabled={!run} data-testid="export-report-jsonl" title="One result per line" onClick={() => exportRunFile(run.runId, "jsonl")}>Results JSONL</button>
           <button class="wp-btn sm" type="button" disabled={!run} data-testid="export-report-csv" title="The anomalies table" onClick={() => exportRunFile(run.runId, "csv")}>CSV</button>
         </div>
-        {env.source === "demo" && <div class="wp-row" style={{ marginTop: "10px" }}><button class="wp-btn primary" type="button" onClick={demo}>Run the demo again</button></div>}
+        {env.source === "demo" && <div class="wp-row" style={{ marginTop: "10px" }}><button class="wp-btn primary" type="button" onClick={demo}>Run the demo again</button>
+          <button class="wp-btn" type="button" data-testid="demo-agw" onClick={demoAgw} title="A synthetic Application Gateway estate (contoso, documentation addresses) with ARTEX worker IDs and self-naming tokens: the Workers view and the AGW labels. Your configuration and baseline are kept aside and put back.">Run the AGW + ARTEX demo</button></div>}
       </Card>
 
       <Card title="Baseline" sub="Normal behaviour, learned from a long window. Large windows are sampled as whole time blocks within the row budget, so sessions stay whole.">

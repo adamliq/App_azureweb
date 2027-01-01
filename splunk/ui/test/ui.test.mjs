@@ -805,7 +805,9 @@ test("CISA indicators on Threat IPs: filter, narrowing, sort, haystack, tile, no
   assert.doesNotMatch(cisaTitle({ strength: "weak", ip: "shared", ids: ["c261455:131@a"] }), /@a/);
   // the settings card: the coverage matrix in source order, gaps kept, unknown sources last
   const cov = coverageRows(m.r.cisa.tables[0].coverage);
-  assert.deepEqual(cov.sources.slice(0, 4), ["afd", "waf", "apim", "app"]);
+  // 0.1.7 (intentional): Application Gateway access and firewall follow Front Door and its WAF
+  assert.deepEqual(cov.sources.filter((x) => ["afd", "waf", "apim", "app"].includes(x)), ["afd", "waf", "apim", "app"]);
+  assert.equal(cov.sources.indexOf("agw"), cov.sources.indexOf("waf") + 1);
   // ja4: Front Door and (0.1.7) Application Gateway only
   const agwAt = cov.sources.indexOf("agw");
   assert.ok(agwAt > 0);
@@ -1515,7 +1517,9 @@ test("High fidelity and AI fidelity in the app: the preset, the columns, the exp
   // the session lines and the Overview line: counts, seconds and shares, no address
   const a = r.anomalies.find((x) => x.entity === "ip:203.0.113.150" && x.classification?.execution?.react?.family === "fired");
   const lines = reactLines(a.classification.execution.react);
-  assert.deepEqual(lines.map((l) => [l.id, l.word]), [["think", "fired"], ["rephrase", "fired"], ["follow", "fired"]]);
+  // 0.1.7 (intentional): a fourth line, S (varied payload structure), follows the three
+  assert.deepEqual(lines.slice(0, 3).map((l) => [l.id, l.word]), [["think", "fired"], ["rephrase", "fired"], ["follow", "fired"]]);
+  assert.deepEqual(lines.slice(3).map((l) => l.id), a.classification.execution.react.payload ? ["payload"] : []);
   assert.match(lines[0].text, /^Median pause 2\u20134 s \(74 WAF blocks or 403s; 73% in 1\u201310 s; CV 0\.712\); under 1 s: 83% of 66 reactions to successes, 27% after failures$/);
   assert.equal(lines[1].text, "Rephrased 16 of 35 blocked attempts on 5 routes (12 re-encodings, 0 replays)");
   assert.equal(lines[2].text, "Added a new parameter after 6 of 6 revisited request-shape errors (52 errors)");

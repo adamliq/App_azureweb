@@ -11,6 +11,9 @@ export const MACROS = Object.freeze({ web: "webprint_ir_web", extras: "webprint_
  * block; f29 stays empty and the `~end` row's f29 says "off". */
 export const NOCISA = "_nocisa";
 const variant = (name, cisa) => (cisa === false ? name + NOCISA : name);
+/** The `_marks` variants of the extras IR and census (the app's Settings switch for the
+ * marks-only sources AKS audit and DNS, design 0.1.7 R41; off by default). */
+export const MARKS = "_marks";
 
 /** Expand `name` references (no arguments) with given definitions (tests, the docker harness). */
 export function expandMacros(search, defs, depth = 8) {
@@ -31,8 +34,8 @@ export function expandMacros(search, defs, depth = 8) {
  * engine/target.js), the web search is the targeted one (splunk/DESIGN.md 22.3); the extras
  * search is never filtered.
  */
-export function irSearch(kind, defs = null, { target = null, cisa = true } = {}) {
-  const m = MACROS[kind];
+export function irSearch(kind, defs = null, { target = null, cisa = true, marks = false } = {}) {
+  const m = kind === "extras" && marks === true ? MACROS.extras + MARKS : MACROS[kind];
   if (!m || (kind !== "web" && kind !== "extras")) throw new Error(`unknown IR kind ${kind}`);
   if (kind === "web" && target && target.length) return expandMacros(targetWebSearch(target, { cisa }), defs);
   return expandMacros("`" + variant(m, cisa) + "`", defs);
@@ -42,8 +45,8 @@ export function irSearch(kind, defs = null, { target = null, cisa = true } = {})
  * Extra-source events per hour (tstats): rows t, count. A targeted plan fetches every one of
  * them (they are never filtered by IP), so its estimate counts them.
  */
-export function extrasCensusSearch(defs = null) {
-  return expandMacros("| `" + MACROS.extrasCensus + "` | eval t=_time | fields t count", defs);
+export function extrasCensusSearch(defs = null, { marks = false } = {}) {
+  return expandMacros("| `" + MACROS.extrasCensus + (marks === true ? MARKS : "") + "` | eval t=_time | fields t count", defs);
 }
 
 /**

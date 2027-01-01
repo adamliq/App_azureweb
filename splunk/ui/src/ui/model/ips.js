@@ -11,14 +11,20 @@ import { strictIp, stepFor, allowedSteps, fromEngine, fromSessions, outcomeByBuc
   EXEC_BITS, TIERS } from "./timeline.js";
 import { hasAllowlist, markOf, alMode, alPasses, allowlistInfo } from "./allowlist.js";
 import { hifiOf, aiConfOf } from "./hifi.js";
+import { uaCell, hppCell, headerSetCell, trafficBlock } from "./traffic.js";
 
 const cmpStr = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const num = (x) => (typeof x === "number" && Number.isFinite(x) ? x : null);
 const VERDICT_RANK = { likely_malicious: 3, suspicious: 2, benign: 1 };
 // a null baseline (not compared: a targeted run without a baseline, splunk/DESIGN.md 22.12) ranks 0
 export const BASELINE_RANK = { new: 3, new_in_known_net: 2, returning: 1 };
-export const IPS_SORT_KEYS = ["risk", "ip", "verdict", "requests", "days", "baseline", "assets", "types", "ttb", "bytes", "first_seen", "cisa", "es", "aifid", "hifi"];
-export const IPS_FILTERS = ["all", "anomalous", "malicious", "new", "sab", "direct", "cisa", "hifi"];
+export const IPS_SORT_KEYS = ["risk", "ip", "verdict", "requests", "days", "baseline", "assets", "types", "ttb", "bytes", "first_seen", "cisa", "es", "aifid", "hifi",
+  "ua", "hpp", "hset", "artex"];
+export const IPS_FILTERS = ["all", "anomalous", "malicious", "new", "sab", "direct", "cisa", "hifi", "ua_rotation", "artex"];
+const ARTEX_RANK = { strong: 3, lead: 2, medium: 2, low: 1 };
+/** The ARTEX marks sort value: the best confidence, then workers and name classes; -1 without marks */
+const artexRank = (x) => (x.artex && typeof x.artex === "object"
+  ? (ARTEX_RANK[x.artex.best] || 0) * 10000 + (x.artex.workers?.length || 0) * 100 + (x.artex.names?.length || 0) : -1);
 const MAX_PAGE = 5000;
 
 /** The `ips` block of a report, or null when it has none (an older report). */
@@ -38,6 +44,8 @@ function haystack(row) {
   const as = row.assets || {};
   parts.push(...(as.hosts || []), ...(as.apim_apis || []), ...(as.app_sites || []), ...(as.origins || []));
   for (const x of row.resources || []) parts.push(x.name || "", x.resource_group || "");
+  // ARTEX marks (design 0.1.7): the worker IDs and name classes, so "i314" or "artx_" finds the row
+  if (row.artex && typeof row.artex === "object") parts.push(...(row.artex.workers || []), ...(row.artex.names || []));
   if (row.cisa) {
     parts.push("cisa", ...(row.cisa.ids || []));
     for (const k of Object.keys(row.cisa.categories || {})) parts.push(k, cisaCategory(k));
@@ -68,6 +76,8 @@ const SORT_VAL = {
   es: (x) => ctxSortKey(x),
   // the AI fidelity column (DESIGN.md 30): state, then fired reaction sub-signals; the Why column: family count
   aifid: aifidRank, hifi: (x) => x.hifi?.families?.length ?? 0,
+  // traffic features and ARTEX marks (design 0.1.7 section 14): descriptive columns
+  ua: (x) => uaCell(x)?.rank ?? -1, hpp: (x) => hppCell(x)?.rank ?? -1, hset: (x) => x.hs_cell?.rank ?? -2, artex: artexRank,
 };
 
 const cmpVal = (a, b) => {
@@ -116,6 +126,7 @@ export function ipsPage(r, { filter = "all", cisa = null, q = "", attack = null,
     all: () => true, anomalous: (x) => x.anomalies > 0, malicious: (x) => x.verdict === "likely_malicious",
     new: (x) => x.baseline === "new", sab: (x) => (x.success_after_block || 0) > 0, direct: (x) => !!x.direct_to_origin,
     cisa: (x) => x.cisa != null, hifi: (x) => hf.byIp.has(x.ip),
+    ua_rotation: (x) => !!uaCell(x)?.rotating, artex: (x) => !!(x.artex && typeof x.artex === "object"),
   }[filter] || (() => true);
   let rows = ips.rows.filter((x) => x && typeof x.ip === "string" && want(x)
     && (!cisa || cisaWant(x.cisa, cisa))
@@ -130,6 +141,7 @@ export function ipsPage(r, { filter = "all", cisa = null, q = "", attack = null,
   const alm = alMode(r, allowlisted);
   const al = hasAllowlist(r);
   if (al) rows = rows.filter((x) => alPasses(markOf(x, { row: true }), alm));
+  if (trafficBlock(r)) rows = rows.map((x) => ({ ...x, hs_cell: headerSetCell(r, x.ip) }));
   if (hf) rows = rows.map((x) => { const h = hf.byIp.get(x.ip); return { ...x, hifi: { families: h.families, reasons: h.reasons, notes: h.notes, blocklist: h.blocklist } }; });
   const key = Object.hasOwn(SORT_VAL, sort?.key) ? sort.key : "risk";
   const val = SORT_VAL[key];
@@ -198,6 +210,10 @@ export function ipsSummary(r) {
     context: ctxOf(r) ? ctxSummary(r) : null,
     // reaction to failures per address (IPS v5): the AI fidelity column; false in an older report
     react: rows.some((x) => x?.classify?.react && typeof x.classify.react === "object"),
+    // traffic features and ARTEX marks per address (IPS v6); false in an older report
+    traffic: !!trafficBlock(r) && rows.some((x) => x?.traffic && typeof x.traffic === "object"),
+    artex: rows.some((x) => x?.artex && typeof x.artex === "object"),
+    artexBlock: !!(r?.artex && typeof r.artex === "object"),
     // the IP allow-list: only with an applied list (the summary of a report without one is unchanged)
     ...(al ? { allowlist: allowlistInfo(r) } : {}),
   };

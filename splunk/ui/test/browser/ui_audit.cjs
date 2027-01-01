@@ -6,7 +6,7 @@
 //
 // Environment: BASE (https://localhost:8000), SPLUNK_USER (admin), SPLUNK_PASSWORD
 // (Webprint-test-1), VIEWPORTS (comma list of keys, default all: 1920x1080,1440x900,1280x720,
-// 1280x720z125), THEMES (light,dark), ONLY (comma list of view names to capture), NO_BUMP=1 to
+// 1280x720z125), THEMES (light,dark; add forced for forced colours over light), ONLY (comma list of view names to capture), NO_BUMP=1 to
 // skip the Splunk Web static cache bump. Writes OUT/<view>-<state>-<theme>-<WxH>.png,
 // OUT/dom.json (all measurements), OUT/dom_summary.txt and OUT/shots.json.
 "use strict";
@@ -66,7 +66,10 @@ async function openApp(page) {
   if (err) throw new Error(`the page did not start: ${err}`);
 }
 
-async function setTheme(page, theme) {
+async function setTheme(page, theme0) {
+  // "forced": forced colours (Windows high contrast) over the light theme (design 0.1.7 R43)
+  const theme = theme0 === "forced" ? "light" : theme0;
+  await page.emulateMedia({ forcedColors: theme0 === "forced" ? "active" : "none" });
   const cur = await page.evaluate(() => document.querySelector(".wp-root")?.getAttribute("data-theme"));
   if (cur !== theme) await page.click('button[title="Light or dark theme"]');
   await page.waitForFunction((t) => document.querySelector(".wp-root")?.getAttribute("data-theme") === t, theme);
@@ -337,6 +340,15 @@ async function captureAll(page, theme, vp) {
       await page.evaluate(() => window.scrollTo(0, 0));
     }
   }
+  if (want("workers")) {
+    // Workers (design 0.1.7 section 14): the nav entry after Campaigns, the table or its empty
+    // state, a selected worker's detail
+    await page.click("#tab-workers"); await quiet(page, 1200);
+    await s("workers", (await page.locator('[data-testid="workers-empty"]').count()) ? "empty-marks" : "list");
+    const row = page.locator('[data-testid="workers-table"] tbody tr').first();
+    if (await row.count()) { await row.click(); await quiet(page, 500); await s("workers", "detail"); }
+    await page.evaluate(() => window.scrollTo(0, 0));
+  }
   if (want("ips")) {
     // Threat IPs (splunk/DESIGN.md 23.10): the tab, a filtered table, the Azure resources card
     await page.click("#tab-ips"); await quiet(page, 1500);
@@ -464,7 +476,7 @@ let BEST_CAMPAIGN = null;
     await openApp(page);
     for (const theme of THEMES) {
       await setTheme(page, theme);
-      for (const v of ["overview", "anomalies", "data"]) {
+      for (const v of ["overview", "anomalies", "workers", "data"]) {
         if (!want(v)) continue;
         await page.click(`#tab-${v}`); await quiet(page, 700);
         await shoot(page, { view: v, state: "empty", theme, vp: "1440x900" });

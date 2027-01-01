@@ -11,6 +11,67 @@ import { esmBanner } from "../../app/esm.js";
 import { CisaRulesCard } from "../components/CisaRules.jsx";
 import { ContextSettingsCard } from "../components/ContextSettings.jsx";
 import { AllowlistCard } from "../components/Allowlist.jsx";
+import { kqlDefaults, setKqlDefaults } from "../components/KqlExport.jsx";
+import { marksSourcesOn, setMarksSourcesOn } from "../prefs.js";
+import { KQL_TABLES, KQL_LOOKBACKS, KQL_NOTE, ARTEX_NOTE, TRAFFIC_NOTE, SOURCE_NOTE } from "../labels.js";
+
+/** The read-only threshold groups of 0.1.7 (traffic features, payload structure, ARTEX marks) */
+export const V017_GROUPS = [["Traffic features", ["ua_", "hset_", "hpp_"], TRAFFIC_NOTE],
+  ["Payload structure (S)", ["pv_"], "Thresholds of the varied-payload-structure signal; it fills the reaction family's payload slot only where rephrasing after blocks did not fire."],
+  ["ARTEX marks", ["worker_", "marks_"], ARTEX_NOTE]];
+/** [group, note, [[key, value]]] of a config object: numbers, booleans and short lists only (pure; tested) */
+export function thresholdGroups(cfg) {
+  const c = cfg && typeof cfg === "object" ? cfg : {};
+  return V017_GROUPS.map(([g, pre, note]) => [g, note, Object.keys(c).filter((k) => pre.some((p) => k.startsWith(p))).sort()
+    .map((k) => [k, c[k]]).filter(([, v]) => typeof v === "number" || typeof v === "boolean" || (Array.isArray(v) && v.length <= 24))]);
+}
+
+function V017Thresholds() {
+  const { api } = useContext(Ctx);
+  const cfg = useAsync(() => (api.has("getConfig") ? api.call("getConfig") : null), []);
+  if (!api.has("getConfig")) return <p class="wp-small wp-muted">Needs the browser engine.</p>;
+  const groups = thresholdGroups(cfg.data?.config || cfg.data);
+  return (<div data-testid="v017-thresholds">
+    <ErrorNote error={cfg.error} />
+    {groups.map(([g, note, rows]) => <div key={g}><h3>{g}</h3><p class="wp-small wp-muted" style={{ margin: "0 0 4px" }}>{note}</p>
+      {rows.length ? <dl class="wp-kv">{rows.flatMap(([k, v]) => [<dt class="wp-mono" key={`k${k}`}>{k}</dt>, <dd key={`v${k}`}>{typeof v === "number" ? fmtNum(v, 3) : Array.isArray(v) ? v.join(", ") : String(v)}</dd>])}</dl>
+        : <p class="wp-small wp-muted">Not in this configuration.</p>}</div>)}
+    <p class="wp-small wp-muted">Read-only here: they describe, and never change a score, verdict, tier or campaign. Change them in the Configuration JSON.</p>
+  </div>);
+}
+
+/** The KQL defaults (look-back and tables; localStorage "webprint:kql", option words only) */
+function KqlDefaults() {
+  const [d, setD] = useState(kqlDefaults);
+  const pick = (k, v) => setD(setKqlDefaults({ ...d, [k]: v }));
+  return (<div data-testid="kql-defaults">
+    <div class="wp-row">
+      <label class="wp-field">Tables<select class="wp-input" data-testid="kql-def-tables" value={d.tables} onChange={(e) => pick("tables", e.currentTarget.value)}>
+        {KQL_TABLES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
+      <label class="wp-field">Look-back<select class="wp-input" data-testid="kql-def-lookback" value={d.lookback} onChange={(e) => pick("lookback", e.currentTarget.value)}>
+        {KQL_LOOKBACKS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
+    </div>
+    <p class="wp-small wp-muted">{KQL_NOTE} Remembered in this browser: the two choices only, never an address or token.</p>
+  </div>);
+}
+
+/** The marks-only sources (AKS audit, DNS; R41): one switch for both, off by default */
+function MarksSources() {
+  const { api, env, toast } = useContext(Ctx);
+  const [on, setOn] = useState(marksSourcesOn);
+  const splunk = env?.source === "splunk" || !!env?.inSplunk;
+  const flip = async (v) => {
+    setOn(setMarksSourcesOn(v));
+    try { if (api.has("setMarksSources")) await api.call("setMarksSources", { on: v }); toast(v ? "AKS audit and DNS are read for marks from the next fetch" : "AKS audit and DNS are no longer fetched"); }
+    catch (e) { toast(e.message, "error"); }
+  };
+  return (<div data-testid="marks-sources">
+    <label class="wp-check"><input type="checkbox" checked={on} data-testid="marks-sources-toggle" onChange={(e) => flip(e.currentTarget.checked)} />
+      {" "}Fetch AKS audit and DNS query logs for ARTEX marks</label>
+    <ul class="wp-small wp-muted" style={{ margin: "4px 0 0 18px", padding: 0 }}><li>{SOURCE_NOTE.aks_audit}.</li><li>{SOURCE_NOTE.dns}.</li></ul>
+    <p class="wp-small wp-muted">{splunk ? "Off: these sources are not fetched, and Source coverage says \u201cnot in this run (off in Settings)\u201d." : "Applies to Splunk fetches; files and the demo read whatever they contain."} Marks-only: they never enter sessions, scores or the kill chain.</p>
+  </div>);
+}
 
 const RUNGS = ["gpu", "wasm", "js", "single", "main"];
 const RUNG_NOTE = {
@@ -198,6 +259,15 @@ export function SettingsView() {
       </Card>
       <CisaRulesCard />
       <ContextSettingsCard />
+      <Card title="Traffic, payload and marks thresholds" sub="Traffic features, payload structure (S) and ARTEX marks (read-only).">
+        <V017Thresholds />
+      </Card>
+      <Card title="KQL defaults" sub="The look-back and tables the KQL downloads start from.">
+        <KqlDefaults />
+      </Card>
+      <Card title="Extra sources for marks" sub="AKS audit and DNS query names, read only for worker IDs and self-naming tokens.">
+        <MarksSources />
+      </Card>
     </div>
   );
 }

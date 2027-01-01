@@ -12,6 +12,9 @@ import { lookupReport, lookupRows } from "../../engine/lookup.js";
 import { stringifyTo, jsonlTo } from "../../engine/jsonout.js";
 import { ipsPage, ipsSummary, ipRow, ipRows, ipTimeline } from "./ips.js";
 import { hifiSummary, hifiExport, ipAiFidelity } from "./hifi.js";
+import { artexView, artexLookup, ipArtex, artexOverview } from "./artex.js";
+import { trafficView } from "./traffic.js";
+import { build as kqlBuild, fileName as kqlFileName } from "../../engine/kql.js";
 import { assetsModel } from "./assets.js";
 import { ctxSummary, ctxPanel, gapList, closedList, compactLine, ctxOf, assetMarksOf, ctxWant, ctxFilterOptions } from "./context.js";
 import { cisaRow, cisaWant, cisaRank, cisaSummary, cisaSession } from "./cisa.js";
@@ -175,6 +178,10 @@ export class ReportModel {
       classify: classifySummary(r),
       hasContext: !!ctxOf(r),
       sampling: r.sampling && typeof r.sampling === "object" ? r.sampling : null,
+      // 0.1.7: whether the report carries traffic features and ARTEX marks (older reports do not)
+      traffic: !!(r.traffic && typeof r.traffic === "object"),
+      marks: r.artex && typeof r.artex === "object" ? { workers: (r.artex.workers || []).length, names: (r.artex.names?.tokens || []).length,
+        generic: (r.artex.generic || []).length } : null,
       // only with an applied list: the summary of a report without one is unchanged
       ...(al ? { allowlist: allowlistInfo(r) } : {}),
     };
@@ -443,6 +450,29 @@ export class ReportModel {
   /** One export of the High-fidelity list ({format: csv | txt | lookup, allowlisted}): {name, mime, text, count}. */
   ipsHifiExport({ format = "csv", allowlisted = "hide" } = {}) {
     return hifiExport(this.r, { format, run: this.runId, ...this._hifiOpts(), allowlisted: alMode(this.r, allowlisted) });
+  }
+  // ---------------------------------------------------------------- 0.1.7: traffic, ARTEX marks, KQL
+  /** The Overview's Traffic features card (report.traffic): the distinct-UA series and its spikes. */
+  traffic() { return trafficView(this.r); }
+  /** The Workers view ({campaign, ip}): worker IDs, loot names, name tokens, generic prefixes. */
+  artex(args = {}) { return artexView(this.r, args); }
+  /** The Overview's ARTEX marks card: counts only. */
+  artexOverview() { return artexOverview(this.r); }
+  /** Investigate's `worker:` / `name:` pivot ({query}). */
+  artexLookup(args = {}) { return artexLookup(this.r, args); }
+  /** Investigate's ARTEX section of one address ({ip}). */
+  ipArtex(args = {}) { return ipArtex(this.r, args); }
+  /**
+   * The KQL hunting queries of this run ({what, tables, lookback, max_ips}): {name, mime, text,
+   * count, counts}. The same text as `webprint kql --report <run>.json` (kql.js is kql.py's
+   * twin); the run's effective threat list goes in as the CLI's --threat-ips. Counts only leave
+   * with it (the toast says "KQL file with N queries").
+   */
+  kqlExport({ what = "all", tables = "all", lookback = "run", max_ips = 500 } = {}) {
+    const ti = Array.isArray(this.alThreat) && this.alThreat.length ? this.alThreat : null;
+    const opts = { what, tables, lookback, max_ips, run: this.runId, ...(ti ? { threat_ips: ti } : {}) };
+    const [text, counts] = kqlBuild(this.r, opts);
+    return { name: kqlFileName(this.runId), mime: "text/plain", text, count: counts.queries, counts };
   }
   /** Investigate's AI-fidelity card of one address ({ip}). */
   ipAiFidelity({ ip = "" } = {}) { return ipAiFidelity(this.r, { ip, ...this._hifiOpts() }); }

@@ -9,6 +9,8 @@ import { sigLabel, stageLabel, fullChainLabel, OUTCOME_LABEL, AXIS_NOTE, EXEC_NO
 import { rawEventsSpl } from "../env.js";
 import { CisaBadge, CisaSection } from "./CisaBadge.jsx";
 import { ReactionBlock } from "./AiFidelity.jsx";
+import { TrafficBlock } from "./Marks.jsx";
+import { sessionTraffic } from "../model/traffic.js";
 
 function Neighbours({ title, hits, onOpen }) {
   if (!hits?.length) return <div class="wp-small wp-muted">{title}: none</div>;
@@ -164,6 +166,7 @@ export function SessionPanel({ detail, onOpen, env, toast, api, onCampaign, onGr
       <h3>Matched patterns</h3>
       {d.matched_patterns?.length ? d.matched_patterns.map((m) => <PatternEvidence key={m.id} m={m} />)
         : <div class="wp-muted wp-small">No library pattern matched.</div>}
+      <TrafficBlock t={sessionTraffic(d)} multiClient={d.classification?.execution?.react?.reason === "multi_client"} />
       {d.timing && <>
         <h3>Timing</h3>
         <dl class="wp-kv"><dt>Shape</dt><dd>{d.timing.shape}</dd><dt>Think time (median)</dt><dd>{fmtNum(d.timing.think_p50, 2)} s</dd>

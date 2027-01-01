@@ -20,6 +20,9 @@ import { ctxCell, tiTag, asOf, ctxFilterOptions, chipParts } from "../model/cont
 import { download, copyText } from "../download.js";
 import { AllowlistBadge, AllowlistAction, AllowlistToggle, AllowlistBanners, AL_BADGE_W } from "../components/Allowlist.jsx";
 import { markOf } from "../model/allowlist.js";
+import { uaCell, hppCell } from "../model/traffic.js";
+import { KqlExport } from "../components/KqlExport.jsx";
+import { MARK_CONF_LABEL, ARTEX_NOTE, TRAFFIC_NOTE } from "../labels.js";
 
 export const DURATION_LABELS = ["<1 m", "1\u201310 m", "10 m\u20131 h", "1\u20134 h", "4\u201324 h", "\u22651 d"];
 const NAME_CAP = 80;
@@ -135,7 +138,30 @@ export function AiFidCell({ r }) {
   return <span class={`wp-aifid-cell${c.rank < 0 ? " wp-muted" : ""}`} data-testid="ips-aifid">{c.text}</span>;
 }
 
-export function ipColumns(onInvestigate, data, context = null, now = null, { unavailable = false, onTimelapse = null, allow = false, listed = false, aifid = false, why = false } = {}) {
+/** A traffic cell ({text, title}) or a dash */
+const cellOr = (c) => (c ? <span class={c.missing ? "wp-muted" : ""}>{c.text}</span> : <span class="wp-muted">{DASH}</span>);
+/** The ARTEX cell: "2 workers, 3 names · strong lead" (words, never colour alone) */
+export function artexCellText(a) {
+  if (!a || typeof a !== "object") return "";
+  const w = (a.workers || []).length, n = (a.names || []).length;
+  return `${w ? `${fmtNum(w)} ${w === 1 ? "worker" : "workers"}` : ""}${w && n ? ", " : ""}${n ? `${fmtNum(n)} ${n === 1 ? "name" : "names"}` : ""}${a.best ? ` \u00b7 ${MARK_CONF_LABEL[a.best] || a.best}` : ""}`;
+}
+export const artexCellTitle = (a) => (a ? `Worker IDs: ${(a.workers || []).join(", ") || "none"}; name classes: ${(a.names || []).join(", ") || "none"}. ${ARTEX_NOTE}` : "no ARTEX mark");
+
+/** The traffic-feature and ARTEX columns (design 0.1.7 section 14): descriptive, never scored */
+export function markColumns({ traffic = false, artex = false } = {}) {
+  return [
+    ...(traffic ? [
+      { key: "ua", label: "UA", width: 150, render: (r) => cellOr(uaCell(r)), title: (r) => uaCell(r)?.title || "no user-agent data", headTitle: `Distinct user agents and the rotation state. ${TRAFFIC_NOTE}` },
+      { key: "hpp", label: "Params (HPP)", width: 112, num: true, render: (r) => cellOr(hppCell(r)), title: (r) => hppCell(r)?.title || "", headTitle: "Requests with repeated parameter names (common in multi-select forms; can also be HTTP parameter pollution). Names only, no values." },
+      { key: "hset", label: "Header set", width: 96, render: (r) => cellOr(r.hs_cell), title: (r) => r.hs_cell?.title || "", headTitle: "Request-header name sets where the logs carry header names (API Management): rare sets are counted for the site; novelty against the baseline is not available in this version." },
+    ] : []),
+    ...(artex ? [{ key: "artex", label: "ARTEX", width: 170, render: (r) => (r.artex ? <span data-testid="ips-artex">{artexCellText(r.artex)}</span> : <span class="wp-muted">{DASH}</span>),
+      title: (r) => artexCellTitle(r.artex), headTitle: `ARTEX worker IDs and self-naming tokens of the address. ${ARTEX_NOTE}` }] : []),
+  ];
+}
+
+export function ipColumns(onInvestigate, data, context = null, now = null, { unavailable = false, onTimelapse = null, allow = false, listed = false, aifid = false, why = false, traffic = false, artex = false } = {}) {
   // a run with an applied allow-list: the Verdict cell also holds the Allow-listed badge
   const alW = listed ? AL_BADGE_W : 0;
   const cols = [
@@ -168,6 +194,7 @@ export function ipColumns(onInvestigate, data, context = null, now = null, { una
     title: (r) => (r.baseline === null ? BASELINE_NOT_COMPARED_NOTE : BASELINE_NOTE[r.baseline] || "") },
     { key: "assets", label: "Assets", width: 92, num: true, render: (r) => <span>{r.direct_to_origin && <span class="wp-tag attack" title="Reached an origin directly, around Front Door">direct</span>} {fmtNum(r.assets?.n_hosts)}</span>,
       title: (r) => `${hostsText(r.assets)}${r.direct_to_origin ? " (direct to origin)" : ""}` },
+    ...markColumns({ traffic, artex }),
     { key: "types", label: "Types (MITRE)", width: 220, grow: true, render: (r) => typesText(r) || <span class="wp-muted">{DASH}</span>,
       title: (r) => (r.attacks || []).map((a) => `${patternLabel(a.id)}: ${(a.mitre || []).join(", ") || "no technique"}`).join("; ") || "no pattern" },
     { key: "ttb", label: "Time to block", width: 104, num: true, render: (r) => ttbText(r, data),
@@ -516,6 +543,7 @@ function HifiBar({ h, error, api, alArg, toast }) {
           title={none ? "no address qualifies" : k === "txt" ? `${why}: ${fmtNum(h.blocklist)} of ${fmtNum(h.n)}` : why} onClick={() => exp(k)}>{label}</button>)}
         {none && <span class="wp-small wp-muted" data-testid="ips-hifi-none">no address qualifies</span>}
       </div>
+      {!none && <KqlExport what="hifi" label="KQL (.kql)" compact testid="ips-hifi-kql" />}
       {!none && <Disclosure testid="ips-hifi-reasons" summary={`Why each address qualifies (${fmtNum(h.n)})`}>
         <ul class="wp-small wp-hifi-list" style={{ margin: "4px 0 0 18px", padding: 0 }}>{h.rows.map((x) => <li key={x.ip}>
           <span class="wp-mono">{x.ip}</span> <WhyCell h={x} testid="ips-why-list" />{x.allowlist ? <span class={`wp-tag wp-al-badge${x.allowlist.conflict?.length ? " conflict" : ""}`}>{x.allowlist.conflict?.length ? "allow-listed, conflict" : "allow-listed"}</span> : null}
@@ -585,7 +613,7 @@ export function IpsView() {
   const esOffline = !!cst.data && !cst.data.inSplunk;
   const canTl = !!run && api.can("ipTimeline") && !!openIpDrawer;
   const canAl = api.has("allowlistSet");
-  const columns = useMemo(() => ipColumns(onInvestigate, s?.data, s?.context || null, nowS, { unavailable: esOffline, onTimelapse: canTl ? openIpDrawer : null, allow: canAl, listed: !!s?.allowlist, aifid: !!s?.react, why: filter === "hifi" }), [onInvestigate, s, esOffline, canTl, canAl, filter === "hifi"]);
+  const columns = useMemo(() => ipColumns(onInvestigate, s?.data, s?.context || null, nowS, { unavailable: esOffline, onTimelapse: canTl ? openIpDrawer : null, allow: canAl, listed: !!s?.allowlist, aifid: !!s?.react, why: filter === "hifi", traffic: !!s?.traffic, artex: !!s?.artexBlock }), [onInvestigate, s, esOffline, canTl, canAl, filter === "hifi"]);
   const esOn = !!s?.context && esF !== "any";
   const args = { filter, q: q.trim(), attack, subscription: sub || null, resource_group: rg || null, sort, ...(esOn ? { es: esF, es_src: esSrc } : {}),
     ...(resF ? { resource: resF.resource, resource_blocked: resF.blocked, resource_row: resF.row } : {}), ...(ipF ? { ip: ipF } : {}), ...(filter === "cisa" && cisaF !== "any" ? { cisa: cisaF } : {}),
@@ -635,10 +663,12 @@ export function IpsView() {
       {cx && cx.notes?.length > 0 && <details class="wp-details" data-testid="ctx-notes"><summary>Splunk context notes ({fmtNum(cx.notes.length)})</summary>
         <ul class="wp-small" style={{ margin: "4px 0 0 18px", padding: 0 }}>{cx.notes.map((n) => <li key={n}>{n}</li>)}</ul></details>}
       <SeriesCard s={s} theme={theme} />
-      <Card id="ips-top" title={`Top IPs (${fmtNum(shown)})`}
+      <Card id="ips-top" title={`Top IPs (${fmtNum(shown)})`} actions={<details class="wp-menu" data-testid="ips-export"><summary class="wp-btn sm">Export</summary>
+          <div class="wp-menu-body"><KqlExport testid="ips-kql" /></div></details>}
         sub={`${fmtNum(shown)} of ${fmtNum(s.rowsKept)} listed IPs shown${s.other?.ips ? ` \u00b7 ${fmtNum(s.other.ips)} others summarised (${fmtNum(s.other.requests)} requests)` : ""}. Sorted by risk; click a column to sort. Click a row (or press Enter) to investigate the address.`}>
         <div ref={tableRef} class="wp-row" style={{ marginBottom: "10px", scrollMarginTop: "calc(var(--wp-top-h, 96px) + 8px)" }}>
-          <Seg value={filter} label="Show" options={IP_FILTERS.filter(([k]) => (k !== "cisa" || s.cisa) && (k !== "new" || s.compared !== false) && (k !== "hifi" || canHifi))} onChange={setFilter} />
+          <Seg value={filter} label="Show" options={IP_FILTERS.filter(([k]) => (k !== "cisa" || s.cisa) && (k !== "new" || s.compared !== false) && (k !== "hifi" || canHifi)
+            && (k !== "ua_rotation" || s.traffic) && (k !== "artex" || s.artexBlock))} onChange={setFilter} />
           {filter === "cisa" && <Seg value={cisaF} label="CISA IOC" options={CISA_FILTERS} onChange={setCisaF} />}
           {s.allowlist && <AllowlistToggle n={s.totals?.allowlisted ?? s.allowlist.suppressed.ips} />}
           {cx && <span class="wp-row wp-ctx-filter" style={{ gap: "6px" }}>

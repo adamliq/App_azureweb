@@ -4,6 +4,7 @@
 // entities, the kill chain of its campaigns, and the ways on: the graph, the raw events in
 // Splunk search, and a targeted analysis of the address over a longer window.
 import { AiFidelityCard } from "../components/AiFidelity.jsx";
+import { Fragment } from "preact";
 import { useCallback, useContext, useEffect, useMemo, useState } from "preact/hooks";
 import { Ctx } from "../app.jsx";
 import { Card, Empty, Verdict, Risk, TypeChips, CopyButton, ErrorNote, EntityCell, InvestigateButton, useAsync } from "../components/basic.jsx";
@@ -24,6 +25,9 @@ import { SEARCH_MIN_PREFIX } from "../../engine/target.js";
 import { CisaBadge, cisaTitle } from "../components/CisaBadge.jsx";
 import { cisaRank } from "../model/cisa.js";
 import { AllowlistBanner } from "../components/Allowlist.jsx";
+import { ArtexIpCard, ConfChip, workerWhy, sourcesText, spanText } from "../components/Marks.jsx";
+import { isMarkQuery } from "../model/artex.js";
+import { ARTEX_NOTE, ARTEX_CISA_NOTE, NAME_BECAUSE } from "../labels.js";
 
 const KIND_TEXT = { ip: "IP address", cidr: "Address range", entity: "Entity", text: "Text search" };
 const KIND_NOUN = { ip: "the IP address", cidr: "the range", entity: "the entity", text: "the text" };
@@ -106,7 +110,72 @@ function NoQuery({ onSearch, run }) {
   );
 }
 
+/** Investigate: an address, range, entity or text, or an ARTEX pivot (worker:, name:) */
 export function InvestigateView() {
+  const { focus } = useContext(Ctx);
+  return isMarkQuery(focus.lookup || "") ? <MarkLookupView query={focus.lookup} /> : <LookupView />;
+}
+
+/**
+ * The `worker:i314` / `name:<token>` pivot (design 0.1.7 section 14): the addresses, sessions,
+ * sources and campaigns of the mark, and the rest of what those addresses did (most of an
+ * agent's requests carry no name). A lead, never attribution.
+ */
+function MarkLookupView({ query }) {
+  const { api, run, setTab, investigate, openCampaign, openSession, openWorkers } = useContext(Ctx);
+  const can = !!run && api.can("artexLookup");
+  const q = useAsync(() => (can ? api.q("artexLookup", { query }) : null), [query, run?.runId, can]);
+  const d = q.data;
+  if (!run) return <Empty title="No analysis is open">Search looks <span class="wp-mono wp-break">{query}</span> up in an open analysis: open or run one on the <button class="wp-link" type="button" onClick={() => setTab("data")}>Data</button> tab.</Empty>;
+  if (!can) return <Empty title="Mark search is not available">This run cannot answer worker: or name: searches.</Empty>;
+  if (q.error) return <ErrorNote error={q.error} />;
+  if (!d) return <div class="wp-muted">Searching{"\u2026"}</div>;
+  if (!d.ok) return <div class="wp-grid"><div class="wp-banner error wp-break" role="alert">That search is not valid: {d.message}</div><NoQuery onSearch={investigate} run={run} /></div>;
+  const title = <><span class="wp-mono wp-break">{d.kind}:{d.value}</span> <span class="wp-tag">{d.kind === "worker" ? "worker ID" : "name token"}</span></>;
+  if (!d.available) return <div class="wp-grid"><Card title={title}><p data-testid="inv-mark-none">This report has no ARTEX marks (it predates webprint 0.1.7).</p></Card></div>;
+  if (!d.found) {
+    return (<div class="wp-grid"><Card title={title} sub={ARTEX_NOTE}>
+      <p data-testid="inv-mark-none" class="wp-break">No {d.kind === "worker" ? "worker ID" : "name token"} <span class="wp-mono">{d.value}</span> in this run's ingested fields. Absence is not evidence.</p>
+      <div class="wp-row"><button class="wp-btn sm" type="button" onClick={() => setTab("workers")}>Open Workers</button></div>
+      <div style={{ marginTop: "12px" }}><SearchBox onSearch={investigate} shortcut={false} testid="inv-search" value={query} /></div></Card></div>);
+  }
+  const hits = [...d.workers, ...d.names];
+  return (
+    <div class="wp-grid" data-testid="inv-mark">
+      <Card title={title} sub={ARTEX_NOTE} actions={<button class="wp-btn sm" type="button" data-testid="inv-mark-workers" onClick={() => openWorkers(d.ips.length === 1 ? { ip: d.ips[0].ip } : {})}>Open in Workers</button>}>
+        <dl class="wp-kv" data-testid="inv-mark-summary">
+          {d.workers.map((w) => <Fragment key={w.id}><dt>Confidence</dt><dd><ConfChip conf={w.conf} /> <span class="wp-small">{workerWhy(w)}</span>{w.authorized ? <span class="wp-tag"> authorised tester</span> : ""}</dd></Fragment>)}
+          {d.names.map((t) => <Fragment key={t.class}><dt>Class</dt><dd><span class="wp-mono">{t.class}</span> <ConfChip conf={t.conf} /> <span class="wp-small">{fmtNum(t.count)} hits{(t.because || []).length ? `; ${t.because.map((b) => NAME_BECAUSE[b] || b).join(", ")}` : ""}; literals {(t.literals || []).join(", ")}</span>{t.authorized ? <span class="wp-tag"> authorised tester</span> : ""}</dd></Fragment>)}
+          <dt>Seen</dt><dd>{hits.map(spanText).join("; ")}</dd>
+          <dt>Sources</dt><dd>{sourcesText(d.sources) || "\u2013"}</dd>
+          <dt>Campaigns</dt><dd data-testid="inv-mark-campaigns">{d.campaigns.length ? d.campaigns.map((c, i) => <span key={c}>{i ? ", " : ""}<button class="wp-link wp-mono" type="button" onClick={() => openCampaign(c)}>{c}</button></span>) : <span class="wp-muted">none</span>}</dd>
+        </dl>
+        {d.notes.map((n) => <p key={n} class="wp-small" style={{ margin: "6px 0 0" }}>{n}</p>)}
+        <p class="wp-small wp-muted" style={{ margin: "6px 0 0" }}>{ARTEX_CISA_NOTE}</p>
+      </Card>
+      <Card title={`Addresses (${fmtNum(d.ips.length)})`} sub="Every address that carried the mark; Investigate one for the rest of what it did.">
+        <div class="wp-table-wrap"><table class="wp-table" aria-label="Addresses with the mark" data-testid="inv-mark-ips"><thead><tr><th>Address</th><th>Verdict</th><th class="num">Max risk</th><th class="num">Sessions</th><th class="num">Requests</th><th>Pivot</th></tr></thead>
+          <tbody>{d.ips.map((x) => <tr key={x.ip}><td class="wp-mono">{x.ip}{x.allowlisted ? <span class="wp-tag wp-al-badge">allow-listed</span> : ""}</td>
+            <td>{x.verdict ? <Verdict verdict={x.verdict} /> : <span class="wp-muted">not listed</span>}</td><td class="num">{x.risk !== null ? <Risk score={x.risk} /> : "\u2013"}</td>
+            <td class="num">{x.sessions ?? "\u2013"}</td><td class="num">{x.requests !== null ? fmtNum(x.requests) : "\u2013"}</td>
+            <td><button class="wp-btn sm" type="button" data-testid="inv-mark-ip" onClick={() => investigate(x.ip)}>Investigate</button></td></tr>)}</tbody></table></div>
+      </Card>
+      <Card title={`The rest of what these addresses did (${fmtNum(d.sessionsTotal)} sessions)`} sub="Every session of these addresses in the run, not only the requests that carried the mark.">
+        {d.sessions.length ? <div class="wp-table-wrap" style={{ maxHeight: "420px" }}><table class="wp-table" aria-label="Sessions of the addresses" data-testid="inv-mark-sessions">
+          <thead><tr><th>Session</th><th>Address</th><th>Start (UTC)</th><th class="num">Requests</th><th class="num">Risk</th><th>Anomaly</th></tr></thead>
+          <tbody>{d.sessions.map((x) => <tr key={x.sid} class="clickable" tabIndex={0} onClick={() => openSession?.(x.sid)} onKeyDown={(e) => { if (e.key === "Enter") openSession?.(x.sid); }}>
+            <td class="wp-mono wp-small">{x.sid}</td><td class="wp-mono wp-small">{x.ip}</td><td class="wp-small">{x.start ? fmtTime(x.start) : "\u2013"}</td>
+            <td class="num">{x.requests !== null ? fmtNum(x.requests) : "\u2013"}</td><td class="num">{x.risk !== null ? <Risk score={x.risk} /> : "\u2013"}</td>
+            <td>{x.anomaly ? (x.verdict ? <Verdict verdict={x.verdict} /> : "yes") : <span class="wp-muted">no</span>}</td></tr>)}</tbody></table></div>
+          : <p class="wp-small wp-muted">No session detail in this report.</p>}
+        {d.sessionsTotal > d.sessions.length && <p class="wp-small wp-muted">The {fmtNum(d.sessions.length)} riskiest of {fmtNum(d.sessionsTotal)} sessions; Investigate an address for all of them.</p>}
+      </Card>
+      <Card title="Search again"><SearchBox onSearch={investigate} shortcut={false} testid="inv-search" value={query} /></Card>
+    </div>
+  );
+}
+
+function LookupView() {
   const { api, env, run, focus, toast, setTab, openCampaign, showGraph, investigate, analyseTarget } = useContext(Ctx);
   const query = focus.lookup || "";
   // the Assets view's host filter (DESIGN.md 27): the query's sessions with an edge on these hosts
@@ -252,6 +321,7 @@ export function InvestigateView() {
 
         {addressOf(r) && <AllowlistBanner ip={addressOf(r)} />}
         {addressOf(r) && <AiFidelityCard ip={addressOf(r)} />}
+        {addressOf(r) && <ArtexIpCard ip={addressOf(r)} />}
         <IpMetrics r={r} />
         {addressOf(r) && <ContextPanel ip={addressOf(r)} />}
         {(addressOf(r) || r.kind === "cidr") && <IpTimelapse r={r} />}

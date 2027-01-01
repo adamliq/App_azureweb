@@ -14,6 +14,7 @@ import { OverviewView } from "./views/overview.jsx";
 import { AnomaliesView } from "./views/anomalies.jsx";
 import { PatternsView } from "./views/patterns.jsx";
 import { CampaignsView } from "./views/campaigns.jsx";
+import { WorkersView } from "./views/workers.jsx";
 import { IpsView } from "./views/ips.jsx";
 import { AssetsView } from "./views/assets.jsx";
 import { GraphView } from "./views/graph.jsx";
@@ -33,7 +34,7 @@ import { Matcher } from "./model/allowlist.js";
 export const Ctx = createContext(null);
 
 export const TABS = [
-  ["overview", "Overview"], ["anomalies", "Anomalies"], ["patterns", "Patterns"], ["campaigns", "Campaigns"],
+  ["overview", "Overview"], ["anomalies", "Anomalies"], ["patterns", "Patterns"], ["campaigns", "Campaigns"], ["workers", "Workers"],
   ["ips", "Threat IPs"], ["assets", "Assets"], ["graph", "Graph"], ["investigate", "Investigate"], ["data", "Data"], ["settings", "Settings"],
 ];
 const SOURCE_LABEL = { splunk: "Splunk", demo: "demo", files: "files" };
@@ -458,6 +459,8 @@ export function App({ api, env, boot = null }) {
   const openCampaign = useCallback((id) => { setFocus((f) => ({ ...f, campaign: id })); setTab("campaigns"); }, []);
   const showGraph = useCallback((g) => { setFocus((f) => ({ ...f, graph: g })); setTab("graph"); }, []);
   const openPattern = useCallback((id) => { setFocus((f) => ({ ...f, pattern: id })); setTab("anomalies"); }, []);
+  /** Open the Workers view filtered ({campaign} or {ip}); the filter stays in page memory only */
+  const openWorkers = useCallback((args = {}) => { setFocus((f) => ({ ...f, workers: { ...args, at: Date.now() } })); setTab("workers"); }, []);
   /** Open the Investigate view on an IP, a range, an entity id or a text (22.8). */
   /** opts (the Assets view): {hosts, resource, resourceName} keeps only sessions with an edge on a
    * listed host; a plain search clears it. */
@@ -513,7 +516,7 @@ export function App({ api, env, boot = null }) {
     crashed: crashed ? crumbText(crashed, { stageLabel, fmtNum }) : null, sampled: run?.sampling ? samplingText(run.sampling) : null });
   if (boot?.engineError) notes.unshift({ id: "engine", level: "error", text: `The browser engine did not start (${boot.engineError}). Imported reports still open read-only.` });
   const ctx = { api, engine, env, run, setRun: openRunSummary, ladder, setLadder, caps, runOp, toast, openSession, openCampaign, openPattern, jobs, bgJob, jobHistory,
-    showGraph, focus, setFocus, setTab, logs, theme, render, badge, setBadge, init, investigate, analyseTarget, openIps, openIpDrawer, ctxGen, bumpCtx: () => setCtxGen((g) => g + 1),
+    showGraph, focus, setFocus, setTab, openWorkers, logs, theme, render, badge, setBadge, init, investigate, analyseTarget, openIps, openIpDrawer, ctxGen, bumpCtx: () => setCtxGen((g) => g + 1),
     al, alGen, alSet, alMatcher, alAsk, showAl, setShowAl };
 
   return (
@@ -548,6 +551,7 @@ export function App({ api, env, boot = null }) {
         {tab === "anomalies" && <AnomaliesView />}
         {tab === "patterns" && <PatternsView />}
         {tab === "campaigns" && <CampaignsView />}
+        {tab === "workers" && <WorkersView />}
         {tab === "ips" && <IpsView />}
         {tab === "assets" && <AssetsView />}
         {tab === "graph" && <GraphView />}

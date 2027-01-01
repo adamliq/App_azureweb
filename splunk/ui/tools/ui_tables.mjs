@@ -20,7 +20,7 @@ import json
 from webprint.fingerprint import SIGNAL_KINDS
 from webprint.patterns import LIBRARY, LIBRARY_VERSION
 from webprint.config import KILL_CHAIN, STAGES, EXTRA_CATEGORIES, STEP_SYMBOLS
-from webprint.catalogue import SIGNAL_IDS
+from webprint.catalogue import SIGNAL_IDS, WEB_SOURCES
 print(json.dumps({
   "signal_kinds": list(SIGNAL_KINDS),
   "signal_catalogue": {k: list(v) for k, v in sorted(SIGNAL_IDS.items())},
@@ -28,7 +28,7 @@ print(json.dumps({
   "library": [{"id": p.id, "name": p.name, "family": p.family, "mitre": list(p.mitre),
                "catalogue": list(p.catalogue), "note": p.note or ""} for p in LIBRARY],
   "kill_chain": list(KILL_CHAIN), "stages": list(STAGES),
-  "extra_sources": list(EXTRA_CATEGORIES), "web_sources": ["afd", "waf", "apim", "app"],
+  "extra_sources": list(EXTRA_CATEGORIES), "web_sources": list(WEB_SOURCES),
   "step_symbols": list(STEP_SYMBOLS),
 }, sort_keys=True, indent=1))
 `;

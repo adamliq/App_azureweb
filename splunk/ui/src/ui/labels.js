@@ -163,6 +163,7 @@ export const SOURCE_LABEL = {
   afd: "Front Door access", waf: "Front Door WAF", apim: "API Management", app: "App Service HTTP",
   mde_proc: "Defender process events", kv: "Key Vault audit", aad_audit: "Entra audit", aad_signin: "Entra sign-ins",
   graph: "Microsoft Graph activity",
+  agw: "Application Gateway access (AGWAccessLogs)", agwf: "Application Gateway firewall (ApplicationGatewayFirewallLog)", aks_audit: "AKS audit (marks only)", dns: "DNS queries (marks only)",
 };
 
 // what each source adds (Overview coverage badges; README section "Sources")
@@ -176,7 +177,16 @@ export const SOURCE_NOTE = {
   aad_audit: "credential and role changes: the privilege stage",
   aad_signin: "password spraying against Entra ID",
   graph: "directory enumeration: the cloud-recon stage",
+  agw: "every request through Application Gateway (AGWAccessLogs or ApplicationGatewayAccessLog); whole-second timestamps",
+  agwf: "Application Gateway WAF matches (AGWFirewallLogs or ApplicationGatewayFirewallLog) joined by transaction id; in Detection mode a match is not a block",
+  aks_audit: "AKS kube-audit object names: read for ARTEX marks only (worker IDs, self-naming), never for the kill chain",
+  dns: "DNS query names (DNS security policy, Azure Firewall DNS proxy): read for ARTEX marks only",
 };
+/** Application Gateway source formats (design 0.1.7 section 14): both table shapes are read */
+export const AGW_FORMAT = { agw: "AGWAccessLogs / ApplicationGatewayAccessLog", agwf: "AGWFirewallLogs / ApplicationGatewayFirewallLog" };
+/** The marks-only sources (design 0.1.7 7.4, R41) and the documented gap */
+export const MARKS_ONLY = ["aks_audit", "dns"];
+export const SMB_GAP = "SMB share names: not readable from the supported sources (gap)";
 
 export const TYPE_LABEL = { OUTLIER: "Outlier", CLUSTER: "Cluster", PATTERN: "Pattern", CAMPAIGN: "Campaign" };
 export const TYPES = ["OUTLIER", "CLUSTER", "PATTERN", "CAMPAIGN"];
@@ -260,9 +270,10 @@ export const AGGR_LABEL = { spray: "Spray", focused: "Focused" };
 export const AGGR_NOTE = "Spray: at least 50 distinct paths and either at least 10 paths per minute of active time or at least 3 distinct hosts. Focused: everything else.";
 export const WAF_LABEL = { block: "Blocked", detect: "Block rule in detection mode", challenge: "Challenged", log: "Logged", allow: "Allowed" };
 export const ASSET_KIND_LABEL = { host: "host", api: "API", app: "site", origin: "origin", device: "device" };
-export const RES_TYPE_LABEL = { frontdoor: "Front Door", waf: "WAF policy", apim: "API Management", appservice: "App Service" };
+export const RES_TYPE_LABEL = { frontdoor: "Front Door", waf: "WAF policy", apim: "API Management", appservice: "App Service", appgateway: "Application Gateway" };
 export const IP_FILTERS = [["all", "All"], ["anomalous", "Anomalous"], ["malicious", "Likely malicious"], ["new", "New"],
-  ["sab", "2xx/3xx after a block"], ["direct", "Direct to origin"], ["cisa", "CISA IOC"], ["hifi", "High fidelity"]];
+  ["sab", "2xx/3xx after a block"], ["direct", "Direct to origin"], ["cisa", "CISA IOC"], ["hifi", "High fidelity"],
+  ["ua_rotation", "UA rotation"], ["artex", "ARTEX marks"]];
 
 // High-fidelity Threat IPs and the per-IP AI fidelity (DESIGN.md 30, splunk/DESIGN.md 28). The
 // family names are the engine's (engine/hifi.js FAMILY_NAME); the chips carry the short word.
@@ -275,11 +286,15 @@ export const BLOCKLIST_LABEL = { yes: "on the IP list", not_single: "not a singl
   trusted: "a trusted proxy, allow-listed range or Front Door back end", allowlisted: "allow-listed", shared_egress: "shared egress (CISA)",
   multi_client: "several clients share it (NAT, proxy)" };
 /** Reaction to failures (design 2.5): the three sub-signals */
-export const REACT_SUB_LABEL = { think: "Pause after failures", rephrase: "Rephrased after a WAF block", follow: "Followed an error" };
+export const REACT_SUB_LABEL = { think: "Pause after failures", rephrase: "Rephrased after a WAF block", follow: "Followed an error",
+  payload: "Varied payload structure" };
+/** The reaction family's payload slot (design 0.1.7 5.3, D10): P or S fills it */
+export const PAYLOAD_SLOT = "payload adapts: varied structure (S) in place of rephrasing after blocks (P)";
 export const REACT_SUB_NOTE = {
   think: "LLM-like pause band (1\u201310 s) after WAF blocks and errors, against fast reactions to successes. People pause longer and less regularly; scripts react in under a second.",
   rephrase: "After a WAF block, the next attack attempt is rewritten in its character shape, not only re-encoded, repeated or replayed.",
   follow: "After a request-shape error (400, 405, 411, 412, 415, 422), the next request on the route keeps its parameters and adds one to three new names. The response text is never logged, so this approximates \u201ctried the parameter the error named\u201d.",
+  payload: "Attack payloads of many structures (token classes), mostly structured text, focused on one or two routes, with new structures right after error responses. Counted before redaction, numbers only. It fills the payload slot in place of a rephrase after blocks; a template, fuzz or sweep contradicts it. Never proof.",
 };
 export const REACT_STATE_WORD = { fired: "fired", not_fired: "not fired", band: "not fired", contra: "contradicted", missing: "missing" };
 export const REACT_NOTE = "observed client behaviour; not proof of AI involvement";
@@ -335,8 +350,26 @@ export function reactLines(rx, missingText = null) {
     }
     out.push({ id, label: REACT_SUB_LABEL[id], state: st, word: REACT_STATE_WORD[st] || st, text });
   }
+  // S, varied payload structure (design 0.1.7 5.3): its own states (fired, band, missing, or a
+  // contra: template, random, sweep); it fills the payload slot where P did not fire
+  const pv = rx.payload;
+  if (pv && typeof pv === "object") {
+    const st0 = pv.state || "missing";
+    const contra = PV_CONTRA_TEXT[st0];
+    const st = contra ? "contra" : st0;
+    let text;
+    if (contra) text = contra;
+    else if (st === "missing") text = (pv.missing || []).map((c) => (missingText ? missingText(c, rx, "payload") : c)).join("; ") || (pv.reason === "older_aggregate" ? "aggregate from an older engine" : "not measured");
+    else if (st === "band") text = PV_BAND_TEXT[pv.reason] || PV_BAND_TEXT.low_variety;
+    else text = `${rcnt(pv.distinct)} shapes over ${rcnt(pv.n)} attack requests; ${rpct(pv.struct_share)} of values 2-5 bits per character; ${rcnt(pv.react)} new shapes right after error responses`;
+    out.push({ id: "payload", label: REACT_SUB_LABEL.payload, state: st, word: REACT_STATE_WORD[st] || st, text: pv.slot && st === "fired" ? `${text} (fills the payload slot)` : text });
+  }
   return out;
 }
+export const PV_CONTRA_TEXT = { template: "attack payloads follow one template: a payload list", random: "high-entropy values of near-constant randomness: fuzz strings",
+  sweep: "the same payloads across many routes: a scanner sweep" };
+export const PV_BAND_TEXT = { low_variety: "attack payloads varied little", unstructured: "attack payloads were not mostly structured text (2-5 bits per character)",
+  unfocused: "attack payloads spread over many route families", no_reaction: "new payload shapes did not follow error responses" };
 /** The Threat IPs "AI fidelity" cell of an address row: {text, title, rank} or null (no react block) */
 export function aiFidelityCell(row, conf = null) {
   const cl = row?.classify;
@@ -483,3 +516,34 @@ export function tlNotes(v) {
   if (v.compared === false) out.push(TL_TEXT.noBaseline);
   return out;
 }
+
+// ---------------------------------------------------------------- 0.1.7: traffic features, ARTEX marks, KQL
+// (design 0.1.7 section 14). Traffic features are descriptive; marks are leads, never attribution.
+// None of these shares styling with "AI tooling recorded".
+/** R29: react withheld for several clients, next to the rotation state (never a contradiction) */
+export const MULTI_CLIENT_ROTATION = "Reaction signals are withheld for this session: several browsers or TLS stacks share the address (NAT, proxy). The user-agent count below can be those clients, not one client rotating.";
+export const TRAFFIC_NOTE = "Descriptive only: user-agent rotation, repeated parameter names and header sets never change a score, verdict or execution label.";
+export const HPP_NOTE = "repeated parameter names (common in multi-select forms; can also be HTTP parameter pollution)";
+export const UA_SERIES_MISSING = { short_history: "fewer than 6 earlier buckets: spikes are not assessed yet" };
+export const HEADERS_MISSING = { no_headers: "no source in this run logged request-header names (Front Door and Application Gateway do not; API Management only where its diagnostic settings list headers)",
+  small_population: "too few entities to call a header set rare", older_baseline: "novelty against the baseline is not available (the baseline holds no header sets)",
+  no_baseline: "no baseline: header sets are not compared with past behaviour" };
+export const ARTEX_NOTE = "Lead, not attribution; absence is not evidence. ARTEX marks are client-written tokens (worker IDs, self-naming): they never change a score, verdict, tier or campaign.";
+export const ARTEX_CISA_NOTE = "CISA indicators are rule-based and can raise a score; ARTEX marks beside them are leads only.";
+export const ARTEX_SOURCES = "Sources: Renzon Cruz, \u201cARTEX workers leave their ID on your machines\u201d (24 Dec 2026) and \u201cARTEX leaves its name in your logs\u201d (25 Dec 2026); Wiz, \u201cInside Agentic Offensive Frameworks: Intent IDs\u201d (25 Nov 2026). The patterns are webprint\u2019s own.";
+export const MARK_CONF_LABEL = { strong: "strong lead", lead: "lead", low: "low (generic)" };
+export const WORKER_REASON = { task_path: "full task path", keyword: "ARTEX keyword nearby", near_id: "another ID nearby", multi_host: "seen on more than one host or source",
+  short_lifetime: "short lifetime", concurrent: "concurrent IDs" };
+export const WORKER_MISSING = { short_run: "the run is too short to judge the lifetime" };
+export const NAME_BECAUSE = { with_workers: "with worker IDs from the same source", cross_source: "in two or more source kinds", odd_prefix: "an odd prefix across sources" };
+/** "web:agw" -> "Application Gateway access (web)"; "mde_proc" -> "Defender process events" */
+const shortSource = (k) => String(SOURCE_LABEL[k] || k).replace(/ \([^)]*\)$/, "");
+export const markSourceLabel = (k) => (String(k).startsWith("web:") ? `${shortSource(String(k).slice(4))} (web)` : shortSource(k));
+export const MARK_SOURCE_STATE = { in_run: "in this run", not_in_run: "not in this run" };
+export const WORKERS_EMPTY = "No worker-ID-like tokens in the ingested fields.";
+export const KQL_WHATS = [["all", "Everything"], ["hifi", "High-fidelity IPs"], ["threats", "Threat IPs (attack tier medium or high)"], ["workers", "Worker IDs"], ["names", "Self-naming tokens"]];
+export const KQL_TABLES = [["all", "All tables"], ["web", "Web gateways (AGW, Front Door, APIM, App Service)"], ["agw", "Application Gateway"], ["afd", "Front Door"], ["apim", "API Management"],
+  ["app", "App Service"], ["host", "Defender (host)"], ["identity", "Entra audit"], ["kv", "Key Vault"], ["aks", "AKS audit"], ["dns", "DNS"], ["smb", "SMB (gap check)"]];
+export const KQL_LOOKBACKS = [["run", "The run window (plus and minus a day)"], ["7d", "7 days before the run's end"], ["14d", "14 days"], ["30d", "30 days"]];
+export const KQL_NOTE = "Hunting queries for Microsoft Sentinel / Log Analytics: they read data and change nothing; the analysis stays in Splunk. Only validated addresses, IDs and tokens enter a query.";
+export const kqlToast = (n) => `KQL file with ${n} ${n === 1 ? "query" : "queries"}`;

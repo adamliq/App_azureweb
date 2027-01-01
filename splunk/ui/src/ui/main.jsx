@@ -8,6 +8,7 @@ import { render } from "preact";
 import css from "./style.css";
 import { App } from "./app.jsx";
 import { splunkEnv } from "./env.js";
+import { marksSourcesOn } from "./prefs.js";
 import { Api } from "./model/api.js";
 import { runDemo } from "./demo.js";
 import { EngineClient, urlOptions } from "../app/engine-client.js";
@@ -35,9 +36,11 @@ export async function startEngine(env, { timeoutMs = 8000 } = {}) {
   let budgetGB = null;
   try { budgetGB = Number(localStorage.getItem("webprint:memBudgetGB")) || null; } catch { /* storage blocked */ }
   const heapLimit = Number(globalThis.performance?.memory?.jsHeapSizeLimit) || null;
+  // the marks-only sources switch (Settings; design 0.1.7 R41): "1" or nothing, never an address
+  const marks = marksSourcesOn();
   const init = await engine.init({
     user: env.user, source: env.source, rung, pool: typeof o.pool === "number" ? o.pool : undefined, storage: o.storage || "auto",
-    mem: { heapLimit, budgetGB },
+    mem: { heapLimit, budgetGB }, marks,
     splunk: env.inSplunk ? { root: env.root, locale: env.locale, app: env.app, splunkdPath: env.splunkdPath, csrf: env.csrf } : null,
   });
   return { engine, init };

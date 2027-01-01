@@ -7,8 +7,8 @@
 import { useContext } from "preact/hooks";
 import { Ctx } from "../app.jsx";
 import { Card, useAsync } from "./basic.jsx";
-import { aiStateText, REACT_SUB_LABEL, REACT_SUB_NOTE, REACT_NOTE, AIFID_TOOLING_LINE, AIFID_TOOLING_JOINED, CORR_LABEL, HIFI_FAMILY_SHORT, BLOCKLIST_LABEL, reactLines, sentence } from "../labels.js";
-import { MISSING_TEXT } from "../../engine/react.js";
+import { aiStateText, REACT_SUB_LABEL, REACT_SUB_NOTE, REACT_NOTE, PAYLOAD_SLOT, AIFID_TOOLING_LINE, AIFID_TOOLING_JOINED, CORR_LABEL, HIFI_FAMILY_SHORT, BLOCKLIST_LABEL, reactLines, sentence } from "../labels.js";
+import { MISSING_TEXT, PV_MISSING_TEXT } from "../../engine/react.js";
 const MARK = { fired: "\u2713", not_fired: "\u2013", contra: "\u2715", missing: "?" };
 
 /** One item: the state word (with a mark) and its text */
@@ -69,6 +69,7 @@ export function AiFidelityCard({ ip }) {
             {x.missing.length ? <ul class="wp-aif-list" aria-label="Missing data">{x.missing.map((m) => <StateItem key={m.id} state="missing" word="missing" text={sentence(m.text)} />)}</ul>
               : <p class="wp-small wp-muted" style={{ margin: 0 }}>Nothing missing.</p>}</div>
         </div>
+        {x.fired.some((f) => f.id === "payload") && <div class="wp-small" data-testid="aif-slot">{PAYLOAD_SLOT[0].toUpperCase() + PAYLOAD_SLOT.slice(1)}.</div>}
         <div class="wp-small" data-testid="aif-corr">Corroborators (not claims): {x.corroborators.present.length ? x.corroborators.present.map((c) => CORR_LABEL[c] || c).join(", ") : "none"}
           {" \u00b7 "}adaptive automation: {x.precondition.adaptive || "not assessed"}{x.precondition.met ? "" : " (an AI tier needs medium or above)"}</div>
         <div class="wp-small" data-testid="aif-next">Next: {sentence(x.next)}.</div>
@@ -86,7 +87,8 @@ export function AiFidelityCard({ ip }) {
 /** The session panel's "Reaction to failures" block (Classification section): three evidence lines */
 export function ReactionBlock({ rx, corroborators = [] }) {
   if (!rx || typeof rx !== "object") return null;
-  const lines = reactLines(rx, (c, b) => {
+  const lines = reactLines(rx, (c, b, sub) => {
+    if (sub === "payload" && PV_MISSING_TEXT[c]) return PV_MISSING_TEXT[c].replaceAll("{n}", String(b.payload?.n || 0)).replaceAll("{k}", "8");
     const t = b.think || {}, p = b.rephrase || {};
     const ctx = { few_failures: [t.n || 0, 6], few_successes: [t.ok_n || 0, 5], no_latency: [t.no_latency || 0, 0], few_blocks: [p.after_block || 0, 4] };
     const [n, k] = ctx[c] || [0, 0];
@@ -98,6 +100,7 @@ export function ReactionBlock({ rx, corroborators = [] }) {
       <h3 title={REACT_NOTE}>Reaction to failures</h3>
       {fam === "not_assessed" ? <div class="wp-small wp-muted">Not assessed{rx.reason ? `: ${MISSING_TEXT[rx.reason] || rx.reason}` : ""}.</div>
         : <ul class="wp-aif-list">{lines.map((l) => <StateItem key={l.id} state={l.state === "band" ? "not_fired" : l.state} word={l.word} label={l.label} note={REACT_SUB_NOTE[l.id]} text={l.text} />)}</ul>}
+      {rx.payload?.slot && <div class="wp-small" data-testid="session-react-slot">{PAYLOAD_SLOT}.</div>}
       {rx.effect === "raised" && <div class="wp-small" data-testid="session-react-raised">Raised to medium by the reaction pattern and {corroborators.length ? corroborators.map((c) => CORR_LABEL[c] || c).join(", ") : "an external corroborator"}.</div>}
       {rx.effect === "behaviour_only" && <div class="wp-small" data-testid="session-react-alone">AI assistance suspected at low from this pattern alone (behaviour only): no external corroborator. Medium needs one.</div>}
       {rx.effect === "capped" && <div class="wp-small wp-muted">The reaction pattern would raise the AI confidence, but telemetry completeness caps it.</div>}

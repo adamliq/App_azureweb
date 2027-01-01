@@ -8,7 +8,7 @@ import { VirtualTable } from "../components/VirtualTable.jsx";
 import { KillChain } from "../components/KillChain.jsx";
 import { Chart, campaignTimelineOption, SESSIONS } from "../charts.jsx";
 import { fmtNum, fmtTime, plural } from "../format.js";
-import { SIG_KEY, patternLabel, fullChainLabel, FULL_CHAIN_NOTE, execCell, AI_LABEL, AI_SHORT, EXEC_LABEL, CAMPAIGN_EXEC_NOTE, CLAIMS_NOTE, claimsText } from "../labels.js";
+import { SIG_KEY, patternLabel, fullChainLabel, FULL_CHAIN_NOTE, execCell, AI_LABEL, AI_SHORT, EXEC_LABEL, CAMPAIGN_EXEC_NOTE, CLAIMS_NOTE, claimsText, ARTEX_NOTE } from "../labels.js";
 import { CisaBadge, CisaSection, cisaTitle } from "../components/CisaBadge.jsx";
 
 const yes = (b) => (b ? "yes" : "");
@@ -16,6 +16,33 @@ const yes = (b) => (b ? "yes" : "");
 const AL_COL = { key: "allowlist", label: "Allow-listed", width: 120, sortable: false,
   render: (r) => (r.allowlist ? <span class={`wp-tag wp-al-badge${r.allowlist.conflict ? " conflict" : ""}`} data-testid="camp-al">{r.allowlist.conflict ? "\u26a0 " : ""}{fmtNum(r.allowlist.ips)} {r.allowlist.ips === 1 ? "member" : "members"}</span> : ""),
   title: (r) => (r.allowlist ? `${fmtNum(r.allowlist.ips)} member addresses are on the IP allow-list${r.allowlist.conflict ? "; at least one is a conflict (CISA, threat intel or kill chain)" : ""}. Campaigns are never hidden by the allow-list.` : "") };
+/** "2 workers (1 strong), 1 name" of a campaign's ARTEX roll-up (counts) */
+export function artexCampText(a) {
+  const w = Number(a?.workers) || 0, st = Number(a?.strong) || 0, n = Number(a?.names) || 0, g = Number(a?.generic) || 0;
+  const parts = [];
+  if (w) parts.push(`${w} ${w === 1 ? "worker" : "workers"}${st ? ` (${st} strong)` : ""}`);
+  if (n) parts.push(`${n} ${n === 1 ? "name" : "names"}`);
+  if (g) parts.push(`${g} generic`);
+  return parts.join(", ") || "none";
+}
+
+/** The campaign's marks: the Workers link and the host-layout lines (design 0.1.7 6.6) */
+function CampaignMarks({ c }) {
+  const { api, run, openWorkers } = useContext(Ctx);
+  const can = !!run && api.can("artex") && !!c.artex;
+  const q = useAsync(() => (can ? api.q("artex", { campaign: c.id }) : null), [run?.runId, c.id, can]);
+  if (!can) return null;
+  const v = q.data;
+  return (
+    <div data-testid="camp-marks">
+      <h3>ARTEX marks</h3>
+      <p class="wp-small" style={{ margin: "0 0 4px" }}>{artexCampText(c.artex)}. <span class="wp-muted">{ARTEX_NOTE}</span></p>
+      {v?.available && v.layout.length > 0 && <ul class="wp-small" data-testid="camp-layout" style={{ margin: "0 0 4px 18px", padding: 0 }}>{v.layout.map((l, i) => <li key={i}>{l.text}</li>)}</ul>}
+      <button class="wp-btn sm" type="button" data-testid="camp-workers" onClick={() => openWorkers({ campaign: c.id })}>Open its workers</button>
+    </div>
+  );
+}
+
 const COLUMNS = [
   { key: "id", label: "Campaign", width: 82, render: (r) => <span class="wp-mono">{r.id}</span> },
   { key: "status", label: "Status", width: 70 },
@@ -28,6 +55,8 @@ const COLUMNS = [
   { key: "chain", label: "Chain", width: 120, render: (r) => (r.kill_chain ? (r.kill_chain.full_chain ? fullChainLabel(r.kill_chain, true) : "partial") : ""),
     title: (r) => (r.kill_chain?.full_chain_observed ? FULL_CHAIN_NOTE.observed : r.kill_chain?.full_chain_inferred ? FULL_CHAIN_NOTE.inferred : "") },
   { key: "patterns", label: "Patterns", width: 190, grow: true, title: (r) => Object.keys(r.patterns || {}).map(patternLabel).join(", "), render: (r) => Object.keys(r.patterns || {}).map((p, i) => <span key={p}>{i ? ", " : ""}<PatternName id={p} /></span>) },
+  { key: "artex", label: "ARTEX", width: 130, sortable: false, render: (r) => (r.artex ? <span data-testid="camp-artex">{artexCampText(r.artex)}</span> : <span class="wp-muted">{"\u2013"}</span>),
+    title: (r) => (r.artex ? `${artexCampText(r.artex)}. ${ARTEX_NOTE}` : "no ARTEX mark") },
   { key: "days", label: "Days", width: 50, num: true, render: (r) => fmtNum((r.days || []).length) },
   { key: "sessions", label: "Sessions", width: 80, num: true, render: (r) => fmtNum(r.sessions) },
   { key: "entities", label: "Entities", width: 72, num: true, render: (r) => fmtNum(r.entities) },
@@ -71,7 +100,8 @@ export function CampaignsView() {
   const selIdx = d && sel ? d.campaigns.findIndex((c) => c.id === sel) : -1;
   const option = useMemo(() => (d && d.campaigns.length ? campaignTimelineOption({ timeline: d.timeline, campaigns: d.campaigns, selected: selIdx >= 0 ? selIdx : null }) : null), [d, theme, selIdx]);
   const cols = useMemo(() => {
-    const c = d?.campaigns.some((x) => x.cisa) ? COLUMNS : COLUMNS.filter((x) => x.key !== "cisa");
+    const c0 = d?.campaigns.some((x) => x.artex) ? COLUMNS : COLUMNS.filter((x) => x.key !== "artex");
+    const c = d?.campaigns.some((x) => x.cisa) ? c0 : c0.filter((x) => x.key !== "cisa");
     return d?.campaigns.some((x) => x.allowlist) ? [...c.slice(0, 2), AL_COL, ...c.slice(2)] : c;
   }, [d]);
   if (!run) return <NoRun setTab={setTab} what="The campaigns view" />;
@@ -98,6 +128,7 @@ export function CampaignsView() {
         <h3>Kill chain</h3>
         <KillChain campaign={c} />
         {c.cisaInfo && <CisaSection info={c.cisaInfo} title="CISA ARTEX indicators of the campaign" />}
+        <CampaignMarks c={c} />
         <h3>Signature</h3>
         <p class="wp-small wp-muted" style={{ margin: "0 0 6px" }}>What the campaign's sessions share; sessions with the same signature are grouped into this campaign.</p>
         <dl class="wp-kv">{Object.entries(c.signature || {}).map(([k, v]) => <Fragment key={k}><dt title={`signature key ${k}`}>{SIG_KEY[k] || k}</dt>

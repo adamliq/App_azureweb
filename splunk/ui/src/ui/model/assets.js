@@ -11,7 +11,7 @@ import { clsOf } from "../../engine/lookup.js";
 const cmpStr = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const num = (x) => (typeof x === "number" && Number.isFinite(x) ? x : null);
 
-export const LAYER_LABEL = { frontdoor: "Front Door", waf: "WAF", apim: "APIM", appservice: "App Service", other: "Other" };
+export const LAYER_LABEL = { frontdoor: "Front Door", waf: "WAF", apim: "APIM", appservice: "App Service", appgateway: "Application Gateway", other: "Other" };
 export const OUTCOME_LABEL = { 0: "No requests", 1: "Seen (no block)", 2: "Denied", 3: "Got through" };
 export const OUTCOME_SHORT = { 0: "none", 1: "Seen", 2: "Denied", 3: "Got through" };
 
@@ -110,7 +110,12 @@ export function assetsModel(r) {
   const kf = a.cells?.fields || [];
   const det = a.cells?.detail || [];
   const cells = (a.cells?.data || []).map((v, i) => ({ ...(det[i] || {}), ...Object.fromEntries(kf.map((k, j) => [k, v[j]])), index: i }));
-  const rows = a.rows.map((x, i) => ({ ...x, index: i, layerName: a.layers?.[x.layer] ?? "other" }));
+  // Application Gateway (0.1.7): the engine keeps its rows in the last ("other") layer; they are
+  // named as their own layer here
+  const rows = a.rows.map((x, i) => {
+    const ln = a.layers?.[x.layer] ?? "other";
+    return { ...x, index: i, layerName: ln === "other" && x.type === "appgateway" ? "appgateway" : ln };
+  });
   // a short resource group on names that collide
   const seen = new Map();
   for (const x of rows) seen.set(x.name, (seen.get(x.name) || 0) + 1);
