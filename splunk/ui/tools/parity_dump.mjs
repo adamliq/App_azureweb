@@ -5,8 +5,11 @@
 //   node tools/parity_dump.mjs --dir DATA --out OUT [--config FILE] [--baseline a,b]
 //        [--live a,b] [--set key=JSON ...] [--learn] [--no-detail] [--no-tune-apply] [--stages]
 //        [--target-ip X ...] [--live-window a,b] [--ir-rewrite FROM=TO ...]
-//        [--context-input FILE] [--no-baseline] [--allowlist FILE ...]
+//        [--context-input FILE] [--no-baseline] [--allowlist FILE ...] [--state-digest FILE]
 //
+// --state-digest writes the canonical digests of the tuned baseline state (engine/
+// statedigest.js stateDigests with records) as JSON: tests/test_js_parity.py test_state_digest
+// compares them with webprint/statedigest.py.
 // --target-ip (repeatable, commas allowed) runs a targeted detect (splunk/DESIGN.md 22), as
 // `python -m webprint.ir run --target-ip`; --live-window (epoch seconds) is ir.run's live_window.
 // --no-baseline (needs --target-ip) is `ir run --no-baseline`: the target from the live window
@@ -58,6 +61,7 @@ function args(argv) {
     else if (a === "--baseline-sampling") o.baselineSampling = JSON.parse(val());
     else if (a === "--context-input") o.contextInput = val();
     else if (a === "--allowlist") o.allowlist.push(val());
+    else if (a === "--state-digest") o.stateDigest = val();
     else if (a === "--ir-rewrite") { const v = val(), i = v.indexOf("="); o.rewrite.push([v.slice(0, i), v.slice(i + 1)]); }
     else throw new Error(`unknown argument ${a}`);
   }
@@ -102,8 +106,11 @@ async function main() {
     const { loadAll } = await imp("allowlist.js");
     allowlist = loadAll(o.allowlist.map((p) => ({ name: path.basename(p), data: fs.readFileSync(p) }))).entries;
   }
+  let digests = null;
+  const onState = o.stateDigest ? (st) => { digests = SD.stateDigests(st, { records: true }); } : null;
+  const SD = o.stateDigest ? await imp("statedigest.js") : null;
   const t0 = Date.now();
-  const res = await runIr({ allowlist, contextInput, cfg, baseline: rd(baseline), live: rd(live), tuneApply: o.tuneApply,
+  const res = await runIr({ onState, allowlist, contextInput, cfg, baseline: rd(baseline), live: rd(live), tuneApply: o.tuneApply,
     learn: o.learn, detail: o.detail, liveWindow: o.liveWindow, baselineWindow: o.baselineWindow || null, baselineSampling: o.baselineSampling || null,
     target: o.target.length ? o.target.join(",") : null, useBaseline: o.useBaseline });
   const ms = Date.now() - t0;
@@ -114,6 +121,7 @@ async function main() {
   fs.writeFileSync(path.join(o.out, "summary.json"), JSON.stringify({
     report_sha256: crypto.createHash("sha256").update(rep).digest("hex"),
     sessions: res.report.sessions, anomalies: res.report.anomalies.length, ms }, null, 1) + "\n");
+  if (digests) fs.writeFileSync(o.stateDigest, JSON.stringify(digests) + "\n");
   if (o.stages) await stages(o, cfg, rd(baseline), rd(live), canonical);
 }
 

@@ -33,6 +33,7 @@ import { estimate, deviceBudget, verdict, rowsThatFit, MEM, rowsThatFitBaseline,
 import { Watchdog, MemoryGuardError, preflight as memPreflight, allowOf, planRows, preflightBaseline, baselinePlanRows } from "./watchdog.js";
 import { checkSampling } from "./sampling.js";
 import { spillRun, loadRun } from "./runspill.js";
+import { stateDigests, walkDigests } from "./statedigest.js";
 
 export { runIr } from "./run.js";
 export { Config } from "./config.js";
@@ -1384,6 +1385,19 @@ export function engineMethods() {
       return lookupReport(model.r, q, { raw: !!host.args?.splunk });
     },
     deleteRun: async (a, host) => ({ deleted: await sess(host).deleteRun(a?.runId) }),
+    // diagnostics (0.1.8 stage C, engine/statedigest.js): the canonical digests of the baseline
+    // state, hex only (records: one digest per store row and per sorted profile, by position);
+    // walk: also the research walk digests, with and without class names. No state change.
+    stateDigest: async (a, host) => {
+      const st = sess(host).state;
+      if (!st) throw new Error("build a baseline first");
+      const out = stateDigests(st, { records: a?.records === true });
+      if (a?.walk === true) {
+        out.walk = { names: walkDigests(st), noNames: walkDigests(st, { names: false }),
+          content: walkDigests(st, { names: false, skip: ["cfg", "uid", "version"] }) };
+      }
+      return out;
+    },
     // the preflight's estimate for the page (splunk/PERFORMANCE.md "Memory guard"): a plan from
     // planIr, or the files' size; no fetch, no state change
     memEstimate: async (a, host) => { const s = sess(host); s.memEnv = memEnv(host); return s.memEstimate(a || {}); },

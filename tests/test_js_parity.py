@@ -1122,3 +1122,34 @@ def test_demo_kql_identical(demo, tmp_path):
     want = kql.export(json.loads(demo["py"]["report"]), {"run": "demo"})
     js_text = (demo["js"] / "report.json").read_text(encoding="utf-8")
     assert _kql_js(tmp_path, js_text, {"run": "demo"}) == want
+
+
+# --------------------------------------------------------------------------- state digest
+
+@needs_node
+@pytest.mark.parametrize("fixture", ["demo", "agw"])
+def test_state_digest(tmp_path, fixture):
+    """0.1.8 stage C: the tuned baseline state itself, not only the reports. The canonical
+    digest (webprint/statedigest.py = splunk/ui/src/engine/statedigest.js) of every part
+    (meta, profiles, popularity, store, stop tokens, patterns) is the same in both engines;
+    on a difference the first differing store row / profile is named by position."""
+    from webprint import statedigest as SD
+    data = DEMO if fixture == "demo" else DEMO / "agw"
+    man = json.loads((data / "manifest.json").read_text(encoding="utf-8"))
+    cfg = json.loads((data / man["config"]).read_text(encoding="utf-8"))
+    out = tmp_path / "js"
+    p = subprocess.Popen([NODE, str(DUMP), "--dir", str(data), "--out", str(out),
+                          "--state-digest", str(tmp_path / "js_state.json")],
+                         cwd=str(UI), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        st = SD.tuned_state(cfg, [data / f for f in man["baseline"]], tmp_path / "py",
+                            tune_apply=man.get("flow", {}).get("tune_apply", True))
+        py = SD.state_digests(st, records=True)
+    finally:
+        wait_node(p)
+    js = json.loads((tmp_path / "js_state.json").read_text(encoding="utf-8"))
+    bad = [k for k in SD.PARTS + ("state",) if py[k] != js[k]]
+    where = {k: SD.first_diff(py["records"][k], js["records"][k]) for k in ("store", "profiles")}
+    assert not bad, f"state parts {bad} differ; first differing record {where}"
+    assert len(py["records"]["store"]) == st.store.n_rows > 0
+    assert len(py["records"]["profiles"]) == len(st.profiles) > 0

@@ -33,10 +33,12 @@ const sortedObj = (o) => Object.fromEntries(Object.entries(o).sort((a, b) => cmp
  * baselineSampling (ir.run(baseline_sampled=...), 0.1.8): the sample the baseline window was
  * planned as (engine/sampling.js checkSampling's block); its blocks must equal baselineWindow.
  * The state keeps it and the report carries it as report.sampling.baseline.
+ * onState(st): called with the tuned baseline state before detect (test diagnostics: the
+ * canonical state digest, engine/statedigest.js); it must not change the state.
  */
 export async function runIr({ cfg, baseline, live, baselineWindow = null, liveWindow = null, tuneApply = true,
   learn = false, detail = true, runtime = null, progress = null, target = null, contextInput = null, contextAttach = true,
-  useBaseline = true, allowlist = null, baselineSampling = null } = {}) {
+  useBaseline = true, allowlist = null, baselineSampling = null, onState = null } = {}) {
   const tgt = target === null || target === undefined ? null : asTarget(target, liveWindow);
   if (tgt !== null && learn) throw new Error("a targeted run never learns");
   if (!useBaseline) {
@@ -77,6 +79,7 @@ export async function runIr({ cfg, baseline, live, baselineWindow = null, liveWi
     st.cfg.outlier_threshold = tres.suggested_outlier_threshold;
     st.settle();
   }
+  if (onState) onState(st);                      // the tuned baseline state (parity_dump --state-digest)
   step("detect");
   st.cfg = Config.fromDict(st.cfg.toDict());
   return runDetect(st, lrecs, tgt, { learn, detail, runtime, contextInput, contextAttach, baseline: true, tres, irstats,

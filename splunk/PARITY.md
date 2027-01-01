@@ -714,6 +714,55 @@ never touch it, so the demo, the goldens and `test_js_parity` are unchanged by c
 * The planner (census model, tile ladder, strata, refusals) is JS only (the browser plans Splunk
   windows); Python takes its result as the window and the block.
 
+## 0.1.8 stage C: the state digest, Node = Chromium = Python (2027-01-01)
+
+The 0.1.8 research found different state digests in Node and in the Chromium bench for the
+store and the patterns (profiles and stop tokens agreed), for the one-shot and the sliced build.
+Diagnosis: **no state content differs**. The research digest was a walk of the live object graph,
+and two things in that walk are not content:
+
+* **Class names (H1).** The walk fed `constructor.name` into the hash. esbuild gives a class that
+  refers to itself an inner name (`var Grow = class _Grow`, `var PatternState = class
+  _PatternState`), so in any bundle the store's `Grow` columns and the pattern state hash
+  differently; the minified app bundle renames every class. Reproduced in Node alone: an esbuild
+  bundle of `tools/state_digest.mjs` gives the research symptom exactly (store and patterns
+  differ, profiles and stop tokens agree), and the same walk without names agrees.
+* **`SparseStore.uid`.** A per-realm counter of stores created (the key of `uindex()` caches). It
+  depends on how many stores the worker made before (the `auto` rung's init, a second baseline in
+  the same page), so the walk's store part differs between two builds in one Node process too.
+  Without names and without `uid`/`version` the walk is equal in every case below.
+
+The rung kernels (H2), typed-array capacity (H3), NaN bits (H4), Map order (H5) and the time zone
+(H6, H7: Node with `TZ=Asia/Kolkata`, Chromium with `timezoneId: "Asia/Kolkata"`) change nothing.
+So the fix is the digest, not the engine: no engine output, state or report changes.
+
+* `splunk/ui/src/engine/statedigest.js` and `webprint/statedigest.py` (test and diagnostics only)
+  write one canonical byte stream from the State: profiles sorted by entity with their sets as
+  sorted strings, the popularity tables (hash sets per key, overflow, count-min rows), every store
+  row in row order (session id, entity, display, kind, start, signals, severity, alive, columns,
+  float32 values), the stop tokens, the pattern state (prototypes, archetypes, centres, day-major
+  HLLs, motif count-min, campaigns as `campaign_to_dict`, campaign keys and HLLs, extras profile)
+  and version / reported_until / sampling. Numbers are f64 (so int and float agree), -0 is 0, NaN
+  is the quiet NaN, integer vectors take the width their content needs (not their dtype), sets and
+  dict keys are sorted. No constructor name, capacity, cache or identity counter is read. One
+  digest per part, one per store row and per sorted profile (by position, never by entity) to
+  name the first difference.
+* The engine method `stateDigest` returns those digests (hex only) from the worker, with the
+  research walk digests on request; `runIr({onState})` and `parity_dump.mjs --state-digest FILE`
+  give the same for the `ir.run` flow.
+* Checks: `tests/test_js_parity.py::test_state_digest` (JS = Python on the demo and agw IR, every
+  part), `tests/test_statedigest.py` (the encoding literals of both sides),
+  `test/statedigest.test.mjs` (session flow = `runIr` flow; two builds agree; Node ESM = esbuild
+  bundle = `TZ=Asia/Kolkata`; content changes are seen and located) and
+  `test/browser/statedigest.spec.cjs` (Chromium on rungs js, single and auto (wasm here), from
+  `src/` and from the shipped minified bundle, in UTC and Asia/Kolkata, on the demo, agw and a
+  200k-record synthetic IR: every part equal to Node). The walk digest is not a parity tool; the
+  canonical digest is the one 0.1.9's sliced baseline ("identical to the one-shot") uses.
+* Versions measured: Node 22.23.5 (V8 12.4.254.21) and Chromium 158.0.8127.88 (Playwright 1.63).
+  The harness build keeps minified class names: nothing at run time reads `constructor.name`,
+  and the canonical digest does not depend on it, so `keepNames` would only make the walk
+  closer without making it a content digest (`uid` stays).
+
 ## How to re-run
 
 ```
@@ -725,4 +774,6 @@ node tools/parity_dump.mjs --dir ../../docs/demo/data --out OUT --target-ip 203.
      [--live-window 1797206400,1797292800]       # one targeted run (cd splunk/ui first)
 cd splunk/ui && node --test test/py.test.mjs test/engine.test.mjs
 node tools/parity_dump.mjs --dir ../../docs/demo/data --out OUT --stages   # stage dumps
+node tools/state_digest.mjs --dir ../../docs/demo/data   # the canonical state digests (Node)
+pytest tests/test_js_parity.py -q -k state_digest        # the state itself, JS against Python
 ```
