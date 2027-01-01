@@ -155,6 +155,7 @@ def summarise(report: dict, ip: str | None = None, elapsed: dict | None = None) 
         "anomalies": len(report.get("anomalies") or ()),
         "top": top, "focus": focus,
         "artex": _artex(report, pick),
+        "baseline": "none",
         "timings_s": elapsed or {},
     }
 
@@ -178,12 +179,13 @@ def run(access: list[str], firewall: list[str], extra: list[str] | None = None, 
         cfg = Config.from_dict(d)
         st = State.cold(cfg)
         st.store.block_cells = st.cfg.score_block_cells
-        # every address against an empty baseline: every session is new (no seen-before),
-        # nothing is learned or saved
+        # every address against an empty baseline, with no novelty signals (a no-baseline
+        # run never calls anything "new"); nothing is learned or saved
         with aggs_from_paths(paths, st.cfg) as runp:
             t1 = time.monotonic()
             report = detect(runp, st, learn=False, detail=True,
-                            detail_out=tmp / "report.results.jsonl", pattern_readonly=True)
+                            detail_out=tmp / "report.results.jsonl", pattern_readonly=True,
+                            novelty=False)
         t2 = time.monotonic()
         analyse_all(report, "heuristic", None, campaign_min_keys=st.cfg.campaign_min_keys)
         t3 = time.monotonic()

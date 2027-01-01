@@ -825,7 +825,7 @@ def _detect_part(args) -> list:
         blk.clear()
 
     for a in it:
-        fp = fingerprint_agg(a, profiles, cfg, batch, cold=cold)
+        fp = fingerprint_agg(a, profiles, cfg, batch, cold=cold or bool(c.get("no_novelty")))
         row = emb.embed_one(fp.tokens)
         blk.append((a, fp, row))
         if len(blk) >= PATTERN_BLOCK:
@@ -889,7 +889,8 @@ def _edge_dict(e) -> dict:
 def detect(run: AggRun | Iterable[SessionAgg], state: State, *, learn: bool = False,
            detail: bool = False, detail_out: Path | None = None, pattern_readonly: bool = False,
            episodes: list | None = None, prog: Progress | None = None, pool=None,
-           target=None, baseline: bool = True, artex_x: tuple | None = None) -> dict:
+           target=None, baseline: bool = True, artex_x: tuple | None = None,
+           novelty: bool = True) -> dict:
     """OUTLIER and CLUSTER detection of every session of `run` against the state (section
     12.4). Never changes profiles or vectors unless learn=True.
 
@@ -900,7 +901,9 @@ def detect(run: AggRun | Iterable[SessionAgg], state: State, *, learn: bool = Fa
     baseline=False (a targeted run without a baseline, splunk/DESIGN.md 22.12) needs a target
     and an empty state (State.cold): nothing is compared with past behaviour, so no OUTLIER,
     novelty or seen-before, nn scores and thresholds.outlier are None, and it always carries
-    the per-session results."""
+    the per-session results. novelty=False (Python-only, the local eval-dataset command)
+    computes no novelty signals while everything else runs as usual: a no-baseline run never
+    calls anything "new"."""
     prog = silent(prog)
     cfg = state.cfg
     owned_root = None
@@ -949,6 +952,7 @@ def detect(run: AggRun | Iterable[SessionAgg], state: State, *, learn: bool = Fa
         elif run is None:      # episodes handed in (LivePipeline): count their sources
             for d in episodes:
                 stats["extras_" + d["source"]] += d["n"]
+        _CTX["no_novelty"] = not novelty
         return _detect(run, aggs_by_part, parts, work, state, batch, stats, window, n_requests,
                        n_sessions, sources, learn, detail, detail_out, prog, pool,
                        pattern_readonly, episodes, target, not baseline, artex_x)

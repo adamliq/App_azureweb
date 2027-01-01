@@ -196,6 +196,18 @@ def test_eval_dataset_json_is_clean(flow):
         assert tok not in text, tok
 
 
+def test_eval_dataset_never_says_new(flow):
+    """eval-dataset is a run without a baseline: no novelty signal and no WEB-001 (a no-baseline
+    run never calls anything "new")."""
+    from webprint import evaldataset
+    res = evaldataset.run([flow["live"][0]], [], [flow["live"][1], flow["live"][2]])
+    assert res["baseline"] == "none" and res["top"]
+    assert any(t.get("signals") for t in res["top"])      # not vacuous
+    for t in res["top"]:
+        assert "new_client" not in t.get("signals", ()), t["signals"]
+        assert "WEB-001" not in t.get("catalogue", ()), t["catalogue"]
+
+
 def test_kql_file_is_clean(flow, tmp_path):
     """Review R7: the KQL hunting file of the canary run (CLI and the pure export)."""
     from webprint import kql
