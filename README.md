@@ -973,7 +973,8 @@ and fetches it in a way Splunk's limits and slow networks cannot break.
   engine.
 * **Sampled when it does not.** The window is cut into whole UTC time blocks (12 h down to
   15 min) and blocks are picked round-robin over the 14 weekday x half-day periods, so every
-  period is represented and sessions stay whole inside a block. The default Row budget is then
+  period is represented; blocks are kept at least the idle gap apart, so no session spans two
+  blocks, and a session running past a block's edge is cut there. The default Row budget is then
   raised just enough to reach the minimum sample, up to the most this tab holds (the Row
   budget field shows that maximum). Only the chosen blocks' records leave Splunk (a window
   clause built from integers). At 50M records and 2 GB the sample is about 2.2 % (1.1M

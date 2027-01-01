@@ -6,7 +6,7 @@
 // read at plan time, cached for 10 minutes); the pad only at block edges (edgePad); baselines
 // run the k probe too; cleanup() deletes every job of the build still alive.
 import { SplunkClient, SplunkError, isTransient } from "./rest.js";
-import { readQuota, jobSizing, quotaFacts, JOBS } from "./quota.js";
+import { readQuota, jobSizing, quotaFacts, diskFitsMinSlice, diskFullText, JOBS } from "./quota.js";
 import { irSearch, censusSearch, extrasCensusSearch, skewSearch, parseCensus, parseSkew, padFromSkew, PAD_DEFAULT,
   kProbeSearch, parseKProbe, kOf, fineCensusSearch, parseFineCensus } from "./spl.js";
 import { makePlan, applyLimit, DEFAULTS, BB } from "./plan.js";
@@ -181,6 +181,9 @@ export class SplunkSource {
     if (target && req.purpose === "baseline") throw new Error("a baseline takes no target");
     // the quota first (REST, not a search): the slice size and the concurrency of the plan
     const quota = this.irJobs ? await this.readQuota({ signal, refresh: !!req.refreshQuota }) : null;
+    // review F3: the disk-quota recovery's test at plan time (a quota too full for the smallest
+    // slice fails here, before any search, not after most of the fetch)
+    if (quota && !diskFitsMinSlice(quota, this.diskBytesPerRow)) throw new SplunkError(diskFullText(quota), { code: "disk_quota_full" });
     let kp = null, kxp = null;
     const base = req.purpose === "baseline";
     const probe = async (terms) => {
@@ -317,12 +320,7 @@ export class SplunkSource {
     const ours = () => [...this.client.jobs].filter((s) => s.startsWith(`webprint_ir_${this.nonce}_`)).length;
     while (ours() > 0 && Date.now() - t0 < 120000) await sleep(500, signal);
     const q = await this.readQuota({ signal, refresh: true });
-    const free = Math.max(0, q.diskMB - (q.usedMB || 0)) * 2 ** 20 * JOBS.QUOTA_FILL;
-    const need = JOBS.MIN_SLICE_ROWS * (this.diskBytesPerRow || JOBS.DISK_BYTES_PER_ROW_DEFAULT);
-    if (free < need) {
-      throw new SplunkError(`Your Splunk search disk quota (${Math.round(q.diskMB)} MB) is used by other searches; free it or ask an admin`,
-        { code: "disk_quota_full" });
-    }
+    if (!diskFitsMinSlice(q, this.diskBytesPerRow)) throw new SplunkError(diskFullText(q), { code: "disk_quota_full" });
   }
 
   /**

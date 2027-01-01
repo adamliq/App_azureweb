@@ -140,7 +140,8 @@ and chooses a compute path (section 6). Then, in **Data**:
    how many records it holds, the Row budget, your Splunk quota and the sample it would take,
    then **Build**. A window that fits the Row budget (default 1 million rows) is used whole; a
    larger one is sampled as whole time blocks within what this tab holds ("Large baselines"
-   below), so sessions stay whole. The rows are fetched in time slices as Splunk search jobs
+   below); a session running past a block's edge is cut there. The rows are fetched in time
+   slices as Splunk search jobs
    sized from your quota, checked for completeness, and analysed as they arrive.
 2. **Tune** shows the leave-one-out similarities of the baseline and suggests an OUTLIER
    threshold; **Apply suggested threshold** uses it.

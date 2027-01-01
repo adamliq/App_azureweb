@@ -11,7 +11,7 @@ import { join, dirname, relative } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
-import { badgeText, popoverText, tileCount, bpExact, strataText, planText, quotaLine, refusalActions, refusalOf, clampBudget, buildSummaryExtra, baselineSampling } from "../src/ui/model/sampled.js";
+import { badgeText, popoverText, tileCount, bpExact, strataText, planText, quotaLine, refusalActions, refusalOf, clampBudget, budgetHint, buildSummaryExtra, baselineSampling } from "../src/ui/model/sampled.js";
 import { exportName } from "../src/ui/download.js";
 import { fetchLine, fetchDetail, summaryText, WAIT_LABEL } from "../src/ui/jobs.js";
 import { planSub } from "../src/ingest/collect.js";
@@ -255,4 +255,13 @@ test("the Python disclosure of a sampled baseline: --baseline-window and --basel
   const got = JSON.parse(out);
   assert.equal(got.fraction_bp, 208);
   assert.deepEqual(got.blocks, S.blocks);
+});
+
+test("budgetHint (review F3): the default is never above what the tab holds, raised only when it can be", () => {
+  assert.deepEqual(budgetHint(300000, 2), { placeholder: "300,000 (default)", text: "At most 300,000: what this tab's memory holds. Empty: 300,000, the most this tab holds." });
+  assert.deepEqual(budgetHint(1500000, 2), { placeholder: "1,000,000 (default)",
+    text: "At most 1,500,000: what this tab's memory holds. Empty: 1,000,000, raised when the window must be sampled to reach the 2 % minimum (Settings)." });
+  assert.equal(budgetHint(null, 5).text, "Empty: 1,000,000, raised when the window must be sampled to reach the 5 % minimum (Settings).");
+  assert.equal(budgetHint(1000000).placeholder, "1,000,000 (default)");
+  assert.ok(!/raised/.test(budgetHint(1000000).text));
 });

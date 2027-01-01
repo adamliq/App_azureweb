@@ -120,6 +120,20 @@ export const REFUSAL_TITLE = {
 
 /** The Row budget input (design 3.3, 8.3): "" is the default; a typed value is clamped to
  * [100 000, rowsMax] in steps of 100 000. → null (default) or the rows */
+/**
+ * The Row budget field's placeholder and help (review F3): the default is the smaller of
+ * 1,000,000 and what this tab holds (rowsMax), and it is "raised" only when it can be.
+ * → {placeholder, text}
+ */
+export function budgetHint(rowsMax = null, minPct = 2, def = 1_000_000) {
+  const cap = Number(rowsMax) > 0 ? Number(rowsMax) : null;
+  const d = cap ? Math.min(def, cap) : def;
+  const head = cap ? `At most ${fmtNum(cap)}: what this tab's memory holds. ` : "";
+  const tail = cap && cap <= def ? `Empty: ${fmtNum(d)}, the most this tab holds.`
+    : `Empty: ${fmtNum(d)}, raised when the window must be sampled to reach the ${String(minPct)} % minimum (Settings).`;
+  return { placeholder: `${fmtNum(d)} (default)`, text: head + tail };
+}
+
 export function clampBudget(v, rowsMax = null, { min = 100000, step = 100000 } = {}) {
   if (v === "" || v === null || v === undefined) return null;
   const n = Number(v);

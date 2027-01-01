@@ -14,7 +14,7 @@ import { targetParams } from "../../engine/target.js";
 import { MemoryGuard } from "../components/MemoryGuard.jsx";
 import { importSource } from "../components/Allowlist.jsx";
 import { SampledBadge } from "../components/SampledBadge.jsx";
-import { planText, quotaLine, clampBudget, refusalOf, refusalActions, REFUSAL_TITLE, baselineCliText } from "../model/sampled.js";
+import { planText, quotaLine, clampBudget, budgetHint, refusalOf, refusalActions, REFUSAL_TITLE, baselineCliText } from "../model/sampled.js";
 import { sampleMinPct, setSessionSampleMin } from "../prefs.js";
 import { fmtBp } from "../../engine/sampling.js";
 
@@ -467,17 +467,17 @@ export function DataView() {
           <button class="wp-btn" type="button" data-testid="demo-agw" onClick={demoAgw} title="A synthetic Application Gateway estate (contoso, documentation addresses) with ARTEX worker IDs and self-naming tokens: the Workers view and the AGW labels. Your configuration and baseline are kept aside and put back.">Run the AGW + ARTEX demo</button></div>}
       </Card>
 
-      <Card title="Baseline" sub="Normal behaviour, learned from a long window. Large windows are sampled as whole time blocks within the row budget, so sessions stay whole.">
+      <Card title="Baseline" sub="Normal behaviour, learned from a long window. Large windows are sampled as whole time blocks within the row budget; a session running past a block's edge is cut there.">
         <div class="wp-row">
           <label class="wp-field">Name<input value={name} onInput={(e) => setName(e.target.value.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64))} /></label>
           <label class="wp-field">From (UTC)<input type="datetime-local" data-testid="base-earliest" value={bwin.earliest} onInput={(e) => setBwin({ ...bwin, earliest: e.target.value })} /></label>
           <label class="wp-field">To (UTC)<input type="datetime-local" data-testid="base-latest" value={bwin.latest} onInput={(e) => setBwin({ ...bwin, latest: e.target.value })} /></label>
-          <label class="wp-field">Row budget<input type="number" min="100000" step="100000" max={rowsMax ?? undefined} value={budget} placeholder="1,000,000 (default)" style={{ minWidth: "12.5em" }}
+          <label class="wp-field">Row budget<input type="number" min="100000" step="100000" max={rowsMax ?? undefined} value={budget} placeholder={budgetHint(rowsMax, sampleMinPct()).placeholder} style={{ minWidth: "12.5em" }}
             data-testid="row-budget-input" aria-describedby="wp-row-budget-hint" onInput={(e) => setBudget(e.currentTarget.value)}
             onChange={(e) => { const n = clampBudget(e.currentTarget.value, rowsMax); setBudget(n === null ? "" : String(n)); }} /></label>
         </div>
         {env.source === "splunk" && <p class="wp-small wp-muted" id="wp-row-budget-hint" data-testid="row-budget">
-          {rowsMax ? `At most ${fmtNum(rowsMax)}: what this tab's memory holds. ` : ""}Empty: 1,000,000, raised when the window must be sampled to reach the {String(sampleMinPct())} % minimum (Settings).</p>}
+          {budgetHint(rowsMax, sampleMinPct()).text}</p>}
         <div class="wp-row">
           <Btn api={api} method="planIr" onClick={doPlan} testid="base-plan">Plan</Btn>
           <Btn api={api} method="buildBaseline" primary onClick={() => build("replace")} testid="base-build">Build</Btn>

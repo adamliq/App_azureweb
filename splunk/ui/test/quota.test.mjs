@@ -91,6 +91,11 @@ test("scrubText: IPv4, IPv6 (compressed, mapped, zone, bracketed with a port), c
     ["full 2001:0db8:0000:0000:0000:ff00:0042:8329", "full [address]"],
     ['where cidrmatch("192.0.2.0/24", ip)', 'where cidrmatch("[address]", ip)'],
     ["TERM(192.0.2.9) OR x", "TERM([address]) OR x"],
+    // review F2: an address glued to a name (letter, digit or underscore around it)
+    ["peer_10.0.0.5 failed", "peer_[address] failed"],
+    ["host10.0.0.5", "host[address]"],
+    ["10.0.0.5_idx down", "[address]_idx down"],
+    ["version 1.2.3.4.5 and 1234.1.1.1", "version 1.2.3.4.5 and 1234.1.1.1"],
     ["at 12:30:05 and 2027-01-01T00:00:00", "at 12:30:05 and 2027-01-01T00:00:00"],
     ["version 10.6.2.5 of Splunk", "version [address] of Splunk"],
   ];
@@ -99,4 +104,5 @@ test("scrubText: IPv4, IPv6 (compressed, mapped, zone, bracketed with a port), c
   assert.ok(html.length <= 163 && !hasAddress(html) && html.startsWith("502 Bad Gateway"), html);
   assert.equal(hasAddress("no address here 12:00"), false);
   assert.equal(hasAddress("a 2001:db8::1"), true);
+  for (const t of ["peer_10.0.0.5", "host10.0.0.5", "10.0.0.5_idx"]) assert.equal(hasAddress(t), true, t);
 });

@@ -498,6 +498,26 @@ def test_claude_wrong_score_is_corrected_and_plain_create_is_used():
     assert kw["system"] == analyst.SYSTEM_PROMPT and len(kw["messages"]) == 1
 
 
+def test_claude_prompt_carries_the_sampled_baseline_line():
+    """review F1 (0.1.8): the LLM prompt of a sampled baseline says so, as the JS copy prompt
+    and promptexport.vectors do; an exact baseline's prompt is unchanged."""
+    from webprint import promptexport
+    from webprint.budget import sampled_line
+    samp = {"blocks": [[0, 900]], "budget_rows": 1, "est_rows": 1, "fraction_bp": 208, "method": "tiles",
+            "min_bp": 200, "strata": [14, 14], "tile_s": 900, "total_rows": 1, "v": 1}
+    for sampling in (samp, None):
+        client, log = _client([("end_turn", json.dumps(GOOD))] * 3)
+        rep = _report()
+        if sampling:
+            rep["sampling"] = {"baseline": sampling}
+        vec = {(v["session_id"], v["type"]): v["prompt"] for v in promptexport.vectors(json.loads(json.dumps(rep)))}
+        analyst.analyse_all(rep, backend="claude", analyst=analyst.ClaudeAnalyst(client=client), concurrency=1)
+        sent = [kw["messages"][0]["content"] for kw in log]
+        assert len(sent) == len(rep["anomalies"])
+        assert all((sampled_line(samp) in t) == bool(sampling) for t in sent)
+        assert sorted(sent) == sorted(vec.values())
+
+
 def test_claude_uses_server_side_fallback_when_the_sdk_supports_it():
     client, log = _client([("end_turn", json.dumps(GOOD))], beta=True)
     ca = analyst.ClaudeAnalyst(model="claude-opus-5-5", effort="high", client=client)

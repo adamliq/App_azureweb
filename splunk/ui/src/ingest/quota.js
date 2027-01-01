@@ -126,6 +126,20 @@ export async function readQuota(client, { signal = null, now = () => Date.now() 
 }
 
 /**
+ * Review F3: whether the user's free search disk (QUOTA_FILL of it) holds one slice of the
+ * smallest size. The plan and the disk-quota recovery (splunk.js _diskWait) apply the same test,
+ * so a quota too full for the smallest slice is refused before any fetch, not near the end.
+ */
+export function diskFitsMinSlice(q, diskBytesPerRow = null) {
+  if (!q) return true;
+  const free = Math.max(0, Number(q.diskMB) - (Number(q.usedMB) || 0)) * MB * JOBS.QUOTA_FILL;
+  return free >= JOBS.MIN_SLICE_ROWS * (diskBytesPerRow > 0 ? diskBytesPerRow : JOBS.DISK_BYTES_PER_ROW_DEFAULT);
+}
+
+/** The text of a disk-quota refusal (numbers and fixed words only) */
+export const diskFullText = (q) => `Your Splunk search disk quota (${Math.round(Number(q?.diskMB) || 0)} MB) is used by other searches; free it or ask an admin`;
+
+/**
  * Concurrency and slice size from a quota record (section 6.2).
  *   purpose: "baseline" | "live"; bytesPerRow: bytes of a row as sent (the hold cap);
  *   diskBytesPerRow: bytes of a row in the job's result (the disk cap); rowsPerSec: measured

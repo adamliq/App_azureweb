@@ -1072,14 +1072,16 @@ class ClaudeAnalyst:
         except (AttributeError, TypeError, ValueError):
             return False
 
-    def analyse(self, anomaly: dict, anomaly_type: str) -> dict:
+    def analyse(self, anomaly: dict, anomaly_type: str, sampling: dict | None = None) -> dict:
+        """`sampling`: the report's sampling.baseline (the prompt then says the baseline was a
+        time-block sample, as the JS 'copy prompt' and promptexport.vectors do)."""
         kwargs = dict(
             model=self.model,
             max_tokens=16000,
             system=SYSTEM_PROMPT,
             output_config={"effort": self.effort,
                            "format": {"type": "json_schema", "schema": RESPONSE_SCHEMA}},
-            messages=[{"role": "user", "content": build_prompt(anomaly, anomaly_type)}],
+            messages=[{"role": "user", "content": build_prompt(anomaly, anomaly_type, sampling)}],
         )
         if self._beta:
             # On a policy decline the API re-runs the request on a fallback model in the same call.
@@ -1191,6 +1193,8 @@ def analyse_all(report: dict, backend: str = "heuristic", model: str | None = No
     anomaly only (`analysis_error`). `analyst` injects a ready ClaudeAnalyst (tests)."""
     anomalies = report.get("anomalies") or []
     campaigns = {c.get("id"): c for c in report.get("campaigns") or () if isinstance(c, dict)}
+    # the baseline's sampling block (0.1.8): the LLM prompt says when the baseline was sampled
+    sampling = (report.get("sampling") or {}).get("baseline") if isinstance(report.get("sampling"), dict) else None
     llm = analyst
     if backend == "claude" and llm is None:
         try:
@@ -1210,7 +1214,7 @@ def analyse_all(report: dict, backend: str = "heuristic", model: str | None = No
     def claude(a: dict) -> tuple[dict | None, Exception | None]:
         ctx = _campaign_context(a, campaigns)
         try:
-            res = llm.analyse(ctx, primary_type(a))
+            res = llm.analyse(ctx, primary_type(a), sampling) if sampling else llm.analyse(ctx, primary_type(a))
         except Exception as e:  # one failure must not lose the report
             return None, e
         res = _floor(res, heuristic_analysis(ctx, primary_type(a), campaign_min_keys)["risk_score"])

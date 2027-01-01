@@ -121,7 +121,11 @@ test("sampled baseline in the UI: plan, progress, badge on every view, exports, 
     const max = Number(/At most ([\d,]+)/.exec(hint)[1].replace(/,/g, ""));
     assert.ok(max >= 100000 && max % 100000 === 0, hint);
     assert.equal(await page.locator('[data-testid="row-budget-input"]').getAttribute("max"), String(max));
-    assert.equal(await page.locator('[data-testid="row-budget-input"]').getAttribute("placeholder"), "1,000,000 (default)");
+    // review F3: the default shown is never above the maximum, and it is "raised" only when it can be
+    const def = Math.min(1000000, max);
+    assert.equal(await page.locator('[data-testid="row-budget-input"]').getAttribute("placeholder"), `${def.toLocaleString("en-US")} (default)`);
+    if (max <= 1000000) assert.ok(hint.includes(`Empty: ${def.toLocaleString("en-US")}, the most this tab holds.`) && !/raised/.test(hint), hint);
+    else assert.ok(/Empty: 1,000,000, raised when/.test(hint), hint);
     res.rowsMax = max;
     // a typed value above the maximum is clamped
     await page.fill('[data-testid="row-budget-input"]', String(max * 10));

@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { planBaseline, censusModel, suggestDays, makePlan, refusalText, stratumOf, BB } from "../src/ingest/plan.js";
 import { windowArgs, windowWhere, windowWebSearch, targetWebSearch, irSearch } from "../src/ingest/spl.js";
 import { checkSampling, fmtBp, sampledLine, kqlLine, sampledArg } from "../src/engine/sampling.js";
-import { estimateBaseline, rowsThatFitBaseline, baselineRowsMax, MEM } from "../src/engine/memmodel.js";
+import { estimateBaseline, rowsThatFitBaseline, baselineRowsMax, deviceBudget, MEM } from "../src/engine/memmodel.js";
 import { Watchdog, preflightBaseline, MemoryGuardError } from "../src/engine/watchdog.js";
 import { validateState } from "../src/vdb/statefs.js";
 import { SplunkClient } from "../src/ingest/rest.js";
@@ -133,6 +133,41 @@ test("makePlan baseline: sampled web slices carry the pushdown, the key holds th
   assert.equal(small.sampled, false);
   assert.equal(small.sampling ?? null, null);
   assert.ok(small.slices.every((s) => !s.pushdown), "an exact plan has no clause");
+});
+
+test("makePlan baseline (review F1): a sampled plan's extras are edge-padded and charged to the budget", () => {
+  // 50.4M events a week, a fifth of them extras (k = 1), pad 3600 s, 15-minute tiles possible
+  const census = [], xcensus = [], fine = [];
+  for (let h = 0; h < 7 * 24; h++) {
+    census.push([T0 + h * HOUR, 300_000]); xcensus.push([T0 + h * HOUR, 60_000]);
+    for (let q = 0; q < 4; q++) fine.push([T0 + h * HOUR + q * 900, 75_000]);
+  }
+  const ctx = { census, xcensus, fine, pad: 3600, rowsPerEvent: 1, extrasPerEvent: 1, edgePad: true, windowPushdown: "sampled", sliceRows: 111_848, minSlice: 10 };
+  const req = { purpose: "baseline", earliest: T0, latest: T0 + 7 * DAY, extras: true, rowsMax: 1_400_000, budgetSource: "default" };
+  const p = makePlan(req, ctx);
+  assert.equal(p.sampled, true);
+  const xs = p.slices.filter((s) => s.kind === "extras");
+  assert.ok(xs.length > 0 && xs.every((s) => s.edgePad === true));
+  for (const [a, b] of p.blocks) {
+    const mine = xs.filter((s) => s.window[0] === a && s.window[1] === b).sort((x, y) => x.earliest - y.earliest);
+    assert.ok(mine.length > 0);
+    assert.equal(mine[0].earliest, a - 3600);
+    assert.equal(mine[mine.length - 1].latest, b + 3600);
+    for (let i = 1; i < mine.length; i++) assert.equal(mine[i].earliest, mine[i - 1].latest, "disjoint, consecutive _time ranges");
+  }
+  // the extras estimate is what is fetched (the pad included), and it fits the budget
+  const model = censusModel({ census, xcensus, k: 1, kx: 1 });
+  const fetched = xs.reduce((n, s) => n + model.extrasRows(s.earliest, s.latest), 0);
+  assert.ok(Math.abs(p.extrasEstRows - fetched) <= xs.length, `${p.extrasEstRows} vs ${fetched}`);
+  const kept = p.blocks.reduce((n, [a, b]) => n + model.rows(a, b), 0);
+  const padX = p.blocks.reduce((n, [a, b]) => n + model.extrasRows(a - 3600, a) + model.extrasRows(b, b + 3600), 0);
+  assert.ok(kept + padX <= p.budget.rows, `kept ${kept} + extras pad ${padX} over the budget ${p.budget.rows}`);
+  // the watchdog fed the rows the plan fetches does not stop the build
+  const wd = new Watchdog({ budget: deviceBudget({ budgetGB: 2 }), base: {}, kind: "baseline", cage: MEM.cage });
+  wd.plan = p;
+  const rows = p.fetchEstRows + fetched;
+  assert.doesNotThrow(() => wd.rows(rows, rows * 520, "fetch"));
+  assert.ok(p.sampling.fraction_bp >= p.minBp, "still at or above the minimum fraction");
 });
 
 test("memmodel v5: the baseline model, its inverse and the Row budget maximum", () => {

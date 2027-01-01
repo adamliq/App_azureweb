@@ -163,8 +163,9 @@ function pickTiles(groups, strata, budget, idleGap) {
   for (let k = 0; k < rounds; k++) {
     for (const st of strata) {
       const t = groups.get(st)[k];
-      if (!t || sum + t.rows > budget || conflicts(t)) continue;
-      chosen.push(t); sum += t.rows;
+      const cost = t?.cost ?? t?.rows;
+      if (!t || sum + cost > budget || conflicts(t)) continue;
+      chosen.push(t); sum += cost;
     }
   }
   return { chosen, sum };
@@ -188,14 +189,14 @@ export function stratumOf(t) {
 }
 
 // tiles of `len` seconds aligned to UTC multiples, grouped by stratum, newest first; rowsOf(a, b)
-// gives a tile's rows; `keep(t)` filters tiles (late data)
-function tileGroups(census, earliest, latest, len, rowsOf, keep = null) {
+// gives a tile's rows; `keep(t)` filters tiles (late data); a tile's rows; `costOf(a, b)` (default: its rows) what it costs the budget
+function tileGroups(census, earliest, latest, len, rowsOf, keep = null, costOf = null) {
   const groups = new Map();
   for (let t = Math.floor(earliest / len) * len; t < latest; t += len) {
     const a = Math.max(t, earliest), b = Math.min(t + len, latest);
     const rows = rowsOf(a, b);
     if (!(rows > 0)) continue;
-    const tile = { a, b, rows, stratum: stratumOf(t) };
+    const tile = { a, b, rows, cost: costOf ? costOf(a, b, rows) : rows, stratum: stratumOf(t) };
     if (keep && !keep(tile)) continue;
     if (!groups.has(tile.stratum)) groups.set(tile.stratum, []);
     groups.get(tile.stratum).push(tile);
@@ -307,13 +308,18 @@ export function planBaseline(earliest, latest, o = {}) {
   const lateEnd = Number.isFinite(o.now) && o.now > 0 ? Math.floor(o.now / HOUR) * HOUR - BB.late_s : Infinity;
   const keep = (t) => t.b <= lateEnd;
   const idleGap = o.idleGap ?? DEFAULTS.idleGap;
+  // the extra sources have no SPL window clause: a sampled block fetches their events of the
+  // pad on each side too (makePlan, edge-padded extras slices), so a tile is charged them
+  const xpad = o.extras ? Math.max(0, Number(o.pad) || 0) : 0;
+  const xcost = xpad > 0 && (o.xcensus || []).length
+    ? (a, b, rows) => rows + model.extrasRows(a - xpad, a) + model.extrasRows(b, b + xpad) : null;
   let best = null, bestBp = 0, smallestFits = false;
   const tryLadder = () => {
     best = null;
     for (const L of ladder) {
-      const groups = tileGroups(o.census || [], earliest, latest, L, model.rows, keep);
+      const groups = tileGroups(o.census || [], earliest, latest, L, model.rows, keep, xcost);
       if (!groups.size) continue;
-      if (L === ladder[ladder.length - 1]) smallestFits = [...groups.values()].some((g) => g.some((t) => t.rows <= B));
+      if (L === ladder[ladder.length - 1]) smallestFits = [...groups.values()].some((g) => g.some((t) => t.cost <= B));
       const { chosen, sum } = pickTiles(groups, strataOrder(groups, o.seed ?? DEFAULTS.seed), B, idleGap);
       if (!chosen.length) continue;
       const events = chosen.reduce((n, t) => n + model.events(t.a, t.b), 0);
@@ -334,7 +340,7 @@ export function planBaseline(earliest, latest, o = {}) {
     return refuse("sample_below_min", { maxBp: bpOf(B, totalRows) }, bestBp);
   }
   const blocks = mergeTiles(best.chosen);
-  const rows = Math.round(best.sum);
+  const rows = Math.round(best.chosen.reduce((n, t) => n + t.rows, 0));
   const sampling = { v: BB.sampling_v, method: "tiles", tile_s: best.L, blocks: blocks.map(([a, b]) => [a, b]), est_rows: rows,
     total_rows: totalRows, fraction_bp: best.bp, min_bp: minBp, strata: [best.covered, best.present], budget_rows: B };
   return { ...base, exact: false, blocks, rows, budget: { rows: B, source, max: rowsMax }, pushdown, sampling, refused: null, bestBp: best.bp };
@@ -380,6 +386,7 @@ export function makePlan(req, ctx) {
       budgetSource: req.budgetSource ?? (req.budgetRows !== null && req.budgetRows !== undefined ? "user" : "default"),
       rowsMax: req.rowsMax ?? o.rowsMax, minBp: minPct >= 1 && minPct <= 100 ? Math.round(minPct * 100) : undefined,
       pushdown: req.windowPushdown ?? o.windowPushdown, now: o.now ?? null };
+    blOpts.extras = !!req.extras;
     bl = planBaseline(earliest, latest, blOpts);
     sel = bl.refused ? { blocks: [], sampled: true } : bl.exact ? { blocks: [[earliest, latest]], sampled: false } : { blocks: bl.blocks, sampled: true };
   } else sel = planBlocks(census, earliest, latest, { ...o, budgetRows });
@@ -420,15 +427,20 @@ export function makePlan(req, ctx) {
     for (const [a, b] of sel.blocks) {
       // 0.1.8 (design 4.5): a baseline's extras are cut by the extras census (as the web by its
       // census) when a day of them is more than a slice; otherwise today's day windows
-      const xs = bl && xc.length ? sliceWindows(xc, a, b, { ...o, rowsPerEvent: kx, maxSlice: o.extrasMaxSlice }) : null;
+      // A sampled baseline's blocks (o.edgePad) take the pad only at the block's edges, as its
+      // web slices: [a - pad, b + pad) cut in consecutive, disjoint _time ranges, each keeping
+      // the block [a, b), so no event is fetched twice; the estimate is the rows fetched.
+      const edge = !!(o.edgePad && bl && !bl.exact);
+      const lo = edge ? a - pad : a, hi = edge ? b + pad : b;
+      const xs = bl && xc.length ? sliceWindows(xc, lo, hi, { ...o, rowsPerEvent: kx, maxSlice: o.extrasMaxSlice }) : null;
       const cut = xs && xs.some((w) => w.estRows > o.sliceRows) ? xs.map((w) => w.window) : null;
       const wins = cut || [];
-      if (!cut) for (let x = a; x < b; x = Math.min(b, x + o.extrasMaxSlice)) wins.push([x, Math.min(b, x + o.extrasMaxSlice)]);
+      if (!cut) for (let x = lo; x < hi; x = Math.min(hi, x + o.extrasMaxSlice)) wins.push([x, Math.min(hi, x + o.extrasMaxSlice)]);
       for (const [x, y] of wins) {
         const er = xmodel ? Math.round(xmodel.extrasRows(x, y)) : 0;
         extrasEstRows += er;
-        slices.push({ id: `extras-${String(n++).padStart(5, "0")}`, kind: "extras",
-          earliest: x - pad, latest: y + pad, window: [x, y], estRows: er });
+        slices.push(edge ? { id: `extras-${String(n++).padStart(5, "0")}`, kind: "extras", earliest: x, latest: y, window: [a, b], estRows: er, edgePad: true }
+          : { id: `extras-${String(n++).padStart(5, "0")}`, kind: "extras", earliest: x - pad, latest: y + pad, window: [x, y], estRows: er });
       }
     }
   }

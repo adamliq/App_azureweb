@@ -334,7 +334,9 @@ export class SplunkClient {
         if (sid !== null) this.jobs.add(got);
         return got;
       } catch (err) { e = err; }
-      if (e?.name === "AbortError") { if (sid !== null) this._forget(sid); throw e; }
+      // review F4: a POST cancelled in flight may have made the job on the search head: the sid
+      // (our own) stays in the registry, so the build's cleanup DELETEs it (a 404 is harmless)
+      if (e?.name === "AbortError") throw e;
       const st = e instanceof SplunkError ? e.status : (e instanceof TypeError ? 0 : -1);
       const text = (e?.messages || []).join(" ") + " " + String(e?.message || "");
       // the reply was lost, or the job is there already: does it exist?
@@ -624,12 +626,21 @@ export class SplunkClient {
           this.coolOk();
           page.res = page.idle.wrap(res.body).getReader();
           // the first page's header is kept; every later page (and every retry) drops its own
-          page.cut = new RowCut({ skipHeader: page.o !== 0 || page.got > 0 || page.resumed });
+          // (the header once sent: a page cut before its header re-reads it)
+          page.cut = new RowCut({ skipHeader: page.o !== 0 || page.got > 0 || !!page.hdr });
         }
         const { value, done } = await page.res.read();
         if (done) {
           page.idle.done();
-          const rest = page.cut.end();
+          // review F2: Splunk ends every CSV row with a newline, so an unterminated carry at a
+          // clean end is a row cut by the network (a close-delimited response closed early by a
+          // proxy): it is dropped and re-read with the rest of the page. Only the page's last
+          // row, read the same way twice, is taken as a row without its newline.
+          page.got += page.cut.takeRows();
+          const c = page.cut.carry, last = page.got + 1 >= page.want;
+          const whole = !!c && last && !!page.prev && sameBytes(page.prev, c);
+          page.prev = c && last && !whole ? c.slice() : null;
+          const rest = page.cut.end(whole);
           page.got += page.cut.takeRows();
           page.res = null;
           if (page.got < page.want && page.cut.rowsSeen === 0) throw new SplunkError("results page ended early", { transient: true });
@@ -638,6 +649,7 @@ export class SplunkClient {
         }
         const out = page.cut.push(value);
         page.got += page.cut.takeRows();
+        if (page.cut.headerSeen && !page.cut.skip) page.hdr = true;
         return out;
       } catch (e) {
         page.idle?.done();
@@ -669,6 +681,8 @@ export class SplunkClient {
     });
   }
 }
+
+const sameBytes = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 
 // rows of CSV text (quote-aware), for page accounting
 export function countRows(text) {
@@ -766,9 +780,10 @@ export class RowCut {
     return buf.subarray(start, last + 1);
   }
   takeRows() { const n = this.rows; this.rows = 0; return n; }
-  end() {
+  /** the unterminated carry as the last row (`whole`), or dropped as a cut row (`whole` false) */
+  end(whole = true) {
     const c = this.carry; this.carry = null;
-    if (!c || !c.length) return new Uint8Array(0);
+    if (!c || !c.length || !whole) return new Uint8Array(0);
     if (!this.headerSeen) { this.headerSeen = true; return this.skip ? new Uint8Array(0) : c; }
     this.rows++; this.rowsSeen++;
     const out = new Uint8Array(c.length + 1); out.set(c); out[c.length] = 10;

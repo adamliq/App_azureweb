@@ -297,9 +297,23 @@ test("a dispatch refused for the disk quota used by other searches fails clearly
       assert.ok(!/analyst|example\.com/.test(e.message));
       return true;
     });
-    assert.ok(m.stats.refusedDisk > 0);
+    // review F3: the plan applies the recovery's test, so the build stops before any job
+    assert.equal(m.stats.jobs, 0);
     assert.deepEqual(m.leftJobs(), []);
   } finally { await m.close(); }
+});
+
+test("review F3: a quota too full for the smallest slice is refused at plan time, the same test as the recovery", async () => {
+  for (const [diskMB, ok] of [[98.5, false], [99.7, false], [96, true]]) {
+    const m = await startMock({ events: 20000, otherJobs: [{ owner: "analyst@example.com", running: false, diskMB }] });
+    try {
+      const src = sourceFor(m);
+      const p = src.plan({ purpose: "baseline", earliest: m.week.t0, latest: m.week.t0 + DAY, budgetRows: 1e12 });
+      if (ok) assert.ok((await p).slices.length > 0, `${diskMB} MB used: planned`);
+      else await assert.rejects(p, (e) => e.code === "disk_quota_full" && /disk quota \(100 MB\)/.test(e.message), `${diskMB} MB used`);
+      assert.equal(m.stats.jobs, 0, "no IR job before the refusal");
+    } finally { await m.close(); }
+  }
 });
 
 test("the quota listing counts only the user's own jobs; another owner's jobs do not lower C (R16)", async () => {
@@ -540,4 +554,77 @@ test("SplunkError texts: Splunk's messages are scrubbed and a user's listing pat
     assert.ok(!hasAddress(e.message) && !/jane/.test(e.message), e.message);
     return true;
   });
+});
+
+// review F2: a results response that ends cleanly inside a row (a close-delimited response cut
+// by a proxy) must not pass the cut row on as complete; the rest of the page is re-read
+test("jobStream: a clean early end inside a row drops the cut row and re-reads it (no mangled, no lost row)", async () => {
+  const rows = ["cat,f00", "afd,row-one-complete", "afd,row-two-complete", "afd,row-three-complete"];
+  const calls = [];
+  const body = (text) => new ReadableStream({ start(c) { c.enqueue(enc.encode(text)); c.close(); } });
+  const json = (o) => new Response(JSON.stringify(o), { status: 200, headers: { "content-type": "application/json" } });
+  const sid = "webprint_ir_aaaa_1_0";
+  for (const cutAt of ["row-two", "cat,f", "row-three-comp", "no-newline"]) {
+    calls.length = 0;
+    const fetchImpl = async (url, init) => {
+      const u = new URL(url, "http://x");
+      if (u.pathname.endsWith("/search/jobs") && init.method === "POST") return json({ sid });
+      if (/\/results$/.test(u.pathname)) {
+        const off = Number(u.searchParams.get("offset"));
+        calls.push(off);
+        const all = [rows[0], ...rows.slice(1 + off)].join("\n") + (cutAt === "no-newline" ? "" : "\n");
+        const i = all.indexOf(cutAt);
+        return new Response(body(calls.length === 1 && i >= 0 ? all.slice(0, i + 5) : all), { status: 200 });
+      }
+      if (init.method === "DELETE") return json({});
+      if (/search\/jobs\/[^/]+$/.test(u.pathname)) return json({ entry: [{ content: { dispatchState: "DONE", isDone: true, resultCount: 3 } }] });
+      return json({});
+    };
+    const c = new SplunkClient({ splunkdPath: "/x", fetchImpl, touchS: 0, backoffMs: 1 });
+    const r = c.jobStream("| makeresults", { earliest: 0, latest: 1, sid }).getReader();
+    let out = "";
+    for (;;) { const { value, done } = await r.read(); if (done) break; out += dec.decode(value); }
+    assert.equal(out, rows.join("\n") + "\n", `cut at ${cutAt}`);
+    // (a server that never ends its last row: that row read the same way twice is taken)
+    assert.equal(calls.length, 2, `one re-read after the cut at ${cutAt}`);
+  }
+});
+
+test("RowCut.end: the carry is the last row only for a whole response", () => {
+  const c = new RowCut();
+  c.push(enc.encode("h\nr1\nr2"));
+  assert.equal(c.takeRows(), 1);
+  assert.equal(c.end(false).length, 0);
+  assert.equal(c.takeRows(), 0);
+  const d = new RowCut();
+  d.push(enc.encode("h\nr1\nr2"));
+  d.takeRows();
+  assert.equal(dec.decode(d.end()), "r2\n");
+  assert.equal(d.takeRows(), 1);
+});
+
+// review F4: a cancel while the dispatch POST is in flight; the search head made the job already
+test("createJob: a dispatch cancelled in flight keeps its sid, so the build's cleanup deletes the job", async () => {
+  const server = new Set(), deletes = [];
+  const json = (o) => new Response(JSON.stringify(o), { status: 200 });
+  const fetchImpl = (url, init) => new Promise((resolve, reject) => {
+    const u = new URL(url, "http://x");
+    if (u.pathname.endsWith("/search/jobs") && init.method === "POST") {
+      const sid = new URLSearchParams(init.body).get("id");
+      server.add(sid);
+      const t = setTimeout(() => resolve(json({ sid })), 2000);
+      init.signal?.addEventListener("abort", () => { clearTimeout(t); reject(new DOMException("aborted", "AbortError")); });
+      return;
+    }
+    if (init.method === "DELETE") { const sid = decodeURIComponent(u.pathname.split("/").pop()); deletes.push(sid); server.delete(sid); resolve(json({})); return; }
+    resolve(new Response("{}", { status: 404 }));
+  });
+  const c = new SplunkClient({ splunkdPath: "/x", fetchImpl });
+  const ctl = new AbortController();
+  setTimeout(() => ctl.abort(), 50);
+  await assert.rejects(c.createJob("| makeresults", { sid: "webprint_ir_deadbeef_1_0", signal: ctl.signal }), (e) => e.name === "AbortError");
+  assert.equal(await c.cleanupJobs({ prefix: "webprint_ir_deadbeef_" }), 1);
+  assert.deepEqual([...server], []);
+  assert.deepEqual(deletes, ["webprint_ir_deadbeef_1_0"]);
+  assert.equal(c.jobs.size, 0);
 });

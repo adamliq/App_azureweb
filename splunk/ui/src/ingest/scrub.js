@@ -6,7 +6,9 @@
 // IPv6: hex groups with at least two colons (compressed forms, IPv4-mapped tails, zone ids),
 // optionally bracketed with a port. IPv4: four dotted octets, optionally with /prefix or :port.
 const V6 = /\[?(?:[0-9A-Fa-f]{0,4}:){2,7}(?:(?:\d{1,3}\.){3}\d{1,3}|[0-9A-Fa-f]{1,4})?(?:%[0-9A-Za-z._~-]+)?\]?(?::\d{1,5})?(?:\/\d{1,3})?/g;
-const V4 = /\b(?:\d{1,3}\.){3}\d{1,3}(?:\/\d{1,2})?(?::\d{1,5})?\b/g;
+// Bounded by digits and dots only (review F2), so an address glued to a name ("peer_10.0.0.5",
+// "host10.0.0.5", "10.0.0.5_idx") is found too; longer dotted numbers are not addresses.
+const V4 = /(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?:\/\d{1,2})?(?::\d{1,5})?(?![\d]|\.\d)/g;
 const CIDRMATCH = /cidrmatch\(\s*"[^"]*"/gi;
 const TERM = /TERM\([^)]*\)/g;
 const TAGS = /<[^>]{0,400}>/g;
