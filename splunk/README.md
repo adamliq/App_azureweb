@@ -83,7 +83,9 @@ macros*, app **webprint** (or from the app's *Data* tab, link *Edit the macros*)
 The other macros (`webprint_base`, `webprint_web_terms`, `webprint_extra_terms`,
 `webprint_records`, `webprint_ir_web`, `webprint_ir_web_body`, `webprint_ir_tail`,
 `webprint_target_ips`, `webprint_ir_extras`, `webprint_census`, `webprint_extras_census`,
-`webprint_skew`) are generated from the engine (`python -m webprint.ir macros`) and must not be edited: they
+`webprint_skew`, and for the marks-only sources `webprint_extra_terms_marks`,
+`webprint_ir_extras_pre_marks`, `webprint_ir_extras_marks`, `webprint_ir_extras_marks_nocisa`
+and `webprint_extras_census_marks`) are generated from the engine (`python -m webprint.ir macros`) and must not be edited: they
 project every record into exactly the fields the engine reads, in the order it reads them. Edit
 them and the browser no longer matches the Python engine.
 
@@ -378,6 +380,32 @@ fields matched, false-positive guidance, the not-observable list and how to impo
 are in the repository README, "CISA ARTEX indicators". The CISA macros add about a third to the web
 IR search time on the docker estate (PERFORMANCE.md, "CISA ARTEX indicators").
 
+### Application Gateway, ARTEX marks and KQL (0.1.7)
+
+* **Application Gateway** access and firewall logs (`ApplicationGatewayAccessLog`,
+  `ApplicationGatewayFirewallLog`, or the Log Analytics tables `AGWAccessLogs` and
+  `AGWFirewallLogs`) are read by the same web search, with no setting. The Overview's *Source
+  coverage* gives the join rate, the WAF mode mix ("Detection: matches were not blocked") and the
+  whole-seconds note; a Detection-mode match is never counted as a block.
+* **Workers** (tab after Campaigns): ARTEX-style worker IDs, loot names and self-naming tokens,
+  each a *lead* or *strong lead* with its reasons, and never attribution; Investigate takes
+  `worker:i314` and `name:artex_drop`. The ARTEX marks sit next to the CISA indicators, which are
+  rule-based and can raise a score; marks never do.
+* **AKS audit and DNS query logs** are marks-only sources and are **off by default**: *Settings >
+  Fetch AKS audit and DNS query logs for ARTEX marks* turns them on for the next fetch (the search
+  has to scan their volume). Off, Source coverage says "not in this run (off in Settings)".
+* **Traffic features**: Threat IPs columns UA, Params (HPP), Header set and ARTEX, the *UA
+  rotation* and *ARTEX marks* filters, and the Overview's Traffic features card. They are
+  descriptive and change no score.
+* **KQL**: Threat IPs → *Export* → *KQL hunting queries (.kql)*, the High-fidelity bar, or
+  *KQL for these workers* download hunting queries for Microsoft Sentinel / Log Analytics. The
+  file equals `webprint kql --report` with the same options; nothing is sent anywhere, and only
+  the look-back and table choice are remembered.
+* The **second demo** (Data tab, *Run the AGW + ARTEX demo*) shows all of it on a synthetic
+  Application Gateway estate.
+
+![The Workers view on the AGW + ARTEX demo](app/screenshot-workers.png)
+
 ### Search and investigate one IP
 
 The search box in the header (press `/` anywhere, **Enter** to search, **Escape** to clear) takes
@@ -651,6 +679,12 @@ OffscreenCanvas / WebGL2 in a render worker.
 | Results differ from the Python engine | They must not. Compare with `python -m webprint.ir run` on the same rows (fetch them with `python -m webprint.ir fetch ... --inline-macros`), and report the first difference. |
 
 ## 9. Known gaps
+
+* **0.1.7 gaps** (repository README, "Known gaps"): Application Gateway whole-second timestamps,
+  Application Gateway behind Front Door without Front Door logs (no attacker address), header
+  names only where API Management logs them, SMB share names not readable, DNS names only through
+  named hits. The SPL projection of the AKS audit log (its `json_object` path) is [unverified]:
+  the docker end-to-end run does not cover it yet.
 
 * **Baselines are not saved yet.** The browser engine keeps its baseline and runs in the tab's
   memory; the OPFS/IndexedDB state layer (export/import of the Python state directory) exists in

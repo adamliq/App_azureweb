@@ -3885,3 +3885,74 @@ card, the session lines, an allow-list conflict never on the IP list), `test/hif
 `test/react.test.mjs` (the engine vectors), and the browser spec `test/browser/hifi.spec.cjs`
 (section 16.4). Screenshots 44–47 come from `test/browser/shots_hifi.cjs` (1400 x 1000 at device
 scale 2, written to `splunk/app/screenshot-*.png` and copied to `screenshots/`).
+
+## 29. 0.1.7 in the app: Application Gateway, traffic features, ARTEX marks, KQL
+
+The browser side of DESIGN.md section 31. The engine twins (`engine/marks.js`, `artex.js`,
+`traffic.js`, `kql.js` and the 0.1.7 parts of `parser.js`, `waf.js`, `correlate.js`, `react.js`)
+produce the same bytes as Python (splunk/PARITY.md). Nothing here changes a score, verdict,
+ranking, campaign or label, and nothing is written to Splunk.
+
+### 29.1 Model, RPC and ingest
+
+* `ui/model/report.js`: `kqlExport` (the engine's `kql.js` export of the open report with its
+  threat list and allow-list) and the ARTEX views from `ui/model/artex.js` (`artexView`: the
+  `report.artex` tables filtered by campaign or by an address checked with `strictIp`;
+  `artexLookup`: the `worker:` / `name:` queries parsed by `parseMarkQuery`; `ipArtex`;
+  `artexOverview`), served as worker view methods (section 12). There is no REST endpoint.
+* An engine run keeps `parse_stats` as a `Map`; the summary and Overview convert it to an object,
+  so browser runs show the same source-coverage numbers as Python reports.
+* Ingest: the AGW categories come with the generated web macros. The marks-only sources
+  (`aks_audit`, `dns`) are **off by default** (DESIGN.md 31.7, R41): with the Settings switch on
+  (`localStorage` `webprint:marksSources` = `1`, a flag only), the search uses
+  `webprint_ir_extras_marks` / `webprint_ir_extras_marks_nocisa` and the census
+  `webprint_extras_census_marks`; otherwise the 0.1.6 extras macros. `ingest/spl.js` and
+  `splunk.js` take a `marks` option; the engine has `setMarksSources`.
+* `tables.gen.json` `web_sources` comes from `catalogue.WEB_SOURCES` (adds `agw`, `agwf`).
+
+### 29.2 Views
+
+| Where | What |
+|---|---|
+| Workers (new tab after Campaigns, `views/workers.jsx`) | The *ARTEX marks* card ("Lead, not attribution; absence is not evidence", the counts line, the wording list and the CISA-versus-marks line "CISA indicators are rule-based and can raise a score; ARTEX marks beside them are leads only"), filters *Campaign* and *Address* (validated; an invalid address is refused, never searched), the KQL options and *KQL for these workers*. **Worker IDs**: ID (with its task), score, a confidence chip (`strong lead` / `lead`, a word and a border) with its reasons, addresses, hosts, sources, first and last seen, requests, campaign and an *Investigate* pivot; selecting a row opens the detail (why, not judged, addresses, hosts, sources, wording) and the host-layout line ("heuristic; not counted as AI tooling"). **Loot names** (worker, host, decoded path with `<user>`), **Self-naming tokens** (class, literals, sources, addresses, authorised mark), **Authorised testing**, **Benign context** (collapsed), **Generic prefixes** (low). Empty state: "No worker-ID-like tokens in the ingested fields." with the sources not in this run and the SMB gap |
+| Investigate | `worker:i<digits>` (validated `^i[0-9]{2,7}$`, excluded IDs refused with "common size or CPU name") and `name:<token>` (the token grammar, case ignored): the mark's summary, its addresses, their sessions, sources, campaigns, "Most of an agent's requests carry no name: the sessions below are everything these addresses did in the run." and the CISA note. The IP card gains **Traffic features** (UA state, repeated names, header set, S) and **ARTEX marks** (with the address's CISA ids beside them). These queries filter the loaded report; they generate no SPL and no KQL (R11) |
+| Threat IPs | Columns **UA** (distinct / state), **Params (HPP)** (repeated, conflicting), **Header set** (rare / not logged) and **ARTEX** (workers, names, best confidence), sortable, only on 0.1.7 reports; Show filters *UA rotation* and *ARTEX marks*; worker IDs and name classes are searchable; a new *Export* menu with the KQL options (what, tables, look-back) and *KQL hunting queries (.kql)*, also in the High-fidelity bar. HPP titles never say "attack" |
+| Overview | **Traffic features** card: distinct user agents per hour (spikes marked, "rose", never "new"; "short history" before six buckets), repeated parameter names, header-set coverage with the "not logged" notes. **ARTEX marks** card: workers by confidence, name classes, the lead wording and *Open Workers*. **Source coverage**: "not in this run" for a source with no rows ("(off in Settings)" for the marks-only sources in Splunk), the Application Gateway lines (formats `AGWAccessLogs / ApplicationGatewayAccessLog`, dropped layer-4 and internal rows, the join rate by transaction id, the WAF mode mix with "Detection: matches were not blocked", "Application Gateway logs whole seconds: ... not measured") and the pill "SMB share names not readable: gap" |
+| Anomalies session panel | A **Traffic** block (user agents with the R29 note when react is withheld as `multi_client`, repeated parameters, header set, payload structure with its S state) and the S line in *Reaction to failures* ("Varied payload structure"), with the slot wording "payload adapts: varied structure (S) in place of rephrasing after blocks (P)." |
+| AI fidelity card | S lines in *Fired*, *Not fired or contradicted* and *Missing data* (`few_payloads`, `pre_redacted`), the slot wording, and "Timestamps have 1-second resolution: ..." (`coarse_ts`) for AGW sessions |
+| Campaigns | An **ARTEX** column, a marks section with the host-layout lines, *Open its workers* |
+| Assets | Application Gateway resources get their own layer label (display only) |
+| Data | *Run the AGW + ARTEX demo*: the second synthetic demo report (`docs/demo/data/agw/`), checked against the Python report (the parity badge reads "AGW + ARTEX demo identical to the Python engine"); the user's configuration and baseline are kept aside and put back |
+| Settings | Read-only thresholds (`ua_*`, `hset_*`, `hpp_*`, `pv_*`, `worker_*`, `marks_*`), the KQL defaults, and the switch *Fetch AKS audit and DNS query logs for ARTEX marks* (off by default; "Marks-only: they never enter sessions, scores or the kill chain") |
+| Labels | `labels.js` carries every new string and the AGW source labels; `CisaRules.jsx` `SOURCE_ORDER` adds `agw` and `agwf`. Nothing shares styling with "AI tooling recorded" |
+
+### 29.3 The KQL download
+
+`components/KqlExport.jsx` calls `ReportModel.kqlExport`, the engine's `kql.js`, so the file is
+byte-identical to `webprint kql --report` with the same options (checked by
+`test/v017_ui.test.mjs` for four option sets and by the browser specs). It downloads through
+`download.js` as `<run>.webprint.kql`; the toast says "KQL file with N queries". `localStorage`
+`webprint:kql` holds only the two option words (`lookback`, `tables`).
+
+### 29.4 Privacy, memory and AppInspect
+
+* No address, worker ID or token reaches `localStorage`, the URL, breadcrumbs, progress events or
+  toasts (the Workers selection is in memory only); the browser specs check this.
+* Memory: `MEM` version 4 (splunk/PERFORMANCE.md); the Workers tables hold at most the report's
+  capped lists (500 IDs, 64 name classes).
+* No `eval`, `new Function`, inline script or new REST endpoint; every regex is Python's source
+  translated by `pyre.js` without the `v` flag (R45). `npm run gate` and `av_scan.mjs` (`--demo`,
+  `--repo`) pass.
+
+### 29.5 Tests and screenshots
+
+`test/v017.test.mjs` (engine vectors), `test/v017_ui.test.mjs` (the views' model, the KQL
+download text against the CLI), the `_marks` macro test in `target.test.mjs`, and the browser
+specs `test/browser/workers.spec.cjs` and `traffic.spec.cjs` (the AGW demo, Workers, pivots,
+KQL bytes against `webprint kql`, light, dark and forced colours at several widths, the storage
+canaries). `ui_audit.cjs` covers the Workers entry. Screenshots 48-52 come from
+`test/browser/shots_v017.cjs` (1440 x 1000 at device scale 2, the AGW + ARTEX demo, written to
+`splunk/app/screenshot-*.png` and copied to `screenshots/`): the Workers view, the Overview
+source coverage with the Application Gateway lines, Threat IPs with the traffic and ARTEX
+columns, the Threat IPs Export menu with KQL, and the Investigate AI-fidelity card of the agent
+address with the S line.

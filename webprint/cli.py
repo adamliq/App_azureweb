@@ -100,7 +100,10 @@ def _config_flags(p: argparse.ArgumentParser, entity_alias: bool = True) -> None
     names = ("--entity-mode", "--entity") if entity_alias else ("--entity-mode",)
     g.add_argument(*names, dest="entity_mode", choices=("ip", "ip+ua"))
     g.add_argument("--kinds")
-    g.add_argument("--category")
+    g.add_argument("--category",
+                   help="web categories to read, comma-separated (default afd,waf,apim,app,agw,agwf: "
+                        "Front Door access and WAF, API Management, App Service, Application "
+                        "Gateway access and firewall)")
     g.add_argument("--allow-cidr", action="append", default=[],
                    help="a monitor or probe range whose traffic is never analysed (allow_cidrs); "
                         "to analyse an address but hide its findings, see --allowlist")
@@ -132,7 +135,10 @@ def _pattern_flags(p: argparse.ArgumentParser) -> None:
     g.add_argument("--no-flag-patterns", action="store_true")
     g.add_argument("--no-flag-campaigns", action="store_true")
     g.add_argument("--agent-ua", action="append", default=[])
-    g.add_argument("--extra-category")
+    g.add_argument("--extra-category",
+                   help="extra sources to read, comma-separated, or none (default mde_proc,kv,"
+                        "aad_audit,aad_signin,graph,aks_audit,dns; aks_audit and dns are "
+                        "marks-only sources: ARTEX worker IDs and names, no kill-chain stage)")
     g.add_argument("--killchain-window", type=float)
     g.add_argument("--device-map")
     g.add_argument("--site-identity", action="append", default=[])
@@ -164,7 +170,7 @@ def _consume_flags(p: argparse.ArgumentParser, out_default: str = "web") -> None
 
 def build_parser() -> argparse.ArgumentParser:
     ap = _Parser(prog="webprint", description="Post-logon behaviour fingerprinting for Azure "
-                 "web logs (Front Door, WAF, API Management, App Service).")
+                 "web logs (Front Door, WAF, API Management, App Service, Application Gateway).")
     sub = ap.add_subparsers(dest="cmd", required=True, parser_class=_Parser)
 
     p = sub.add_parser("synth", help="write the synthetic estate")

@@ -7,7 +7,10 @@ Hubs:
 * `FrontDoorAccessLog` (Azure Front Door, Standard/Premium and classic);
 * `FrontDoorWebApplicationFirewallLog` (the Front Door WAF);
 * `GatewayLogs` (API Management);
-* `AppServiceHTTPLogs` (App Service).
+* `AppServiceHTTPLogs` (App Service);
+* since 0.1.7, `ApplicationGatewayAccessLog` / `AGWAccessLogs` and
+  `ApplicationGatewayFirewallLog` / `AGWFirewallLogs` (Azure Application Gateway and its WAF;
+  section 31).
 
 It is the third sibling of fortiprint (FortiGate traffic) and entraprint (Entra ID sign-ins).
 It keeps their pipeline, their detection rules and their analyst, and takes the more mature
@@ -53,6 +56,14 @@ Contents:
 22. Phase 2: the Splunk app (not built now)
 23. Size budget and build order
 24. Targeted runs: one IP or range (`target.py`)
+25. Threat IPs: per-IP metrics (`ipstats.py`)
+26. CISA rule indicators (`webprint/rules`, `cisa.py`)
+27. Asset engagement (`assets.py`)
+28. Splunk context (`context.py`, `context_spl.py`)
+29. IP allow-list (`allowlist.py`)
+30. Reaction to failures, AI fidelity and High-fidelity Threat IPs (`react.py`, `aifid.py`, `hifi.py`)
+31. 0.1.7: Application Gateway, traffic features, payload structure, ARTEX worker IDs and
+    self-naming, KQL export (`parser.py`, `traffic.py`, `marks.py`, `artex.py`, `kql.py`)
 
 ---
 
@@ -3594,7 +3605,23 @@ An agentic campaign (a campaign whose members match `agentic_attack`) is reporte
 `agentic: true`, its kill chain, and `machine_speed: true` when its chain from first web request
 to the last stage took less than `killchain_window` (3 h).
 
+**ARTEX marks (0.1.7, section 31.6 and 31.7).** Worker (intent) IDs such as `i<digits>`, task
+paths `tasks/<n>/i<id>`, loot names and self-naming tokens (`artex_<word>`, `artx_<hex8>`,
+`pentest-<word>`) are client- or operator-written text. They are shown as **leads** in
+`report.artex`, the Workers view and the KQL export, and never feed a signal, pattern, risk
+factor, verdict, attack tier, campaign key, execution label or AI state. In particular a task
+path in a Defender command line is not "AI tooling recorded" (D3): that still needs a CISA
+host artefact joined at high confidence.
+
 ### 13.9 Extra sources and the kill chain (`extras.py`, `campaigns.py`)
+
+*0.1.7 additions (section 31.7):* two marks-only sources, `aks_audit` (kube-audit,
+kube-audit-admin, `AKSAudit`, `AKSAuditAdmin`) and `dns` (`DNSQueryLogs`, `AZFWDnsQuery`, the
+`AzureFirewallDnsProxy` text), which make no episode and no kill-chain stage. A record that a
+cheap reject would drop but that carries a worker ID with more than a bare ID, or a name token,
+is kept as kind `"mark"`; it goes to the marks stream only (`extras_kept_mark`), never to
+episodes, so campaigns and scores cannot move. Bare IDs from extras go to a bounded per-run ID
+map (`extras_kept_mark_id`) that is joined only to IDs already shown from web marks.
 
 The four web categories cannot see process creation, Key Vault reads or directory changes. Those
 come from **optional** Event Hub sources, parsed into compact `ExtraEvent`s, reduced to
@@ -5008,6 +5035,17 @@ template reasons, the shared intel rules, the AI-fidelity reason lists, the CLI)
 ---
 
 ## 21. Known gaps
+
+*0.1.7 (section 31):* SMB share names are not read (no source carries them; the KQL export
+hunts them); ACR image-push comments are not read; Application Gateway logs whole seconds, so
+pause timing and concurrency are unavailable on AGW-only sessions; Application Gateway behind
+Front Door without Front Door logs has no attacker address (every row is `origin:`; the
+heuristic Front Door -> AGW join did not ship); header sets exist only where API Management logs
+header names, and header-set novelty against a baseline is not implemented; the generic odd
+prefix sees DNS names only through named hits; the pre-redaction features (`qpol`, `pstat`,
+`marks`, `hset`) are not written to Event Hub sink records, so files written by `consume` /
+`watch` give `missing: pre_redacted` for them (raw diagnostic files, Log Analytics exports and the
+Splunk IR have them).
 
 * **No ASN or geography in any of the four categories.** Without the `[geo]` extra and mmdb
   files, `net:` sessions group by /24, `novel_network` uses /24s, and `novel_country` never
@@ -6688,7 +6726,12 @@ rephrasings over 2 or more routes making up at least 40 % of the comparable pair
 at least 30 % of the revisited errors.
 
 **Family.** It fires on two of the three with no contra. `partial` (one fired, no contra) is
-descriptive only. In `classify.execution`, an `interactive` or `mixed` behaviour primary turns
+descriptive only. Since 0.1.7 the three slots are T, F and **P or S**: S, varied payload
+structure (31.5), can fill the payload slot when P did not fire. P and S both read the
+pre-redaction payload shape, so they are not independent and never count as two; the evidence
+letters read `S` in that case (for example `T+S`, with "payload adapts: varied structure (S) in
+place of rephrasing after blocks (P)"). S's contras (`sweep`, `template`, `random`) only keep S
+out of the slot and never veto the family; "any contra vetoes" stays for T, P and F. In `classify.execution`, an `interactive` or `mixed` behaviour primary turns
 the family into `contra: interactive`.
 
 ### 30.5 The ladder (`classify.execution`)
@@ -6696,7 +6739,8 @@ the family into `contra: interactive`.
 The corroborators are unchanged: `intel` (an attributed, non-shared, non-claimed CISA address),
 `campaign` (host tooling), `analyst` and `ja4`. With `k` corroborators, adaptive at medium or
 above on observed evidence and no interactive or mixed veto, and `rf` the family fired
-(`ai_reaction_mode = "raise"`, the default):
+(`ai_reaction_mode = "raise"`, the default). `rf` counts the payload slot once, whether P or
+S filled it (30.4, 31.5); the rows below are unchanged by S:
 
 | case | result |
 |---|---|
@@ -6733,6 +6777,8 @@ Modes (`ai_reaction_mode`, `--ai-reaction-mode`): `raise` (the table above), `st
 0.1.6 behaviour: k = 0 gives no label whether or not the family fired) and `off` (the
 measurements and the evidence are kept and have no effect on labels). `RULES_VERSION` is 3
 (`table()` exports `react_alone_text` and `react_alone_max`); `CLASSIFY_VERSION` stays 2.
+0.1.7 moves `RULES_VERSION` to 4 for the two S rule items (`a_payload_var`, `a_x_template`,
+31.5); the ladder itself does not change.
 
 The LLM analyst never sees the block: prompt building drops `features["react"]`, drops the
 reaction evidence item and replaces the reaction line in `because` and `statement` with
@@ -6875,3 +6921,428 @@ user uploads. It must not be registered as a threat-intelligence source, because
   `test_end_to_end.py` (the synth expectations), `test_js_parity.py` (`test_hifi_exports_identical`
   and the demo reports), `splunk/ui/test/react.test.mjs`, `hifi.test.mjs`, `ui.test.mjs` and the
   browser spec `hifi.spec.cjs`. Screenshots: `splunk/ui/test/browser/shots_hifi.cjs`.
+
+---
+
+## 31. 0.1.7: Application Gateway, traffic features, payload structure, ARTEX marks, KQL export
+
+This section is the as-built contract for the 0.1.7 additions. They are of three kinds:
+
+* **a new source**: Azure Application Gateway access and firewall logs (31.1 to 31.3);
+* **descriptive features** that change no score, verdict, attack tier, campaign, High-fidelity
+  family or execution label: UA rotation and site-wide spikes, repeated parameter names, header
+  sets (31.4), ARTEX worker IDs and self-naming tokens (31.6, 31.7), the KQL export (31.8);
+* **one execution-axis sub-signal**: S, varied payload structure (31.5), which can fill the
+  payload slot of the reaction family (30.4) and add `adaptive` evidence. The AI ladder (30.5)
+  is unchanged: behaviour alone gives at most low, medium needs an external corroborator,
+  `ai_suspected` is capped at medium and `ai_confirmed` needs host telemetry.
+
+Sources (cited, not copied; all code, regexes and queries are webprint's own):
+
+* Renzon Cruz, "ARTEX workers leave their ID on your machines" (24 Dec 2026);
+* Renzon Cruz, "ARTEX leaves its name in your logs" (25 Dec 2026);
+* Wiz, "Inside Agentic Offensive Frameworks: Intent IDs" (25 Nov 2026);
+* the research dataset AIR-DS-2026-001 by Renzon Cruz (`r3nzsec`), Hugging Face
+  `r3nzsec/air-ds-2026-001-artex-mizan-chain`, CC BY-NC 4.0, gated: one night of an autonomous
+  agent attacking a fictional fintech built for the purpose. It is used only as an external
+  evaluation source that each user obtains under its terms (31.10). Nothing from it is in the
+  repository or the Splunk package, and no threshold was set from it.
+
+Version markers: `IR_VERSION` 4, `SessionAgg` `SCHEMA_VERSION` 3 (1 and 2 still read),
+`XM_VERSION` 3, `IPS_VERSION` 6, `RULES_VERSION` 4 (`CLASSIFY_VERSION` stays 2), spill 3,
+`MEM.version` 4, `report.traffic.version` 1, `report.artex.version` 1. The package version stays
+whatever `__version__` says; these markers are internal.
+
+### 31.1 Application Gateway categories
+
+| record | category / `Type` | short category |
+|---|---|---|
+| Event Hub, storage, AzureDiagnostics | `ApplicationGatewayAccessLog` | `agw` |
+| Log Analytics, resource-specific | `AGWAccessLogs` | `agw` |
+| Event Hub, storage, AzureDiagnostics | `ApplicationGatewayFirewallLog` | `agwf` |
+| Log Analytics, resource-specific | `AGWFirewallLogs` | `agwf` |
+
+`WEB_CATEGORIES` is `afd, waf, apim, app, agw, agwf`. A stored 0.1.6 configuration whose
+category list is exactly the 0.1.6 default is upgraded to include `agw,agwf` (`Config.from_dict`);
+an explicitly narrower list is kept. `ApplicationGatewayPerformanceLog` is not read.
+
+**Front-tier semantics.** Application Gateway is a front tier like Front Door for some facts and
+not for others. The constants are `config.FRONT_CATS = ("afd","waf","agw","agwf")` and
+`AFD_ONLY_CATS = ("afd","waf")` (twins in `engine/config.js`); a lint test in each engine fails on
+a literal comparison with `"afd"` or `"waf"` outside `config`.
+
+| Fact | Front Door | Application Gateway |
+|---|---|---|
+| WAF verdict, `waf_*` signals, Bot Manager, WEB-021 / WAF-00x catalogue rows, `ipstats` WAF tallies, `xmetrics.is_front` | yes | yes (`FRONT_CATS`) |
+| JA4 completeness input | yes | yes, when `JA4Fingerprint` is logged |
+| socket IP, edge shield, POP, SNI, XFF spoofing | yes | no: `clientIP` is the TCP peer and the access log has no X-Forwarded-For |
+| join to APIM on `X-Azure-Ref`, cache busting (FD-00x) | yes | no |
+| access to WAF join | `trackingReference` (`t:` keys) | `transactionId` (`x:` keys; never meets a `t:` key) |
+| timestamps | 100 ns | whole seconds (`XAcc.res` 1 s: timing signals degrade, 31.3) |
+| Assets layer, source labels | Front Door | Application Gateway (`appgateway`) |
+
+### 31.2 Parsing, redaction and the join
+
+**Access rows (`parser._agw`).** `timeStamp` is an alias of `time`. Layer-4 rows (no method and
+no URI) are dropped and counted `agw_l4`; the gateway's own loopback rows (`clientIP` 127.0.0.1)
+are dropped and counted `agw_internal`. The raw query comes from `requestQuery`, else the part
+after `?` of `originalRequestUriWithArgs`, else of `requestUri`; all pre-redaction features
+(31.4 to 31.7) run on it, and then it is redacted like every other query. `serverStatus` is
+`origin_status`, `serverRouted` the backend host (and `forwarded`), `error_info` the error
+(hostile error codes join the existing set), `timeTaken` seconds become `latency_ms`,
+`JA4Fingerprint` is `ja4`. The id is `agw|<transactionId>`. `WAFMode` travels in
+`WebRequest.waf_mode` to the join, which clears it.
+
+**Firewall rows (`parser._agwf`) -> `WafHit` with `src = "agwf"`.** Rule sets DRS, CRS (counted
+like DRS), Bot Manager and custom rules. The rule group comes from `ruleGroup` when present,
+else from the rule id through the exported table `waf.AGW_GROUPS` (CRS id ranges, the
+Microsoft threat-intelligence prefixes, the Bot Manager classes); an unknown id is `GENERAL` and
+counted `agwf_unknown_rule`. Actions: `Matched` -> anomaly scoring, `Detected` -> block in
+detection mode ("would have blocked"), `Blocked` -> block in prevention mode, `Allowed` -> allow.
+The rule message is never read, because it quotes the matched value.
+
+**Redaction at parse time.** `DetailedData` / `details.data` is rewritten with the variable kept
+and the value replaced through `redact_match_value`, as for a Front Door match value: a
+password-like name gives `***`. ModSecurity collections map to the Front Door variable names;
+a name is kept only for named collections, so a bracketed URI value is never kept as a "name".
+The Event Hub sink (`redact_record`) redacts `requestQuery` and both URL fields, rewrites
+`DetailedData`, and reduces `details` to the redacted data (message, file and line dropped).
+
+**Join and WAF mode (`correlate`).** Access and firewall rows join 1:N on `x:` + transactionId
+within `join_ttl`. An explicit `Blocked` or `Detected` action sets the mode of its row; the
+access row's `WAFMode` fills only rows without one (`Matched`, `Allowed`, empty).
+Disagreements are counted `agw_mode_conflict`, joined access rows `agw_join`. `waf.verdict`
+blocks only with a block row in prevention mode: **a `Detected` row never blocks**, whatever the
+access row says, so a Detection-mode WAF match is a match, never a block and never a success.
+Firewall rows with no access row become one waf-only request of category `agwf`.
+
+**Proxies.** An `agw` row whose `clientIP` is in `afd_backend` is `via_afd`, one in
+`trusted_proxies` is `via_proxy`; an App Service row whose caller is in the new `agw_subnets`
+list is `via_agw`. All three are keyed as `origin:` sessions, never as an attacker `ip:`. The
+heuristic Front Door -> Application Gateway join (D9) did not ship: behind Front Door without
+Front Door logs, every AGW row is `origin:` and no attacker address exists (README, Known gaps).
+
+**IR 4 and SPL.** New slots for `agw` and `agwf`; the `agwdata` reducer lets only the redacted
+match data leave Splunk. The generated category `case()`, the web terms, `wp_t1` and
+`webprint_skew` (`timeStamp`) include the new categories. No sourcetype is added: a Log
+Analytics export under another sourcetype is read by repointing `webprint_sourcetype`.
+
+**CISA.** `rules/compile.py` FIELDS gain the AGW fields (and JA4 coverage). Recompiling moved
+the table digest (tag `c261455@aeb3d58b7298`); `compat_digests` keeps the 0.1.6 digest, so
+stored indicator keys of older sink archives stay valid. Ids, needles and hits are unchanged
+(asserted).
+
+**Catalogue.** `AGW-001`, "WAF in Detection mode: attack matches not blocked", documents the
+coverage of the existing `waf_bypass_success` signal. The WAF rows and WEB-021 list `agw` and
+`agwf` as sources.
+
+**Credential guessing answered 200 (R33).** A new branch of `credential_stuffing`, tag
+`login_post_repeat`, severity 2: at least 30 POSTs to a login route, at least 90 % answered 2xx,
+the largest answer at most 105 % of the mean size, and a mean interval of 10 s or less. It was
+added because such guessing returns a sign-in page with 200 and so never counts as a failed
+login. It moves nothing on the default demo.
+
+### 31.3 Whole-second timestamps
+
+AGW logs whole seconds. An all-AGW session has `XAcc.res` 1 s, so the pause after failures (T)
+is `missing: coarse_ts`, concurrency is coarse and the completeness score loses the
+millisecond-timestamp weight. Nothing is interpolated. Inside one second the order of log rows is
+arbitrary (Log Analytics exports are unordered), so a reaction pair (P, F or S) whose two
+requests share a second is counted as `tied` and left out, and UA switches count only across
+different seconds (R31). At 100 ns resolution this changes nothing. On AGW-only data the
+reaction family can therefore fire only through F plus P or S. The Data view says "Application
+Gateway logs whole seconds: timing signals that need the order within a second are not
+measured", from the counter `f_ms_ts_agw`.
+
+### 31.4 Traffic features (items 1 to 3; descriptive only, D1)
+
+All values that need raw text are computed in the parser before redaction and leave it as
+integers or normalised names. Nothing here feeds a signal, pattern, risk factor or label.
+Blocks: `features.traffic` per session (from `xm.traffic`, `TAcc` allocated lazily on the second
+distinct UA, a repeated name or a header set), compact `results[].traffic`,
+`ips.rows[].traffic` and `report.traffic`.
+
+**UA rotation** (`traffic.ua_rotation`). Per session: distinct UAs (64-slot table), the most
+distinct UAs in any `ua_window_s` (300 s) window, consecutive switches (across different
+seconds), the median requests per UA. States:
+
+* `rotating`: at least `ua_rot_min_distinct` (5) UAs, `ua_rot_min_window` (4) in a window, a
+  switch share of at least `ua_rot_switch_share` (0.3), a median of at most `ua_rot_med_max` (3)
+  requests per UA, **and**, where JA4 is logged, at most two JA4 values;
+* `rotating_or_shared`: the same without that JA4 proof, worded "many user agents from one
+  address (rotation by one client, or several clients behind NAT)" (R29);
+* `contra: stable_clients`: five or more UAs used for more than three requests each
+  (several browsers behind one address, or one client cycling a few UAs);
+* `not_rotating`; missing `few_requests` (under 10), `no_ua`, `not_ip`, `good_bot`.
+
+**Site-wide spikes** (`report.traffic.ua_series`): distinct UAs per bucket (hourly up to 14 days,
+else daily, at most 400 buckets) from a per-bucket KMV sketch (`ua_kmv_k` 128: exact below k),
+merged across partitions by union of minima. A bucket is a spike at `ua_spike_min` (50) distinct
+UAs and `ua_spike_ratio` (4) times the lower median of the previous `ua_spike_hist` (24) non-empty
+buckets; before `ua_spike_min_hist` (6) buckets it is `short_history`. The wording is "rose",
+never "new". Top addresses are "addresses whose busiest bucket is this one".
+
+**Repeated parameter names** (`route.query_pollution`, packed `qpol`): repeated names,
+repeated names with conflicting values, the highest repeat count and a name mask, computed on
+the raw query; array names (`a[]`) and empty names are skipped, more than 64 pairs counts
+`hpp_truncated`. Values are compared inside the call and never stored. Wording: "repeated
+parameter names (common in multi-select forms; can also be HTTP parameter pollution)"; never
+"attack" (R30).
+
+**Header sets and expected headers.** Only API Management logs header names (the ones its
+diagnostic setting lists). `hset` is a hash of the sorted header names; `hpres` a presence mask
+of ten expected browser headers plus source bits. App Service gives cookie and referer presence
+(the IR cookie slot is `present`: `"1"` or empty, never the value), Front Door referer only,
+Application Gateway nothing (`missing: no_headers`). "Expected header absent" is claimed only for
+headers the same source logged at least once in the run (the logged mask is per source:
+apim, app, afd). A set is rare at most `hset_rare_max_entities` (2) entities and under
+`hset_rare_share` (1 %) with at least `hset_rare_min_pop` (20) API entities. Novelty against a
+baseline is **not** implemented in 0.1.7 (profiles keep their on-disk layout), so the block says
+`older_baseline` or `no_baseline`, never "new".
+
+### 31.5 Payload structure and entropy (item 4): the sub-signal S
+
+**Measurement** (`route.payload_shape4`, in the shape memo). For each decoded query value of at
+least 4 characters: the Shannon entropy in bits per character, computed with the exported `LOG2`
+table (never `math.log` / `Math.log`, for byte parity), non-ASCII code points as one class,
+quantised `q = round(H * 32)` with banker's rounding; an integer repetitiveness from distinct
+bigrams; `q_max` and the value count. Packed as `pstat`. The class-shape `pshape` of 30.2 stays
+the structure measure. Only these integers leave the parser.
+
+**Accumulation** (`xmetrics.SAcc`, lazy): only requests with non-empty route payload kinds count
+(a WAF-only match or the `sensitive` flag does not, R21). A 64-slot shape table with a family
+mask per shape, up to 8 route families, a 10-bin entropy histogram, integer q sums, and
+**reactions**: a new shape directly after a non-404 4xx or a 5xx on the same family
+(same-second pairs are ties).
+
+**Evaluation** (`react.payload_variation`, twin in `engine/react.js`), in order:
+
+1. `missing`: `pre_redacted` (no shaped value, pre-redacted input) or `few_payloads` (fewer than
+   `pv_min_n`, 8);
+2. `contra: sweep`: shapes also seen on another route family make up at least `pv_sweep_share`
+   (0.5) of the distinct shapes (one payload list over many routes: a DAST scanner);
+3. `contra: template`: the top shape holds at least `pv_template_top` (0.6), or distinct / n is
+   under `pv_distinct_lo` (0.2);
+4. `contra: random`: at least `pv_random_share` (0.7) of the values at `pv_random_bits` (5) bits
+   per character or more, with a q coefficient of variation under `pv_random_cv` (0.15);
+5. **fired**: distinct / n at least `pv_distinct_min` (0.5) (variety), at least
+   `pv_struct_share` (0.6) of the values in [`pv_h_lo`, `pv_h_hi`) = [2, 5) bits per character
+   (structure), at least `pv_focus_share` (0.6) of the requests on at most two route families
+   (focus), and at least `pv_react_min` (4) reactions;
+6. otherwise `band` (`low_variety`, `unstructured`, `unfocused`, `no_reaction`).
+
+**Effect.** S fills the reaction family's payload slot (30.4) when P did not fire; the letters
+read `T+S` or `S+F`. This matters in WAF Detection mode, where nothing is blocked and P is
+`few_blocks` by construction. S's contras never veto the family. Rule items: `a_payload_var`
+(adaptive, group adaptation, weight 2, only on `fired`) and `a_x_template` (contra, weight 1).
+A label takes the maximum weight per group, so on a session with other adaptation evidence S
+changes nothing. S is never an external corroborator and never counts in k (30.5). It is packed
+in its own word `sx` (state, n, distinct, `slot_s`, missing codes), because the 0.1.6 reaction
+pack has no free bits. The AI-fidelity list (30.6) gains S lines; the LLM analyst sees none of
+it (`features.traffic` and the S lines are dropped from the prompt, the because-line placeholder
+covers them). Thresholds are first-principles floors, checked on the synthetic cases only.
+
+D10 as built: S can newly give "AI assistance suspected (low, behaviour only)" only where the
+client varied structured payloads right after error responses on one or two routes, on a
+session already labelled adaptive at medium or above. On the default demo no label changed.
+
+### 31.6 ARTEX worker (intent) IDs (item 9)
+
+**Grammar** (`marks.py`, twin `engine/marks.js`, ASCII-only regex sources exported to the
+browser):
+
+* worker ID: `i` plus 2 to 7 digits, bounded on both sides by `/ \ _ - space ' " = .` or the
+  string ends; excluded (case-insensitive) `i16 i32 i64 i128 i386 i486 i586 i686 i915` plus the
+  configurable `worker_excl_extra`;
+* task path: `tasks/<n>/i<id>`;
+* loot name: `i<id>_<host>__<path>` with `__` as the separator, decoded to the worker, the source
+  host and the path, with user-profile segments replaced by `<user>` (D5) and e-mail, JWT,
+  base64 and token-like segments replaced by placeholders (R5); host names are kept;
+* random-ID guard (R1), chunk by chunk: GUIDs, hex of 16 or more, JWTs and mixed-case base64 are
+  not scanned; chunks with `__` are exempt so loot names survive.
+
+**Where** (before redaction; only IDs, task numbers and decoded loot names are kept): the
+decoded URL path and decoded query **values** of every web source (AFD, APIM, App Service, AGW;
+D2) and of the AFD / AGW WAF `requestUri`, never parameter names, never a pre-redacted query, and
+for password-like parameters only the class (R2); Defender `ProcessCommandLine`, `FolderPath`,
+`InitiatingProcessCommandLine`, `FileName`; Entra audit target display names and the
+`DisplayName` / `KeyDisplayName` / `KeyDescription` members of the parsed `newValue` (never key
+ids or hints, R4); Key Vault object names (hashed when `extras_hash_names` is on, R3); AKS object
+names and namespaces and the request path (31.7). User agents are not scanned: CISA and
+`agent_ua` cover UA claims (R28). A literal gate runs before any regex or cache lookup, and the
+memo is bounded (R39).
+
+**Counting.** Once per joined request (the access row wins, else the first firewall row, R25).
+Web IDs count only on attack-like requests: payload kinds, a joined WAF attack-group match, or a
+session with an upload or web-shell signal (R22); others are counted in
+`suppressed.not_attack_like`. Task paths and loot names count anywhere. Bare IDs from extras
+never become events (R24).
+
+**Score** (`artex.build`): a full task path 3; `artex`, `artx` or `pentest` in the same field 2;
+another shown ID within +/- `worker_near` (50) first seen within one day from the same address or
+campaign 1; the same ID on more than one host or source within the run 1; a lifetime under
+`worker_lifetime_s` (1 day) 1, counted only when the run spans three times that, else
+`missing: short_run` (R23). Shown from `worker_show_min` (2). **Confidence**: a shown ID is a
+`lead` ("worker-ID-like token; lead, not attribution"); `strong` needs `worker_strong_min` (2)
+of {the same ID on two hosts or sources within `worker_multi_host_s` (600 s), concurrent shown
+IDs on the same address or campaign, a full task path, a keyword}. **Namespace guard**: more than
+`worker_ns_max_ids` (200) IDs of one family on a host, or one ID used by `worker_ns_min_ips` (5)
+or more addresses, is an application's namespace (`suppressed.app_namespace`), unless the ID
+has its own evidence. Absence is never "not ARTEX".
+
+**Host layout (D3, strict).** A task path in a Defender command line is a host artefact but a
+layout heuristic of ours with operator-chosen names. It raises the worker's confidence and adds
+"ARTEX worker layout seen on host {device} (heuristic; not counted as AI tooling)" to the
+campaign; it never sets "AI tooling recorded", which still needs a CISA host artefact joined at
+high confidence.
+
+**Data.** `WebRequest.marks`, `WafHit.marks`, `ExtraEvent.marks` (compact `;`-joined entries);
+`SessionAgg.marks` (schema 3) accumulated by the lazy `MAcc`; `XMarks` in X-REDUCE (bounded
+stream and ID map); `PartAcc` per detect partition, spilled as `artex*.run`. Marks are never
+persisted in baseline state (R6). Outputs: `report.artex` (`workers`, `workers_authorized`,
+`loot`, `names`, `generic`, `layout`, `suppressed`, `sources` with `in_run` / `not_in_run`,
+`gaps: ["smb"]`, `caveats`, `config`, `truncated`), `ips.rows[].artex` (workers, strong, names,
+best) and `campaigns[].artex` (members plus extras joined by address). None of it enters the
+campaign key, membership, kill chain, `agentic`, a score or a label. `allowlist.apply` marks
+allow-listed entries.
+
+### 31.7 ARTEX self-naming (item 10) and the marks-only sources
+
+**Matching.** Gate `artex|artx|pentest` (case-insensitive) on decoded named field values (query
+values decoded with `+` as space, paths without, at most two rounds). `startexperience`
+(Windows StartExperiencesApp) is replaced by a space before matching. A token must not touch a
+letter or digit on either side (R27) and follows a fixed grammar: the keyword and up to three
+`_` / `-` suffixes of 1 to 16 letters or digits, at most 40 characters, lower-cased. Each token
+keeps a class (digit runs -> `N`, an 8-hex segment -> `<hex8>`: `artex_<word>`,
+`artex_<word>_N`, `artx_<hex8>`) and its literal (D4); never the surrounding value. SQL
+identifiers are read from requests with an injection marker only (for the generic prefix below).
+
+**Confidence.** A name hit is a lead: "self-naming token (client-written; not attribution
+evidence)". `pentest` may be the user's own team: a hit from an address or identity in
+`cisa_authorized` or the IP allow-list moves to "authorised testing" ("check it is your
+test"); without such an entry it reads "could be your own penetration test; add the tester to
+cisa_authorized or the allow-list". A `pentest*` hit on a session with no attack-like request is
+"benign context". **Strong** only with worker IDs from the same source and address, a non-bare
+literal in two or more source kinds, or a named odd prefix; a `pentest*` token never becomes
+strong through cross-source or prefix evidence, and bare keywords never count for cross-source
+links (R26). Most of an agent's requests carry no name (the article reports about 92 % for the
+night it describes), so every address with a hit links to Investigate: the requests without the
+name are the rest of the activity.
+
+**Generic odd prefix (low).** A leading `[a-z]{4,12}` prefix before `_` or `-` that is not in the
+exported stop-list, seen in two or more source kinds, at least one of them a web SQL identifier:
+"the same unusual prefix in {kinds}; generic pattern, lower confidence".
+
+**Marks-only sources (D7, R41).** `aks_audit` (kube-audit and kube-audit-admin in the Event Hub
+and AzureDiagnostics shapes; the `AKSAudit` / `AKSAuditAdmin` tables) and `dns`
+(`DNSQueryLogs`, `AZFWDnsQuery`, and the query name from the `AzureFirewallDnsProxy` text
+[unverified layout]). A record with no mark is dropped and counted (`extras_rejected_aks`,
+`extras_rejected_dns`; raw and IR differ by design, `KNOWN_DIFFERENCES`). `requestObject` and
+`responseObject` are never read. They make no episode and no kill-chain stage. The CLI reads
+them when such files are given; in the Splunk app they are **off by default** (Settings), because
+the search would have to scan the kube-audit and DNS volume before the SPL gate filters it
+(macros `webprint_extra_terms_marks`, `webprint_ir_extras_marks`). SMB share names are a gap: no
+source webprint reads carries them (`report.artex.gaps`); the KQL export hunts them in
+`SecurityEvent` 5140 and `DeviceEvents`.
+
+**Relation to the CISA rule (R28).** Marks are separate from the CISA ARTEX indicators (26):
+they never feed `cisa_ioc`, `agent_ua` or a pattern. Views that show both say "CISA indicators
+are rule-based and can raise a score; ARTEX marks beside them are leads only".
+
+### 31.8 KQL export (item 5; `kql.py`, twin `engine/kql.js`)
+
+`export(report, opts)` is a pure function of the report and the options, with the same bytes in
+both engines (`generated/kql_vectors.json`, golden files in `tests/fixtures/kql/`). It writes a
+`.kql` text of self-contained hunting queries for Microsoft Sentinel / Log Analytics. They only
+read; the analysis stays in Splunk, and nothing is sent anywhere.
+
+* **Sections** (`--what`): `hifi` (the High-fidelity block-list rows, 30.7), `threats` (attack
+  tier high or medium, with the catalogue ids of each address in a comment, at most 20),
+  `workers` (the shown worker IDs, plus a generic hunt for task paths, loot names and, on the
+  Defender tables, bare IDs minus the exclusions), `names` (the generic self-naming hunt with a
+  `known` flag for the report's literals and classes), or `all`.
+* **Tables** (`--tables`): Application Gateway (`AGWAccessLogs`, `AGWFirewallLogs`,
+  AzureDiagnostics), Front Door access and WAF (AzureDiagnostics), `ApiManagementGatewayLogs`,
+  `AppServiceHTTPLogs`, `DeviceProcessEvents`, `DeviceFileEvents`, `AuditLogs`, Key Vault
+  (AzureDiagnostics, `AZKVAuditLogs`), `AKSAudit`, `AKSAuditAdmin`, kube-audit in
+  AzureDiagnostics, `DNSQueryLogs`, `AZFWDnsQuery` and the SMB gap tables. Templates whose
+  schema is not verified on Microsoft Learn are titled `[unverified]`. AzureDiagnostics columns go
+  through `column_ifexists`.
+* **Look-back** (`--lookback`): the run window plus and minus one day, or 7, 14 or 30 days
+  before the run's end.
+
+**Injection prevention.** Templates are constants. Every inserted value is re-validated at
+emit time with full-string, ASCII-only grammars (R10): canonical IPs (IPv4-mapped forms,
+leading zeros, scope ids and a CIDR given as an address are refused), CIDRs without host bits,
+worker IDs `^i[0-9]{2,7}$` minus the exclusions, tokens `[a-z0-9][a-z0-9_-]{2,39}`, catalogue
+ids `[A-Z]{2,5}-[0-9]{3}`, times in 2000..2100. Strings go through `kql_str` (printable ASCII
+only, `\` and `"` escaped); lists are `dynamic([...])`. The class regex is built only from the
+fixed class table. Host names, paths, user agents and free text never enter a query. A
+hostile-report property test and a minimal KQL token checker run on every export.
+
+**Exclusions (R12).** CISA-authorised, allow-listed (any level) and authorised-tester addresses,
+and authorised or allow-listed workers and names, never enter a list. Bare keywords are not
+listed as literals; the generic hunt covers them. IPv4 uses `in`, IPv6
+`ipv6_is_in_any_range`. The header records the run id, the window and counts only (queries,
+addresses, IDs, literals, skipped classes, refused values); the notes say "leads, not
+attribution; absence is not evidence" and cite the sources above.
+
+**Entry points.** `webprint kql --report R [--what] [--tables] [--lookback] [--max-ips 500]
+[--threat-ips F] [--allowlist F] [--out F]`, `detect --kql F`, and in the app the Threat IPs
+Export menu, the High-fidelity bar and "KQL for these workers" (file `<run>.webprint.kql`; the
+toast gives the query count; only the two option words are stored in `localStorage`).
+
+### 31.9 Synthetic fixtures and the second demo
+
+`webprint synth --scenario agw-artex` (`synth_agw.py`, seed 17, deterministic) writes three
+baseline nights and one attack night as Log Analytics rows plus Event Hub, AzureDiagnostics and
+canonical variants. It is written from public field schemas and generic attack stages only,
+with contoso names and documentation addresses: an agent address that does recon, SQL
+injection on a tracking parameter (matched and detected, mostly answered 200), upload abuse and
+`.ashx` web-shell polling, sign-in guessing answered 200, fictional tool downloads and
+credential artefacts (names built at run time, R37), a secrets file served, a Prevention-mode
+hour, fictional worker IDs, a task path, a loot name and self-naming tokens; a validation
+client, a DAST sweep over six route families (must read `sweep`), a browser rotator (must read
+`rotating_or_shared`), and decoys (`I386` folders, random ids with `artx` inside hex,
+`StartExperiencesApp`, an allow-listed tester's `pentest` path, shop item IDs). No value, path,
+token, ID, count or time range of the AIR-DS dataset is used (R34).
+
+The default demo (seed 7) is unchanged in every score, verdict, tier, campaign, High-fidelity
+row, CISA hit and execution label (`tests/fixtures/golden_016.json`,
+`test_v017_invariants.py`); it gains only additive blocks (`traffic`, an empty `artex` with
+`sources`). The scenario is the second demo report, `docs/demo/data/agw/` (D6), opened from the
+Data tab ("AGW + ARTEX demo"); the browser checks it against the Python report byte for byte.
+
+### 31.10 Local evaluation on AIR-DS-2026-001 (never committed)
+
+`webprint eval-dataset --agw-access PATH [--agw-firewall PATH] [--extra PATH] [--ip IP]` reads
+a copy of the dataset that the user obtained from Hugging Face under its licence. It runs
+`detect` in a temporary directory (every output, spill, cache and baseline path forced into it,
+persistent caches off, removed in a `finally` block), refuses `--out` inside the repository or
+`~/.webprint`, and prints aggregates only: rows per category, join rate, WAF mode mix, timestamp
+resolution, the top addresses with their signals and catalogue ids, the T / P / F / S states for
+one address, and worker and name counts. `tests/test_airds_eval.py` (marker `airds`) is skipped
+unless `WEBPRINT_AIRDS` and `WEBPRINT_AIRDS_IP` are set; its assertions are generic checks, never
+tuning targets, and it asserts the checkout is unchanged afterwards. No evaluation number is
+quoted in the repository.
+
+### 31.11 Memory, parity and privacy
+
+* Memory: `TAcc`, `SAcc` and `MAcc` are lazy and fixed-size; per-address traffic state is
+  allocated only for addresses with a multi-UA or repeated-name session (R38). `MEM.version` 4
+  adds `session`, `traffic`, `marks`, `ipTraffic` and the site-wide `siteKmv`
+  (splunk/PERFORMANCE.md).
+* Parity: every new function has a JS twin; thresholds, tables, the LOG2 table and regex sources
+  are exported by `webprint.jsexport`. The default demo and the AGW scenario reports, and their
+  KQL files, are byte-identical in both engines (splunk/PARITY.md).
+* Privacy: raw query values, header values, cookies, match values, command lines and the text
+  around a mark never leave the parser. Reports carry integers, normalised names and tokens of a
+  fixed grammar, and decoded loot paths with `<user>`. Progress events, toasts, breadcrumbs and
+  `localStorage` hold no address or token. A canary sweep test (R7) checks this end to end.
+* Defender hygiene: tool names, credential-artefact names, web-shell parameters and SQL stacked
+  statements in fixtures are built at run time from fragments or r18-encoded; `av_scan --demo` and
+  `--repo` cover `docs/demo/data/agw/` and the KQL goldens.
+* Tests: `test_parser.py`, `test_waf.py`, `test_traffic.py`, `test_route.py`, `test_react.py`,
+  `test_marks.py`, `test_kql.py`, `test_ir.py`, `test_end_to_end.py`, `test_v017_invariants.py`,
+  `test_js_parity.py`; `splunk/ui/test/v017.test.mjs`, `v017_ui.test.mjs`; browser specs
+  `workers.spec.cjs`, `traffic.spec.cjs`. Screenshots 48-52: `splunk/ui/test/browser/shots_v017.cjs`.

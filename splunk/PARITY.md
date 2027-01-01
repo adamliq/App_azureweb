@@ -652,6 +652,8 @@ and KQL grammars is Python's source (`generated/tables.json`), translated by `py
 | AGW scenario (`synth --scenario agw-artex`, projected to IR with its extras): report and tune byte-identical (AGW join, Detection-mode folds, traffic, S, `report.artex`) | `tests/test_js_parity.py::test_agw_scenario_report_identical` | pass |
 | KQL file of the AGW scenario report (3 option sets) and of the demo report, `kql.js` on the JS report against `kql.py` on the Python report | `test_agw_scenario_kql_identical[...]`, `test_demo_kql_identical` | pass |
 | Demo IR, targeted runs, estate 3 variants, CISA, allow-list: unchanged checks, byte-identical with the 0.1.7 blocks | the checks above | pass |
+| The app's KQL download (Threat IPs Export menu, High-fidelity bar, Workers "KQL for these workers") against `webprint kql --report` with the same options (4 option sets; the AGW demo report) | `splunk/ui/test/v017_ui.test.mjs`, browser `workers.spec.cjs`, `traffic.spec.cjs` | pass |
+| The second demo report (`docs/demo/data/agw/`, the AGW + ARTEX scenario) run in the browser from the Data tab against `report.py.json.gz` | the parity badge (`demo.js`), `workers.spec.cjs`, `traffic.spec.cjs` | pass |
 
 T-MEM goldens (`test/fixtures/mem_ceiling.json`) were regenerated: the flood case equals
 `webprint.ir.run` on the same IR; the 100 000-record bench IR still differs from Python in the

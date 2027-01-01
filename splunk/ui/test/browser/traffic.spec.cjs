@@ -75,6 +75,8 @@ test("Traffic features: Threat IPs columns and filters, KQL menu bytes equal the
     await page.click('.wp-seg[aria-label="Show"] button:has-text("ARTEX marks")');
     await page.waitForFunction(() => document.querySelector('[data-testid="ips-artex"]'));
     await page.click('.wp-seg[aria-label="Show"] button:has-text("All")');
+    await page.waitForFunction((n) => Number(document.querySelector(".wp-vt")?.getAttribute("aria-rowcount")) === n, all);
+    await page.waitForFunction(() => [...document.querySelectorAll(".wp-vt .wp-vt-row [role=cell]")].some((x) => /repeated a parameter name/.test(x.getAttribute("title") || "")), null, { timeout: 30000 });
     // HPP: the cell title never says attack (R30)
     const hppTitles = await page.$$eval(".wp-vt .wp-vt-row [role=cell]", (xs) => xs.map((x) => x.getAttribute("title") || "").filter((t) => /repeated a parameter name/.test(t)));
     assert.ok(hppTitles.length >= 1);

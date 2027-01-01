@@ -6,6 +6,7 @@ the sessions that do not look like the rest. It reads:
 * **Azure Front Door** access logs and **WAF** logs,
 * **API Management** gateway logs,
 * **App Service** HTTP logs,
+* **Application Gateway** access logs and **WAF** (firewall) logs,
 * and, if you have them, **Defender for Endpoint** process events, **Key Vault** audit events,
   **Entra ID** audit and sign-in logs, and **Microsoft Graph** activity logs.
 
@@ -91,6 +92,14 @@ from the engine and should not be edited.
      without a column. The Table view is a keyboard grid of the same cells. A pinned cell opens
      Investigate on that address and the cell's hosts, its Threat IPs row or the Azure portal.
      Set `assets_enabled` to false in the configuration to leave it out.
+   * **Workers**: ARTEX-style worker (intent) IDs, loot file names and self-naming tokens
+     (`artex_<word>`, `artx_<hex8>`, `pentest-<word>`) found in URL paths and query values,
+     Defender command lines, Entra audit names, Key Vault and AKS object names, each with a
+     score and a confidence (*lead* or *strong lead*) and its reasons. They are client-written
+     text: leads, never attribution, never a score, and their absence means nothing. A
+     `pentest` token from an address in `cisa_authorized` or the IP allow-list is listed under
+     authorised testing. Investigate takes `worker:` and `name:` queries. *KQL for these workers*
+     downloads hunting queries.
    * **Graph**: clients, sessions, routes, hosts, campaigns and clusters as a network.
    * **CISA ARTEX indicators**: the app also matches every record against the indicators of
      CISA's Sigma rule 261455 for the ARTEX framework (TLP:CLEAR: addresses, domains, hashes,
@@ -103,6 +112,13 @@ from the engine and should not be edited.
      own. Settings > Detection rules shows the rule's provenance, what these logs cannot show,
      the run's status, and turns matching off for the next analysis; set `cisa_suppress` to
      silence a benign id and `cisa_authorized` to mark an approved test in the configuration.
+   * **Traffic features** (Threat IPs columns UA, Params (HPP), Header set; an Overview card):
+     user-agent rotation, site-wide rises in distinct user agents, repeated parameter names and
+     header-name sets where the logs carry them. Descriptive only: they change no score.
+   * **KQL export**: Threat IPs > Export > *KQL hunting queries (.kql)* writes read-only hunting
+     queries for Microsoft Sentinel / Log Analytics (High-fidelity addresses, threat addresses,
+     worker IDs and names). Only validated addresses, IDs and tokens enter a query; the file is
+     a download and nothing is sent anywhere.
 4. **Look up one address.** Type an IP address, a range in CIDR notation, or an entity id (the
    `ip:` or `net:` ids the tables show) in the search box at the top (press `/` to jump to it, Enter to
    search, Escape to clear). The **Investigate** tab then shows everything the open run knows
@@ -135,11 +151,14 @@ build the baseline again (the same window gives the same baseline).
 | Front Door WAF | WAF verdicts and rule names, joined to the requests |
 | API Management | API operations, subscriptions and key errors |
 | App Service HTTP | requests that reached App Service, including ones that bypassed Front Door |
+| Application Gateway access | every request through the gateway, joined to its WAF rows by transaction id; whole-second timestamps, so timing signals that need sub-second order are shown as missing |
+| Application Gateway WAF | WAF matches; in Detection mode they were not blocked, and webprint never counts them as blocks |
 | Defender process events | web-server child processes (web shells): the foothold stage |
 | Key Vault audit | secret reads: the credential-access stage |
 | Entra audit | credential and role changes: the privilege stage |
 | Entra sign-ins | password spraying against Entra ID |
 | Graph activity | directory enumeration: the cloud-recon stage |
+| AKS audit, DNS query logs | ARTEX worker IDs and names only (no kill-chain stage); off by default in Settings because the search scans their volume |
 
 ## Speed, and Microsoft Edge settings
 
@@ -162,9 +181,11 @@ itself. Every path gives exactly the same results; only the speed differs.
 
 * The browser receives only the fields the engine reads: client IP, host, route, status, user
   agent, timings, WAF and API Management fields and the like. Request bodies, the Cookie header
-  and request headers other than User-Agent, X-Forwarded-For, X-Azure-Ref and Referer are not
-  sent. Some fields that are sent can hold sensitive values as Azure logged them: the full
-  request URI with its query string, the full Referer, and the WAF match values, which can
+  and the values of request headers other than User-Agent, X-Forwarded-For, X-Azure-Ref and
+  Referer are not sent (API Management header names are, with a present/absent mark, and App
+  Service sends only whether a cookie was present). Some fields that are sent can hold sensitive values as Azure logged them: the full
+  request URI with its query string, the full Referer, and the WAF match values (Application
+  Gateway `DetailedData` included), which can
   contain a cookie value, a POST parameter such as a password, or a header such as
   Authorization. These reach the browser's memory and are redacted there as each row is
   parsed; only redacted values are stored or exported. When the app falls back to a search job,

@@ -8,9 +8,11 @@ involvement only when host telemetry records an AI tool. Otherwise it says "AI i
 unconfirmed", or at most "AI assistance suspected" (capped at medium) when the behaviour points
 that way. It works from the
 **Azure web logs** that diagnostic settings stream to **Azure Event Hubs**: Front Door access
-logs, Front Door WAF logs, API Management gateway logs and App Service HTTP logs. It can also
-read five optional cloud sources (Defender process events, Key Vault, Entra audit and sign-in
-logs, Microsoft Graph activity) to follow an attack past the web tier.
+logs, Front Door WAF logs, API Management gateway logs, App Service HTTP logs and, since 0.1.7,
+Application Gateway access and firewall logs. It can also read five optional cloud sources
+(Defender process events, Key Vault, Entra audit and sign-in logs, Microsoft Graph activity) to
+follow an attack past the web tier, and two marks-only sources (AKS audit, DNS query logs) for
+ARTEX worker IDs and self-naming tokens.
 
 It is the third member of a family that applies Splunk's PLoB (*Post-Logon Behaviour
 Fingerprinting and Detection*) to a new kind of log:
@@ -108,6 +110,24 @@ tooling recorded only with host telemetry) and what would raise it. In the demo,
 suspected (low, behaviour only)"; the look-alikes (a Burp Repeater user, a human pentester, a
 flood bot with a jittered ~1 s sleep, a replaying fuzzer) do not.
 
+**New in 0.1.7** ([DESIGN.md 31](DESIGN.md)):
+
+* **Application Gateway** access and firewall logs (`AGWAccessLogs` / `ApplicationGatewayAccessLog`,
+  `AGWFirewallLogs` / `ApplicationGatewayFirewallLog`), joined on the transaction id. A WAF in
+  Detection mode records matches that were **not** blocked; webprint never counts them as blocks
+  (section J).
+* **Traffic features**, descriptive only: user-agent rotation per address and site-wide rises in
+  distinct user agents, repeated parameter names, header-name sets and expected browser headers
+  where the logs carry them (section L).
+* **Payload structure**: entropy and variety of query values, measured before redaction as
+  numbers only. Varied, structured payloads right after error responses (S) can stand in for
+  "rephrased after a WAF block" in the reaction pattern, with the same caps: behaviour alone
+  gives at most *AI assistance suspected (low, behaviour only)* (section L).
+* **ARTEX worker IDs and self-naming tokens** as leads in a new **Workers** view: never
+  attribution, never a score, and absence is never "not ARTEX" (section K).
+* **KQL hunting queries** for Microsoft Sentinel / Log Analytics from a run: download in the app
+  or `webprint kql` (section M).
+
 Each finding then gets a context-aware triage, heuristic by default. Secrets and personal data
 (cookies, bodies, subscription keys, query values, password-like WAF match values) are removed
 at parse time and never stored. See **[DESIGN.md](DESIGN.md)** for the full design, and
@@ -126,10 +146,14 @@ Results are deterministic and do not depend on `--workers`.
   [from the command line](#b-from-the-command-line), [live from Event Hub](#c-live-from-event-hub),
   [investigate one IP](#d-investigate-one-ip), [Threat IPs](#e-threat-ips),
   [Asset engagement](#f-asset-engagement), [CISA ARTEX indicators](#g-cisa-artex-indicators),
-  [Splunk context](#h-splunk-context-enterprise-security), [IP allow-list](#i-ip-allow-list)
+  [Splunk context](#h-splunk-context-enterprise-security), [IP allow-list](#i-ip-allow-list),
+  [Application Gateway](#j-application-gateway), [ARTEX marks and Workers](#k-artex-worker-ids-self-naming-and-the-workers-view),
+  [Traffic features and payload structure](#l-traffic-features-and-payload-structure),
+  [KQL hunting queries](#m-kql-hunting-queries)
 * [Command-line quick start](#quick-start), [Connecting to Event Hub](#connecting-to-event-hub),
-  [Splunk Cloud app](#splunk-cloud-app), [Command line](#command-line), [Tests](#tests),
-  [Known gaps](#known-gaps)
+  [Splunk Cloud app](#splunk-cloud-app), [Command line](#command-line),
+  [Evaluation on AIR-DS-2026-001](#evaluation-on-air-ds-2026-001), [Sources](#sources),
+  [Tests](#tests), [Known gaps](#known-gaps)
 
 ## Screenshots
 
@@ -188,6 +212,12 @@ engine's byte for byte. Click an image for full size. To try it yourself, open t
 | [![High fidelity in Threat IPs](screenshots/44-threat-ips-high-fidelity.png)](screenshots/44-threat-ips-high-fidelity.png) | [![AI fidelity in Investigate](screenshots/45-investigate-ai-fidelity.png)](screenshots/45-investigate-ai-fidelity.png) |
 | **Reaction to failures in a session**: the ARTEX session of `203.0.113.150` in Anomalies: three evidence lines with their state words (paused after 74 WAF blocks or 403s and under a second after successes, rephrased 16 of 35 blocked attempts on 5 routes, added a new parameter after 6 of 6 request-shape errors), "AI assistance suspected at low from this pattern alone (behaviour only)" and "observed client behaviour; not proof of AI involvement" | **High fidelity, dark**: the same preset in the dark theme; family chips carry a word and a border, never colour alone |
 | [![Reaction to failures in a session](screenshots/46-anomalies-reaction.png)](screenshots/46-anomalies-reaction.png) | [![High fidelity, dark](screenshots/47-threat-ips-high-fidelity-dark.png)](screenshots/47-threat-ips-high-fidelity-dark.png) |
+| **Workers** (0.1.7, the second demo: *Run the AGW + ARTEX demo* on the Data tab; synthetic Application Gateway estate, contoso names): three worker IDs of `203.0.113.77`, each a *strong lead* with its reasons (seen on more than one host or source, concurrent IDs, full task path, ARTEX keyword nearby), hosts, sources (Application Gateway access, Defender process events), first and last seen; the detail of `i314` ("lifetime not judged (short run)"), the host-layout line "heuristic; not counted as AI tooling", "Lead, not attribution; absence is not evidence" and the CISA-versus-marks note | **Source coverage** on the same run: Application Gateway access and firewall with their table names, 3 layer-4 and 1 internal rows dropped, the join rate by transaction id, "WAF mode: 1,417 rows in Detection mode. Detection: matches were not blocked.", the whole-seconds note, AKS audit and DNS as marks-only sources, Front Door and APIM "not in this run", and "SMB share names not readable: gap" |
+| [![Workers view](screenshots/48-workers.png)](screenshots/48-workers.png) | [![Source coverage with Application Gateway](screenshots/49-overview-agw-coverage.png)](screenshots/49-overview-agw-coverage.png) |
+| **Threat IPs traffic columns**: UA (distinct user agents; `198.51.100.230` "8+ · rotating in a session"), Params (HPP) ("12 (12 conflicting)": repeated parameter names, never called an attack), Header set ("not logged": Application Gateway logs no request headers) and ARTEX ("3 workers, 4 names · strong"); the *UA rotation* and *ARTEX marks* filters | **Export menu with KQL**: what (Everything, High-fidelity IPs, Threat IPs, Worker IDs, Self-naming tokens), tables, look-back (run window ± 1 day, 7, 14 or 30 days) and *KQL hunting queries (.kql)*: "they read data and change nothing; the analysis stays in Splunk. Only validated addresses, IDs and tokens enter a query" |
+| [![Threat IPs traffic columns](screenshots/50-threat-ips-traffic.png)](screenshots/50-threat-ips-traffic.png) | [![Threat IPs KQL export](screenshots/51-threat-ips-kql.png)](screenshots/51-threat-ips-kql.png) |
+| **AI fidelity with S**: the agent address in WAF Detection mode: *Varied payload structure* fired (79 shapes over 120 attack requests, 100 % of values 2–5 bits per character, 9 new shapes right after error responses), "Payload adapts: varied structure (S) in place of rephrasing after blocks (P).", missing: 1-second timestamps, no blocked retries (nothing is blocked in Detection mode), host telemetry; "AI involvement unconfirmed · highest reachable from web logs: medium" | |
+| [![AI fidelity with the S line](screenshots/52-investigate-ai-fidelity-s.png)](screenshots/52-investigate-ai-fidelity-s.png) | |
 
 ## Overview
 
@@ -195,14 +225,15 @@ engine's byte for byte. Click an image for full size. To try it yourself, open t
  Azure diagnostic settings ──► Event Hub ──┬──► Splunk (MS Cloud Services add-on) ──► webprint app in the analyst's browser
    Front Door access + WAF                 │                                          (Edge / Chrome; WebGPU, WASM, workers)
    API Management GatewayLogs              │
-   App Service HTTPLogs                    └──► webprint consume / watch (Python) ──► reports, alerts, Neo4j graph
-   (+ Defender, Key Vault, Entra, Graph)
+   App Service HTTPLogs                    └──► webprint consume / watch (Python) ──► reports, alerts, Neo4j graph,
+   Application Gateway access + firewall                                              KQL hunting queries
+   (+ Defender, Key Vault, Entra, Graph; AKS audit, DNS for marks)
 ```
 
 | Step | What happens |
 |---|---|
 | **Parse and redact** | Each record is read in any of the shapes Event Hub delivers (message bodies, split records, Log Analytics exports). Cookies, bodies, subscription keys, query values and secret-like WAF match values are removed at once. |
-| **Correlate** | Front Door access and WAF records are joined on `trackingReference`; APIM calls on `X-Azure-Ref`; App Service requests by timing; a direct hit on the origin is *origin bypass*. Spoofed `X-Forwarded-For` hops are not trusted. |
+| **Correlate** | Front Door access and WAF records are joined on `trackingReference`, Application Gateway access and firewall records on `transactionId`; APIM calls on `X-Azure-Ref`; App Service requests by timing; a direct hit on the origin is *origin bypass*. Spoofed `X-Forwarded-For` hops are not trusted. |
 | **Sessionise** | Requests are cut into activity sessions per client IP, API key, user, /24 network and origin site. |
 | **Fingerprint** | Each session gets a fingerprint of novelty, pace and structure signals (new routes, machine-speed crawling, forced browsing, failed logins, WAF matches that still reached the origin, beacons, agent-framework user agents as client claims...). |
 | **Detect** | Fingerprints are embedded and compared with the baseline: **OUTLIER** = unlike anything seen before; **CLUSTER** = near-identical sessions from many networks. |
@@ -773,6 +804,140 @@ full kill chain is **never hidden**: it is reported as a conflict.
 
 DESIGN.md section 29 has the design.
 
+### J. Application Gateway
+
+Webprint reads the Application Gateway access log and its WAF (firewall) log in every shape
+Azure writes them: the Event Hub and storage categories `ApplicationGatewayAccessLog` and
+`ApplicationGatewayFirewallLog` (also in `AzureDiagnostics`), and the Log Analytics tables
+`AGWAccessLogs` and `AGWFirewallLogs`. `webprint detect`, `baseline`, `ips` and the Splunk app
+pick them up with no new flag; `--category` limits the web categories (default
+`afd,waf,apim,app,agw,agwf`).
+
+1. **Join.** Each access row is joined to its firewall rows on `transactionId`. Firewall rows
+   without an access row become a WAF-only request. The Data view gives the join rate.
+2. **Detection mode is not blocking.** In Detection mode the WAF writes `Matched` and `Detected`
+   rows: it records what it *would* have blocked and lets the request through. Webprint folds a
+   `Detected` row exactly like Front Door's detection-mode block: the request is **not** blocked,
+   and a match, a 403 or a 500 is never counted as a success. An explicit `Blocked` row (Prevention
+   mode) blocks; the access row's `WAFMode` fills in rows without an explicit action. The Data
+   view says "Detection: matches were not blocked" when most rows are in Detection mode, and the
+   catalogue row `AGW-001` documents the case.
+3. **Whole seconds.** Application Gateway logs timestamps in whole seconds. Signals that need the
+   order of requests within a second (the pause after failures, concurrency, sub-second tempo)
+   are reported as *missing: coarse timestamps*, never guessed; reaction pairs inside one second
+   are left out. The Data view says so.
+4. **Behind Front Door or a proxy.** `clientIP` is the TCP peer: behind Front Door (or a
+   `--trusted-proxy`) it is that proxy, and the access log carries no X-Forwarded-For. Such rows
+   are profiled per site (`origin:`), never as an attacker address. App Service behind
+   Application Gateway: list the gateway subnets in the config field `agw_subnets`.
+5. **Redaction.** The query, both URL fields and the matched data (`DetailedData`) are redacted
+   at parse time like Front Door's; password-like match values become `***`, and the rule message
+   (which quotes the value) is never read.
+6. **Sign-in guessing answered 200.** Many sign-in pages answer a wrong password with 200. The
+   `credential_stuffing` signal also fires (tag `login_post_repeat`) on 30 or more POSTs to a
+   login route, nearly all answered 2xx with near-constant sizes, at 10 s or less apart.
+7. **Splunk mapping.** Event Hub data keeps `mscs:azure:eventhub`. A Log Analytics export indexed
+   under another sourcetype works by repointing `webprint_sourcetype` (splunk/README section 3).
+
+A synthetic estate to try it: `webprint synth --scenario agw-artex --out agw_demo` (three
+baseline nights and one attack night, Log Analytics rows plus Event Hub, AzureDiagnostics and
+canonical variants; contoso names and documentation addresses). In the app it is the second demo:
+Data tab, *Run the AGW + ARTEX demo*.
+
+### K. ARTEX worker IDs, self-naming and the Workers view
+
+Renzon Cruz described two traces the ARTEX agent framework leaves ("ARTEX workers leave their
+ID on your machines", 24 Dec 2026; "ARTEX leaves its name in your logs", 25 Dec 2026), and Wiz
+described intent IDs in agentic offensive frameworks ("Inside Agentic Offensive Frameworks:
+Intent IDs", 25 Nov 2026). Webprint looks for both with its own code. They are **leads, not
+attribution**: the text is written by the client or the operator, it never changes a score,
+verdict, tier, campaign or label, and absence is never read as "not ARTEX".
+
+1. **Worker IDs.** Tokens `i` + 2 to 7 digits, bounded by `/ \ _ - space ' " = .` or the string
+   ends, from decoded URL paths and decoded query values (before redaction), Defender command
+   lines and folders, Entra audit target names, Key Vault object names and AKS object names. Not
+   from user agents, parameter names or random ids (GUIDs, long hex, JWTs, base64). Common size
+   and CPU names (`i16 i32 i64 i128 i386 i486 i586 i686 i915`) are excluded. From web requests an
+   ID counts only on attack-like requests. Full task paths (`tasks/<n>/i<id>`) and loot file names
+   (`i<id>_<host>__<path>`, decoded to the host and the path, user folders shown as `<user>`)
+   count anywhere.
+2. **Score and confidence.** A full task path 3, an ARTEX keyword nearby 2, another ID nearby 1,
+   the same ID on more than one host or source 1, a short lifetime 1 (judged only on runs longer
+   than three days); shown from 2. Every shown ID is a *lead*; a *strong lead* needs two of: more
+   than one host within minutes, concurrent IDs, a full task path, an ARTEX keyword. IDs that look
+   like an application's own namespace (hundreds on one host, or one ID used by five or more
+   addresses) are suppressed and counted. A task path in a Defender command line raises the
+   confidence but is **not** "AI tooling recorded".
+3. **Self-naming tokens.** `artex`, `artx` and `pentest` tokens in decoded field values (not in
+   `StartExperiencesApp`), kept as a class (`artex_<word>`, `artex_<word>_N`, `artx_<hex8>`) and
+   the literal, never the surrounding value. A name hit is a lead; strong only with worker IDs
+   from the same source and address, or the same literal in two or more source kinds. `pentest`
+   may be your own team: an address in `cisa_authorized` or the IP allow-list moves the hit to
+   *Authorised testing*. Most of an agent's requests carry no name (Cruz reports about 92 % for
+   the night he describes), so every hit links to everything else that address did.
+4. **Generic odd prefix** (low confidence): the same unusual prefix in two or more source kinds,
+   one of them an SQL identifier in a URL.
+5. **Where to see them.** The **Workers** tab (IDs with score, confidence and reasons, loot
+   names, tokens, authorised testing, generic prefixes; filters by campaign and address;
+   *KQL for these workers*), Investigate `worker:i314` or `name:artex_drop`, the ARTEX column of
+   Threat IPs and Campaigns, and the ARTEX marks card of the Overview. `report.artex`,
+   `ips.rows[].artex` and `campaigns[].artex` hold the data.
+6. **Marks-only sources.** AKS audit (`kube-audit`, `kube-audit-admin`, `AKSAudit`,
+   `AKSAuditAdmin`; `kube-audit-admin` is much smaller) and DNS query logs (`DNSQueryLogs`,
+   `AZFWDnsQuery`, the Azure Firewall DNS proxy log) are read for marks only: no episode, no
+   kill-chain stage. The CLI reads them when given; the Splunk app fetches them only with the
+   Settings switch on, because the search would scan their whole volume. SMB share names are not
+   readable from any source webprint reads (a gap); the KQL export hunts them.
+
+### L. Traffic features and payload structure
+
+All of it is measured before redaction and kept only as numbers and names.
+
+* **User-agent rotation** per session and address: distinct user agents, the most in 5 minutes,
+  switches and requests per agent. *Rotating* needs at least 5 agents, 4 in 5 minutes, frequent
+  switches and at most 3 requests per agent, and, where JA4 is logged, at most two TLS
+  fingerprints; without that proof it reads "many user agents from one address (rotation by one
+  client, or several clients behind NAT)". User agents are client claims.
+* **Site-wide rises** in distinct user agents per hour (or day), against the median of the
+  previous 24 buckets: "rose", never "new", and "short history" for the first six.
+* **Repeated parameter names** (`?tag=a&tag=b`), with or without conflicting values: common in
+  multi-select forms and also what HTTP parameter pollution looks like, so it is described, never
+  called an attack. Values are compared inside the parser and never stored.
+* **Header sets** where API Management logs header names (hash of the names, rare sets), and
+  expected browser headers and cookies where the logs carry them (App Service: cookie and
+  referer presence; Front Door: referer; Application Gateway: none). "Absent" is claimed only
+  for headers that source logged at least once.
+* **Payload structure (S)**: entropy and variety of query-value shapes on attack requests. It
+  fires on varied, structured payloads (2–5 bits per character) focused on one or two routes,
+  with new shapes right after error responses. A payload list swept over many routes (a DAST
+  scanner), one template replayed, or random fuzz strings do not count. S can take the place of
+  "rephrased after a WAF block" in the reaction pattern, which matters in WAF Detection mode,
+  where nothing is blocked. The AI caps are unchanged: behaviour alone gives at most *AI
+  assistance suspected (low, behaviour only)*, medium needs an external corroborator, and the
+  LLM analyst never sees these features.
+
+Items 1 to 3 of this list change no score, verdict, tier, campaign or label; S affects only the
+execution axis.
+
+### M. KQL hunting queries
+
+From a run, webprint writes hunting queries for Microsoft Sentinel / Log Analytics: the
+High-fidelity addresses, the Threat IPs with an attack tier of medium or high (their detections
+as catalogue ids in a comment), the shown worker IDs and self-naming tokens, and generic worker
+and name hunts, for the Application Gateway, Front Door, API Management, App Service, Defender,
+Entra audit, Key Vault, AKS, DNS and SMB tables (templates not verified against Microsoft Learn
+are titled `[unverified]`).
+
+* **In the app**: Threat IPs → *Export* → *KQL hunting queries (.kql)*, the High-fidelity bar,
+  or Workers → *KQL for these workers*. The file is `<run>.webprint.kql`; only the look-back and
+  table choice are remembered.
+* **From the command line**: `webprint kql --report R --out F` or `webprint detect ... --kql F`
+  (options in [Command line](#command-line)). Both give the same bytes as the app.
+* **Safe by construction**: every address, ID, token and time is validated again when it is
+  written, strings are escaped, and the templates are constants; host names, paths, user agents
+  and free text never enter a query. CISA-authorised, allow-listed and authorised-tester
+  addresses never enter a list. The queries only read; the analysis stays in Splunk.
+
 ## Quick start
 
 ```bash
@@ -921,6 +1086,8 @@ lists the five missing sources (`detect wp_demo/live.jsonl ...` without `live_ex
    | Front Door WAF policy | `FrontDoorWebApplicationFirewallLog` | joined to the access log on `trackingReference` |
    | API Management | `GatewayLogs` | in *APIs > All APIs > Settings > Diagnostic logs > Azure Monitor*, add `X-Azure-Ref` and `X-Forwarded-For` to **headers to log**, and keep the client IP (`CallerIpAddress`). `X-Azure-Ref` gives an exact join to the Front Door request; without it, APIM calls can only be attributed to a key or a user |
    | App Service | `AppServiceHTTPLogs` | behind Front Door it sees only Front Door's egress, so it is profiled per site and joined to the client heuristically; direct hits are origin bypass |
+   | Application Gateway | `ApplicationGatewayAccessLog` (Log Analytics: `AGWAccessLogs`) | the client is the TCP peer (behind Front Door or a proxy, that proxy); whole-second timestamps; `JA4Fingerprint` when the SSL policy logs it (section J) |
+   | Application Gateway WAF | `ApplicationGatewayFirewallLog` (Log Analytics: `AGWFirewallLogs`) | joined to the access log on `transactionId`; Detection-mode matches are never blocks |
 
    For the kill chain, also stream any of these (all optional):
 
@@ -931,6 +1098,8 @@ lists the five missing sources (`detect wp_demo/live.jsonl ...` without `live_ex
    | Entra ID | `AuditLogs` | privilege: new app credentials, role assignments, consents |
    | Entra ID | `SignInLogs`, `NonInteractiveUserSignInLogs`, `ServicePrincipalSignInLogs`, `ManagedIdentitySignInLogs` | credential attack: failed sign-ins from the same IP |
    | Entra ID | `MicrosoftGraphActivityLogs` | cloud reconnaissance |
+   | AKS | `kube-audit-admin` (or `kube-audit`; Log Analytics `AKSAuditAdmin`, `AKSAudit`) | marks only: ARTEX worker IDs and names in object names (section K) |
+   | DNS | DNS security policy `DNSQueryLogs`, Azure Firewall `AZFWDnsQuery` (or the DNS proxy log) | marks only: names in queried domains |
 
    Each source usually has its own event hub; run one `consume` per hub into the same folder.
 2. **Give webprint its own consumer group** on each event hub, for example `webprint`.
@@ -1031,13 +1200,15 @@ this on every path against `python -m webprint.ir run` on the same Splunk output
 
 ```
 webprint synth     [--out sample_data] [--seed 7] [--days 10] [--scale --records N ...]
+                   [--scenario estate|agw-artex]            agw-artex: the synthetic Application
+                                                            Gateway + ARTEX scenario (section J)
 webprint consume   --eventhub NAME (--namespace NS | --connection-string CS) [--out web] ...
 webprint watch     (consume options) --state DIR [--every 300] [--report-dir DIR] [--learn]
 webprint baseline  LOG... --state DIR [--append]
 webprint tune      --state DIR [--outlier-pct 0.5] [--margin 0.02] [--apply]
 webprint detect    LOG... --state DIR [--report FILE] [--analyst heuristic|claude] [--learn]
                    [--outlier-threshold X] [--cluster-threshold X] [--min-risk N] [--detail]
-                   [--pattern-readonly] [--target-ip IP|CIDR ...]
+                   [--pattern-readonly] [--target-ip IP|CIDR ...] [--kql FILE]
 webprint detect    LOG... --config C --target-ip IP|CIDR --no-baseline [--report FILE]
 webprint show      LOG... [--state DIR] [--entity E]          print fingerprints
 webprint export    LOG... --out FILE.jsonl[.gz] [--entity E]  session aggregates
@@ -1058,6 +1229,8 @@ webprint kql       --report FILE [--what hifi,threats,workers,names|all] [--tabl
                    apim,app,host,identity,kv,aks,dns,smb|all] [--lookback run|7d|14d|30d]
                    [--max-ips 500] [--threat-ips F] [--allowlist F] [--out F]
                                                               KQL hunting queries (Sentinel)
+webprint eval-dataset --agw-access PATH [--agw-firewall PATH] [--extra PATH] [--ip IP] [--json]
+                                                              local evaluation, aggregates only
 ```
 
 Commands that read logs also take:
@@ -1117,6 +1290,44 @@ Other commands and options:
 
 DESIGN.md, section 19, has the full reference.
 
+## Evaluation on AIR-DS-2026-001
+
+The repository's tests and fixtures use synthetic data only. To see the Application Gateway and
+ARTEX features on a real recording, the research dataset **AIR-DS-2026-001** by Renzon Cruz (`r3nzsec`) holds one
+night of an autonomous AI agent (ARTEX) attacking a fictional fintech built in Azure for the
+purpose, including Application Gateway access and firewall logs: Hugging Face
+[`r3nzsec/air-ds-2026-001-artex-mizan-chain`](https://huggingface.co/datasets/r3nzsec/air-ds-2026-001-artex-mizan-chain),
+licence **CC BY-NC 4.0**, gated (accept its terms when you sign in). Obtain it yourself under
+those terms: nothing from it is in this repository or the Splunk package, no fixture or value is
+derived from it, and no threshold was tuned to it.
+
+```bash
+webprint eval-dataset --agw-access AGWAccessLogs.jsonl.gz --agw-firewall AGWFirewallLogs.jsonl.gz \
+    [--ip ADDRESS] [--json]
+```
+
+It runs `detect` in a temporary directory that it removes afterwards (no state, cache or
+baseline is kept; `--out` inside the repository or `~/.webprint` is refused) and prints
+aggregates only: rows per category, the join rate, the WAF mode mix, the timestamp resolution,
+the top addresses with their signals and catalogue ids, the reaction sub-signals (T, P, F, S)
+of one address, and the worker-ID and name counts. `WEBPRINT_AIRDS=DIR WEBPRINT_AIRDS_IP=ADDRESS
+pytest -m airds tests/test_airds_eval.py` (DIR holds files named `*AGWAccessLogs*` and
+`*AGWFirewallLogs*`) runs the same as generic checks. A result that does not
+fire is a finding to report, not a threshold to move.
+
+## Sources
+
+* Renzon Cruz, "ARTEX workers leave their ID on your machines", 24 Dec 2026 (worker IDs, task
+  paths, loot names; section K).
+* Renzon Cruz, "ARTEX leaves its name in your logs", 25 Dec 2026 (self-naming tokens; section K).
+* Wiz, "Inside Agentic Offensive Frameworks: Intent IDs", 25 Nov 2026 (intent IDs; section K).
+* Renzon Cruz, AIR-DS-2026-001, Hugging Face `r3nzsec/air-ds-2026-001-artex-mizan-chain`,
+  CC BY-NC 4.0 (external evaluation source only; see above).
+* CISA, Sigma rule 261455 for the ARTEX framework, TLP:CLEAR (section G).
+
+Webprint's code, regular expressions and queries are its own; nothing is copied from these
+sources.
+
 ## Tests
 
 ```bash
@@ -1129,7 +1340,7 @@ With Node 22 and `npm ci` in `splunk/ui`, the suite also builds and vets the Spl
 (`tests/test_splunk_e2e.py`; `WEBPRINT_BROWSER_TESTS=0` leaves the browser out,
 `WEBPRINT_DOCKER_E2E=1` adds the docker Splunk run). Without Node they are skipped.
 
-The tests parse the four categories and the extra sources, check that `--workers`,
+The tests parse the web categories (Application Gateway included) and the extra sources, check that `--workers`,
 `--partitions` and `--chunk-bytes` never change a report or a state on raw logs
 (`tests/test_parallel.py`), and test the Event Hub sink and consumer loop against a fake client.
 `tests/test_regressions.py` pins one test to each defect fixed in review.
@@ -1172,3 +1383,27 @@ The main gaps are below; DESIGN.md, section 21, has the full list.
   included, is missed by design: the failure contrast needs pauses after failures that are
   clearly slower than after successes, which keeps scanners with a jittered sleep out.
   The thresholds are floors, not tuned on a baseline.
+* **Application Gateway logs whole seconds.** The pause after failures, concurrency and
+  sub-second tempo are unavailable on Application Gateway-only sessions ("missing: coarse
+  timestamps"), and reaction pairs inside one second are left out, so the reaction pattern can
+  fire there only through *followed an error* plus *rephrased* or *varied payload structure*.
+* **Application Gateway behind Front Door or a proxy.** The access log has no X-Forwarded-For,
+  so without Front Door logs every gateway row is profiled per site (`origin:`) and no attacker
+  address exists. A heuristic Front Door to Application Gateway join is not built.
+* **Header logging.** Only API Management logs request header names, and only those its
+  diagnostic setting lists; App Service logs cookie and referer, Front Door only the referer,
+  Application Gateway none. Header-set novelty against a baseline is not implemented ("rare in
+  this run" only).
+* **SMB share names** are not in any source webprint reads (they are in Windows event 5140 and
+  Defender `DeviceEvents`); the KQL export hunts them in Sentinel instead. Container image push
+  comments (ACR) are not read either.
+* **DNS feeds the generic prefix only through named hits.** A DNS name without an
+  `artex`/`artx`/`pentest` token or a worker ID is dropped at parse time, so an odd prefix seen
+  only in DNS is missed.
+* **Redacted sink files lose the pre-redaction features.** Files written by `consume` / `watch`
+  are redacted and carry no repeated-name counts, payload entropy, header sets or marks
+  ("missing: pre-redacted"); raw diagnostic files, Log Analytics exports and the Splunk app have
+  them.
+* **Worker IDs and names are client-written.** A site whose own ids look like `i1234` can still
+  show a lead (the namespace and attack-like rules keep most of them out); an agent that does not
+  write them is not found, and their absence means nothing.

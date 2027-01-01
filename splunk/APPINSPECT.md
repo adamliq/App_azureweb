@@ -60,6 +60,24 @@ formula-escaped. `test/package.test.mjs` checks its sources for dynamic code, ne
 HTML strings, inline handlers and web storage, that the built bundles carry it, and that the
 package has no allow-list file of its own.
 
+The 0.1.7 work (2027-01-01, still packaged as `webprint-0.1.6.spl` until the release; DESIGN.md
+section 31, splunk/DESIGN.md section 29) gives the same counts: cloud 0 error, 0 failure, 0
+future_failure, 1 warning, 96 success, 150 not_applicable, 1 skipped; private_victoria 0/0/0, 1
+warning, 94 success, 148 not_applicable, 1 skipped. The warning is still only
+`check_hostnames_and_ips`. It adds no file to the package: the new engine modules (`marks.js`,
+`artex.js`, `traffic.js`, `kql.js`) and the Workers view are in `engine.host.mjs` and
+`webprint.js`, and the second demo report lives only in `docs/demo`, not in the app. It adds no
+host, endpoint, dependency, permission, lookup, collection or saved search. `macros.conf` gains
+only generated, unexported macros: the Application Gateway categories in the web macros, and
+`webprint_extra_terms_marks`, `webprint_ir_extras_pre_marks`, `webprint_ir_extras_marks`,
+`webprint_ir_extras_marks_nocisa` and `webprint_extras_census_marks` for the marks-only sources
+(off by default). The KQL file is a Blob download through `download.js`; nothing is sent to
+Sentinel or anywhere else. Every new regex is Python's ASCII source translated by `pyre.js`
+(lookbehind as already shipped, no `v` flag), and no code is generated at run time. The
+heuristic check still warns only on the long bundle lines and the description length; the
+synthetic tool, credential-artefact and web-shell names are built from fragments or r18-encoded,
+and `tools/av_scan.mjs` (default, `--demo`, `--repo`) passes.
+
 The skipped check is `check_for_valid_package_id`. It applies only to packages that ship an
 `app.manifest`. Webprint does not ship one; `app.conf` carries `[package] id = webprint`.
 

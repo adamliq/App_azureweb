@@ -499,6 +499,19 @@ session; a finished session keeps only two packed words on the live-session colu
 `xm.react` in its aggregate. `liveRow`, `session` and `sessionNoDetail` were not re-measured with
 `bench/pipeline_bench.cjs` in this change; the T-MEM ceilings (224 MB, flood 384 MB) still hold.
 
+### Traffic features, payload structure and ARTEX marks (0.1.7, January 2027)
+
+`MEM` version 4 (`DESIGN.md` 31.11) adds the 0.1.7 per-session state. The open-session parts
+are lazy and, like `MEM.react`, charged `P` times in `parts.fixed`: `MEM.traffic` = 2 200 B
+(`TAcc`: the 64-slot UA table, the 64-entry window ring, four header sets, eight repeated names)
+and `MEM.marks` = 6 000 B (`MAcc`: at most 64 IDs, 16 name classes, 8 loot names). The site-wide
+distinct-UA sketch `MEM.siteKmv` = 204 800 B (128 x 4 B x at most 400 buckets) is charged once in
+`fixed`. `MEM.ipTraffic` = 96 B per session (worst case: every address has traffic state) joins
+the time-lapse fold in `iptl`, and `MEM.session` grows by 8 B for the packed S word and the
+compact `results[].traffic` columns. These constants come from the design sizes; they were not
+re-measured with `bench/pipeline_bench.cjs` in 0.1.7, and the T-MEM goldens
+(`test/fixtures/mem_ceiling.json`) were regenerated.
+
 ### The per-IP time lapse and graph filtering (December 2026)
 
 The time lapse (`report.ips.rows[].timeline`, `IPS_VERSION` 4, `DESIGN.md` 23.14) adds one term
