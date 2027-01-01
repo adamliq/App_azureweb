@@ -8,8 +8,8 @@
 import { SplunkClient, SplunkError, isTransient } from "./rest.js";
 import { readQuota, jobSizing, quotaFacts, JOBS } from "./quota.js";
 import { irSearch, censusSearch, extrasCensusSearch, skewSearch, parseCensus, parseSkew, padFromSkew, PAD_DEFAULT,
-  kProbeSearch, parseKProbe, kOf } from "./spl.js";
-import { makePlan, applyLimit, DEFAULTS } from "./plan.js";
+  kProbeSearch, parseKProbe, kOf, fineCensusSearch, parseFineCensus } from "./spl.js";
+import { makePlan, applyLimit, DEFAULTS, BB } from "./plan.js";
 import { readAll } from "./gunzip.js";
 import { sleep } from "./rest.js";
 
@@ -50,6 +50,9 @@ export class SplunkSource {
     // export sends nothing until the search is done and an idle-cutting proxy drops it)
     this.irJobs = o.irJobs !== false;
     this.edgePad = o.edgePad !== false;
+    // the SPL window clause (D3): "off" | "sampled" (default: sampled baselines only) | "on"
+    this.windowPushdown = BB.window_pushdown.includes(o.windowPushdown) ? o.windowPushdown : BB.window_pushdown_default;
+    this.now = typeof o.now === "function" ? o.now : () => Date.now();
     this.minSlice = o.minSlice ?? 10;
     // the quota: read from the role endpoints (o.quota: a fixed record, tests; false: no read,
     // the "user" defaults); cached per source for quotaCacheMs
@@ -163,7 +166,11 @@ export class SplunkSource {
   /** The searches plan() runs for `req` (the progress total) */
   static planSearches(req, { probeK = true } = {}) {
     const target = Array.isArray(req?.target) && req.target.length;
-    return 2 + (SplunkSource.probes(req, probeK) ? 1 : 0) + (req?.extras !== false && (target || req?.purpose === "live") ? 1 : 0);
+    const base = req?.purpose === "baseline";
+    const extras = req?.extras !== false && (target || req?.purpose === "live" || base);
+    // a baseline: k probe, kx probe, census, extras census, skew and the 900 s census (R8, run
+    // only for a sampled plan; counted either way)
+    return 2 + (SplunkSource.probes(req, probeK) ? 1 : 0) + (extras ? 1 : 0) + (base && extras && SplunkSource.probes(req, probeK) ? 1 : 0) + (base ? 1 : 0);
   }
 
   /** req: {purpose, earliest, latest, budgetRows?, extras, target?: CIDRs}; a target runs the
@@ -174,13 +181,18 @@ export class SplunkSource {
     if (target && req.purpose === "baseline") throw new Error("a baseline takes no target");
     // the quota first (REST, not a search): the slice size and the concurrency of the plan
     const quota = this.irJobs ? await this.readQuota({ signal, refresh: !!req.refreshQuota }) : null;
-    let kp = null;
-    if (SplunkSource.probes(req, this.probeK)) {
-      try { kp = await this.kProbe(req.earliest, req.latest, signal); } catch (e) {
+    let kp = null, kxp = null;
+    const base = req.purpose === "baseline";
+    const probe = async (terms) => {
+      try { return parseKProbe(await this._small(kProbeSearch(this.macros, terms ? { terms } : {}), { earliest: req.earliest, latest: req.latest, signal })); } catch (e) {
         if (e?.name === "AbortError") throw e;
-        kp = { error: String(e?.message || e).slice(0, 120) };
-      }
-      onSearch?.();
+        return { error: String(e?.message || e).slice(0, 120) };
+      } finally { onSearch?.(); }
+    };
+    if (SplunkSource.probes(req, this.probeK)) {
+      kp = await probe(null);
+      // R2: the extras' own records per event, so a many-records web k never counts them
+      if (base && req.extras) kxp = await probe(this.marks ? "extras_marks" : "extras");
     }
     const pad0 = this.padOverride ?? PAD_DEFAULT;
     // with the pad at the block edges the census covers the pad hours too (their slices are
@@ -195,10 +207,37 @@ export class SplunkSource {
     onSearch?.();
     const pad = this.padOverride ?? PAD_DEFAULT;
     const k = kp && !kp.error && kp.events > 0 ? kp.k : this.rowsPerEvent;
+    const kx = kxp && !kxp.error && kxp.events > 0 ? kxp.k : 1;
     const sizing = this.jobSizing(req, quota);
-    const plan = makePlan(req, { ...this.planOpts, census, pad, rowsPerEvent: k, source: "splunk",
-      ...(this.irJobs ? { sliceRows: sizing.sliceRows, minSlice: this.minSlice } : {}), ...(this.edgePad ? { edgePad: true } : {}) });
+    // a baseline counts its extras too (the budget holds them, design 4.2): the extras census
+    let xcensus = null;
+    if (base && req.extras) {
+      const a = Math.floor(req.earliest / 3600) * 3600, b = Math.ceil(req.latest / 3600) * 3600;
+      xcensus = parseCensus(await this._small(extrasCensusSearch(this.macros, { marks: this.marks }), { earliest: a, latest: b, signal }));
+      onSearch?.();
+    }
+    const now = base ? Math.floor(this.now() / 1000 / 3600) * 3600 : null;
+    const ctx = { ...this.planOpts, census, pad, rowsPerEvent: k, source: "splunk",
+      ...(this.irJobs ? { sliceRows: sizing.sliceRows, minSlice: this.minSlice } : {}), ...(this.edgePad ? { edgePad: true } : {}),
+      ...(base ? { xcensus, extrasPerEvent: kx, windowPushdown: this.windowPushdown, now } : {}) };
+    let plan = makePlan(req, ctx);
+    // R8: a sampled plan with the window clause may use sub-hour tiles: their rows come from a
+    // 900 s census (an hour's events may all fall in ten minutes), then the plan is made again
+    let fine = null;
+    if (base) {
+      if (plan.sampled && this.windowPushdown !== "off") {
+        const a = Math.floor(req.earliest / 3600) * 3600, b = Math.ceil(req.latest / 3600) * 3600;
+        fine = parseFineCensus(await this._small(fineCensusSearch(this.macros), { earliest: a, latest: b, signal }));
+        plan = makePlan(req, { ...ctx, fine });
+      }
+      onSearch?.();
+    }
     plan.census = census;
+    if (base) {
+      // the inputs of a re-plan (the k check, R23): the census is reused while it is fresh
+      plan.planInputs = { req: { ...req }, ctx: { ...ctx, fine }, at: this.now() };
+      if (kxp) plan.kxProbe = kxp;
+    }
     // additive: the job path of the plan (numbers and fixed words only; no role or user name)
     if (this.irJobs) {
       plan.quota = quotaFacts(quota, sizing);
@@ -209,7 +248,7 @@ export class SplunkSource {
     // a targeted plan fetches every extra-source event of the window (T4): count them, so the
     // estimate does not look cheap on a tenant whose Graph or Key Vault logs are large. A full
     // live window counts them too (they are inside its census; shown apart in the estimate).
-    if (req.extras && (target || req.purpose === "live")) {
+    if (req.extras && (target || req.purpose === "live") && !base) {
       const a = Math.floor(req.earliest / 3600) * 3600, b = Math.ceil(req.latest / 3600) * 3600;
       const xc = parseCensus(await this._small(extrasCensusSearch(this.macros, { marks: this.marks }), { earliest: a, latest: b, signal }));
       plan.extrasEvents = xc.reduce((n, [, c]) => n + c, 0);
@@ -226,7 +265,8 @@ export class SplunkSource {
   }
 
   async open(slice, signal, { attempt = 0, plan = null } = {}) {
-    const search = irSearch(slice.kind, this.macros, { target: slice.kind === "web" ? slice.target || null : null, cisa: this.cisa, marks: this.marks });
+    const search = irSearch(slice.kind, this.macros, { target: slice.kind === "web" ? slice.target || null : null, cisa: this.cisa, marks: this.marks,
+      window: slice.kind === "web" && slice.pushdown ? slice.window : null });
     const range = { earliest: slice.earliest, latest: slice.latest, signal };
     if (this.irJobs) return this._openJob(search, slice, range, attempt);
     if (this.mode === "export") {
@@ -283,6 +323,27 @@ export class SplunkSource {
       throw new SplunkError(`Your Splunk search disk quota (${Math.round(q.diskMB)} MB) is used by other searches; free it or ask an admin`,
         { code: "disk_quota_full" });
     }
+  }
+
+  /**
+   * The k check's re-plan (design 5.3, R23): the same window and budget rules with the measured
+   * records per event (web k', extras kx'), from the plan's cached census (no new searches)
+   * while it is fresher than CENSUS_REUSE_S; else planned again from Splunk. → a new plan
+   */
+  async replan(plan, { k, kx = null, signal = null, onSearch = null } = {}) {
+    const pi = plan?.planInputs;
+    if (!pi) throw new Error("replan: the plan has no inputs");
+    if (this.now() - pi.at > BB.census_reuse_s * 1000) {
+      this.rowsPerEvent = k;
+      const p = await this.plan({ ...pi.req }, { signal, onSearch });
+      return p;
+    }
+    const ctx = { ...pi.ctx, rowsPerEvent: k, ...(kx ? { extrasPerEvent: kx } : {}) };
+    const next = makePlan(pi.req, ctx);
+    for (const f of ["census", "quota", "concurrency", "maxCount", "kProbe", "kxProbe", "skew", "suggestedPad", "padWarning", "mode"]) if (plan[f] !== undefined) next[f] = plan[f];
+    next.planInputs = { ...pi, ctx };
+    next.replanned = { from: plan.rowsPerEvent, to: k, fromX: plan.extrasPerEvent ?? 1, toX: ctx.extrasPerEvent ?? 1 };
+    return next;
   }
 
   onIncomplete(slice, attempt) {

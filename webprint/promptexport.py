@@ -42,7 +42,8 @@ def vectors(report: dict) -> list[dict]:
     out = []
     for a in report.get("anomalies") or []:
         t = analyst.primary_type(a)
-        out.append({"session_id": a.get("session_id"), "type": t, "prompt": analyst.build_prompt(a, t)})
+        samp = (report.get("sampling") or {}).get("baseline") if isinstance(report.get("sampling"), dict) else None
+        out.append({"session_id": a.get("session_id"), "type": t, "prompt": analyst.build_prompt(a, t, samp)})
     return out
 
 

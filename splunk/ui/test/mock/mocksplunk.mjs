@@ -52,8 +52,10 @@ export function loadTemplate(path = DEMO_IR, n = 4000) {
 }
 
 export class Week {
-  constructor({ t0 = Date.UTC(2026, 11, 7) / 1000, days = 7, events = 1_000_000, k = 1, template = null, templateRows = 4000, peak = 3, skewMax = 120 } = {}) {
+  constructor({ t0 = Date.UTC(2026, 11, 7) / 1000, days = 7, events = 1_000_000, k = 1, template = null, templateRows = 4000, peak = 3, skewMax = 120, burstS = HOUR } = {}) {
     this.t0 = t0; this.days = days; this.k = k; this.events = events; this.skewMax = skewMax;
+    // burstS < 3600: every hour's events fall in its first burstS seconds (R8: a sub-hour census)
+    this.span = Math.max(1, Math.min(HOUR, burstS));
     this.hours = days * 24;
     const w = [];
     for (let h = 0; h < this.hours; h++) {
@@ -73,12 +75,27 @@ export class Week {
     for (let h = 0; h < this.hours; h++) { const t = this.t0 + h * HOUR; if (t >= a && t < b && this.count[h] > 0) out.push([t, this.count[h]]); }
     return out;
   }
-  evTime(h, i) { return this.t0 + h * HOUR + ((i + 0.5) * HOUR) / this.count[h]; }
+  evTime(h, i) { return this.t0 + h * HOUR + ((i + 0.5) * this.span) / this.count[h]; }
+  /** events per 900 s bin of [a, b) (the 15 min census) */
+  fineCensus(a, b) {
+    const out = [];
+    for (let h = 0; h < this.hours; h++) {
+      const hs = this.t0 + h * HOUR;
+      if (hs + HOUR <= a || hs >= b || !this.count[h]) continue;
+      for (let q = 0; q < 4; q++) {
+        const x = hs + q * 900;
+        if (x < a || x >= b) continue;
+        const [i0, i1] = this.evRange(h, x, x + 900);
+        if (i1 > i0) out.push([x, i1 - i0]);
+      }
+    }
+    return out;
+  }
   evRange(h, a, b) {
     const c = this.count[h], hs = this.t0 + h * HOUR;
     if (!c) return [0, 0];
-    const lo = Math.max(0, Math.ceil(((a - hs) * c) / HOUR - 0.5));
-    const hi = Math.min(c, Math.ceil(((b - hs) * c) / HOUR - 0.5));
+    const lo = Math.max(0, Math.ceil(((a - hs) * c) / this.span - 0.5));
+    const hi = Math.min(c, Math.ceil(((b - hs) * c) / this.span - 0.5));
     return hi > lo ? [lo, hi] : [0, 0];
   }
   /** segments of a search over [a, b), newest first (Splunk's reverse time order) */
@@ -158,7 +175,17 @@ export function startMock(o = {}) {
   const now = () => Date.now();
   const inStorm = () => Array.isArray(F.storm) && now() >= F.storm[0] && now() < F.storm[1];
   const kindOf = (s) => (/webprint_ir_web/.test(s) ? "ir_web" : /webprint_ir_extras/.test(s) ? "ir_extras" : /webprint_extras_census/.test(s) ? "xcensus"
-    : /webprint_census/.test(s) ? "census" : /webprint_skew/.test(s) ? "skew" : /streamstats count as wp_ev/.test(s) ? "kprobe" : "other");
+    : /webprint_census/.test(s) ? "census" : /span=15m/.test(s) ? "fcensus" : /webprint_skew/.test(s) ? "skew"
+    : /webprint_extra_terms/.test(s) && /streamstats count as wp_ev/.test(s) ? "kxprobe" : /streamstats count as wp_ev/.test(s) ? "kprobe" : "other");
+  // the SPL window clause (0.1.8): records whose time is outside [wa, wb) stay in Splunk. A
+  // record lies up to skewMax before its event, so the events of [wa, wb + skewMax] are sent (a
+  // superset the parser narrows, as the real clause is for non-UTC time forms)
+  const narrow = (s, a, b) => {
+    const m = /wp_w>=(-?\d+) AND wp_w<(-?\d+)/.exec(s);
+    if (!m) return [a, b];
+    stats.pushdown = (stats.pushdown || 0) + 1;
+    return [Math.max(a, Number(m[1])), Math.max(Math.max(a, Number(m[1])), Math.min(b, Number(m[2]) + week.skewMax + 1))];
+  };
 
   // ---- job model: scanned rows grow at jobRate; the result is the newest rows (reverse time)
   const live = () => [...jobs.values()].filter((j) => !j.deleted && !j.expired);
@@ -211,6 +238,8 @@ export function startMock(o = {}) {
   function smallCsv(kind, a, b) {
     if (kind === "census") return "t,count\n" + week.census(Math.floor(a / HOUR) * HOUR, b).map(([t, c]) => `${t},${c}`).join("\n") + "\n";
     if (kind === "xcensus") return "t,count\n";
+    if (kind === "fcensus") return "t,count\n" + week.fineCensus(a, b).map(([t, c]) => `${t},${c}`).join("\n") + "\n";
+    if (kind === "kxprobe") return `records,events\n${Math.round(2000 * (cfg.kxprobeK ?? 1))},2000\n`;
     if (kind === "skew") return "count,p01,p99,max,min\n5000,-118,-1,0,-120\n";
     if (kind === "kprobe") return `records,events\n${Math.round(2000 * (cfg.kprobeK ?? week.k))},2000\n`;
     return "\n";
@@ -315,7 +344,7 @@ export function startMock(o = {}) {
         // an export is a search too: it takes a slot of srchJobsQuota (refused when full)
         const q = userQuota();
         if (running() >= q.jobs) { stats.refused429++; return refuse(res, 429, JOBS_MSG, { "retry-after": "1" }); }
-        const { segs, rows } = week.segments(a, b);
+        const { segs, rows } = week.segments(...narrow(s, a, b));
         res.writeHead(200, { "content-type": "text/csv" });
         res.flushHeaders();
         exportsRunning++;
@@ -357,7 +386,7 @@ export function startMock(o = {}) {
         const j = { sid, kind, a, b, created: now(), startAt: isRunningFull ? null : now(), deleted: false, expired: false, finalized: false,
           autoCancel: Number(f.get("auto_cancel") || 0), ttl: Number(f.get("ttl") || 600), maxCount: num(f.get("max_count"), null), lastTouch: now() };
         if (kind === "ir_web") {
-          const { segs, rows } = week.segments(a, b);
+          const { segs, rows } = week.segments(...narrow(s, a, b));
           j.segs = segs; j.rows = rows;
           j.cap = j.maxCount !== null ? Math.min(rows, j.maxCount) : rows;
           if (j.maxCount !== null && rows > j.maxCount) stats.truncated++;

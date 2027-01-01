@@ -7,6 +7,7 @@
 // patterns and queries are webprint's own.
 
 import GEN_TABLES from "./generated/tables.json" with { type: "json" };
+import { kqlLine } from "./sampling.js";
 import { parseOne } from "./target.js";
 import { keyOf, cmpKey } from "./allowlist.js";
 import { evaluate as hifiEvaluate } from "./hifi.js";
@@ -519,6 +520,8 @@ export function build(report, opts = null) {
   const head = [...HEADER];
   head.push(`// run: ${o.run}; window: ` + (ws ? `${ws} .. ${we}` : "unknown") + `; lookback: ${o.lookback}; ` +
     `tables: ${o.tables.join(", ")}`);
+  const bl = kqlLine(report?.sampling && typeof report.sampling === "object" ? report.sampling.baseline : null);
+  if (bl) head.push(bl);
   head.push(`// queries: ${nq}; High-fidelity IPs: ${counts.hifi}` +
     (st.hifi_over ? ` (+${st.hifi_over} over --max-ips)` : "") + `; threat IPs: ${counts.threats}` +
     (st.threats_over ? ` (+${st.threats_over} over --max-ips)` : "") +

@@ -1358,12 +1358,58 @@ def target_where(cidrs: Sequence[str]) -> str:
         f'cidrmatch("{c}", wp_ips)' for c in _check_cidrs(cidrs)) + "))")
 
 
-def target_web_search(cidrs: Sequence[str]) -> str:
-    """The targeted web IR search (macros not expanded)."""
+def target_web_search(cidrs: Sequence[str], window: tuple[int, int] | None = None) -> str:
+    """The targeted web IR search (macros not expanded); with `window` the record-time clause
+    (window_where) before the tail."""
     parts = ["`webprint_base` `webprint_web_terms`", target_terms(cidrs),
              "| `webprint_ir_web_body` | `webprint_target_ips` |", target_where(cidrs),
+             ("| " + window_where(*window)) if window is not None else "",
              "`webprint_ir_tail`"]
     return " ".join(p for p in parts if p)
+
+
+# ------------------------------------------------------------------ the SPL window clause
+# (0.1.8 design 4.5, D3; splunk/ui/src/ingest/spl.js windowWhere, byte-equal: vectors.json
+# "window_spl"). A web row is kept unless its f00 is an exact UTC ISO time (Z or naive, the forms
+# the readers parse exactly) whose whole second lies outside [a, b): a superset of what the
+# readers keep (their time is in [S, S + 1) for whole second S, and for whole a, b: a <= t < b
+# iff a <= S < b). Rows of other categories and rows without such a time are kept; the readers'
+# window still decides. Built from two integers only, inline (no macro with arguments, so
+# macros.conf is unchanged).
+WINDOW_CATS = WEB_CATS
+_WINDOW_TIME_RE = ("^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ]([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]"
+                   "([.][0-9]+)?Z?$")
+
+
+def window_args(a, b) -> tuple[int, int] | None:
+    """[floor(a), ceil(b)] as whole epoch seconds, or None (no clause). Numbers only (as
+    spl.js windowArgs): a string or a bool is never a window."""
+    if not all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in (a, b)):
+        return None
+    try:
+        lo, hi = math.floor(float(a)), math.ceil(float(b))
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not (abs(lo) < 2 ** 53 and abs(hi) < 2 ** 53 and hi > lo):
+        return None
+    return lo, hi
+
+
+def window_where(a, b) -> str:
+    w = window_args(a, b)
+    if w is None:
+        raise ValueError("window_where: the window must be two numbers a < b")
+    cats = ", ".join(f'"{c}"' for c in WINDOW_CATS)
+    return (f'eval wp_w=if(match(f00, "{_WINDOW_TIME_RE}"), strptime(substr(f00, 1, 10) . " " . '
+            'substr(f00, 12, 8) . " +0000", "%Y-%m-%d %H:%M:%S %z"), null()) '
+            f"| where isnull(wp_w) OR (wp_w>={w[0]} AND wp_w<{w[1]}) OR NOT in(cat, {cats})")
+
+
+def window_web_search(a, b, *, cisa: bool = True) -> str:
+    """The web IR search with the record-time clause between the projection and the tail."""
+    sfx = "" if cisa else "_nocisa"
+    return (f"`webprint_base` `webprint_web_terms` | `webprint_ir_web_body{sfx}` | "
+            f"{window_where(a, b)} `webprint_ir_tail{sfx}`")
 
 
 def target_census_search(cidrs: Sequence[str]) -> str:
@@ -2247,7 +2293,8 @@ def run(*, cfg, baseline: Sequence[str | Path], live: Sequence[str | Path],
         learn: bool = False, detail: bool = True, state_dir: str | Path | None = None,
         workers: int = 1, results_out: str | Path | None = None, prog=None,
         target=None, context_input: dict | None = None, use_baseline: bool = True,
-        live_budget_rows: int | None = None, allowlist: Sequence[dict] | None = None) -> dict:
+        live_budget_rows: int | None = None, allowlist: Sequence[dict] | None = None,
+        baseline_sampled: dict | None = None) -> dict:
     """The browser's default flow in Python, exactly as the CLI runs it: `webprint baseline`
     on the baseline IR, `webprint tune --apply` (or tune only), `webprint detect --detail`
     with the heuristic analyst on the live IR. Returns {"report", "tune", "ir": counters}.
@@ -2273,7 +2320,11 @@ def run(*, cfg, baseline: Sequence[str | Path], live: Sequence[str | Path],
 
     `allowlist` (IP allow-list entries, DESIGN.md section 29): applied after the analyst and the
     context attach, with the detect run's effective threat list (static plus the feed) as
-    conflicts, as `webprint detect --allowlist` does. None or [] leaves the report unchanged."""
+    conflicts, as `webprint detect --allowlist` does. None or [] leaves the report unchanged.
+
+    `baseline_sampled` (0.1.8, budget.parse_sampled's block): the baseline window was sampled by
+    the browser's planner (its blocks are `baseline_window`). The state records it (state.json
+    "sampling", format 3) and every detect on that state writes report.sampling.baseline."""
     from .config import Config
     from .engine import State, aggs_from_paths, build_baseline, tune
     from .target import Target
@@ -2303,6 +2354,14 @@ def run(*, cfg, baseline: Sequence[str | Path], live: Sequence[str | Path],
         # as the JS engine: the run-scoped feed would reach the learned profiles and vectors
         raise ValueError("a run with Splunk context never learns: its ip_intel feed is for "
                          "this run only")
+    if baseline_sampled is not None:
+        from . import budget
+        if not use_baseline:
+            raise ValueError("a run without a baseline has no baseline sample")
+        baseline_sampled = budget.check_sampling(baseline_sampled)
+        if [list(map(float, b)) for b in _windows(baseline_window)] != \
+                [list(map(float, b)) for b in baseline_sampled["blocks"]]:
+            raise ValueError("the sampled blocks must equal the baseline window")
     cfg = _load_cfg(cfg)
     tmp = Path(tempfile.mkdtemp(prefix="webprint-ir-"))
     try:
@@ -2331,6 +2390,7 @@ def run(*, cfg, baseline: Sequence[str | Path], live: Sequence[str | Path],
             if r.sessions == 0:
                 raise RuntimeError("no sessions to build a baseline from")
             st = build_baseline(r, bcfg, prog)
+        st.sampling = baseline_sampled
         State.save(st, sdir)
         # webprint tune [--apply]
         st = State.load(sdir)
@@ -2354,10 +2414,11 @@ def run(*, cfg, baseline: Sequence[str | Path], live: Sequence[str | Path],
 
 
 def _sampled(res: dict, blocks, budget_rows: int | None) -> dict:
-    """report.sampling of a sampled live window (additive; absent when not sampled)."""
+    """report.sampling of a sampled live window (additive; absent when not sampled). The
+    baseline part (engine.detect, from the state) is kept: both parts merge (R4)."""
     if budget_rows is not None:
-        res["report"]["sampling"] = {"live": {"blocks": [[a, b] for a, b in blocks],
-                                              "budget_rows": budget_rows}}
+        res["report"].setdefault("sampling", {})["live"] = {
+            "blocks": [[a, b] for a, b in blocks], "budget_rows": budget_rows}
     return res
 
 
@@ -2561,7 +2622,7 @@ def export_search(url: str, search: str, earliest, latest, *, auth: str,
 def fetch(url: str, earliest: float, latest: float, out: str | Path, *, auth: str,
           verify: bool = True, slice_s: float = 3600.0, pad: float = 3600.0,
           extras: bool = True, tries: int = 3, macros: dict | None = None,
-          target=None, edge_pad: bool = False) -> dict:
+          target=None, edge_pad: bool = False, window_pushdown: bool = False) -> dict:
     """Pull the IR of [earliest, latest) through the REST export, one slice at a time (each
     padded by `pad` seconds of _time, the record-time window applied by the readers), with the
     sentinel checked and an incomplete slice retried. Writes <out>/web-<i>.wpir.csv(.gz) and
@@ -2575,7 +2636,11 @@ def fetch(url: str, earliest: float, latest: float, out: str | Path, *, auth: st
     events of [earliest - pad, latest + pad) are fetched in consecutive, disjoint _time slices
     (no event twice), every file keeping the whole window [earliest, latest): the same record set
     as the browser's edge-padded plan (a superset of the per-slice pad whenever a record lies
-    further than the pad from its event's _time). The extras keep their per-slice pad."""
+    further than the pad from its event's _time). The extras keep their per-slice pad.
+
+    `window_pushdown` (0.1.8, D3): every web search carries the record-time clause of its window
+    (window_where), so pad rows are dropped in Splunk; the files hold a superset of the rows
+    the readers keep and the same records after the readers' window."""
     from .target import Target
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
@@ -2590,7 +2655,9 @@ def fetch(url: str, earliest: float, latest: float, out: str | Path, *, auth: st
         # the web slices first, over the padded window in disjoint _time ranges
         lo, hi_all = float(earliest) - pad, float(latest) + pad
         t, i = lo, 0
-        web = target_web_search(cidrs) if cidrs is not None else "`webprint_ir_web`"
+        win = (float(earliest), float(latest)) if window_pushdown else None
+        web = (target_web_search(cidrs, window=window_args(*win) if win else None) if cidrs is not None
+               else window_web_search(*win) if win else "`webprint_ir_web`")
         if macros is not None:
             web = expand_macros(web, macros)
         while t < hi_all:
@@ -2604,8 +2671,10 @@ def fetch(url: str, earliest: float, latest: float, out: str | Path, *, auth: st
     while t < latest and kinds:
         hi = min(float(latest), t + slice_s)
         for kind, macro in kinds:
-            search = (target_web_search(cidrs) if cidrs is not None and kind == "web"
-                      else f"`{macro}`")
+            win = (t, hi) if window_pushdown and kind == "web" else None
+            search = (target_web_search(cidrs, window=window_args(*win) if win else None)
+                      if cidrs is not None and kind == "web"
+                      else window_web_search(*win) if win else f"`{macro}`")
             if macros is not None:
                 search = expand_macros(search, macros)
             for attempt in range(tries):
@@ -2731,6 +2800,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--baseline", nargs="+", help="the baseline IR (required unless --no-baseline)")
     p.add_argument("--live", nargs="+", required=True)
     p.add_argument("--baseline-window")
+    p.add_argument("--baseline-sampled", metavar="FIELDS",
+                   help="the baseline window was sampled by the browser's planner: "
+                        "method=tiles;tile_s=..;budget_rows=..;est_rows=..;total_rows=..;"
+                        "fraction_bp=..;min_bp=..;strata=C/P (the blocks are "
+                        "--baseline-window); the state and report.sampling.baseline record it")
     p.add_argument("--live-window", help="a,b or several blocks a,b;c,d (epoch seconds or ISO "
                                          "times): live rows whose time is in any block")
     p.add_argument("--live-budget-rows", type=int, metavar="N",
@@ -2787,6 +2861,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--edge-pad", action="store_true",
                    help="pad only the window's edges: disjoint _time slices of [earliest - pad, latest + pad), "
                         "each keeping the whole window (the browser's job path, 0.1.8)")
+    p.add_argument("--window-pushdown", action="store_true",
+                   help="the web searches drop rows outside their window in Splunk (the SPL "
+                        "window clause, 0.1.8): a superset of the rows kept, less transfer")
     p.add_argument("--inline-macros", action="store_true",
                    help="send the generated SPL instead of the app's macros")
     p.add_argument("--target-ip", action="append", metavar="IP|CIDR",
@@ -2829,6 +2906,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif not a.baseline:
             print("--baseline is required unless --no-baseline", file=sys.stderr)
             return 2
+        bsampled = None
+        if a.baseline_sampled is not None:
+            from . import budget
+            try:
+                if a.no_baseline or not a.baseline_window:
+                    raise ValueError("needs --baseline and --baseline-window")
+                bsampled = budget.parse_sampled(a.baseline_sampled, _windows_arg(a.baseline_window))
+            except ValueError as e:
+                print(f"--baseline-sampled: {e}", file=sys.stderr)
+                return 2
         cfg = json.loads(Path(a.config).read_text(encoding="utf-8")) if a.config else {}
         allow = None
         if a.allowlist:
@@ -2867,7 +2954,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                       tune_apply=not a.no_tune, learn=a.learn, state_dir=a.state,
                       detail=not a.no_detail,
                       workers=a.workers, results_out=a.results, target=tgt,
-                      use_baseline=not a.no_baseline, allowlist=allow)
+                      use_baseline=not a.no_baseline, allowlist=allow,
+                      baseline_sampled=bsampled)
         except ValueError as e:
             if ctx_in is None:
                 raise
@@ -2886,6 +2974,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                                         encoding="utf-8")
         print(f"{rep.get('sessions', 0)} sessions, {len(rep.get('anomalies') or [])} anomalies; "
               f"report {a.report}")
+        from . import budget as _budget
+        line = _budget.sampled_line((rep.get("sampling") or {}).get("baseline"))
+        if line:
+            print(line)
         if ctx_in is not None:
             from . import context
             print(context.summary_line(rep))
@@ -2921,7 +3013,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             auth = "Basic " + base64.b64encode(f"{a.user}:{pw}".encode()).decode()
         res = fetch(a.url, _ts(a.earliest), _ts(a.latest), a.out, auth=auth,
                     verify=not a.insecure, slice_s=a.slice, pad=a.pad, extras=not a.no_extras,
-                    macros=spl() if a.inline_macros else None, target=tgt, edge_pad=a.edge_pad)
+                    macros=spl() if a.inline_macros else None, target=tgt, edge_pad=a.edge_pad,
+                    window_pushdown=a.window_pushdown)
         print(json.dumps(res, sort_keys=True))
         return 0
     return 2

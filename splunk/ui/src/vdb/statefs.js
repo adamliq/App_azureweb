@@ -8,6 +8,7 @@ import { tarPack, tarUnpack } from "./tar.js";
 import { gzipBytes, gunzipBytes } from "./gz.js";
 import { decodeNpy } from "./npy.js";
 import { SparseStore } from "./store.js";
+import { checkSampling } from "../engine/sampling.js";
 
 export const KEEP_VERSIONS = 3;
 export const NAME_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -130,7 +131,12 @@ export async function validateState(files) {
   if (!sj) throw new Error("state: state.json is missing");
   let meta;
   try { meta = JSON.parse(td.decode(sj)); } catch (e) { throw new Error(`state: state.json is not JSON (${e.message})`); }
-  if (!meta || typeof meta !== "object" || meta.format !== 2) throw new Error(`state: format ${meta?.format}, expected 2`);
+  // format 3: a sampled baseline (0.1.8 R7), with its sampling block; exact states stay 2
+  if (!meta || typeof meta !== "object" || (meta.format !== 2 && meta.format !== 3)) throw new Error(`state: format ${meta?.format}, expected 2 or 3`);
+  if (meta.format === 3 || meta.sampling !== undefined) {
+    if (meta.format !== 3) throw new Error("state: a sampled state must be format 3");
+    try { meta.sampling = checkSampling(meta.sampling); } catch (e) { throw new Error(`state: ${e.message}`); }
+  }
   for (const [p, b] of Object.entries(files)) {
     if (p.split("/").includes("..") || p.startsWith("/")) throw new Error(`state: unsafe path ${p}`);
     if (p.endsWith(".npy")) {

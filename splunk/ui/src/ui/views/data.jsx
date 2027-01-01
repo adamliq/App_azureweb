@@ -13,6 +13,7 @@ import { checkTarget, targetEstimateText } from "../model/lookup.js";
 import { targetParams } from "../../engine/target.js";
 import { MemoryGuard } from "../components/MemoryGuard.jsx";
 import { importSource } from "../components/Allowlist.jsx";
+import { fmtBp, fmtTile } from "../../engine/sampling.js";
 
 /**
  * The preflight of a Splunk window (splunk/PERFORMANCE.md "Memory guard"): the plan (k probe,
@@ -319,9 +320,9 @@ export function DataView() {
   }, { params: { source: "demo" }, phases: ["read", "baseline", "tune", "detect", "restore", "verify"] });
 
   const bw = () => [toEpoch(bwin.earliest), toEpoch(bwin.latest)];
-  const doPlan = () => job("planIr", async (signal) => setPlan(await api.call("planIr", { purpose: "baseline", earliest: toEpoch(bwin.earliest), latest: toEpoch(bwin.latest), budgetRows: budget, extras: true }, { signal })),
+  const doPlan = () => job("planIr", async (signal) => setPlan(await api.call("planIr", { purpose: "baseline", earliest: toEpoch(bwin.earliest), latest: toEpoch(bwin.latest), budgetRows: budget, budgetSource: budget === 1000000 ? "default" : "user", extras: true }, { signal })),
     { params: { source: "splunk", window: bw(), budgetRows: budget } });
-  const build = (mode) => job("buildBaseline", (signal) => api.call("buildBaseline", { plan: plan && plan.window?.[0] === toEpoch(bwin.earliest) && plan.window?.[1] === toEpoch(bwin.latest) ? plan : { earliest: toEpoch(bwin.earliest), latest: toEpoch(bwin.latest), budgetRows: budget }, name, mode }, { signal }),
+  const build = (mode) => job("buildBaseline", (signal) => api.call("buildBaseline", { plan: plan && plan.window?.[0] === toEpoch(bwin.earliest) && plan.window?.[1] === toEpoch(bwin.latest) ? plan : { earliest: toEpoch(bwin.earliest), latest: toEpoch(bwin.latest), budgetRows: budget, budgetSource: budget === 1000000 ? "default" : "user" }, name, mode }, { signal }),
     { params: { source: "splunk", mode, baselineName: name, window: bw(), budgetRows: budget } });
   const lw = () => [toEpoch(lwin.earliest), toEpoch(lwin.latest)];
   const runDetect = (plan, { allow = null, keepRuns = null, detail = true } = {}) => job("detect", async (signal) => {
@@ -431,7 +432,7 @@ export function DataView() {
         </div>
         {plan && <div class="wp-small" style={{ marginTop: "8px" }} data-testid="plan">
           {fmtNum(plan.blocks?.length)} blocks, about {fmtNum(plan.estRows ?? plan.estimates?.rows)} rows and {fmtBytes(plan.estBytes ?? plan.estimates?.bytes)} to transfer
-          {plan.sampled ? ` (sampled: ${fmtPct(plan.fraction ?? plan.estimates?.fraction)} of the window)` : ""}.
+          {plan.sampled && plan.sampling ? ` (sampled: ${fmtBp(plan.sampling.fraction_bp)} of the window's events, time blocks of ${fmtTile(plan.sampling.tile_s)})` : plan.sampled ? " (sampled)" : ""}.
           <div style={{ display: "flex", height: "14px", marginTop: "6px", background: "var(--surface-3)", borderRadius: "3px", position: "relative" }}>
             {(plan.blocks || []).map((b, i) => { const w0 = toEpoch(bwin.earliest), w1 = toEpoch(bwin.latest), s = (b.earliest ?? b[0]), e = (b.latest ?? b[1]);
               return <i key={i} title={`${fmtTime(s)} \u2192 ${fmtTime(e)}`} style={{ position: "absolute", left: `${(100 * (s - w0)) / (w1 - w0)}%`, width: `${Math.max(0.3, (100 * (e - s)) / (w1 - w0))}%`, top: 0, bottom: 0, background: "var(--accent)" }} />; })}

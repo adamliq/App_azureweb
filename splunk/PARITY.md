@@ -697,6 +697,23 @@ never touch it, so the demo, the goldens and `test_js_parity` are unchanged by c
 | The job path's records = the export path's (synth week, web and extras, docker Splunk 10.6) | `splunk/docker/jobs_e2e.mjs` J1 | pass |
 | Report sha: job path with faults = export path = file path (800 000 events; `splunk/PERFORMANCE.md`) | `splunk/ui/tools/bl_parity.mjs` | pass |
 
+## 0.1.8 stage B: the sampled baseline (2027-01-01)
+
+* `webprint/budget.py` and `splunk/ui/src/engine/sampling.js`: the sampling block (v 1, method
+  "tiles", integers only), its check, the `--baseline-sampled` argument, the report line and the
+  KQL line; `vectors.json` "sampling" holds the cases both sides pass.
+* The SPL window clause: `ir.window_where` / `window_web_search` / `target_web_search(window=)`
+  and `spl.js` `windowWhere` / `windowWebSearch` / `targetWebSearch({window})` give the same
+  text (`vectors.json` "window_spl"); both take numbers only (a string or a bool is no window).
+* State format 3 (a sampled baseline) with its `sampling` block; an exact state stays format 2
+  and every exact report is unchanged (the demo data and goldens are byte-identical).
+  `report.sampling.baseline` comes from the state, `report.sampling.live` from the live sample.
+* Parity: `tests/test_budget.py::test_sampled_baseline_js_parity` runs `ir.run(baseline_window=
+  blocks, baseline_sampled=...)` and `parity_dump.mjs --baseline-window --baseline-sampling` on the
+  demo IR: the canonical reports and tune outputs are byte-identical.
+* The planner (census model, tile ladder, strata, refusals) is JS only (the browser plans Splunk
+  windows); Python takes its result as the window and the block.
+
 ## How to re-run
 
 ```

@@ -56,7 +56,12 @@ def tables() -> dict:
     return {"log1p_qn": log1p, "iv_edges": [float.hex(x) for x in _IV_EDGES],
             "assets": assets_constants(), "context": context_constants(),
             "traffic": traffic_constants(), "marks": _marks_constants(),
-            "kql": _kql_constants()}
+            "kql": _kql_constants(), "baseline_budget": _budget_constants()}
+
+
+def _budget_constants() -> dict:
+    from . import budget
+    return budget.constants()
 
 
 def _kql_constants() -> dict:
@@ -140,6 +145,22 @@ def catalogue() -> dict:
     return out
 
 
+def _sampling_vectors() -> dict:
+    from . import budget
+    return budget.vectors()
+
+
+def _window_spl_vectors() -> list:
+    """ir.window_where / ir.window_web_search (the SPL window clause, design 4.5, D3)."""
+    from . import ir
+    out = []
+    for a, b in ((100, 200), (1796601600, 1796602500), (0, 1)):
+        out.append({"a": a, "b": b, "where": ir.window_where(a, b),
+                    "web": ir.window_web_search(a, b), "web_nocisa": ir.window_web_search(a, b, cisa=False),
+                    "target": ir.target_web_search(["203.0.113.0/24"], window=(a, b))})
+    return out
+
+
 def vectors(seed: int = 11) -> dict:
     """Test vectors for py*.js (DESIGN.md 5.4)."""
     rnd = random.Random(seed)
@@ -180,7 +201,8 @@ def vectors(seed: int = 11) -> dict:
             "ints": [[s, v] for s, v in zip(ints, int_out)],
             "floats_in": [[s, v] for s, v in zip(flts, flt_out)], "random": rand,
             "sums": _sum_vectors(random.Random(seed + 1)),
-            "progress": progress_vectors()}
+            "progress": progress_vectors(), "sampling": _sampling_vectors(),
+            "window_spl": _window_spl_vectors()}
 
 
 def progress_vectors(seed: int = 31) -> dict:

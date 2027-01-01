@@ -34,11 +34,45 @@ export function expandMacros(search, defs, depth = 8) {
  * engine/target.js), the web search is the targeted one (splunk/DESIGN.md 22.3); the extras
  * search is never filtered.
  */
-export function irSearch(kind, defs = null, { target = null, cisa = true, marks = false } = {}) {
+export function irSearch(kind, defs = null, { target = null, cisa = true, marks = false, window = null } = {}) {
   const m = kind === "extras" && marks === true ? MACROS.extras + MARKS : MACROS[kind];
   if (!m || (kind !== "web" && kind !== "extras")) throw new Error(`unknown IR kind ${kind}`);
-  if (kind === "web" && target && target.length) return expandMacros(targetWebSearch(target, { cisa }), defs);
+  // the SPL window clause (0.1.8 design 4.5, D3): web slices only, from two validated integers
+  const w = kind === "web" && window ? windowArgs(window) : null;
+  if (kind === "web" && target && target.length) return expandMacros(targetWebSearch(target, { cisa, window: w }), defs);
+  if (w) return expandMacros(windowWebSearch(w[0], w[1], { cisa }), defs);
   return expandMacros("`" + variant(m, cisa) + "`", defs);
+}
+
+// ------------------------------------------------------------------ the SPL window clause
+// ir.window_args / window_where / window_web_search, byte-equal (vectors.json "window_spl"). A
+// web row is kept unless its f00 is an exact UTC ISO time (Z or naive, the forms the engine
+// reads exactly) whose whole second lies outside [a, b): a superset of what the parser keeps
+// (its time is in [S, S + 1) for whole second S; for whole a, b: a <= t < b iff a <= S < b).
+// Other categories and rows without such a time are kept; the parser's window still decides.
+// Inline text from two integers the code computes (no macro with arguments: macros.conf is
+// unchanged), so no user text reaches SPL.
+export const WINDOW_CATS = Object.freeze(["afd", "waf", "apim", "app", "agw", "agwf"]);
+const WINDOW_TIME_RE = "^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ]([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]+)?Z?$";
+
+/** [floor(a), ceil(b)] as whole epoch seconds, or null (no clause; never text) */
+export function windowArgs(window) {
+  if (!Array.isArray(window) || window.length !== 2) return null;
+  if (!window.every((x) => typeof x === "number")) return null;
+  const a = Math.floor(window[0]), b = Math.ceil(window[1]);
+  if (!Number.isSafeInteger(a) || !Number.isSafeInteger(b) || !(b > a)) return null;
+  return [a, b];
+}
+
+export function windowWhere(a, b) {
+  const w = windowArgs([a, b]);
+  if (!w) throw new Error("windowWhere: the window must be two numbers a < b");
+  return `eval wp_w=if(match(f00, "${WINDOW_TIME_RE}"), strptime(substr(f00, 1, 10) . " " . substr(f00, 12, 8) . " +0000", "%Y-%m-%d %H:%M:%S %z"), null()) ` +
+    `| where isnull(wp_w) OR (wp_w>=${w[0]} AND wp_w<${w[1]}) OR NOT in(cat, ${WINDOW_CATS.map((c) => `"${c}"`).join(", ")})`;
+}
+
+export function windowWebSearch(a, b, { cisa = true } = {}) {
+  return "`webprint_base` `webprint_web_terms` | `" + variant("webprint_ir_web_body", cisa) + "` | " + windowWhere(a, b) + " `" + variant("webprint_ir_tail", cisa) + "`";
 }
 
 /**
@@ -56,9 +90,27 @@ export function extrasCensusSearch(defs = null, { marks = false } = {}) {
  * counts both: rows events, records. `n` is a whole number the code chooses, never user text.
  */
 export const KPROBE_EVENTS = 2000;
-export function kProbeSearch(defs = null, { n = KPROBE_EVENTS } = {}) {
+export function kProbeSearch(defs = null, { n = KPROBE_EVENTS, terms = null } = {}) {
   const k = Math.max(1, Math.min(100_000, Math.floor(Number(n) || KPROBE_EVENTS)));
-  return expandMacros("`webprint_base` | head " + k + " | streamstats count as wp_ev | `webprint_records` | stats count as records dc(wp_ev) as events", defs);
+  // terms "extras" / "extras_marks" (0.1.8 R2): the same probe over the extra sources only (kx)
+  const t = terms === "extras" ? " `webprint_extra_terms`" : terms === "extras_marks" ? " `webprint_extra_terms_marks`" : "";
+  return expandMacros("`webprint_base`" + t + " | head " + k + " | streamstats count as wp_ev | `webprint_records` | stats count as records dc(wp_ev) as events", defs);
+}
+
+/** The 900 s census of a sampled plan's sub-hour tiles (0.1.8 R8): inline, no user text */
+export function fineCensusSearch(defs = null) {
+  return expandMacros("| tstats count where `webprint_base` by _time span=15m | eval t=_time - (_time % 900) | fields t count", defs);
+}
+
+/** 900 s census CSV → sorted [[binStart, events]] */
+export function parseFineCensus(text) {
+  const m = new Map();
+  for (const o of csvObjects(text)) {
+    const t = epochOf(o.t ?? o._time);
+    const c = Number(o.count);
+    if (Number.isFinite(t) && Number.isFinite(c) && c > 0) { const b = Math.floor(t / 900) * 900; m.set(b, (m.get(b) || 0) + c); }
+  }
+  return [...m.entries()].sort((a, b) => a[0] - b[0]);
 }
 
 /** {events, records, k}: k = records per event (2 decimals, so k = 1 plans keep their ids); 1 without a sample */
@@ -130,10 +182,10 @@ export function targetWhere(cidrs) {
 }
 
 /** The targeted web IR search: raw-term prefilter, the projection, wp_ips, the exact filter */
-export function targetWebSearch(cidrs, { cisa = true } = {}) {
+export function targetWebSearch(cidrs, { cisa = true, window = null } = {}) {
   const terms = targetTerms(cidrs);
   return ["`webprint_base` `webprint_web_terms`", terms, "| `" + variant("webprint_ir_web_body", cisa) + "` | `webprint_target_ips` |",
-    targetWhere(cidrs), "`" + variant("webprint_ir_tail", cisa) + "`"].filter((x) => x !== "").join(" ");
+    targetWhere(cidrs), window ? "| " + windowWhere(window[0], window[1]) : "", "`" + variant("webprint_ir_tail", cisa) + "`"].filter((x) => x !== "").join(" ");
 }
 
 /** The targeted census (today's census when the prefilter is empty) */

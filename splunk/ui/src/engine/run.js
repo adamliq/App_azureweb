@@ -11,6 +11,7 @@ import { cmpStr } from "./pystr.js";
 import { asTarget } from "./target.js";
 import * as CTX from "./context.js";
 import * as AL from "./allowlist.js";
+import { checkSampling } from "./sampling.js";
 import "./extras.js";          // registers the extra-source parser with parser.js
 
 const sortedObj = (o) => Object.fromEntries(Object.entries(o).sort((a, b) => cmpStr(a[0], b[0])));
@@ -29,15 +30,24 @@ const sortedObj = (o) => Object.fromEntries(Object.entries(o).sort((a, b) => cmp
  * on State.cold(cfg) ("tune": null).
  * allowlist: IP allow-list entries (ir.run(allowlist=...), DESIGN.md 29): applied after the analyst
  * and the context attach, with the detect run's effective threat list as conflicts.
+ * baselineSampling (ir.run(baseline_sampled=...), 0.1.8): the sample the baseline window was
+ * planned as (engine/sampling.js checkSampling's block); its blocks must equal baselineWindow.
+ * The state keeps it and the report carries it as report.sampling.baseline.
  */
 export async function runIr({ cfg, baseline, live, baselineWindow = null, liveWindow = null, tuneApply = true,
   learn = false, detail = true, runtime = null, progress = null, target = null, contextInput = null, contextAttach = true,
-  useBaseline = true, allowlist = null } = {}) {
+  useBaseline = true, allowlist = null, baselineSampling = null } = {}) {
   const tgt = target === null || target === undefined ? null : asTarget(target, liveWindow);
   if (tgt !== null && learn) throw new Error("a targeted run never learns");
   if (!useBaseline) {
     if (tgt === null) throw new Error("a run without a baseline needs a target");
     if (baseline && baseline.length) throw new Error("a run without a baseline takes no baseline input");
+  }
+  if (baselineSampling !== null && baselineSampling !== undefined) {
+    if (!useBaseline) throw new Error("a run without a baseline has no baseline sample");
+    baselineSampling = checkSampling(baselineSampling);
+    const w = (baselineWindow || []).map(([a, b]) => [Number(a), Number(b)]);
+    if (JSON.stringify(w) !== JSON.stringify(baselineSampling.blocks.map(([a, b]) => [a, b]))) throw new Error("the sampled blocks must equal the baseline window");
   }
   const base = cfg instanceof Config ? cfg : Config.fromDict(cfg || {});
   const step = progress || (() => {});
@@ -58,6 +68,7 @@ export async function runIr({ cfg, baseline, live, baselineWindow = null, liveWi
   brecs.length = 0;
   if (brun.sessions === 0) throw new Error("no sessions to build a baseline from");
   const st = buildBaseline(brun, bcfg);
+  st.sampling = baselineSampling || null;
   st.settle();                                   // State.save + State.load
   step("tune");
   st.cfg = Config.fromDict(st.cfg.toDict());

@@ -54,7 +54,7 @@ test("memmodel: estimate is monotone in rows, bytes, sessions, detail, learn, po
     const r = estimate({ liveRows, sessions, baseSessions, poolWorkers: 3 }).peak / 2 ** 20 / mb;
     assert.ok(r >= 1 && r < 1.2, `${liveRows} rows: model / measured ${r.toFixed(2)}`);
   }
-  assert.equal(MEM.version, 4);
+  assert.equal(MEM.version, 5);
   assert.ok(estimate({ liveRows: 0 }).peak >= MEM.fixed);
 });
 
@@ -201,10 +201,12 @@ test("mock Splunk k > 1: the probe runs first, k reaches the estimate once, the 
   assert.ok(f.searches.includes(extrasCensusSearch()));
   assert.equal(SplunkSource.planSearches({ purpose: "live", extras: true }), 4);
   // P4: a baseline plan runs the probe as well (k = 10 would otherwise fetch ten times its rows)
-  assert.equal(SplunkSource.planSearches({ purpose: "baseline", extras: true }), 3, "a baseline plan runs the probe");
+  // 0.1.8: k probe, kx probe (R2), census, extras census, skew and the 900 s census (R8)
+  assert.equal(SplunkSource.planSearches({ purpose: "baseline", extras: true }), 6, "a baseline plan runs the probes");
   const n0 = f.searches.length;
   const bp = await src.plan({ purpose: "baseline", earliest: T0, latest: T0 + 7200, extras: true });
-  assert.equal(f.searches.slice(n0).filter((q) => /streamstats count as wp_ev/.test(q)).length, 1);
+  assert.equal(f.searches.slice(n0).filter((q) => /streamstats count as wp_ev/.test(q) && !/webprint_extra_terms/.test(q)).length, 1);
+  assert.equal(f.searches.slice(n0).filter((q) => /streamstats count as wp_ev/.test(q) && /webprint_extra_terms/.test(q)).length, 1, "the extras probe (kx)");
   assert.equal(bp.rowsPerEvent, 10);
   assert.deepEqual(bp.kProbe, { events: 100, records: 1000, k: 10 });
   // probeK false keeps the old plan (one row per event)
@@ -440,7 +442,10 @@ test("MemoryGuard helpers: Shorten from the census or the measured share; the CL
   assert.equal(smp.budgetRows, 5400);
   assert.ok(smp.blocks.length >= 1 && smp.estRows <= 5400 && smp.estRows > 0, JSON.stringify(smp));
   assert.equal(M.sampleOptions({ kind: "full", plan: { census: week, rowsPerEvent: 1 }, window: ww, fits: 1e9 }), null, "nothing to sample");
-  assert.equal(M.sampleOptions({ kind: "full", plan: { census: week, rowsPerEvent: 1 }, window: ww, fits: 500 }), null, "no block fits");
+  // P4 (0.1.8): no 12 h block fits 450 rows: smaller tiles (here 3 h of 100 rows an hour), never over
+  const small = M.sampleOptions({ kind: "full", plan: { census: week, rowsPerEvent: 1 }, window: ww, fits: 500 });
+  assert.ok(small && small.estRows <= 450 && small.estRows > 0, JSON.stringify(small));
+  assert.equal(M.sampleOptions({ kind: "full", plan: { census: week, rowsPerEvent: 1 }, window: ww, fits: 20 }), null, "not even a 15 min tile fits");
   assert.equal(M.sampleOptions({ kind: "cold", plan: { census: week, rowsPerEvent: 1 }, window: ww, fits: 6000 }), null);
   const sc = M.cliText(ww, { sample: smp });
   assert.match(sc, new RegExp(`--live-window "${smp.blocks.map(([a, b]) => `${a},${b}`).join(";")}" --live-budget-rows 5400`));

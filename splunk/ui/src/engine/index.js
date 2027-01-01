@@ -29,8 +29,9 @@ import { withLock } from "../vdb/locks.js";
 import { ContextFetcher, Semaphore, makeInput } from "../ingest/context.js";
 import { PAD_DEFAULT } from "../ingest/spl.js";
 import { Tracker, planStages } from "./progress.js";
-import { estimate, deviceBudget, verdict, rowsThatFit, MEM } from "./memmodel.js";
-import { Watchdog, MemoryGuardError, preflight as memPreflight, allowOf, planRows } from "./watchdog.js";
+import { estimate, deviceBudget, verdict, rowsThatFit, MEM, rowsThatFitBaseline, baselineRowsMax, estimateBaseline } from "./memmodel.js";
+import { Watchdog, MemoryGuardError, preflight as memPreflight, allowOf, planRows, preflightBaseline, baselinePlanRows } from "./watchdog.js";
+import { checkSampling } from "./sampling.js";
 import { spillRun, loadRun } from "./runspill.js";
 
 export { runIr } from "./run.js";
@@ -398,7 +399,17 @@ export class EngineSession {
    * The memory estimate of a planned (or bare) live window for the page's preflight dialog:
    * {est, budget, verdict, fits, limitRows, overLimit, liveRows, parts}. `plan` from planIr.
    */
-  memEstimate({ plan = null, learn = false, detail = true, baseline = true, files = null } = {}) {
+  memEstimate({ plan = null, learn = false, detail = true, baseline = true, files = null, kind = null } = {}) {
+    if (kind === "baseline") {
+      // 0.1.8 (design 5.1, 8.3): the baseline model; rowsMax is the Row budget input's maximum
+      const budget = this.memBudget();
+      const mb = this.memBase({ learn: false, detail: false, cold: true, keep: this.spillFs ? this.keepRuns : null });
+      const base = { baseSessions: this.state ? this.state.store.size : 0, retainedRunBytes: mb.retainedRunBytes, poolWorkers: mb.poolWorkers, partitions: mb.partitions };
+      const { rows, fetch } = baselinePlanRows(plan);
+      const est = estimateBaseline({ ...base, rows, fetchRows: fetch, concurrency: plan?.concurrency ?? 2 });
+      return { kind: "baseline", est: est.peak, retained: est.retained, parts: est.parts, budget: budget.bytes, budgetSource: budget.source, deviceGB: budget.deviceGB,
+        verdict: verdict(est.peak, budget), fits: rowsThatFitBaseline(budget, { ...base, concurrency: 4 }), rowsMax: this.baselineRowsMax(), rows, fetchRows: fetch, model: MEM.version };
+    }
     const cold = baseline === false;
     // the runs beyond keepRuns leave memory before the fetch only when they can be stored (detect)
     const base = this.memBase({ learn, detail, cold, keep: this.spillFs ? this.keepRuns : null });
@@ -457,7 +468,7 @@ export class EngineSession {
    * files (each decompressed and decoded piece by piece), or the slices of a Splunk plan fetched
    * now. The IR diagnostics are counted in the same pass. Records are never all held.
    */
-  async ingest(what, { files, plan }, pb, { source = null, step = () => {}, signal = null, preflight = null, watchdog = null } = {}) {
+  async ingest(what, { files, plan }, pb, { source = null, step = () => {}, signal = null, preflight = null, watchdog = null, replan = false } = {}) {
     const diag = new IrDiag();
     const onRow = (row) => diag.row(row);
     const onRecord = (rec) => pb.add(rec);
@@ -504,7 +515,8 @@ export class EngineSession {
         if (watchdog && (++nText & 15) === 0) watchdog.records(pb.records, "parse");
         await tk.maybe();
       };
-      const got = await collect(source, plan, { purpose: what === "buildBaseline" ? "baseline" : "live", signal, progress: step, preflight, watchdog, onText });
+      const got = await collect(source, plan, { purpose: what === "buildBaseline" ? "baseline" : "live", signal, progress: step, preflight, watchdog, onText,
+        ...(replan ? { replan: true } : {}) });
       this.lastFetch = { what, plan: got.plan, slices: got.slices, rows: got.rows, bytes: got.bytes,
         target: got.plan?.target || null };
       pb.fetchedPlan = got.plan;
@@ -518,13 +530,48 @@ export class EngineSession {
     return pb;
   }
 
-  async buildBaseline({ files = null, plan = null, name = "baseline", mode = "replace" } = {}, { runtime = null, step = () => {}, source = null, signal = null, tr = null } = {}) {
+  async buildBaseline({ files = null, plan = null, name = "baseline", mode = "replace", minPct = null, budgetSource = null } = {}, { runtime = null, step = () => {}, source = null, signal = null, tr = null } = {}) {
     if (plan && Array.isArray(plan.target) && plan.target.length) throw new Error("a baseline takes no target: plan the window without one");
     const append = mode === "append" && this.state;
+    // R6: Append and a sample would give a fraction that describes neither part
+    const appendRefusal = () => new MemoryGuardError("Append is not available for a sampled baseline; rebuild the window", { code: "append_sampled", stage: "plan", kind: "baseline" });
+    if (append && this.state.sampling) throw appendRefusal();
     const cfg = append ? this.state.cfg : Config.fromDict(this.cfg.toDict());
-    const pb = new PlanBuilder(cfg, { purpose: append ? "detect" : "baseline", progress: step });
-    await this.ingest("buildBaseline", { files, plan }, pb, { source, step, signal });
+    let pb = new PlanBuilder(cfg, { purpose: append ? "detect" : "baseline", progress: step });
+    // 0.1.8 (design 5): a Splunk window is planned within the memory budget (the Row budget
+    // maximum, the minimum fraction), checked before any fetch (refusals, the baseline model)
+    // and watched while it runs (stopped at 1.00 of the budget); a k far above the probe's
+    // re-plans once within the budget. Files are read as before.
+    let guard = !files && plan ? this.baseGuardFor({ step, tr, append }) : null;
+    if (plan && !files && !isPlanned(plan)) plan = this.baselineReq(plan, { minPct, budgetSource });
+    const pre = (p) => { if (append && p?.sampling) throw appendRefusal(); guard?.preflight(p); };
+    let replanned = false;
+    for (;;) {
+      try {
+        await this.ingest("buildBaseline", { files, plan }, pb, { source, step, signal, watchdog: guard?.wd || null, preflight: plan && !files ? pre : null,
+          replan: !replanned && !files && !!source?.replan });
+        break;
+      } catch (e) {
+        if (e?.code !== "k_replan" || replanned || !e.plan) throw e;
+        // R23: everything built so far goes (the rows, the chunks, the jobs: collect deleted
+        // them), then the plan is made again with the measured k from the cached census
+        replanned = true;
+        pb = null;
+        const from = e.plan.rowsPerEvent;
+        const next = await source.replan(e.plan, { k: e.k, kx: e.kx, signal });
+        if (next.refused) {
+          const r = next.refused;
+          throw Object.assign(new MemoryGuardError(`The records per event turned out to be ${e.k} (probe: ${from}). Re-planned: ${r.text}`, { code: "k_underestimated", stage: "plan", kind: "baseline" }), { facts: r.facts || null });
+        }
+        step({ warn: { code: "k_replanned", text: `the records per event were about ${e.k}, not ${from}; the plan was redone within the budget` }, quiet: true });
+        plan = next;
+        pb = new PlanBuilder(cfg, { purpose: append ? "detect" : "baseline", progress: step });
+        guard = this.baseGuardFor({ step, tr, append });
+      }
+    }
     tr?.put("records", pb.records);
+    const fetched = pb.fetchedPlan || null;
+    const sampling = fetched?.sampling ? checkSampling(Object.fromEntries(Object.entries(fetched.sampling).filter(([k]) => k !== "pushdown"))) : null;
     const tick = new Ticker(16);
     const run = await pb.finishAsync(() => tick.maybe());
     tr?.put("sessions", run.sessions);
@@ -534,17 +581,39 @@ export class EngineSession {
       return this.summary({ added });
     }
     if (run.sessions === 0) throw new Error("no sessions to build a baseline from");
-    this.state = buildBaseline(run, cfg, { progress: step });
-    this.state.settle();
+    guard?.wd.sessions(run.sessions, "reduce");
+    const st = buildBaseline(run, cfg, { progress: step });
+    st.sampling = sampling;
+    st.settle();
+    this.state = st;
     this.baselineName = name;
     this.tuned = null;
-    return this.summary({ added: run.sessions });
+    return this.summary({ added: run.sessions, ...(fetched?.replanned ? { replanned: fetched.replanned } : {}) });
   }
 
   summary(extra = {}) {
     const st = this.state;
     return { name: this.baselineName, version: st ? st.version : 0, rows: st ? st.store.size : 0,
-      outlier_threshold: st ? st.cfg.outlier_threshold : null, tuned: this.tuned, ...extra };
+      outlier_threshold: st ? st.cfg.outlier_threshold : null, tuned: this.tuned, sampling: st?.sampling ?? null, ...extra };
+  }
+
+  /** The Row budget maximum of a baseline in this tab (design 3.3): 90 % of the rows the
+   * baseline model fits in the memory budget, in steps of 100 000 */
+  baselineRowsMax({ append = false } = {}) {
+    const base = this.memBase({ learn: false, detail: false, cold: !append, keep: this.spillFs ? this.keepRuns : null });
+    return baselineRowsMax(this.memBudget(), { ...base, baseSessions: this.state && !append ? this.state.store.size : base.baseSessions, concurrency: 4 });
+  }
+
+  /** A bare baseline request with the budget's inputs (the Row budget maximum, the minimum
+   * fraction, whether the budget was typed) */
+  baselineReq(req, { minPct = null, budgetSource = null } = {}) {
+    const out = { ...req, rowsMax: this.baselineRowsMax() };
+    const mp = Number(minPct ?? req.minPct);
+    if (mp >= 1 && mp <= 100) out.minPct = mp;
+    const bs = budgetSource ?? req.budgetSource;
+    if (bs === "user" || bs === "default") out.budgetSource = bs;
+    else if (!(Number(req.budgetRows) > 0)) { out.budgetSource = "default"; delete out.budgetRows; }
+    return out;
   }
 
   need() { if (!this.state) throw new Error("build a baseline first"); }
@@ -685,7 +754,7 @@ export class EngineSession {
     // as `python -m webprint.ir run --live-window "a,b;c,d" --live-budget-rows N` writes it
     const fp = pb.fetchedPlan;
     if (allowed === "sample" && fp?.purpose === "live" && fp.sampled) {
-      report.sampling = { live: { blocks: (fp.blocks || [fp.window]).map(([a, b]) => [a, b]), budget_rows: fp.budgetRows ?? null } };
+      report.sampling = { ...(report.sampling || {}), live: { blocks: (fp.blocks || [fp.window]).map(([a, b]) => [a, b]), budget_rows: fp.budgetRows ?? null } };
     }
     if (ctxIn) {
       step({ stage: "attach", quiet: true });
@@ -712,6 +781,31 @@ export class EngineSession {
       out.context = { feed: feed !== null, warnings: ctxWarnings, pending: !!live };
     } else this.ctxRuns.set(runId, { gen: 0, pending: false, input: null, feedSha: null, error: null });
     return out;
+  }
+
+  /**
+   * The baseline build's guard (0.1.8 design 5.2): {budget, base, fits, wd, preflight}, null with
+   * the guard off. The preflight refuses a refused plan (its code and facts) and a plan whose
+   * baseline model is over the budget; the watchdog stops the build at 1.00 of the budget.
+   * R22: the current State is held while the new one is built (a rebuild), and so are the runs.
+   */
+  baseGuardFor({ step, tr, append = false } = {}) {
+    if (!this.memGuard) return null;
+    const budget = this.memBudget();
+    const mb = this.memBase({ learn: false, detail: false, cold: !append, keep: this.spillFs ? this.keepRuns : null });
+    const base = { baseSessions: this.state ? this.state.store.size : 0, retainedRunBytes: mb.retainedRunBytes, poolWorkers: mb.poolWorkers, partitions: mb.partitions };
+    const fits = rowsThatFitBaseline(budget, { ...base, concurrency: 4 });
+    const warn = (code, text) => step({ warn: { code, text }, quiet: true });
+    const wd = new Watchdog({ budget, base, allow: null, cage: MEM.cage, warn, kind: "baseline",
+      sub: (m) => { tr?.set?.({ sub: { mem: m } }); tr?.put?.("estBytes", m.est); } });
+    const preflight = (plan) => {
+      wd.plan = plan;
+      const r = preflightBaseline(plan, { budget, base, fits });
+      tr?.put?.("estBytes", r.est.peak);
+      tr?.set?.({ sub: { mem: { est: r.est.peak, budget: budget.bytes, pct: Math.round((100 * r.est.peak) / budget.bytes) } } });
+      if (r.verdict === "warn") warn("mem_estimate", `this baseline needs about ${(r.est.peak / 2 ** 30).toFixed(1)} GB of the ${(budget.bytes / 2 ** 30).toFixed(1)} GB this tab can use`);
+    };
+    return { budget, base, fits, wd, preflight };
   }
 
   /**
@@ -1220,7 +1314,8 @@ export function engineMethods() {
       const src = source(host);
       if (!src) throw new Error("planIr: Splunk windows need the app running inside Splunk Web");
       const p = a || {};
-      const req = { purpose: p.purpose || "baseline", earliest: Number(p.earliest), latest: Number(p.latest), budgetRows: p.budgetRows, extras: p.extras !== false };
+      let req = { purpose: p.purpose || "baseline", earliest: Number(p.earliest), latest: Number(p.latest), budgetRows: p.budgetRows, extras: p.extras !== false };
+      if (req.purpose === "baseline") { const s0 = sess(host); s0.memEnv = memEnv(host); req = s0.baselineReq(req, { minPct: p.minPct, budgetSource: p.budgetSource }); }
       if (p.target !== null && p.target !== undefined) {
         if (req.purpose === "baseline") throw new Error("a baseline takes no target");
         const ips = Array.isArray(p.target) || typeof p.target === "string" ? p.target : p.target.ips;
@@ -1250,6 +1345,7 @@ export function engineMethods() {
     },
     buildBaseline: async (a, host, x = {}) => {
       const s = sess(host), args = a || {};
+      s.memEnv = memEnv(host);
       const o = { bare: !!args.plan && !isPlanned(args.plan), append: args.mode === "append" && !!s.state,
         patterns: !!(args.mode === "append" && s.state ? s.state.cfg : s.cfg).patterns };
       return tracked(host, x, "buildBaseline", args, o, (tr) => s.buildBaseline(args, { runtime: host.rt || null, step: tr.step, source: source(host), signal: x.signal, tr }), baseOutcome);

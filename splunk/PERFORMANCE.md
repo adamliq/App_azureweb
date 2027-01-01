@@ -1053,6 +1053,46 @@ padded window: `6c42001a...dc46f` all three (165 sessions, 77 anomalies; the job
 800 007 rows, the export path 812 093). The docker counterpart is step 5e of `splunk/docker/run_e2e.sh`
 (`splunk/docker/RESULTS.md`).
 
+## The guarded baseline budget and stratified sampling (0.1.8 stage B, mock Splunk)
+
+A baseline window is planned within the memory budget before anything is fetched. The census
+(hourly, plus a 900 s census and an extras census and probe when the window must be sampled)
+gives the window's rows; a default Row budget over a window that fits is exact (R1); over one
+that does not, the budget rises just enough for the minimum fraction (2 % by default, Settings
+1-100 %) up to the Row budget maximum (90 % of the rows the baseline model fits, in steps of
+100 000), and the window is cut into UTC time tiles (12 h down to 15 min), picked round-robin
+over the 14 weekday x half-day strata. A plan that cannot meet the minimum is refused before any
+search runs, with the newest whole days that would build. With the sample, the web slices carry
+the SPL window clause (only the records of the block leave Splunk). The watchdog stops a
+baseline at 1.00 of the budget; a k far above the probe's (the first done job) re-plans once.
+
+`splunk/ui/tools/bl_scale.mjs --build` (Node 22, the engine in-process) and
+`splunk/ui/tools/bl_chromium.cjs` (Chromium, the engine worker, js rung; worker heap from CDP)
+against the mock Splunk: 5M events x k = 10 = 50M records over a week, 2 GB default budget.
+
+| Case | Plan | Time | Rows sent (MB) | Peak | Jobs left |
+|---|---|---|---|---|---|
+| 0.1.7, 50M, Chromium (P4 research) | the whole week, 1M budget not applied to k | - | - | renderer crash (out of memory) | - |
+| stage A, 50M, Node, fetch only | the whole week | 747 s | 50.10M | 591 MB RSS (fetch, no build) | 0 |
+| 50M, admin, Node | raised budget 1 111 112, 15 min tiles, 14/14 strata, 2.20 % | 56 s | 1.27M (656) | heap 1.58 GB (no GC pressure at 4 GB) | 0 |
+| 50M, admin, Chromium | as above | 47 s | 1.27M (656) | **worker heap 926 MB** | 0 |
+| 50M, probe says k = 1, Chromium | re-planned at k = 10 after the first done job (4 jobs deleted before paging), then as above | 49 s | 1.27M (656) | worker heap 796 MB | 0 |
+| 50M, user (100 MB, 3 searches), faults, Node | as above, C = 2, 181 slices of 69 905 | 134 s | 1.37M (708; 100 000 re-sent, the 2 lost jobs) | Splunk disk 66 MB | 0 |
+| 50M, minimum 5 % | refused before any job: "... 2.7 % ... A window of the newest 4 days can be built." | 0 s | 0 | - | 0 |
+| 500k events, probe k = 1, Node | re-planned to k = 10: 2 h tiles, 19.9 % | 42 s | 1.01M | - | 0 |
+
+* **408 and 429** (user quota, faults): 6 dispatches refused 429, 6 dispatch 408, 4 page 408, 1
+  reset, 2 jobs lost: 13 retries, the build completes with the same plan and no job left.
+* **The mock's clause** keeps the events of `[a, b + 120 s]` of each block (its record skew), so
+  it sends about 15 % more rows than the plan's 1.10M; the real clause (docker step J6a, Splunk
+  10.6) keeps exactly the block's records: 20 581 rows sent for a 19 540-row plan, against
+  33 131 without the clause (1 h pad), with the same kept records.
+* **The model** (MEM version 5, `estimateBaseline`): 1.40 GB at 1.11M rows; the measured worker
+  heap is 0.93 GB, so the model stays above. The Row budget maximum at 2 GB is 1 400 000.
+* The Chromium number is above the 0.7 GB first estimated for a 1M sample: the raised budget
+  is 1.11M rows (2 % of 50M over the 90 % fill), and the mock sends 1.27M; the design's
+  expectation for this case was 0.85-0.95 GB.
+
 ## Other checks
 
 * **JIT probe** (16 passes over 64K):

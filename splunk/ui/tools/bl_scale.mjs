@@ -31,6 +31,7 @@ const ROLES = {
 };
 const faults = flag("faults") ? { d408: 0.03, p408: 0.02, reset: 0.02, stall: 0.005, stallMs: 30000, kill: 2 } : {};
 const mockOpts = { events, k, days, jobRate: Number(opt("job-rate", 1_500_000)), exportIdleCut: true, faults, ...ROLES[role],
+  ...(opt("kprobe") ? { kprobeK: Number(opt("kprobe")) } : {}), ...(opt("burst") ? { burstS: Number(opt("burst")) } : {}),
   ...(flag("faults") ? { stormFromMs: 20000, stormMs: 60000 } : {}) };
 
 const child = spawn(process.execPath, [join(HERE, "..", "test", "mock", "serve.mjs"), JSON.stringify(mockOpts)], { stdio: ["ignore", "pipe", "inherit"] });
@@ -55,7 +56,8 @@ const a = info.t0, b = info.t0 + days * 86400;
 const budget = opt("budget") ? Number(opt("budget")) : null;
 const t0 = Date.now();
 let kept = 0, lastFetch = null, warns = {}, err = null, got = null, summary = null;
-const progress = (e) => { if (e.sub?.fetch) lastFetch = e.sub.fetch; if (e.warn) warns[e.warn.code] = (warns[e.warn.code] || 0) + 1; };
+let lastMem = null;
+const progress = (e) => { if (e.sub?.mem) lastMem = e.sub.mem; if (e.sub?.fetch) lastFetch = e.sub.fetch; if (e.warn) warns[e.warn.code] = (warns[e.warn.code] || 0) + 1; };
 // kept rows: those of each chunk whose record time (f00) is in its window
 const onText = async (t) => {
   const nl = t.indexOf("\n");
@@ -77,7 +79,9 @@ try {
   if (flag("build")) {
     const { EngineSession } = await imp("engine/index.js");
     const s = new EngineSession();
-    summary = await s.buildBaseline({ plan: { earliest: a, latest: b, ...(budget ? { budgetRows: budget } : {}) }, name: "scale" }, { source, step: progress });
+    if (opt("mem-gb")) s.memEnv = { budgetGB: Number(opt("mem-gb")) };
+    summary = await s.buildBaseline({ plan: { earliest: a, latest: b, ...(budget ? { budgetRows: budget } : {}) }, name: "scale",
+      ...(opt("min-pct") ? { minPct: Number(opt("min-pct")) } : {}) }, { source, step: progress });
     got = { plan: s.lastFetch.plan, rows: s.lastFetch.rows, bytes: s.lastFetch.bytes };
   } else {
     got = await collect(source, { earliest: a, latest: b, budgetRows: budget ?? 1e15 }, { purpose: "baseline", onText, progress });
@@ -101,7 +105,8 @@ console.log(JSON.stringify({
   ok: !err, error: err, elapsedS: Math.round(elapsed), totalRows: info.totalRows,
   plan: got?.plan ? { slices: got.plan.slices.length, estRows: got.plan.estRows, sampled: !!got.plan.sampled, concurrency: got.plan.concurrency ?? null, quota: got.plan.quota ?? null } : null,
   rows: got?.rows ?? null, mbFetched: got ? MB(got.bytes) : null, kept: flag("build") ? null : kept, expected,
-  sessions: summary?.added ?? null,
+  sessions: summary?.added ?? null, sampling: summary?.sampling ? { ...summary.sampling, blocks: summary.sampling.blocks.length } : null,
+  replanned: summary?.replanned ?? null, memModel: lastMem,
   mock: { jobs: st.jobs, exports: st.exports, irMB: MB(st.irBytesSent), irRows: st.irRowsSent, resentRows: st.dupRows, resentPct: st.irRowsSent ? +(100 * st.dupRows / st.irRowsSent).toFixed(3) : 0,
     refused429: st.refused429, refused503: st.refused503, refused408: st.refused408, page408: st.page408, resets: st.resetsInjected, stalls: st.stallsInjected, killed: st.killed || 0,
     finalized: st.finalized, truncated: st.truncated, idleCuts: st.idleCuts || 0, peakRunning: st.peakRunning, peakDiskMB: Math.round(st.peakDiskMB), deletes: st.deletes, left: st.left.length },

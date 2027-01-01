@@ -3,7 +3,11 @@
 // Python side is given (`python -m webprint.ir run --baseline-window "a,b;c,d"`), which keeps a
 // sampled baseline in parity.
 
+import GEN_TABLES from "../engine/generated/tables.json" with { type: "json" };
+
 export const HOUR = 3600;
+/** webprint/budget.py constants (generated/tables.json "baseline_budget") */
+export const BB = Object.freeze(GEN_TABLES.baseline_budget);
 export const DEFAULTS = Object.freeze({
   sliceRows: 1_000_000, minSlice: 300, maxSlice: 86_400,
   // live slices are smaller (O4, PERFORMANCE.md "Memory guard"): a slice's chunks are held as
@@ -130,33 +134,223 @@ export function planBlocks(census, earliest, latest, opts = {}) {
     const j = Math.floor(r() * (i + 1));
     [strata[i], strata[j]] = [strata[j], strata[i]];
   }
+  let { chosen, sum } = pickTiles(groups, strata, budget, o.idleGap);
+  // 0.1.8 (P4, design 4.4): less than half the budget fits in blockHours tiles: smaller tiles
+  // from the ladder (down to 15 min), stopping at the first that fills half the budget and
+  // keeping the fullest sample; never over the budget. When not even the smallest tile fits
+  // there is no block (no sample: the caller refuses) instead of the newest tile over budget.
+  let tileLen = len;
+  for (const L of BB.tile_ladder_s.filter((x) => x < len && x >= BB.min_tile_s)) {
+    if (chosen.length && sum >= 0.5 * budget) break;
+    const g2 = tileGroups(census, earliest, latest, L, (a, b) => rowsIn(census, a, b, o.rowsPerEvent));
+    const p2 = pickTiles(g2, strataOrder(g2, o.seed), budget, o.idleGap);
+    if (p2.sum > sum) { chosen = p2.chosen; sum = p2.sum; tileLen = L; }
+  }
+  if (!chosen.length) return { blocks: [], estRows: 0, sampled: true, overBudget: false, refused: true, tileSeconds: tileLen };
+  return { blocks: mergeTiles(chosen), estRows: Math.round(sum), sampled: true, overBudget: false, ...(tileLen !== len ? { tileSeconds: tileLen } : {}) };
+}
+
+/** round robin over the strata (newest tile of each first) while the budget allows; a tile closer
+ * than idleGap to a chosen one (and not adjacent) is skipped, so no session spans two blocks */
+function pickTiles(groups, strata, budget, idleGap) {
   const chosen = [];
   let sum = 0;
   const conflicts = (t) => chosen.some((c) => {
     const gap = t.a >= c.b ? t.a - c.b : c.a - t.b;
-    return gap > 0 && gap < o.idleGap;
+    return gap > 0 && gap < idleGap;
   });
   const rounds = Math.max(0, ...[...groups.values()].map((g) => g.length));
   for (let k = 0; k < rounds; k++) {
-    for (const s of strata) {
-      const t = groups.get(s)[k];
+    for (const st of strata) {
+      const t = groups.get(st)[k];
       if (!t || sum + t.rows > budget || conflicts(t)) continue;
       chosen.push(t); sum += t.rows;
     }
   }
-  if (!chosen.length && strata.length) {
-    // nothing fits: the newest non-empty tile alone (over budget, reported as such)
-    const t = strata.map((s) => groups.get(s)[0]).sort((x, y) => y.a - x.a)[0];
-    chosen.push(t); sum += t.rows;
-  }
-  chosen.sort((x, y) => x.a - y.a);
+  return { chosen, sum };
+}
+
+function mergeTiles(chosen) {
+  const sorted = [...chosen].sort((x, y) => x.a - y.a);
   const blocks = [];
-  for (const t of chosen) {
+  for (const t of sorted) {
     const last = blocks[blocks.length - 1];
     if (last && last[1] === t.a) last[1] = t.b;
     else blocks.push([t.a, t.b]);
   }
-  return { blocks, estRows: Math.round(sum), sampled: true, overBudget: sum > budget };
+  return blocks;
+}
+
+/** the UTC weekday x half-of-day stratum of a tile starting at t (14 strata; D8: UTC) */
+export function stratumOf(t) {
+  const d = new Date(t * 1000);
+  return d.getUTCDay() * 2 + (d.getUTCHours() < 12 ? 0 : 1);
+}
+
+// tiles of `len` seconds aligned to UTC multiples, grouped by stratum, newest first; rowsOf(a, b)
+// gives a tile's rows; `keep(t)` filters tiles (late data)
+function tileGroups(census, earliest, latest, len, rowsOf, keep = null) {
+  const groups = new Map();
+  for (let t = Math.floor(earliest / len) * len; t < latest; t += len) {
+    const a = Math.max(t, earliest), b = Math.min(t + len, latest);
+    const rows = rowsOf(a, b);
+    if (!(rows > 0)) continue;
+    const tile = { a, b, rows, stratum: stratumOf(t) };
+    if (keep && !keep(tile)) continue;
+    if (!groups.has(tile.stratum)) groups.set(tile.stratum, []);
+    groups.get(tile.stratum).push(tile);
+  }
+  for (const g of groups.values()) g.sort((x, y) => y.a - x.a);
+  return groups;
+}
+
+// strata: newest first, then a seeded shuffle that is the same for every round
+function strataOrder(groups, seed) {
+  const strata = [...groups.keys()].sort((x, y) => groups.get(y)[0].a - groups.get(x)[0].a);
+  const r = rng((seed >>> 0) ^ 0x9e3779b9);
+  for (let i = strata.length - 1; i > 0; i--) {
+    const j = Math.floor(r() * (i + 1));
+    [strata[i], strata[j]] = [strata[j], strata[i]];
+  }
+  return strata;
+}
+
+// ---------------------------------------------------------------- the baseline budget (0.1.8)
+
+/** The census rows model of a baseline plan (design 4.2, R2, R8): web rows (C - X) x k plus
+ * extras rows X x kx per hour, pro rata at the edges; a sub-hour range is counted on the 900 s
+ * census (`fine`, events of every kind) with each hour's mix of k and kx. → {rows(a, b),
+ * events(a, b), fineOk} */
+export function censusModel({ census = [], xcensus = [], fine = null, k = 1, kx = 1 } = {}) {
+  const C = hourMap(census), X = hourMap(xcensus || []);
+  const web = [], ext = [];
+  for (const [h, c] of C) { const x = Math.min(c, X.get(h) || 0); web.push([h, c - x]); if (x > 0) ext.push([h, x]); }
+  const F = fine && fine.length ? binMap(fine, BB.fine_census_s) : null;
+  const mix = (h) => { const c = C.get(h) || 0; if (!(c > 0)) return k; const x = Math.min(c, X.get(h) || 0); return ((c - x) * k + x * kx) / c; };
+  const hourly = (a, b) => rowsIn(web, a, b, k) + rowsIn(ext, a, b, kx);
+  const fineRows = (a, b) => {
+    let n = 0;
+    for (const [t, c] of F) {
+      const lo = Math.max(a, t), hi = Math.min(b, t + BB.fine_census_s);
+      if (hi > lo) n += c * mix(Math.floor(t / HOUR) * HOUR) * (hi - lo) / BB.fine_census_s;
+    }
+    return n;
+  };
+  const fineEvents = (a, b) => {
+    let n = 0;
+    for (const [t, c] of F) { const lo = Math.max(a, t), hi = Math.min(b, t + BB.fine_census_s); if (hi > lo) n += c * (hi - lo) / BB.fine_census_s; }
+    return n;
+  };
+  // whole-hour ranges use the hourly census; a range not on hour boundaries the fine one
+  const onHours = (a, b) => a % HOUR === 0 && b % HOUR === 0;
+  return {
+    rows: (a, b) => (F && !onHours(a, b) ? fineRows(a, b) : hourly(a, b)),
+    events: (a, b) => (F && !onHours(a, b) ? fineEvents(a, b) : rowsIn(census, a, b, 1)),
+    webRows: (a, b) => rowsIn(web, a, b, k), extrasRows: (a, b) => rowsIn(ext, a, b, kx),
+    fineOk: !!F,
+  };
+}
+
+function binMap(bins, w) {
+  const m = new Map();
+  for (const [t, c] of bins) { const b = Math.floor(t / w) * w; m.set(b, (m.get(b) || 0) + c); }
+  return [...m.entries()].sort((x, y) => x[0] - y[0]);
+}
+
+const bpOf = (part, whole) => (whole > 0 ? Math.floor((10000 * part) / whole) : 10000);
+
+/**
+ * Exact or sampled, and the blocks of a baseline window (design 4.3-4.6, R1, R8, R10-R12). Pure:
+ * the same inputs give the same result (no Date.now, no Math.random).
+ *   o: {census, xcensus, fine, rowsPerEvent (k), extrasPerEvent (kx), budgetRows, budgetSource
+ *       ("default" | "user"), rowsMax, minBp, pushdown ("off" | "sampled" | "on"), pad, seed,
+ *       idleGap, blockHours, now (epoch s, floored to the hour; null: no late-data rule)}
+ * → {exact, blocks, rows (model rows in the blocks), totalRows, totalEvents, budget: {rows,
+ *    source, max}, pushdown, sampling | null, refused | null, bestBp}
+ */
+export function planBaseline(earliest, latest, o = {}) {
+  const k = Number(o.rowsPerEvent) > 0 ? Number(o.rowsPerEvent) : 1;
+  const kx = Number(o.extrasPerEvent) > 0 ? Number(o.extrasPerEvent) : 1;
+  const model = censusModel({ census: o.census || [], xcensus: o.xcensus || [], fine: o.fine || null, k, kx });
+  const totalEvents = model.events(earliest, latest);
+  const totalRows = Math.round(model.rows(earliest, latest));
+  const rowsMax = Number(o.rowsMax) > 0 ? Math.floor(Number(o.rowsMax)) : BB.budget_default_rows;
+  const minBp = Number.isInteger(o.minBp) && o.minBp >= 100 && o.minBp <= 10000 ? o.minBp : BB.min_pct_default * 100;
+  const src0 = o.budgetSource === "user" && Number(o.budgetRows) > 0 ? "user" : "default";
+  let B = Number(o.budgetRows) > 0 ? Math.floor(Number(o.budgetRows)) : BB.budget_default_rows;
+  if (src0 === "default") B = Math.min(B, rowsMax);
+  let source = src0;
+  const mode = BB.window_pushdown.includes(o.pushdown) ? o.pushdown : BB.window_pushdown_default;
+  const base = { totalRows, totalEvents, rowsMax, minBp };
+  const exact = (rows, budget) => ({ ...base, exact: true, blocks: [[earliest, latest]], rows, budget, pushdown: mode === "on",
+    sampling: null, refused: null, bestBp: 10000 });
+  // R1: a default budget never samples a window that fits in memory
+  if (src0 === "default" && totalRows <= rowsMax) {
+    if (totalRows > B) return exact(totalRows, { rows: totalRows, source: "raised", max: rowsMax });
+    return exact(totalRows, { rows: B, source, max: rowsMax });
+  }
+  if (totalRows <= B) return exact(totalRows, { rows: B, source, max: rowsMax });
+  const refuse = (code, facts, bestBp = 0) => ({ ...base, exact: false, blocks: [], rows: 0, budget: { rows: B, source, max: rowsMax }, pushdown: mode !== "off",
+    sampling: null, refused: { code, facts: { totalRows, budgetRows: B, budgetSource: source, rowsMax, minBp, k, bestBp, ...facts } }, bestBp });
+  if (minBp >= 10000) return refuse("sample_disabled", {});
+  // D2: a default budget over a window that must be sampled rises just enough for the minimum
+  if (src0 === "default") {
+    const want = Math.min(rowsMax, Math.max(B, Math.ceil((totalRows * minBp) / 10000 / BB.fill)));
+    if (want > B) { B = want; source = "raised"; }
+  }
+  const pushdown = mode !== "off";
+  const padEff = pushdown ? 0 : Math.max(0, Number(o.pad) || 0);
+  const maxTile = Math.max(HOUR, Math.round((o.blockHours ?? DEFAULTS.blockHours) * HOUR));
+  // sub-hour tiles need the 900 s census (R8): without it the ladder stops at one hour
+  const ladder = BB.tile_ladder_s.filter((L) => L <= maxTile && L >= BB.min_tile_s && (L + 2 * padEff) / L <= BB.fetch_ratio_max
+    && (L >= HOUR || model.fineOk));
+  const lateEnd = Number.isFinite(o.now) && o.now > 0 ? Math.floor(o.now / HOUR) * HOUR - BB.late_s : Infinity;
+  const keep = (t) => t.b <= lateEnd;
+  const idleGap = o.idleGap ?? DEFAULTS.idleGap;
+  let best = null, bestBp = 0, smallestFits = false;
+  const tryLadder = () => {
+    best = null;
+    for (const L of ladder) {
+      const groups = tileGroups(o.census || [], earliest, latest, L, model.rows, keep);
+      if (!groups.size) continue;
+      if (L === ladder[ladder.length - 1]) smallestFits = [...groups.values()].some((g) => g.some((t) => t.rows <= B));
+      const { chosen, sum } = pickTiles(groups, strataOrder(groups, o.seed ?? DEFAULTS.seed), B, idleGap);
+      if (!chosen.length) continue;
+      const events = chosen.reduce((n, t) => n + model.events(t.a, t.b), 0);
+      const bp = bpOf(events, totalEvents);
+      bestBp = Math.max(bestBp, bp);
+      if (bp < minBp) continue;
+      const cand = { L, chosen, sum, bp, covered: new Set(chosen.map((t) => t.stratum)).size, present: groups.size };
+      if (!best || cand.covered > best.covered || (cand.covered === best.covered && (cand.L > best.L || (cand.L === best.L && cand.sum > best.sum)))) best = cand;
+    }
+  };
+  tryLadder();
+  if (!best && source !== "user" && B < rowsMax) {
+    B = rowsMax; source = "raised";
+    tryLadder();
+  }
+  if (!best) {
+    if (ladder.length && !smallestFits && bpOf(B, totalRows) >= minBp) return refuse("no_tile_fits", { tileS: ladder[ladder.length - 1] }, bestBp);
+    return refuse("sample_below_min", { maxBp: bpOf(B, totalRows) }, bestBp);
+  }
+  const blocks = mergeTiles(best.chosen);
+  const rows = Math.round(best.sum);
+  const sampling = { v: BB.sampling_v, method: "tiles", tile_s: best.L, blocks: blocks.map(([a, b]) => [a, b]), est_rows: rows,
+    total_rows: totalRows, fraction_bp: best.bp, min_bp: minBp, strata: [best.covered, best.present], budget_rows: B };
+  return { ...base, exact: false, blocks, rows, budget: { rows: B, source, max: rowsMax }, pushdown, sampling, refused: null, bestBp: best.bp };
+}
+
+/**
+ * R12: the largest number of newest whole days (6 .. 1) of the window that plans (exact or
+ * sampled at the minimum), from the same census and rules; null when none does.
+ */
+export function suggestDays(earliest, latest, o = {}) {
+  const days = Math.floor((latest - earliest) / 86400);
+  for (let n = Math.min(days, 7) - (latest - earliest === days * 86400 ? 1 : 0); n >= 1; n--) {
+    const r = planBaseline(latest - n * 86400, latest, o);
+    if (!r.refused) return n;
+  }
+  return null;
 }
 
 /**
@@ -177,7 +371,20 @@ export function makePlan(req, ctx) {
   const pad = Number(o.pad ?? 0);
   const census = o.census || [];
   const target = Array.isArray(req.target) && req.target.length ? [...req.target] : null;
-  const sel = planBlocks(census, earliest, latest, { ...o, budgetRows });
+  // 0.1.8: a baseline is planned within its budget (planBaseline: exact when it fits, else a
+  // time-block sample at or above the minimum fraction, else refused before any fetch)
+  let bl = null, sel, blOpts = null;
+  if (purpose === "baseline") {
+    const minPct = Number(req.minPct ?? o.minPct);
+    blOpts = { ...o, budgetRows: req.budgetRows ?? null,
+      budgetSource: req.budgetSource ?? (req.budgetRows !== null && req.budgetRows !== undefined ? "user" : "default"),
+      rowsMax: req.rowsMax ?? o.rowsMax, minBp: minPct >= 1 && minPct <= 100 ? Math.round(minPct * 100) : undefined,
+      pushdown: req.windowPushdown ?? o.windowPushdown, now: o.now ?? null };
+    bl = planBaseline(earliest, latest, blOpts);
+    sel = bl.refused ? { blocks: [], sampled: true } : bl.exact ? { blocks: [[earliest, latest]], sampled: false } : { blocks: bl.blocks, sampled: true };
+  } else sel = planBlocks(census, earliest, latest, { ...o, budgetRows });
+  const pushdown = !!bl?.pushdown && !bl.refused;
+  const xmodel = bl ? censusModel({ census, xcensus: o.xcensus || [], k: o.rowsPerEvent, kx: o.extrasPerEvent ?? 1 }) : null;
   const slices = [];
   let estRows = 0;
   for (const [a, b] of sel.blocks) {
@@ -189,8 +396,10 @@ export function makePlan(req, ctx) {
       // record lies within the pad of its event's _time, a superset otherwise.
       for (const w of sliceWindows(census, a - pad, b + pad, o)) {
         slices.push({ id: `web-${String(slices.length).padStart(5, "0")}`, kind: "web",
-          earliest: w.window[0], latest: w.window[1], window: [a, b], estRows: w.estRows, edgePad: true,
-          ...(target ? { target } : {}) });
+          earliest: w.window[0], latest: w.window[1], window: [a, b],
+          // with the window clause a slice sends only its rows inside the block
+          estRows: pushdown ? Math.round(rowsIn(census, Math.max(a, w.window[0]), Math.min(b, w.window[1]), o.rowsPerEvent)) : w.estRows, edgePad: true,
+          ...(pushdown ? { pushdown: true } : {}), ...(target ? { target } : {}) });
       }
       estRows += rowsIn(census, a, b, o.rowsPerEvent);
       continue;
@@ -198,18 +407,28 @@ export function makePlan(req, ctx) {
     for (const w of sliceWindows(census, a, b, o)) {
       slices.push({ id: `web-${String(slices.length).padStart(5, "0")}`, kind: "web",
         earliest: w.window[0] - pad, latest: w.window[1] + pad, window: w.window, estRows: w.estRows,
-        ...(target ? { target } : {}) });
+        ...(pushdown ? { pushdown: true } : {}), ...(target ? { target } : {}) });
       estRows += w.estRows;
     }
   }
   estRows = Math.round(estRows);
+  let extrasEstRows = 0;
   if (req.extras) {
     let n = 0;
+    const xc = o.xcensus || [];
+    const kx = o.extrasPerEvent ?? 1;
     for (const [a, b] of sel.blocks) {
-      for (let x = a; x < b; x = Math.min(b, x + o.extrasMaxSlice)) {
-        const y = Math.min(b, x + o.extrasMaxSlice);
+      // 0.1.8 (design 4.5): a baseline's extras are cut by the extras census (as the web by its
+      // census) when a day of them is more than a slice; otherwise today's day windows
+      const xs = bl && xc.length ? sliceWindows(xc, a, b, { ...o, rowsPerEvent: kx, maxSlice: o.extrasMaxSlice }) : null;
+      const cut = xs && xs.some((w) => w.estRows > o.sliceRows) ? xs.map((w) => w.window) : null;
+      const wins = cut || [];
+      if (!cut) for (let x = a; x < b; x = Math.min(b, x + o.extrasMaxSlice)) wins.push([x, Math.min(b, x + o.extrasMaxSlice)]);
+      for (const [x, y] of wins) {
+        const er = xmodel ? Math.round(xmodel.extrasRows(x, y)) : 0;
+        extrasEstRows += er;
         slices.push({ id: `extras-${String(n++).padStart(5, "0")}`, kind: "extras",
-          earliest: x - pad, latest: y + pad, window: [x, y], estRows: 0 });
+          earliest: x - pad, latest: y + pad, window: [x, y], estRows: er });
       }
     }
   }
@@ -218,23 +437,54 @@ export function makePlan(req, ctx) {
   let fetchEstRows = 0;
   for (const sl of slices) {
     const w = sl.window[1] - sl.window[0];
+    if (sl.kind === "web" && sl.pushdown) continue;            // counted per block below
     if (sl.kind === "web" && sl.edgePad) fetchEstRows += sl.estRows;
     else if (sl.kind === "web" && w > 0) fetchEstRows += sl.estRows * (sl.latest - sl.earliest) / w;
   }
+  // with the SPL window clause the pad rows stay in Splunk: a block fetches about its own rows
+  if (pushdown) for (const [a, b] of sel.blocks) fetchEstRows += rowsIn(census, a, b, o.rowsPerEvent);
+  // the key of an exact plan is today's; a sampled or refused one adds its sampling inputs (R11)
+  const samp = bl && !bl.exact ? ["tiles", bl.sampling?.tile_s ?? null, bl.minBp, pushdown, bl.budget.rows, o.now ?? null,
+    o.extrasPerEvent ?? 1, xcOf(o.xcensus), o.fine || null] : [];
   const key = JSON.stringify([purpose, earliest, latest, budgetRows === Infinity ? null : budgetRows,
     !!req.extras, pad, o.sliceRows, o.blockHours, o.idleGap, o.seed, o.rowsPerEvent, census, ...(o.edgePad ? ["edge"] : []),
-    ...(target ? [target] : [])]);
+    ...(target ? [target] : []), ...samp]);
   return {
     id: `${purpose}-${fnv1a(key)}`, purpose, window: [earliest, latest], pad, slices, estRows,
     sampled: sel.sampled, ...(sel.sampled ? { blocks: sel.blocks } : {}),
-    ...(sel.overBudget ? { overBudget: true } : {}), source: o.source || null, ...(o.edgePad ? { edgePad: true } : {}),
+    ...(sel.overBudget ? { overBudget: true } : {}), ...(sel.refused ? { refused: { code: "no_tile_fits", text: "no time block of the window fits the row budget", facts: {} } } : {}),
+    ...(sel.tileSeconds ? { tileSeconds: sel.tileSeconds } : {}),
+    source: o.source || null, ...(o.edgePad ? { edgePad: true } : {}),
     ...(target ? { target } : {}),
     // additive (the id and the slices do not depend on them): the rows per event used, the
     // padded fetch estimate and the live limit
     rowsPerEvent: o.rowsPerEvent, fetchEstRows: Math.round(fetchEstRows),
     ...(purpose === "live" && Number.isFinite(budgetRows) ? { budgetRows } : {}),
     ...limitOf(purpose, estRows, o),
+    // 0.1.8, baselines (design 3.1): the budget model of the plan
+    ...(bl ? { totalRows: bl.totalRows, totalEvents: Math.round(bl.totalEvents), blockRows: bl.rows, extrasEstRows,
+      extrasPerEvent: o.extrasPerEvent ?? 1, budget: bl.budget, minBp: bl.minBp, pushdown, sampling: bl.sampling ? { ...bl.sampling, pushdown } : null,
+      refused: bl.refused ? { ...bl.refused, text: refusalText(bl.refused, { earliest, latest, o: blOpts }) } : null } : {}),
   };
+}
+
+const xcOf = (xc) => (Array.isArray(xc) && xc.length ? xc : null);
+const fmtInt = (n) => Math.round(Number(n) || 0).toLocaleString("en-US");
+const fmtPct = (bp) => `${Math.floor(bp / 100)}.${Math.floor((bp % 100) / 10)} %`;
+
+/** The text of a refusal (design 4.6; facts filled in, numbers and fixed words only) */
+export function refusalText(r, { earliest, latest, o = {} } = {}) {
+  const f = r.facts || {};
+  const k = Number(f.k) || 1;
+  const kText = k !== 1 ? ` (${k} per event)` : "";
+  if (r.code === "sample_disabled") return `Sampling is off (minimum 100 %), and this window holds about ${fmtInt(f.totalRows)} records${kText}, more than the Row budget of ${fmtInt(f.budgetRows)}.`;
+  if (r.code === "no_tile_fits") return `Even the quietest ${Math.round((f.tileS || BB.min_tile_s) / 60)} minutes of this window hold more records than the Row budget of ${fmtInt(f.budgetRows)}.`;
+  const days = Number.isFinite(earliest) && Number.isFinite(latest) && o.census ? suggestDays(earliest, latest, o) : null;
+  r.facts.suggestDays = days;
+  const cap = f.budgetSource === "user" ? `The Row budget is ${fmtInt(f.budgetRows)}` : `This tab holds at most ${fmtInt(f.rowsMax)}`;
+  return `This window holds about ${fmtInt(f.totalRows)} records${kText}. ${cap}, which is ${fmtPct(f.maxBp ?? 0)} of them, ` +
+    `and the best time-block sample is ${fmtPct(f.bestBp ?? 0)}, below the ${fmtPct(f.minBp)} minimum set in Settings.` +
+    (days ? ` A window of the newest ${days} day${days === 1 ? "" : "s"} can be built.` : "");
 }
 
 /** {limitRows, overLimit} of a live plan ({} for a baseline, which samples within its budget) */

@@ -11,7 +11,11 @@ const base = new URL(new URLSearchParams(location.search).get("wp_base") || "./d
 const events = [];
 window.__webprintEvents = events;
 try {
-  const { client, init } = await bootEngine({ base, user: "harness", source: "files" });
+  // ?wp_source=splunk: booted as inside Splunk Web, the splunkd proxy path on this origin (the
+  // test server answers it, tools/bl_chromium.cjs with the mock splunkd)
+  const splunk = new URLSearchParams(location.search).get("wp_source") === "splunk";
+  const { client, init } = await bootEngine({ base, user: "harness", source: splunk ? "splunk" : "files",
+    ...(splunk ? { extra: { splunk: { root: "", locale: "en-US", app: "webprint", splunkdPath: location.origin + "/en-US/splunkd/__raw", csrf: null } } } : {}) });
   client.on("*", (ev) => events.push({ t: performance.now(), ...ev }));
   window.__webprintMode = client.mode;
   const notes = capabilityNotes(init.caps, init.storage);

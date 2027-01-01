@@ -13,7 +13,8 @@
 const MiB = 2 ** 20, GiB = 2 ** 30;
 
 export const MEM = Object.freeze({
-  version: 4,               // 4: 0.1.7 traffic, payload-structure and marks state (design 0.1.7 section 9);
+  version: 5,               // 5: 0.1.8 the baseline model (estimateBaseline: held fetch bytes, state, post-build);
+                            // 4: 0.1.7 traffic, payload-structure and marks state (design 0.1.7 section 9);
                             // 3: the reaction-to-failures state (react, partitions); 2: recalibrated after the Tier 2 fixes
                             // (O-EXP, O1, O2, O4, O5, O6'); version 1: 32 MiB, 1 900, 900
   fixed: 96 * MiB,          // the engine worker after boot and baseline+tune (modules, tables, the store's arenas, garbage)
@@ -48,6 +49,12 @@ export const MEM = Object.freeze({
   siteKmv: 204_800,         // the site-wide distinct-UA sketch (128 x 4 B x at most 400 buckets), in fixed
   partitions: 64,           // P when the caller does not say (Config.partitions)
   cage: 3.2 * GiB,          // what the engine may use of the ~4 GB cage (the page and pool keep the rest)
+  // 0.1.8 baseline model (estimateBaseline): the streaming collect holds at most holdBytes of
+  // finished slices waiting for an earlier one plus one slice in flight per search job
+  // (sliceHoldBytes, the job path's SLICE_HOLD_BYTES); ArrayBuffer chunks count (R24)
+  holdBytes: 256 * MiB,
+  sliceHoldBytes: 64 * MiB,
+  postFactor: 2,            // settle() of the new state (popularity rebuilt) next to the state itself
 });
 
 const num = (x, d = 0) => (Number.isFinite(Number(x)) && Number(x) >= 0 ? Number(x) : d);
@@ -89,6 +96,61 @@ export function estimate({ liveRows = 0, fetchRows = null, bytesPerRow = null, s
   const retained = Math.round(held + parts.report);
   for (const k of Object.keys(parts)) parts[k] = Math.round(parts[k]);
   return { bytes: peak, peak, retained, parts, sessions: sess, version: m.version };
+}
+
+/**
+ * The peak of one baseline build (0.1.8 design 5.1, R22), bytes:
+ *   fixed + current + max(held + map, join + state, post)
+ *   held    the fetched text waiting to be parsed: min(fetchRows x bpr x textByte, holdBytes +
+ *           concurrency x sliceHoldBytes) (ArrayBuffer chunks: outside the JS heap, inside the budget)
+ *   map     rows x mapRow, join rows x (liveRow + liveByte x extra bytes), state sessions x baseSession
+ *   current the State kept while the new one is built (baseSessions x baseSession), the kept runs
+ *           and the pool
+ *   post    the new state while it settles (postFactor x state)
+ * → {peak, bytes, retained, parts, sessions, version}
+ */
+export function estimateBaseline({ rows = 0, fetchRows = null, bytesPerRow = null, sessions = null, concurrency = 2, heldBytes = null,
+  baseSessions = 0, retainedRunBytes = 0, poolWorkers = 0, partitions = null, m = MEM } = {}) {
+  const r = num(rows);
+  const fetched = fetchRows === null || fetchRows === undefined ? r : num(fetchRows);
+  const bpr = Number(bytesPerRow) > 0 ? Number(bytesPerRow) : m.refRowBytes;
+  const sess = sessions === null || sessions === undefined ? Math.ceil(r / m.rowsPerSession) : num(sessions);
+  const C = Math.max(1, num(concurrency, 2) || 2);
+  const heldModel = Math.min(fetched * bpr * m.textByte, m.holdBytes + C * m.sliceHoldBytes);
+  const parts = {
+    fixed: m.fixed + (m.siteKmv || 0) + (partitions === null || partitions === undefined ? m.partitions : num(partitions)) * (m.react + (m.traffic || 0) + (m.marks || 0)),
+    held: Math.max(heldModel, num(heldBytes)),
+    map: r * m.mapRow,
+    join: r * (m.liveRow + m.liveByte * Math.max(0, bpr - m.refRowBytes)),
+    state: sess * m.baseSession,
+    current: num(baseSessions) * m.baseSession + num(retainedRunBytes) + num(poolWorkers) * m.poolWorker,
+  };
+  parts.post = parts.state * m.postFactor;
+  const peak = Math.round(parts.fixed + parts.current + Math.max(parts.held + parts.map, parts.join + parts.state, parts.post));
+  const retained = Math.round(parts.fixed + parts.current + parts.state);
+  for (const k of Object.keys(parts)) parts[k] = Math.round(parts[k]);
+  return { bytes: peak, peak, retained, parts, sessions: sess, version: m.version };
+}
+
+/** The most baseline rows whose peak stays within `frac` of the budget (the inverse of
+ * estimateBaseline with the other terms of `ctx` fixed; fetch rows = rows x ctx.fetchRatio) */
+export function rowsThatFitBaseline(budget, ctx = {}, { frac = 1 } = {}) {
+  const b = (typeof budget === "object" && budget !== null ? budget.bytes : budget) * frac;
+  const ratio = num(ctx.fetchRatio, 1) || 1;
+  const at = (rows) => estimateBaseline({ ...ctx, rows, fetchRows: rows * ratio, sessions: null }).peak;
+  if (!(b > 0) || at(0) > b) return 0;
+  let lo = 0, hi = 1024;
+  while (at(hi) <= b && hi < 2 ** 40) { lo = hi; hi *= 2; }
+  while (hi - lo > 1) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (at(mid) <= b) lo = mid; else hi = mid;
+  }
+  return lo;
+}
+
+/** The Row budget maximum (design 3.3): 90 % of the rows that fit, in steps of 100 000 (at least 100 000) */
+export function baselineRowsMax(budget, ctx = {}, { frac = 0.9, step = 100000 } = {}) {
+  return Math.max(step, Math.floor((frac * rowsThatFitBaseline(budget, ctx)) / step) * step);
 }
 
 /**

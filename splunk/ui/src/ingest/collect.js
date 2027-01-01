@@ -8,6 +8,7 @@ import { SplunkSource } from "./splunk.js";
 import { runPlan, Adaptive } from "./source.js";
 import { scrubText } from "./scrub.js";
 import { JOBS } from "./quota.js";
+import { BB } from "./plan.js";
 
 /** splunkd proxy path for SplunkClient: same-origin, so an absolute URL becomes its path. */
 export function proxyPath(p) {
@@ -42,6 +43,7 @@ export function planSearches(source, req) {
 /** Bytes of fetched chunks held while they wait for an earlier slice (O4): above it, a worker
  * whose slice is done waits before it fetches the next one. */
 export const HOLD_BYTES = 256 * 2 ** 20;
+const KREPLAN = BB.k_replan, KREPLAN_BEFORE = BB.k_replan_before, KREPLAN_MIN_EST = 2000;
 
 /**
  * Run a plan (planning it first when it is a bare request) and collect its chunks. A slice that
@@ -68,6 +70,7 @@ export const HOLD_BYTES = 256 * 2 ** 20;
  */
 export async function collect(source, plan, { purpose, signal, progress = () => {}, concurrency = 2, preflight = null, watchdog = null,
   onText = null, holdBytes = HOLD_BYTES, ...opts } = {}) {
+  const { replan: _replan, ...runOpts } = opts;
   const streaming = typeof onText === "function";
   // progress v2 (DESIGN.md 8.4): every call names its stage ("plan" or "fetch"); totals are
   // exact (searches, slices) or the plan's estimate (rows), never invented
@@ -75,6 +78,8 @@ export async function collect(source, plan, { purpose, signal, progress = () => 
     const targeted = Array.isArray(plan.target) && plan.target.length;
     const req = { purpose: purpose || plan?.purpose || "baseline", earliest: Number(plan.earliest), latest: Number(plan.latest),
       budgetRows: plan.budgetRows, extras: plan.extras !== false, ...(targeted ? { target: plan.target } : {}) };
+    // 0.1.8: the baseline budget's inputs (numbers and fixed words; the engine sets rowsMax)
+    for (const f of ["budgetSource", "rowsMax", "minPct", "windowPushdown"]) if (plan[f] !== undefined && plan[f] !== null) req[f] = plan[f];
     progress({ stage: "plan", detail: "census and skew", total: planSearches(source, req), unit: "searches", done: 0 });
     plan = await source.plan(req, { signal, onSearch: () => progress({ stage: "plan", inc: 1, quiet: true }) });
   }
@@ -82,6 +87,10 @@ export async function collect(source, plan, { purpose, signal, progress = () => 
   else if (plan.rowsPerEvent > 1) progress({ stage: "plan", quiet: true, detail: `${plan.rowsPerEvent} records per event` });
   // the refusal comes before any fetch (a pre-planned plan is checked here as well)
   if (preflight) await preflight(plan);
+  if (plan.refused) {
+    const text = typeof plan.refused === "object" && plan.refused.text ? plan.refused.text : "no time block of the window fits the row budget";
+    throw Object.assign(new Error(text), { code: plan.refused.code || "refused", detail: { code: plan.refused.code || "refused", facts: plan.refused.facts || null } });
+  }
   source.beginBuild?.();
   // a tripped watchdog aborts every slice of the plan, not only the one that tripped it
   const ctl = new AbortController();
@@ -99,6 +108,12 @@ export async function collect(source, plan, { purpose, signal, progress = () => 
   };
   // the k re-check: measured rows of the web slices done against their padded estimate
   let measRows = 0, measEst = 0, revised = false, measuredOnce = false;
+  let xRows = 0, xEst = 0;
+  // 0.1.8 (design 5.3): a baseline whose first slices hold more than K_REPLAN x their estimate,
+  // early in the fetch (below K_REPLAN_BEFORE of the plan), stops with code k_replan and the
+  // measured factors; the engine re-plans within the budget (once: opts.replan)
+  const replanOk = opts.replan === true && plan.purpose === "baseline";
+  const planFetch = Math.max(1, Number(plan.fetchEstRows) || Number(plan.estRows) || 1);
   const dec = new TextDecoder("utf-8");
   const bySlice = new Map();           // slice id → its chunks (bytes when streaming, else text)
   let held = 0;                         // streaming: bytes fetched and not yet handed on
@@ -135,7 +150,12 @@ export async function collect(source, plan, { purpose, signal, progress = () => 
   const sub = () => ({ slices: [done, total], bytes: liveBytes, ...(pages ? { pages } : {}), ...(source.mode ? { mode: source.mode } : {}), fetch: fetchSub() });
   progress({ stage: "fetch", unit: "rows", done: 0, ...(Number.isFinite(est) && est > 0 ? { total: est, totalKind: "estimate" } : {}), sub: sub(),
     detail: `${total} slice${total === 1 ? "" : "s"}` });
-  if (plan.sampled) progress({ stage: "fetch", warn: { code: "sampled", text: `the window is larger than the row budget; sampling ${plan.blocks?.length ?? "some"} time blocks (about ${fmtN(est)} rows)` } });
+  if (plan.sampled) {
+    const sp = plan.sampling;
+    progress({ stage: "fetch", warn: { code: "sampled", text: sp
+      ? `the window is larger than the row budget; sampling ${Math.floor(sp.fraction_bp / 100)}.${Math.floor((sp.fraction_bp % 100) / 10)} % of its events in ${plan.blocks?.length ?? "some"} time blocks (about ${fmtN(est)} rows)`
+      : `the window is larger than the row budget; sampling ${plan.blocks?.length ?? "some"} time blocks (about ${fmtN(est)} rows)` } });
+  }
   if (plan.overBudget) progress({ stage: "fetch", warn: { code: "over_budget", text: "no block fits the row budget; the newest block alone is fetched" } });
   // the Splunk source reports its search jobs, result pages and the export → jobs fallback here
   const hooks = { onJob: source.onJob, onPage: source.onPage, onWarn: source.onWarn, plannedMaxCount: source.plannedMaxCount };
@@ -145,6 +165,18 @@ export async function collect(source, plan, { purpose, signal, progress = () => 
   // the sid is our own text (webprint_ir_<random>_<n>_<attempt>), never an address or a hash
   source.onJob = (slice, j) => {
     const st = String(j.state || "");
+    // the k check before paging (0.1.8 design 5.3): a done job's result count against the
+    // slice's estimate, so a k far above the probe re-plans before its rows are held
+    if (replanOk && !guardErr && st === "DONE" && slice?.kind === "web" && Number(j.results) > 0 && slice.estRows >= KREPLAN_MIN_EST) {
+      const est0 = slice.edgePad || !slice.window ? slice.estRows : slice.estRows * (slice.latest - slice.earliest) / Math.max(1, slice.window[1] - slice.window[0]);
+      const jr = Number(j.results) / Math.max(1, est0);
+      if (jr > KREPLAN && measEst < KREPLAN_BEFORE * planFetch) {
+        const kNew = Math.round(Number(plan.rowsPerEvent || 1) * jr * 100) / 100;
+        guardErr = Object.assign(new Error(`the records per event were about ${kNew}, not ${plan.rowsPerEvent}`), { code: "k_replan", plan, k: kNew, kx: null, ratio: jr });
+        ctl.abort();
+        return;
+      }
+    }
     jobState.set(slice.id, st === "QUEUED" ? "queued" : st === "DONE" ? "paging" : "running");
     progress({ stage: "fetch", quiet: true, sub: { splunk: { sid: String(j.sid || ""), state: st, pct: Math.round((j.progress || 0) * 100), events: j.events || 0, results: j.results || 0 }, fetch: fetchSub() } });
   };
@@ -163,7 +195,7 @@ export async function collect(source, plan, { purpose, signal, progress = () => 
   if (sem && C > sem.n) sem.n = C;
   let res;
   try {
-    res = await runPlan(source, plan, { ...opts, concurrency: C, adaptive, signal: ctl.signal, semaphore: sem,
+    res = await runPlan(source, plan, { ...runOpts, concurrency: C, adaptive, signal: ctl.signal, semaphore: sem,
       onChunk: (c, slice) => {
         if (guardErr) throw guardErr;
         if (!bySlice.has(slice.id)) bySlice.set(slice.id, []);
@@ -173,6 +205,8 @@ export async function collect(source, plan, { purpose, signal, progress = () => 
         l[0] += c.rows || 0; l[1] += c.bytes.length;
         live.set(slice.id, l);
         liveRows += c.rows || 0; liveBytes += c.bytes.length;
+        // the bytes held before parse count for a baseline (R22, R24; outside the JS heap)
+        if (watchdog?.kind === "baseline") watchdog.c.held = held;
         guard(() => watchdog.rows(liveRows, liveBytes, "fetch"));
         progress({ stage: "fetch", done: liveRows, sub: sub(), count: null });
       },
@@ -223,6 +257,14 @@ export async function collect(source, plan, { purpose, signal, progress = () => 
             source.measured(r.rows || 0, sliceEst / plan.rowsPerEvent, r.bytes || 0, (Date.now() - t0) / 1000);
           }
           const ratio = measEst > 0 ? measRows / measEst : 1;
+          if (replanOk && ratio > KREPLAN && measEst < KREPLAN_BEFORE * planFetch && measEst >= KREPLAN_MIN_EST) {
+            const kNew = Math.round(Number(plan.rowsPerEvent || 1) * ratio * 100) / 100;
+            const xr = xEst > 0 ? xRows / xEst : 1;
+            guardErr = Object.assign(new Error(`the records per event were about ${kNew}, not ${plan.rowsPerEvent}`),
+              { code: "k_replan", plan, k: kNew, kx: xr > KREPLAN ? Math.round(Number(plan.extrasPerEvent || 1) * xr * 100) / 100 : null, ratio });
+            ctl.abort();
+            throw guardErr;
+          }
           watchdog?.revise(ratio);
           // more than 1.5x off the estimate (k moved, or wider hours): re-projected, once
           if (!revised && (ratio > 1.5 || ratio < 1 / 1.5) && Number.isFinite(est) && est > 0) {
@@ -233,6 +275,7 @@ export async function collect(source, plan, { purpose, signal, progress = () => 
           }
           guard(() => watchdog.rows(liveRows, liveBytes, "fetch"));
         }
+        if (r.slice.kind === "extras" && r.slice.estRows > 0) { xRows += r.rows || 0; xEst += r.slice.estRows; }
         progress({ stage: "fetch", done: liveRows, sub: sub(), detail: `${r.slice.id}: ${r.rows} rows` });
       },
       ...(streaming ? {

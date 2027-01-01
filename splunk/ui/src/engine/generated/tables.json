@@ -87,6 +87,93 @@
   "R_WDET": 12,
   "T_RID": 12
  },
+ "baseline_budget": {
+  "abort_at_baseline": 1.0,
+  "budget_default_rows": 1000000,
+  "budget_min_rows": 100000,
+  "budget_step_rows": 100000,
+  "census_reuse_s": 600,
+  "fetch_ratio_max": 4,
+  "fill": 0.9,
+  "fine_census_s": 900,
+  "jobs": {
+   "ADAPT_DOWN_S": 60,
+   "ADAPT_UP_AFTER": 5,
+   "BACKOFF_CAP_MS": 30000,
+   "BACKOFF_MS": 1000,
+   "CONCURRENCY_MAX": 4,
+   "DISK_BYTES_PER_ROW_DEFAULT": 600,
+   "DISPATCH_RETRIES": 12,
+   "IDLE_MS": 25000,
+   "JITTER": [
+    0.75,
+    1.25
+   ],
+   "JOBS_RESERVED": 1,
+   "JOB_AUTO_CANCEL_S": 180,
+   "JOB_STALL_S": 600,
+   "JOB_TTL_S": 600,
+   "MAX_COUNT_FACTOR": 10,
+   "MAX_COUNT_MIN": 500000,
+   "MIN_SLICE_ROWS": 5000,
+   "PAGE_RETRIES": 8,
+   "POLL_MAX_MS": 5000,
+   "POLL_MS": 750,
+   "QUEUE_SLOW_S": 30,
+   "QUEUE_WAIT_MAX_S": 600,
+   "QUOTA_ADMIN": {
+    "disk_mb": 10000,
+    "jobs": 50
+   },
+   "QUOTA_CACHE_S": 600,
+   "QUOTA_FILL": 0.8,
+   "QUOTA_USER": {
+    "disk_mb": 100,
+    "jobs": 3
+   },
+   "RETRY_AFTER_CAP_S": 120,
+   "RETRY_BUDGET": 60,
+   "RETRY_STATUS": [
+    408,
+    429,
+    502,
+    503,
+    504
+   ],
+   "SLICE_HOLD_BYTES": 67108864,
+   "SLICE_RETRIES": 3,
+   "TOUCH_S": 120
+  },
+  "k_replan": 1.25,
+  "k_replan_before": 0.25,
+  "late_s": 3600,
+  "min_pct_default": 2,
+  "min_pct_range": [
+   1,
+   100
+  ],
+  "min_tile_s": 900,
+  "n_strata": 14,
+  "rows_max_frac": 0.9,
+  "sampling_v": 1,
+  "strata": "utc_weekday_halfday",
+  "tile_ladder_s": [
+   43200,
+   21600,
+   10800,
+   7200,
+   3600,
+   1800,
+   900
+  ],
+  "warn_at_baseline": 0.85,
+  "window_pushdown": [
+   "off",
+   "sampled",
+   "on"
+  ],
+  "window_pushdown_default": "sampled"
+ },
  "context": {
   "CTX_B16_MAX": 2000,
   "CTX_CANARY_IPS": 16,

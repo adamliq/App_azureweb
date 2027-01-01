@@ -690,6 +690,11 @@ def cmd_baseline(args) -> int:
     prog = _prog(args, "baseline")
     if args.append:
         st = _load_state(args)
+        if st.sampling:
+            # 0.1.8 R6: the sample's fraction would describe neither part
+            print("error: Append is not available for a sampled baseline; rebuild the window",
+                  file=sys.stderr)
+            return EXIT_USAGE
         with aggs_from_paths(args.logs, st.cfg, purpose="baseline", prog=prog) as run:
             n = extend_baseline(st, run, prog)
         v = st.save(Path(args.state))

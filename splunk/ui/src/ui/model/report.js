@@ -381,7 +381,7 @@ export class ReportModel {
     const e = this.bySid.get(sessionId);
     if (!e?.an) throw new Error(`${sessionId} is not an anomaly of this run`);
     const type = primaryType(e.an);
-    const prompt = buildPrompt(e.an, type);
+    const prompt = buildPrompt(e.an, type, this.r?.sampling?.baseline || null);
     return { type, system: SYSTEM_PROMPT, prompt: `${SYSTEM_PROMPT}\n\n${prompt}`, user: prompt };
   }
 

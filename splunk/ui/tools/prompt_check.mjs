@@ -17,7 +17,7 @@ const anomalies = report.anomalies || [];
 const diffs = [];
 anomalies.forEach((a, i) => {
   const type = primaryType(a);
-  if (!want[i] || type !== want[i].type || buildPrompt(a, type) !== want[i].prompt) diffs.push(a.session_id);
+  if (!want[i] || type !== want[i].type || buildPrompt(a, type, report.sampling?.baseline ?? null) !== want[i].prompt) diffs.push(a.session_id);
 });
 if (want.length !== anomalies.length) diffs.push(`count ${anomalies.length} != ${want.length}`);
 console.log(JSON.stringify({ anomalies: anomalies.length, differ: diffs.length, first: diffs.slice(0, 5) }));

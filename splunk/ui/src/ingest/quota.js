@@ -10,18 +10,11 @@
 // for the admin and sc_admin roles, else the "user" defaults (100 MB, 3 searches). Role names
 // and the user name are used only inside request paths: they are never kept in the quota
 // record, a plan, a progress event or an error.
+import GEN_TABLES from "../engine/generated/tables.json" with { type: "json" };
 
-export const JOBS = Object.freeze({
-  IDLE_MS: 25000, DISPATCH_RETRIES: 12, PAGE_RETRIES: 8, SLICE_RETRIES: 3,
-  BACKOFF_MS: 1000, BACKOFF_CAP_MS: 30000, RETRY_AFTER_CAP_S: 120, JITTER: [0.75, 1.25],
-  RETRY_STATUS: [408, 429, 502, 503, 504], QUEUE_WAIT_MAX_S: 600, RETRY_BUDGET: 60,
-  QUOTA_ADMIN: { disk_mb: 10000, jobs: 50 }, QUOTA_USER: { disk_mb: 100, jobs: 3 },
-  QUOTA_FILL: 0.8, JOBS_RESERVED: 1, CONCURRENCY_MAX: 4,
-  SLICE_HOLD_BYTES: 64 * 2 ** 20, MIN_SLICE_ROWS: 5000, DISK_BYTES_PER_ROW_DEFAULT: 600,
-  JOB_TTL_S: 600, JOB_AUTO_CANCEL_S: 180, JOB_STALL_S: 600, TOUCH_S: 120,
-  POLL_MS: 750, POLL_MAX_MS: 5000, QUOTA_CACHE_S: 600, ADAPT_DOWN_S: 60, ADAPT_UP_AFTER: 5,
-  QUEUE_SLOW_S: 30, MAX_COUNT_MIN: 500000, MAX_COUNT_FACTOR: 10,
-});
+// the constants of webprint/budget.py JOBS (generated/tables.json "baseline_budget", so Python
+// and JS cannot drift; test_js_parity checks the generated file is current)
+export const JOBS = Object.freeze({ ...GEN_TABLES.baseline_budget.jobs });
 
 const ADMIN_ROLES = new Set(["admin", "sc_admin"]);
 const MB = 2 ** 20;

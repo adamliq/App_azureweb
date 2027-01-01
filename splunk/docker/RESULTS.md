@@ -238,3 +238,11 @@ Reading of step 5e (Splunk 10.6 single instance, the local test container):
   and the roles they import, so the 1-search test role imports none. With a stale read (C = 2 for a
   1-search role) Splunk queues the second search (QUEUED) rather than refusing it; the build waits
   and completes with the same records and no job left.
+
+## Step 5f: the 0.1.8 sampled baseline (`budget_e2e.mjs`, Node)
+
+| step | result | facts |
+|---|---|---|
+| J6a the window clause keeps the same records and sends fewer rows | pass | `{"error":null,"totalRows":78161,"budgetRows":19540,"sampled":true,"tileS":7200,"fractionBp":2490,"strata":[14,14],"blocks":14,"slices":28,"records":19461,"missing":0,"extra":0,"rowsSentClause":20581,"rowsSentNoClause":33131,"mbClause":10.2,"mbNoClause":16.6}` |
+| J6b Asia/Kolkata plans the same census, 900 s census and blocks as UTC (R9) | pass | `{"error":null,"censusBins":170,"fineBins":672,"blocks":15,"sameCensus":true,"sameFine":true,"sameBlocks":true,"sameKey":true,"firstFine":[1796601600,41]}` |
+

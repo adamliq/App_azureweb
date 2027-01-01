@@ -58,6 +58,8 @@ export class State {
     this.version = 0;
     this.reported_until = 0.0;
     this.patterns_changed = false;
+    // a sampled baseline (0.1.8, engine/sampling.js checkSampling's block); null when exact
+    this.sampling = null;
     this._embedder = null;
   }
   get embedder() {
@@ -564,6 +566,9 @@ export async function detect(run, state, { learn = false, detail = false, patter
   for (const x of lives) RU.seriesAdd(ser, x.start, x.requests, x.cls);
   report.classify.series = RU.seriesOut(ser);
   if (target !== null) report.target = target.report(stats, lives, !cold);
+  // report.sampling.baseline (0.1.8 R5, engine.detect): the state's sample; absent when the
+  // state is exact or the run has no baseline (R4)
+  if (!cold && state.sampling) report.sampling = { baseline: { ...state.sampling } };
   if (prun) prun.finish(report, anomalies);
   quiet({ stage: "classify", count: { patterns: anomalies.filter((x) => x.types.includes("PATTERN")).length, campaigns: (report.campaigns || []).length } });
   if (trunc) report.anomalies_truncated = trunc;

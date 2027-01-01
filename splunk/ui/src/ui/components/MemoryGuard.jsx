@@ -5,6 +5,7 @@
 // typed confirmation (the watchdog still applies), split the window into consecutive runs
 // (learn off; each run is kept in browser storage or downloaded), or sample whole time blocks
 // within a row budget (opt-in, disclosed in the report as report.sampling).
+import { sampledLine } from "../../engine/sampling.js";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { fmtNum, fmtGB as gb, gbPair } from "../format.js";
 import { windowThatFits, splitWindows, planBlocks } from "../../ingest/plan.js";
@@ -94,9 +95,11 @@ export function cliText(w, { target = null, cold = false, sample = null } = {}) 
 /** The banner text of a sampled run (report.sampling) */
 export function samplingText(sm) {
   const l = sm?.live;
-  if (!l || !Array.isArray(l.blocks)) return null;
+  // 0.1.8: a sampled baseline (report.sampling.baseline) is named on every run scored against it
+  const base = sm?.baseline ? sampledLine(sm.baseline) : null;
+  if (!l || !Array.isArray(l.blocks)) return base;
   const n = l.blocks.length;
-  return `Sampled run: ${n} time block${n === 1 ? "" : "s"} of the window within ${fmtNum(l.budget_rows)} rows (${l.blocks.map(([a, b]) => spanText(a, b, " \u2013 ")).join(", ")} UTC). Sessions outside the blocks are not in this report, and sessions crossing a block edge are cut.`;
+  return (base ? base + " " : "") + `Sampled run: ${n} time block${n === 1 ? "" : "s"} of the window within ${fmtNum(l.budget_rows)} rows (${l.blocks.map(([a, b]) => spanText(a, b, " \u2013 ")).join(", ")} UTC). Sessions outside the blocks are not in this report, and sessions crossing a block edge are cut.`;
 }
 
 /**

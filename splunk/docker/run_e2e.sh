@@ -160,6 +160,7 @@ RESULTS=splunk/docker/RESULTS.md node splunk/docker/ingest_e2e.mjs --work "$WORK
 # 5e. the 0.1.8 job path and role quotas: job path = export path, a 700k-row job with max_count,
 # a forced finalize (recorded), DELETE frees disk, admin / wp_plain / wp_q1 quotas ------------
 node splunk/docker/jobs_e2e.mjs "${INGEST_ARGS[@]}" --out "$WORK/jobs_e2e.json" --results splunk/docker/RESULTS.md | tee "$WORK/jobs.log" || status=1
+node splunk/docker/budget_e2e.mjs "${INGEST_ARGS[@]}" --out "$WORK/budget_e2e.json" --results splunk/docker/RESULTS.md | tee "$WORK/budget.log" || status=1
 
 # 5c-5d. Splunk context: the browser's ContextFetcher (Node) against the stub, then the 14.3
 # gates over SPL, the seed's ground truth and Python = JS on the fetched input

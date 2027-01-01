@@ -58,6 +58,7 @@ from .store import np
 from .waf import WafHit
 
 STATE_FORMAT = 2
+STATE_FORMAT_SAMPLED = 3      # a sampled baseline's state (0.1.8 R7); exact states stay 2
 KEEP_VERSIONS = 3
 DIM = 2048
 DETAIL_INLINE_MAX = 10_000
@@ -305,6 +306,10 @@ class State:
     patterns: object | None = None   # PatternState (section 13.10) once patterns.py exists
     version: int = 0
     reported_until: float = 0.0
+    # a sampled baseline (0.1.8, budget.check_sampling's block): written as state.json
+    # "sampling" with format 3, so a reader that predates it refuses the state rather than
+    # showing a sample as exact (R7); None for an exact state (format 2, unchanged)
+    sampling: dict | None = None
     _embedder: HashingEmbedder | None = field(default=None, repr=False, compare=False)
     patterns_changed: bool = field(default=False, repr=False, compare=False)
 
@@ -328,11 +333,15 @@ class State:
         tmp = d / (name + ".tmp")
         shutil.rmtree(tmp, ignore_errors=True)
         tmp.mkdir()
-        meta = {"webprint": __version__, "format": STATE_FORMAT, "version": v,
+        meta = {"webprint": __version__, "format": STATE_FORMAT_SAMPLED if self.sampling else STATE_FORMAT,
+                "version": v,
                 "config": self.cfg.to_dict(), "embedder": f"hashing-{self.store.dim}",
                 "fingerprints": "in-order", "stop_tokens": sorted(self.stop_tokens),
                 "reported_until": self.reported_until,
                 "saved_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+        if self.sampling:
+            from . import budget
+            meta["sampling"] = budget.check_sampling(self.sampling)
         (tmp / "state.json").write_text(json.dumps(meta, sort_keys=True, separators=(",", ":"),
                                                    ensure_ascii=False))
         self.profiles.save(tmp / "profiles")
@@ -369,8 +378,16 @@ class State:
         name = cur.read_text().strip()
         vd = d / name
         meta = json.loads((vd / "state.json").read_text())
-        if meta.get("format") != STATE_FORMAT:
-            raise ValueError(f"{vd}: state format {meta.get('format')!r}, expected {STATE_FORMAT}")
+        fmt = meta.get("format")
+        if fmt not in (STATE_FORMAT, STATE_FORMAT_SAMPLED):
+            raise ValueError(f"{vd}: state format {fmt!r}, expected {STATE_FORMAT} or "
+                             f"{STATE_FORMAT_SAMPLED}")
+        sampling = None
+        if fmt == STATE_FORMAT_SAMPLED or "sampling" in meta:
+            from . import budget
+            if fmt != STATE_FORMAT_SAMPLED:
+                raise ValueError(f"{vd}: a sampled state must be format {STATE_FORMAT_SAMPLED}")
+            sampling = budget.check_sampling(meta.get("sampling"))
         cd = dict(meta.get("config", {}))
         if cfg_override:
             cd.update(cfg_override)
@@ -380,7 +397,7 @@ class State:
         store.segment_rows = cfg.segment_rows
         st = cls(cfg, profiles, store, list(meta.get("stop_tokens", ())),
                  version=int(meta.get("version", 0)),
-                 reported_until=float(meta.get("reported_until", 0.0)))
+                 reported_until=float(meta.get("reported_until", 0.0)), sampling=sampling)
         pat = _pattern_api()
         if pat is not None and (vd / "patterns").exists() and hasattr(pat, "PatternState"):
             st.patterns = pat.PatternState.load(vd / "patterns", cfg)
@@ -1172,6 +1189,10 @@ def _detect(run, aggs_by_part, parts, work, state, batch, stats, window, n_reque
     report["classify"]["series"] = rollup.series_out(ser)
     if target is not None:
         report["target"] = target.report(stats, lives, baseline=not cold)
+    # report.sampling.baseline (0.1.8 R5): the state's sample, whatever wrote the state; a cold
+    # run has no baseline and an exact state none (the key stays absent, R4)
+    if not cold and getattr(state, "sampling", None):
+        report["sampling"] = {"baseline": dict(state.sampling)}
     if prun is not None:
         prun.finish(report, anomalies)
     if trunc:

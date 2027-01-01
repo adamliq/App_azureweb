@@ -5292,6 +5292,440 @@
   ],
   "seed": 7
  },
+ "sampling": {
+  "arg": "method=tiles;tile_s=900;budget_rows=1110000;est_rows=1046000;total_rows=50120000;fraction_bp=208;min_bp=200;strata=14/14",
+  "bad": [
+   {
+    "blocks": [
+     [
+      1796601600,
+      1796602500
+     ],
+     [
+      1796688000,
+      1796688900
+     ]
+    ],
+    "budget_rows": 1110000,
+    "est_rows": 1046000,
+    "fraction_bp": 208,
+    "method": "tiles",
+    "min_bp": 200,
+    "strata": [
+     14,
+     14
+    ],
+    "tile_s": 900,
+    "total_rows": 50120000,
+    "v": 2
+   },
+   {
+    "blocks": [
+     [
+      1796601600,
+      1796602500
+     ],
+     [
+      1796688000,
+      1796688900
+     ]
+    ],
+    "budget_rows": 1110000,
+    "est_rows": 1046000,
+    "fraction_bp": 208,
+    "method": "entity",
+    "min_bp": 200,
+    "strata": [
+     14,
+     14
+    ],
+    "tile_s": 900,
+    "total_rows": 50120000,
+    "v": 1
+   },
+   {
+    "blocks": [
+     [
+      1796601600,
+      1796602500
+     ],
+     [
+      1796688000,
+      1796688900
+     ]
+    ],
+    "budget_rows": 1110000,
+    "est_rows": 1046000,
+    "fraction_bp": 0,
+    "method": "tiles",
+    "min_bp": 200,
+    "strata": [
+     14,
+     14
+    ],
+    "tile_s": 900,
+    "total_rows": 50120000,
+    "v": 1
+   },
+   {
+    "blocks": [
+     [
+      1796601600,
+      1796602500
+     ],
+     [
+      1796688000,
+      1796688900
+     ]
+    ],
+    "budget_rows": 1110000,
+    "est_rows": 1046000,
+    "fraction_bp": 10001,
+    "method": "tiles",
+    "min_bp": 200,
+    "strata": [
+     14,
+     14
+    ],
+    "tile_s": 900,
+    "total_rows": 50120000,
+    "v": 1
+   },
+   {
+    "blocks": [
+     [
+      1796601600,
+      1796602500
+     ],
+     [
+      1796688000,
+      1796688900
+     ]
+    ],
+    "budget_rows": 1110000,
+    "est_rows": 1046000,
+    "fraction_bp": 208,
+    "method": "tiles",
+    "min_bp": 1.5,
+    "strata": [
+     14,
+     14
+    ],
+    "tile_s": 900,
+    "total_rows": 50120000,
+    "v": 1
+   },
+   {
+    "blocks": [
+     [
+      1796601600,
+      1796602500
+     ],
+     [
+      1796688000,
+      1796688900
+     ]
+    ],
+    "budget_rows": 1110000,
+    "est_rows": 1046000,
+    "fraction_bp": 208,
+    "method": "tiles",
+    "min_bp": 200,
+    "strata": [
+     14,
+     14
+    ],
+    "tile_s": 0,
+    "total_rows": 50120000,
+    "v": 1
+   },
+   {
+    "blocks": [
+     [
+      1796601600,
+      1796602500
+     ],
+     [
+      1796688000,
+      1796688900
+     ]
+    ],
+    "budget_rows": 1110000,
+    "est_rows": 1046000,
+    "fraction_bp": 208,
+    "method": "tiles",
+    "min_bp": 200,
+    "strata": [
+     15,
+     14
+    ],
+    "tile_s": 900,
+    "total_rows": 50120000,
+    "v": 1
+   },
+   {
+    "blocks": [
+     [
+      1796601600,
+      1796602500
+     ],
+     [
+      1796688000,
+      1796688900
+     ]
+    ],
+    "budget_rows": 1110000,
+    "est_rows": 1046000,
+    "fraction_bp": 208,
+    "method": "tiles",
+    "min_bp": 200,
+    "strata": [
+     3,
+     2
+    ],
+    "tile_s": 900,
+    "total_rows": 50120000,
+    "v": 1
+   },
+   {
+    "blocks": [],
+    "budget_rows": 1110000,
+    "est_rows": 1046000,
+    "fraction_bp": 208,
+    "method": "tiles",
+    "min_bp": 200,
+    "strata": [
+     14,
+     14
+    ],
+    "tile_s": 900,
+    "total_rows": 50120000,
+    "v": 1
+   },
+   {
+    "blocks": [
+     [
+      5,
+      5
+     ]
+    ],
+    "budget_rows": 1110000,
+    "est_rows": 1046000,
+    "fraction_bp": 208,
+    "method": "tiles",
+    "min_bp": 200,
+    "strata": [
+     14,
+     14
+    ],
+    "tile_s": 900,
+    "total_rows": 50120000,
+    "v": 1
+   },
+   {
+    "blocks": [
+     [
+      10,
+      20
+     ],
+     [
+      15,
+      30
+     ]
+    ],
+    "budget_rows": 1110000,
+    "est_rows": 1046000,
+    "fraction_bp": 208,
+    "method": "tiles",
+    "min_bp": 200,
+    "strata": [
+     14,
+     14
+    ],
+    "tile_s": 900,
+    "total_rows": 50120000,
+    "v": 1
+   },
+   {
+    "blocks": [
+     [
+      1796601600,
+      1796602500
+     ],
+     [
+      1796688000,
+      1796688900
+     ]
+    ],
+    "budget_rows": 1110000,
+    "est_rows": -1,
+    "fraction_bp": 208,
+    "method": "tiles",
+    "min_bp": 200,
+    "strata": [
+     14,
+     14
+    ],
+    "tile_s": 900,
+    "total_rows": 50120000,
+    "v": 1
+   },
+   {
+    "blocks": [
+     [
+      1796601600,
+      1796602500
+     ],
+     [
+      1796688000,
+      1796688900
+     ]
+    ],
+    "budget_rows": 1110000,
+    "est_rows": 1046000,
+    "fraction_bp": 208,
+    "method": "tiles",
+    "min_bp": 200,
+    "strata": [
+     14,
+     14
+    ],
+    "tile_s": 900,
+    "total_rows": "9",
+    "v": 1
+   },
+   {
+    "blocks": [
+     [
+      1796601600,
+      1796602500
+     ],
+     [
+      1796688000,
+      1796688900
+     ]
+    ],
+    "budget_rows": true,
+    "est_rows": 1046000,
+    "fraction_bp": 208,
+    "method": "tiles",
+    "min_bp": 200,
+    "strata": [
+     14,
+     14
+    ],
+    "tile_s": 900,
+    "total_rows": 50120000,
+    "v": 1
+   },
+   {
+    "blocks": [
+     [
+      1796601600,
+      1796602500
+     ],
+     [
+      1796688000,
+      1796688900
+     ]
+    ],
+    "budget_rows": 1110000,
+    "est_rows": 1046000,
+    "fraction_bp": 208,
+    "method": "tiles",
+    "min_bp": 200,
+    "strata": [
+     14,
+     14
+    ],
+    "tile_s": 900,
+    "total_rows": 50120000
+   },
+   {
+    "blocks": [
+     [
+      1796601600,
+      1796602500
+     ],
+     [
+      1796688000,
+      1796688900
+     ]
+    ],
+    "budget_rows": 1110000,
+    "est_rows": 1046000,
+    "fraction_bp": 208,
+    "method": "tiles",
+    "min_bp": 200,
+    "pushdown": true,
+    "strata": [
+     14,
+     14
+    ],
+    "tile_s": 900,
+    "total_rows": 50120000,
+    "v": 1
+   }
+  ],
+  "fmt_bp": [
+   [
+    100,
+    "1.0 %"
+   ],
+   [
+    199,
+    "1.9 %"
+   ],
+   [
+    200,
+    "2.0 %"
+   ],
+   [
+    208,
+    "2.0 %"
+   ],
+   [
+    1234,
+    "12.3 %"
+   ],
+   [
+    9999,
+    "99.9 %"
+   ],
+   [
+    10000,
+    "100.0 %"
+   ]
+  ],
+  "kql": "// baseline: sampled 2.0 % (time blocks)",
+  "line": "Baseline: sampled 2.0 % (time blocks of 15 min, 14 of 14 periods); scores compare with this sample.",
+  "ok": [
+   {
+    "blocks": [
+     [
+      1796601600,
+      1796602500
+     ],
+     [
+      1796688000,
+      1796688900
+     ]
+    ],
+    "budget_rows": 1110000,
+    "est_rows": 1046000,
+    "fraction_bp": 208,
+    "method": "tiles",
+    "min_bp": 200,
+    "strata": [
+     14,
+     14
+    ],
+    "tile_s": 900,
+    "total_rows": 50120000,
+    "v": 1
+   }
+  ]
+ },
  "string_order": [
   0,
   2,
@@ -9216,6 +9650,32 @@
     "-0x1.b089aca5c1cfdp+23",
     "0x1.efa831aea1c99p-28"
    ]
+  }
+ ],
+ "window_spl": [
+  {
+   "a": 100,
+   "b": 200,
+   "target": "`webprint_base` `webprint_web_terms` (TERM(203.0.113.*)) | `webprint_ir_web_body` | `webprint_target_ips` | where isnotnull(mvfilter(cidrmatch(\"203.0.113.0/24\", wp_ips))) | eval wp_w=if(match(f00, \"^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ]([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]+)?Z?$\"), strptime(substr(f00, 1, 10) . \" \" . substr(f00, 12, 8) . \" +0000\", \"%Y-%m-%d %H:%M:%S %z\"), null()) | where isnull(wp_w) OR (wp_w>=100 AND wp_w<200) OR NOT in(cat, \"afd\", \"waf\", \"apim\", \"app\", \"agw\", \"agwf\") `webprint_ir_tail`",
+   "web": "`webprint_base` `webprint_web_terms` | `webprint_ir_web_body` | eval wp_w=if(match(f00, \"^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ]([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]+)?Z?$\"), strptime(substr(f00, 1, 10) . \" \" . substr(f00, 12, 8) . \" +0000\", \"%Y-%m-%d %H:%M:%S %z\"), null()) | where isnull(wp_w) OR (wp_w>=100 AND wp_w<200) OR NOT in(cat, \"afd\", \"waf\", \"apim\", \"app\", \"agw\", \"agwf\") `webprint_ir_tail`",
+   "web_nocisa": "`webprint_base` `webprint_web_terms` | `webprint_ir_web_body_nocisa` | eval wp_w=if(match(f00, \"^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ]([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]+)?Z?$\"), strptime(substr(f00, 1, 10) . \" \" . substr(f00, 12, 8) . \" +0000\", \"%Y-%m-%d %H:%M:%S %z\"), null()) | where isnull(wp_w) OR (wp_w>=100 AND wp_w<200) OR NOT in(cat, \"afd\", \"waf\", \"apim\", \"app\", \"agw\", \"agwf\") `webprint_ir_tail_nocisa`",
+   "where": "eval wp_w=if(match(f00, \"^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ]([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]+)?Z?$\"), strptime(substr(f00, 1, 10) . \" \" . substr(f00, 12, 8) . \" +0000\", \"%Y-%m-%d %H:%M:%S %z\"), null()) | where isnull(wp_w) OR (wp_w>=100 AND wp_w<200) OR NOT in(cat, \"afd\", \"waf\", \"apim\", \"app\", \"agw\", \"agwf\")"
+  },
+  {
+   "a": 1796601600,
+   "b": 1796602500,
+   "target": "`webprint_base` `webprint_web_terms` (TERM(203.0.113.*)) | `webprint_ir_web_body` | `webprint_target_ips` | where isnotnull(mvfilter(cidrmatch(\"203.0.113.0/24\", wp_ips))) | eval wp_w=if(match(f00, \"^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ]([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]+)?Z?$\"), strptime(substr(f00, 1, 10) . \" \" . substr(f00, 12, 8) . \" +0000\", \"%Y-%m-%d %H:%M:%S %z\"), null()) | where isnull(wp_w) OR (wp_w>=1796601600 AND wp_w<1796602500) OR NOT in(cat, \"afd\", \"waf\", \"apim\", \"app\", \"agw\", \"agwf\") `webprint_ir_tail`",
+   "web": "`webprint_base` `webprint_web_terms` | `webprint_ir_web_body` | eval wp_w=if(match(f00, \"^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ]([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]+)?Z?$\"), strptime(substr(f00, 1, 10) . \" \" . substr(f00, 12, 8) . \" +0000\", \"%Y-%m-%d %H:%M:%S %z\"), null()) | where isnull(wp_w) OR (wp_w>=1796601600 AND wp_w<1796602500) OR NOT in(cat, \"afd\", \"waf\", \"apim\", \"app\", \"agw\", \"agwf\") `webprint_ir_tail`",
+   "web_nocisa": "`webprint_base` `webprint_web_terms` | `webprint_ir_web_body_nocisa` | eval wp_w=if(match(f00, \"^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ]([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]+)?Z?$\"), strptime(substr(f00, 1, 10) . \" \" . substr(f00, 12, 8) . \" +0000\", \"%Y-%m-%d %H:%M:%S %z\"), null()) | where isnull(wp_w) OR (wp_w>=1796601600 AND wp_w<1796602500) OR NOT in(cat, \"afd\", \"waf\", \"apim\", \"app\", \"agw\", \"agwf\") `webprint_ir_tail_nocisa`",
+   "where": "eval wp_w=if(match(f00, \"^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ]([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]+)?Z?$\"), strptime(substr(f00, 1, 10) . \" \" . substr(f00, 12, 8) . \" +0000\", \"%Y-%m-%d %H:%M:%S %z\"), null()) | where isnull(wp_w) OR (wp_w>=1796601600 AND wp_w<1796602500) OR NOT in(cat, \"afd\", \"waf\", \"apim\", \"app\", \"agw\", \"agwf\")"
+  },
+  {
+   "a": 0,
+   "b": 1,
+   "target": "`webprint_base` `webprint_web_terms` (TERM(203.0.113.*)) | `webprint_ir_web_body` | `webprint_target_ips` | where isnotnull(mvfilter(cidrmatch(\"203.0.113.0/24\", wp_ips))) | eval wp_w=if(match(f00, \"^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ]([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]+)?Z?$\"), strptime(substr(f00, 1, 10) . \" \" . substr(f00, 12, 8) . \" +0000\", \"%Y-%m-%d %H:%M:%S %z\"), null()) | where isnull(wp_w) OR (wp_w>=0 AND wp_w<1) OR NOT in(cat, \"afd\", \"waf\", \"apim\", \"app\", \"agw\", \"agwf\") `webprint_ir_tail`",
+   "web": "`webprint_base` `webprint_web_terms` | `webprint_ir_web_body` | eval wp_w=if(match(f00, \"^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ]([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]+)?Z?$\"), strptime(substr(f00, 1, 10) . \" \" . substr(f00, 12, 8) . \" +0000\", \"%Y-%m-%d %H:%M:%S %z\"), null()) | where isnull(wp_w) OR (wp_w>=0 AND wp_w<1) OR NOT in(cat, \"afd\", \"waf\", \"apim\", \"app\", \"agw\", \"agwf\") `webprint_ir_tail`",
+   "web_nocisa": "`webprint_base` `webprint_web_terms` | `webprint_ir_web_body_nocisa` | eval wp_w=if(match(f00, \"^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ]([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]+)?Z?$\"), strptime(substr(f00, 1, 10) . \" \" . substr(f00, 12, 8) . \" +0000\", \"%Y-%m-%d %H:%M:%S %z\"), null()) | where isnull(wp_w) OR (wp_w>=0 AND wp_w<1) OR NOT in(cat, \"afd\", \"waf\", \"apim\", \"app\", \"agw\", \"agwf\") `webprint_ir_tail_nocisa`",
+   "where": "eval wp_w=if(match(f00, \"^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ]([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]+)?Z?$\"), strptime(substr(f00, 1, 10) . \" \" . substr(f00, 12, 8) . \" +0000\", \"%Y-%m-%d %H:%M:%S %z\"), null()) | where isnull(wp_w) OR (wp_w>=0 AND wp_w<1) OR NOT in(cat, \"afd\", \"waf\", \"apim\", \"app\", \"agw\", \"agwf\")"
   }
  ]
 }

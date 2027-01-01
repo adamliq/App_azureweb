@@ -845,6 +845,11 @@ def build(report: Mapping, opts: Mapping | None = None) -> tuple[str, dict]:
     head.append(f"// run: {o['run']}; window: "
                 + (f"{ws} .. {we}" if ws else "unknown") + f"; lookback: {o['lookback']}; "
                 f"tables: {', '.join(o['tables'])}")
+    from .budget import kql_line
+    bl = kql_line((report.get("sampling") or {}).get("baseline")
+                  if isinstance(report.get("sampling"), Mapping) else None)
+    if bl:
+        head.append(bl)
     head.append(f"// queries: {nq}; High-fidelity IPs: {counts['hifi']}"
                 + (f" (+{st['hifi_over']} over --max-ips)" if st["hifi_over"] else "")
                 + f"; threat IPs: {counts['threats']}"

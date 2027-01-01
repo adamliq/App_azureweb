@@ -54,6 +54,8 @@ function args(argv) {
     else if (a === "--no-baseline") o.useBaseline = false;
     else if (a === "--target-ip") o.target.push(val());
     else if (a === "--live-window") o.liveWindow = val().split(",").map(Number);
+    else if (a === "--baseline-window") o.baselineWindow = val().split(";").map((w) => w.split(",").map(Number));
+    else if (a === "--baseline-sampling") o.baselineSampling = JSON.parse(val());
     else if (a === "--context-input") o.contextInput = val();
     else if (a === "--allowlist") o.allowlist.push(val());
     else if (a === "--ir-rewrite") { const v = val(), i = v.indexOf("="); o.rewrite.push([v.slice(0, i), v.slice(i + 1)]); }
@@ -102,7 +104,7 @@ async function main() {
   }
   const t0 = Date.now();
   const res = await runIr({ allowlist, contextInput, cfg, baseline: rd(baseline), live: rd(live), tuneApply: o.tuneApply,
-    learn: o.learn, detail: o.detail, liveWindow: o.liveWindow,
+    learn: o.learn, detail: o.detail, liveWindow: o.liveWindow, baselineWindow: o.baselineWindow || null, baselineSampling: o.baselineSampling || null,
     target: o.target.length ? o.target.join(",") : null, useBaseline: o.useBaseline });
   const ms = Date.now() - t0;
   const rep = canonical(res.report);

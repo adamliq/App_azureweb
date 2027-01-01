@@ -3,7 +3,7 @@
 // counted so far (rows, bytes, sessions) with engine/memmodel.js and the plan's estimate, and
 // stops the run before the tab would run out of memory. It never changes a value the run
 // computes: with or without it a run gives the same report bytes.
-import { estimate, verdict, fmtGB } from "./memmodel.js";
+import { estimate, estimateBaseline, verdict, fmtGB } from "./memmodel.js";
 
 /**
  * Thrown by the preflight (code "over_limit" | "over_budget") and the watchdog ("mem_watchdog").
@@ -25,6 +25,37 @@ export class MemoryGuardError extends Error {
 }
 
 export const WARN_AT = 0.85, ABORT_AT = 1.15, ABORT_ROWS = 1.25;
+/** a baseline build never runs past its budget (0.1.8 design 5.2): it stops at 1.00 */
+export const ABORT_AT_BASELINE = 1.0;
+
+/** {rows, fetch} of a baseline plan: the model rows of its blocks (web and extras) and the rows
+ * it fetches */
+export function baselinePlanRows(plan) {
+  if (!plan) return { rows: 0, fetch: 0 };
+  const rows = Number(plan.blockRows ?? plan.estRows) || 0;
+  const fetch = Math.max(rows, (Number(plan.fetchEstRows) || 0) + (Number(plan.extrasEstRows) || 0));
+  return { rows, fetch };
+}
+
+/** The preflight of a baseline plan (design 5.2): the refusal of the plan itself, then the
+ * baseline model; → {est, verdict}; throws MemoryGuardError */
+export function preflightBaseline(plan, ctx) {
+  const { rows, fetch } = baselinePlanRows(plan);
+  const est = estimateBaseline({ ...(ctx.base || {}), rows, fetchRows: fetch, concurrency: plan?.concurrency ?? 2 });
+  const v = verdict(est.peak, ctx.budget);
+  const base = { rows, liveRows: rows, estBytes: est.peak, budget: ctx.budget?.bytes ?? null, budgetSource: ctx.budget?.source ?? null,
+    fits: ctx.fits ?? null, verdict: v, window: plan?.window || null, kind: "baseline", stage: "plan" };
+  if (plan?.refused) {
+    const r = typeof plan.refused === "object" ? plan.refused : { code: "no_tile_fits" };
+    const err = new MemoryGuardError(r.text || "no time block of the window fits the row budget; shorten the window or lower the budget", { ...base, code: r.code || "no_tile_fits" });
+    err.detail.facts = r.facts || null;
+    throw err;
+  }
+  if (v === "block") {
+    throw new MemoryGuardError(`this baseline needs about ${fmtGB(est.peak)} of memory, more than the ${fmtGB(ctx.budget.bytes)} this tab can use`, { ...base, code: "over_budget" });
+  }
+  return { est, verdict: v };
+}
 // "override": run past the limit and the estimate (the watchdog still stops the run);
 // "sample": the live window is planned within a row budget (whole time blocks, disclosed as
 // report.sampling; PERFORMANCE.md "Memory guard"): the sampled plan is still checked here
@@ -73,7 +104,8 @@ export function preflight(plan, ctx) {
  * "override" it aborts only above the cage figure (`cage`).
  */
 export class Watchdog {
-  constructor({ budget, base = {}, plan = null, allow = null, cage = null, warn = null, onAbort = null, sub = null } = {}) {
+  constructor({ budget, base = {}, plan = null, allow = null, cage = null, warn = null, onAbort = null, sub = null, kind = null } = {}) {
+    this.kind = kind === "baseline" ? "baseline" : null;
     this.budget = budget;
     this.base = base;
     this.plan = plan;
@@ -91,13 +123,23 @@ export class Watchdog {
   /** the limit the projected peak is held to */
   get abortBytes() {
     if (this.allow === "override") return this.cage ?? this.budget.bytes * ABORT_AT;
-    return this.budget.bytes * ABORT_AT;
+    return this.budget.bytes * (this.kind === "baseline" ? ABORT_AT_BASELINE : ABORT_AT);
   }
 
   /** the projection of the final peak from the counts so far */
   project() {
     const c = this.c, p = this.plan;
     const bpr = c.rows > 0 && c.bytes > 0 ? c.bytes / c.rows : null;
+    if (this.kind === "baseline") {
+      // counters only (R24): rows fetched and parsed, the held bytes, the sessions after REDUCE
+      const { rows: planRowsB, fetch: planFetchB } = baselinePlanRows(p);
+      const ratio = this.ratio ?? 1;
+      const share = planFetchB > 0 && planRowsB > 0 ? Math.min(1, planRowsB / planFetchB) : 1;
+      const rows = c.final ? c.liveRows : Math.max(c.liveRows ?? 0, c.rows * share, planRowsB * ratio);
+      const fetchRows = c.final ? 0 : Math.max(c.rows, planFetchB * ratio);
+      return estimateBaseline({ ...this.base, rows, fetchRows, bytesPerRow: bpr, sessions: c.sessions, heldBytes: c.final ? 0 : c.held,
+        concurrency: p?.concurrency ?? 2 });
+    }
     const { live: planLive, fetch: planFetch } = planRows(p);
     // rows fetched so far are padded: the live rows are their share of the window
     const liveShare = planFetch > 0 && planLive > 0 ? Math.min(1, planLive / planFetch) : 1;
@@ -138,6 +180,8 @@ export class Watchdog {
     return est;
   }
 
+  /** bytes of fetched chunks held before parse (collect, baselines) */
+  held(bytes, stage = "fetch") { this.c.held = Math.max(0, bytes); return this.check(stage); }
   /** fetched (or read) rows and bytes so far */
   rows(n, bytes, stage = "fetch") { this.c.rows = Math.max(0, n); if (bytes !== undefined) this.c.bytes = Math.max(0, bytes); return this.check(stage); }
   /** records parsed (the live rows, pad rows dropped) */
