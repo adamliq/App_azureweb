@@ -769,7 +769,7 @@ def _strip(report: dict) -> set:
     t = (report.get("ips") or {}).get("totals")
     if isinstance(t, dict):
         t.pop("allowlisted", None)
-    for d in _artex_items(report):
+    for d in _artex_items(report) + _artex_rollups(report):
         d.pop("allowlisted", None)
     report.pop("allowlist", None)
     ti.discard(None)
@@ -790,15 +790,40 @@ def _artex_items(report: dict) -> list:
     return out
 
 
+def _artex_rollups(report: dict) -> list:
+    """The ips.rows[].artex and campaigns[].artex roll-ups (dicts)."""
+    out = []
+    for r in ((report.get("ips") or {}).get("rows") or ()):
+        if isinstance(r, dict) and isinstance(r.get("artex"), dict):
+            out.append(r["artex"])
+    for c in report.get("campaigns") or ():
+        if isinstance(c, dict) and isinstance(c.get("artex"), dict):
+            out.append(c["artex"])
+    return out
+
+
 def _artex_allow(report: dict, m: "Matcher") -> None:
     """The authorised-tester rule for the allow-list (design 0.1.7 7.3, R26): a worker ID, a
-    name token or a prefix seen only from allow-listed addresses is marked allowlisted: the
-    UI lists it under "authorised testing" ("matches an authorised tester entry; check it is
-    your test"). Marks stay leads; nothing else changes."""
+    name token or a prefix seen only from allow-listed addresses is marked allowlisted, and so
+    is the artex roll-up of an allow-listed address (ips.rows[].artex) and of a campaign whose
+    addresses are all allow-listed (campaigns[].artex): the UI moves them to "authorised
+    testing" ("matches an authorised tester entry; check it is your test"), like a
+    cisa_authorized hit, and leaves them out of the counts. The marks are reversible (a re-apply
+    strips them first). Marks stay leads; nothing else changes."""
     for d in _artex_items(report):
         ips = [ip for ip in d.get("ips") or () if isinstance(ip, str) and ip]
         if ips and all(m.find(ip) is not None for ip in ips):
             d["allowlisted"] = True
+    for r in ((report.get("ips") or {}).get("rows") or ()):
+        if (isinstance(r, dict) and isinstance(r.get("artex"), dict)
+                and isinstance(r.get("ip"), str) and m.find(r["ip"]) is not None):
+            r["artex"]["allowlisted"] = True
+    for c in report.get("campaigns") or ():
+        if not isinstance(c, dict) or not isinstance(c.get("artex"), dict):
+            continue
+        ips = [ip for ip in c.get("ips") or () if isinstance(ip, str) and ip]
+        if ips and all(m.find(ip) is not None for ip in ips):
+            c["artex"]["allowlisted"] = True
 
 
 def threat_list_digest(threat_ips: Iterable[str]) -> str:

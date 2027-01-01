@@ -7164,10 +7164,15 @@ browser):
 **Where** (before redaction; only IDs, task numbers and decoded loot names are kept): the
 decoded URL path and decoded query **values** of every web source (AFD, APIM, App Service, AGW;
 D2) and of the AFD / AGW WAF `requestUri`, never parameter names, never a pre-redacted query, and
-for password-like parameters only the class (R2); Defender `ProcessCommandLine`, `FolderPath`,
+for password-like parameters (the R2 list plus `pw`) only a redacting class (`secret_class`: the
+keyword and the shape of each part, `N`, `<hex8>` or `<a>`, so no letter of the value is kept),
+with any loot name of such a value dropped (its worker ID stays). A web value that fails the raw
+gate but holds a percent-encoded letter or `%25` is decoded (at most two rounds) and gated
+again, so `%61rtex_out` and `/tasks/7/%69314` are read as the KQL hunts (`url_decode`) read them; Defender `ProcessCommandLine`, `FolderPath`,
 `InitiatingProcessCommandLine`, `FileName`; Entra audit target display names and the
 `DisplayName` / `KeyDisplayName` / `KeyDescription` members of the parsed `newValue` (never key
-ids or hints, R4); Key Vault object names (hashed when `extras_hash_names` is on, R3); AKS object
+ids or hints, R4); Key Vault object names (hashed when `extras_hash_names` is on, R3: the hash
+and `secret_class`, never the name's letters); AKS object
 names and namespaces and the request path (31.7). User agents are not scanned: CISA and
 `agent_ua` cover UA claims (R28). A literal gate runs before any regex or cache lookup, and the
 memo is bounded (R39).
@@ -7182,7 +7187,18 @@ never become events (R24).
 another shown ID within +/- `worker_near` (50) first seen within one day from the same address or
 campaign 1; the same ID on more than one host or source within the run 1; a lifetime under
 `worker_lifetime_s` (1 day) 1, counted only when the run spans three times that, else
-`missing: short_run` (R23). Shown from `worker_show_min` (2). **Confidence**: a shown ID is a
+`missing: short_run` (R23); a decoded loot name 2 (0.1.7 review: a loot name is as specific as a
+keyword; not a strong-evidence item). Shown from `worker_show_min` (2) **and** only with an
+anchor of its own (`task_path`, `keyword`, `loot` or `multi_host`): `near_id` and
+`short_lifetime` describe relations and timing, and a scanner crawling a small `i<digits>`
+catalogue earns both on every ID; such IDs are counted in `suppressed.relation_only`.
+**Back tiers (review).** A back-tier row that a logged front tier forwarded (an `origin:` view of
+an App Service row with `via_agw` / `via_apim` / `via_afd`, or of an Application Gateway row with
+`via_afd`) is the same request as the front tier's row, with no request join. `MAcc` flags it
+with that front tier (`F_BACK` / `N_BACK`); when the front tier's kind is in the run, `build`
+drops the occurrence (no second source kind, no second host, no doubled count; counted in
+`suppressed.back_tier`). Without the front tier's logs the back-tier row is all there is and
+counts. A row from a trusted proxy (`via_proxy`) has no logged front tier and counts. **Confidence**: a shown ID is a
 `lead` ("worker-ID-like token; lead, not attribution"); `strong` needs `worker_strong_min` (2)
 of {the same ID on two hosts or sources within `worker_multi_host_s` (600 s), concurrent shown
 IDs on the same address or campaign, a full task path, a keyword}. **Namespace guard**: more than
@@ -7204,7 +7220,10 @@ persisted in baseline state (R6). Outputs: `report.artex` (`workers`, `workers_a
 `gaps: ["smb"]`, `caveats`, `config`, `truncated`), `ips.rows[].artex` (workers, strong, names,
 best) and `campaigns[].artex` (members plus extras joined by address). None of it enters the
 campaign key, membership, kill chain, `agentic`, a score or a label. `allowlist.apply` marks
-allow-listed entries.
+allow-listed entries (`allowlisted: true`) and the roll-ups of allow-listed addresses and of
+campaigns whose addresses are all allow-listed; the view model moves them to "authorised
+testing" with the authorised note (like `cisa_authorized`) and out of the counts; a re-apply
+strips the marks first.
 
 ### 31.7 ARTEX self-naming (item 10) and the marks-only sources
 

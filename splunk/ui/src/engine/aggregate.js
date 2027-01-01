@@ -37,6 +37,8 @@ const B_STATIC = FLAG_BIT.static, B_SECRET = FLAG_BIT.secret, B_LOGIN = FLAG_BIT
 const B_SCRIPT = FLAG_BIT.script, B_XFF = FLAG_BIT.xff_spoof, B_DIRECT = FLAG_BIT.direct;
 const B_SNI = FLAG_BIT.sni_mismatch, B_SCANNER = FLAG_BIT.known_scanner, B_WAF_ONLY = FLAG_BIT.waf_only;
 const PAYLOADS = PAYLOAD_KINDS.map((k) => [FLAG_BIT[`payload:${k}`], k]);
+// the logged front tier of a forwarded back-tier row (marks, review F2), first match wins
+const VIA_FRONT = [[FLAG_BIT.via_agw, "agw"], [FLAG_BIT.via_apim, "apim"], [FLAG_BIT.via_afd, "afd"]];
 let PAYLOAD_MASK_ = 0;
 for (const [b] of PAYLOADS) PAYLOAD_MASK_ |= b;
 const READ_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
@@ -620,8 +622,10 @@ export class SessionAcc {
       let mk = this.mk;
       if (mk === null) mk = this.mk = new MAcc(this.cfg.marks_ids_max);
       const w0 = r.waf;
+      let back = "";
+      if (this.kind === "origin") for (const [b, k] of VIA_FRONT) if (f & b) { back = k; break; }
       mk.add(r.marks, ts, r.category, r.host,
-        !!(f & PAYLOAD_MASK_) || (!!w0 && w0.matched && w0.groups.some((g) => ATTACK_GROUPS.has(g))));
+        !!(f & PAYLOAD_MASK_) || (!!w0 && w0.matched && w0.groups.some((g) => ATTACK_GROUPS.has(g))), back);
     }
     const st = f & B_STATIC;
     const route = r.route, host = r.host, method = r.method;

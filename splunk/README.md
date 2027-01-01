@@ -388,7 +388,8 @@ IR search time on the docker estate (PERFORMANCE.md, "CISA ARTEX indicators").
   coverage* gives the join rate, the WAF mode mix ("Detection: matches were not blocked") and the
   whole-seconds note; a Detection-mode match is never counted as a block.
 * **Workers** (tab after Campaigns): ARTEX-style worker IDs, loot names and self-naming tokens,
-  each a *lead* or *strong lead* with its reasons, and never attribution; Investigate takes
+  each a *lead* or *strong lead* with its reasons, and never attribution; an address on the IP
+  allow-list or in `cisa_authorized` moves its marks to *Authorised testing*; Investigate takes
   `worker:i314` and `name:artex_drop`. The ARTEX marks sit next to the CISA indicators, which are
   rule-based and can raise a score; marks never do.
 * **AKS audit and DNS query logs** are marks-only sources and are **off by default**: *Settings >
@@ -403,6 +404,12 @@ IR search time on the docker estate (PERFORMANCE.md, "CISA ARTEX indicators").
   the look-back and table choice are remembered.
 * The **second demo** (Data tab, *Run the AGW + ARTEX demo*) shows all of it on a synthetic
   Application Gateway estate.
+* Sources: Renzon Cruz, "ARTEX workers leave their ID on your machines" (24 Dec 2026) and
+  "ARTEX leaves its name in your logs" (25 Dec 2026); Wiz, "Inside Agentic Offensive Frameworks:
+  Intent IDs" (25 Nov 2026). The code, patterns and queries are webprint's own; nothing is
+  copied. The research dataset AIR-DS-2026-001 by Renzon Cruz (Hugging Face
+  `r3nzsec/air-ds-2026-001-artex-mizan-chain`, CC BY-NC 4.0, gated) is an external evaluation
+  source you obtain yourself (`webprint eval-dataset`); nothing from it is in this package.
 
 ![The Workers view on the AGW + ARTEX demo](app/screenshot-workers.png)
 

@@ -64,8 +64,14 @@ class MAcc:
         self.over = 0
         self.cap = cap
 
-    def add(self, marks: str, ts: float, cat: str, host: str, attack: bool) -> None:
+    def add(self, marks: str, ts: float, cat: str, host: str, attack: bool,
+            back: str = "") -> None:
+        """`back`: the front tier ("afd", "apim", "agw") that forwarded this back-tier row (an
+        origin: view of an App Service or Application Gateway row), "" otherwise: the front
+        tier's own row is the same request (review F2)."""
         d = _parse(marks)
+        fb = M.F_BACK.get(back, 0)
+        nb = M.N_BACK.get(back, 0)
         bit = M.SRC_BIT.get("web:" + cat, 0)
         ws = self.w
         for wid, (t, kw) in d["w"].items():
@@ -80,7 +86,8 @@ class MAcc:
                 e[1] = ts
             if ts > e[2]:
                 e[2] = ts
-            e[3] |= (M.F_TASK if t else 0) | (M.F_KW if kw else 0) | (M.F_ATTACK if attack else 0)
+            e[3] |= ((M.F_TASK if t else 0) | (M.F_KW if kw else 0)
+                     | (M.F_ATTACK if attack else 0) | fb)
             if t and not e[4]:
                 e[4] = t
             e[5] |= bit
@@ -113,6 +120,7 @@ class MAcc:
             e[3] |= bit
             if attack:
                 e[4] |= M.N_ATTACK
+            e[4] |= nb
             if not lit:
                 e[4] |= M.N_WITHHELD
             elif lit not in e[5] and len(e[5]) < LIT_MAX:
@@ -415,7 +423,8 @@ def _round(x: float) -> float:
 
 def empty_block(cfg, sources: dict) -> dict:
     return {"version": ARTEX_VERSION, "config": config_echo(cfg), "workers": [], "loot": [],
-            "suppressed": {"app_namespace": 0, "not_attack_like": 0, "authorized": 0},
+            "suppressed": {"app_namespace": 0, "not_attack_like": 0, "authorized": 0,
+                           "relation_only": 0, "back_tier": 0},
             "names": {"tokens": [], "by_ip": {}, "authorized": [], "benign": [],
                       "caveat": M.CAVEAT},
             "generic": [], "layout": [], "sources": sources, "gaps": list(M.GAPS),
@@ -453,6 +462,16 @@ def build(part: PartAcc, x: XMarks | None, cfg, *, window, member_of: dict, sour
     def authorized(ip: str, ts: float) -> bool:
         return bool(auth) and bool(ip) and auth(ip, "", "", ts)
 
+    # ---- back-tier rows (review F2): a forwarded row of an origin: view is the same request
+    # as its front tier's row; with a front tier of another kind in the run it is not counted
+    # again (no second source, no second host, no doubled count)
+    web_in = {k for k, n in ((sources or {}).get("web") or {}).items() if n}
+    fb_on = sum(M.F_BACK[k] for k in M.FRONT_KINDS if k in web_in)
+    nb_on = sum(M.N_BACK[k] for k in M.FRONT_KINDS if k in web_in)
+    back_sids: set = set()
+    back_ids: set = set()
+    back_n = 0
+
     # ---- worker candidates: web occurrences
     cand: dict = {}
 
@@ -479,6 +498,11 @@ def build(part: PartAcc, x: XMarks | None, cfg, *, window, member_of: dict, sour
         c["sight"].append((kind_key, first))
 
     for (wid, ent, sid, n, first, last, flags, task, mask, hosts) in part.occ:
+        if flags & fb_on:
+            back_sids.add(sid)
+            back_ids.add(wid)
+            back_n += 1
+            continue
         c = c_of(wid)
         c["web"] = True
         _push(c["ents"], ent, 64)
@@ -486,7 +510,7 @@ def build(part: PartAcc, x: XMarks | None, cfg, *, window, member_of: dict, sour
             seen(c, first, last, n, flags, task, mask, (h,) if h else (), _addr(ent),
                  member_of.get(sid), ("web", h))
     for (wid, lh, lp, n, ent, sid) in part.loot:
-        if wid in cand:
+        if wid in cand and sid not in back_sids:
             for y in cand[wid]["loot"]:
                 if y["host"] == lh and y["path"] == lp:
                     y["n"] += n
@@ -535,7 +559,7 @@ def build(part: PartAcc, x: XMarks | None, cfg, *, window, member_of: dict, sour
         for dv in e[3]:
             _push(c["hosts"], dv)
     # ---- not attack-like (R22): IDs seen only on ordinary requests
-    not_attack = sum(1 for wid in part.idips if wid not in cand)
+    not_attack = sum(1 for wid in part.idips if wid not in cand and wid not in back_ids)
     # ---- score
     near, within = cfg.worker_near, cfg.worker_first_within_s
     live = {w: c for w, c in cand.items() if w not in ns_sup}
@@ -555,6 +579,11 @@ def build(part: PartAcc, x: XMarks | None, cfg, *, window, member_of: dict, sour
         if c["flags"] & M.F_KW:
             score += 2
             reasons.append("keyword")
+        if c["flags"] & M.F_LOOT:
+            # a decoded loot name i<id>_<host>__<path> is as specific as a keyword nearby
+            # (review F1); it is not a strong-evidence item
+            score += 2
+            reasons.append("loot")
         num = int(w[1:])
         peers = set()
         for k in ["i:" + ip for ip in c["ips"]] + ["c:" + cp for cp in c["camps"]]:
@@ -587,7 +616,14 @@ def build(part: PartAcc, x: XMarks | None, cfg, *, window, member_of: dict, sour
             score += 1
             reasons.append("short_lifetime")
         rows.append((w, c, score, reasons, missing, multi_host, peers))
-    shown = {w for w, c, s, *_ in rows if s >= cfg.worker_show_min}
+    # a worker is shown only with an anchor of its own (review F4): near_id and short_lifetime
+    # describe relations and timing, not the token, and a scanner crawling a small i<digits>
+    # catalogue earns both on every ID
+    anchor = ("task_path", "keyword", "loot", "multi_host")
+    relation_only = sum(1 for w, c, s, r, *_ in rows
+                        if s >= cfg.worker_show_min and not any(a in r for a in anchor))
+    shown = {w for w, c, s, r, *_ in rows
+             if s >= cfg.worker_show_min and any(a in r for a in anchor)}
     workers = []
     for w, c, score, reasons, missing, multi_host, peers in rows:
         if w not in shown:
@@ -612,7 +648,8 @@ def build(part: PartAcc, x: XMarks | None, cfg, *, window, member_of: dict, sour
         out["truncated"] = len(workers) - cfg.marks_report_max
         workers = workers[:cfg.marks_report_max]
     out["suppressed"] = {"app_namespace": len(ns_sup), "not_attack_like": not_attack,
-                         "authorized": sum(1 for r in workers if r["authorized"])}
+                         "authorized": sum(1 for r in workers if r["authorized"]),
+                         "relation_only": relation_only, "back_tier": back_n}
     out["workers"] = [r for r in workers if not r["authorized"]]
     out["workers_authorized"] = [r for r in workers if r["authorized"]]
     out["loot"] = [{"id": r["id"], **y} for r in workers for y in r["loot"]][:64]
@@ -690,6 +727,9 @@ def build(part: PartAcc, x: XMarks | None, cfg, *, window, member_of: dict, sour
             ip_workers_web.setdefault(ip, set()).update(
                 k for k in r["sources"] if k.startswith("web:"))
     for (cls, ent, sid, n, first, last, mask, flags, lits) in part.names:
+        if flags & nb_on:
+            out["suppressed"]["back_tier"] += 1
+            continue
         name_seen(cls, lits, n, first, last, mask, bool(flags & M.N_ATTACK), _addr(ent),
                   member_of.get(sid))
     for (src, ts, ip, actor, dev, mk) in x.stream:
@@ -811,7 +851,7 @@ def constants() -> dict:
     return {
         "version": ARTEX_VERSION, "marks_version": M.MARKS_VERSION,
         "re": {"worker": M.WORKER_SRC, "task": M.TASK_SRC, "loot": M.LOOT_SRC,
-               "name": M.NAME_SRC, "sql": M.SQL_SRC, "gate": M.GATE_SRC,
+               "name": M.NAME_SRC, "sql": M.SQL_SRC, "gate": M.GATE_SRC, "pct": M.PCT_SRC,
                "spl_gate": M.SPL_GATE_SRC, "chunk": M.CHUNK_SRC, "prefix": M.PREFIX_SRC,
                "secret_param": M.SECRET_PARAM_SRC},
         "excluded_ids": list(M.EXCLUDED_IDS), "keywords": list(M.KEYWORDS),
@@ -860,6 +900,13 @@ WEB_CASES = (
     ("/f.ashx", "q=C%3A%5CWindows%5CTemp%5Ci329%5Cartex_relay.log", False, False),
     ("/a%252Fi314", "", False, False),
     ("/x", "state=xY9_artx_k2LmQ0pZ7aa&token=artx_3f9a1c2e", False, False),
+    ("/a", "x=%61rtex_out&y=%2561rtx_dbg", False, False),
+    ("/tasks/7/%69314", "id=%69322%2Fx", False, False),
+    ("/login", "password=pentest_hunter&pwd=artx_letmein_now&api_key=artex_sk9f8e7d6c", False,
+     False),
+    ("/a", "password=i314_web01__zzsecret1&pw=pentest_summer2026&q=i322_web01__C__x.txt", False,
+     False),
+    ("/a%2", "q=%zz%61", False, False),
 )
 LOOT_CASES = ("C__Users_bob__x.txt", "C__Users__alice__OneDrive - Contoso__x.docx",
               "Users__alice__Library__a.txt", "home__bob__.ssh__id", "D__data__a@b.example",
@@ -878,6 +925,9 @@ def vectors() -> dict:
            "class": [[t, M.name_class(t)] for t in ("artx_3f9a1c2e", "artex_drop_12",
                                                      "pentest-2026-q4", "artex", "artx_12345678",
                                                      "artex-relay-db", "artx_3F9A1C2E")],
+           "secret_class": [[t, M.secret_class(t)] for t in (
+               "artx_3f9a1c2e", "artex_drop_12", "pentest-2026-q4", "artex", "artx_letmein_now",
+               "artex_sk9f8e7d6c", "pentest-hijack-check")],
            "prefix": [[t, M.odd_prefix(t)] for t in ("zqvault_keys", "users_x", "artex-relay",
                                                       "abc_x", "averyveryverylongprefix_x",
                                                       "Zqvault-Keys", "")],

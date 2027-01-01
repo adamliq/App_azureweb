@@ -99,7 +99,12 @@ from the engine and should not be edited.
      text: leads, never attribution, never a score, and their absence means nothing. A
      `pentest` token from an address in `cisa_authorized` or the IP allow-list is listed under
      authorised testing. Investigate takes `worker:` and `name:` queries. *KQL for these workers*
-     downloads hunting queries.
+     downloads hunting queries for the workers the view lists. Sources: Renzon Cruz, "ARTEX
+     workers leave their ID on your machines" (24 Dec 2026) and "ARTEX leaves its name in your
+     logs" (25 Dec 2026); Wiz, "Inside Agentic Offensive Frameworks: Intent IDs" (25 Nov 2026);
+     the code and queries are webprint's own. The research dataset AIR-DS-2026-001 by Renzon Cruz
+     (Hugging Face r3nzsec/air-ds-2026-001-artex-mizan-chain, CC BY-NC 4.0) is an external
+     evaluation source you obtain yourself; nothing from it is in this app.
    * **Graph**: clients, sessions, routes, hosts, campaigns and clusters as a network.
    * **CISA ARTEX indicators**: the app also matches every record against the indicators of
      CISA's Sigma rule 261455 for the ARTEX framework (TLP:CLEAR: addresses, domains, hashes,

@@ -483,3 +483,54 @@ def test_older_default_categories_read_agw():
     assert Config.from_dict({"categories": ["afd", "waf", "apim", "app"]}).categories[-2:] == \
         ["agw", "agwf"]
     assert Config.from_dict({"categories": ["afd", "waf"]}).categories == ["afd", "waf"]
+
+
+def test_gateway_and_app_service_rows_of_one_request_are_one_source(tmp_path):
+    """Review F2: with agw_subnets, the App Service row of a request the gateway forwarded is
+    the gateway row's twin (no request join): its marks never make a second source, a second
+    host or a doubled count."""
+    import datetime
+    from webprint.engine import State, aggs_from_paths, detect
+    base = json.loads((FIX / "la.jsonl").read_text().splitlines()[0])
+
+    def run(with_app: bool) -> dict:
+        recs = []
+        for k in range(20):
+            ts = datetime.datetime(2026, 11, 14, 20, 0, 10 + k * 2, tzinfo=datetime.timezone.utc)
+            iso = ts.strftime("%Y-%m-%dT%H:%M:%SZ")
+            q = "ref=1%27%20UNION%20SELECT%20name%20FROM%20artx_3f9a1c2e_i314--&n=" + str(k)
+            a = dict(base)
+            a.update(TimeGenerated=iso, RequestUri="/Track.aspx", RequestQuery=q,
+                     OriginalRequestUriWithArgs="/Track.aspx?" + q, TransactionId="%032x" % (k + 1),
+                     ClientIp="203.0.113.77")
+            recs.append(a)
+            if with_app:
+                recs.append({"time": iso, "category": "AppServiceHTTPLogs",
+                             "resourceId": "/SUBSCRIPTIONS/00000000-0000-0000-0000-000000000017/"
+                                           "RESOURCEGROUPS/RG/PROVIDERS/MICROSOFT.WEB/SITES/portal",
+                             "operationName": "Microsoft.Web/sites/AppServiceHTTPLogs/Write",
+                             "properties": {"CIp": "10.0.9.5", "CsHost": "portal-prod.azurewebsites.net",
+                                            "CsMethod": "GET", "CsUriStem": "/Track.aspx",
+                                            "CsUriQuery": q, "ScStatus": 200, "SPort": "443",
+                                            "TimeTaken": 40, "UserAgent": "curl/8.0",
+                                            "ComputerName": "RD0"}})
+        d = tmp_path / ("app" if with_app else "agw")
+        d.mkdir()
+        p = d / "in.jsonl"
+        p.write_text("\n".join(json.dumps(r) for r in recs) + "\n")
+        cfg = Config.from_dict({"spill_dir": str(d / "s"), "workers": 1,
+                                "agw_subnets": ["10.0.9.0/24"]})
+        st = State.cold(cfg)
+        st.store.block_cells = st.cfg.score_block_cells
+        with aggs_from_paths([str(p)], st.cfg) as runp:
+            return detect(runp, st, learn=False, detail=True, detail_out=d / "r.jsonl",
+                          pattern_readonly=True)["artex"]
+
+    a, b = run(False), run(True)
+    ta, tb = a["names"]["tokens"][0], b["names"]["tokens"][0]
+    assert tb["sources"] == ta["sources"] == ["web:agw"] and tb["count"] == ta["count"] == 20
+    assert "cross_source" not in tb["because"]
+    wa = {w["id"]: w for w in a["workers"]}["i314"]
+    wb = {w["id"]: w for w in b["workers"]}["i314"]
+    assert (wb["score"], wb["conf"], wb["requests"]) == (wa["score"], wa["conf"], wa["requests"])
+    assert "multi_host" not in wb["reasons"] and b["suppressed"]["back_tier"] >= 1

@@ -40,9 +40,10 @@ export async function downloadKql(api, toast, opts) {
 
 /**
  * The export group: what (fixed by `what` when given), tables, lookback and the Download button.
- * compact: one row without the note (the Workers view and High fidelity).
+ * compact: one row without the note (the Workers view and High fidelity). filter: the Workers
+ * view's {campaign, ip} (page memory only; passed to the model, never stored).
  */
-export function KqlExport({ what = null, label = "KQL hunting queries (.kql)", compact = false, testid = "kql-export" }) {
+export function KqlExport({ what = null, label = "KQL hunting queries (.kql)", compact = false, testid = "kql-export", filter = null }) {
   const { api, run, toast } = useContext(Ctx);
   const [d, setD] = useState(kqlDefaults);
   const [w, setW] = useState(what || "all");
@@ -51,7 +52,9 @@ export function KqlExport({ what = null, label = "KQL hunting queries (.kql)", c
   const pick = (k, v) => setD(setKqlDefaults({ ...d, [k]: v }));
   const go = async () => {
     setBusy(true);
-    try { await downloadKql(api, toast, { what: what || w, tables: d.tables, lookback: d.lookback }); } finally { setBusy(false); }
+    // filter: the Workers view's {campaign, ip}, so the file holds only the worker IDs listed there
+    const f = filter && (filter.campaign || filter.ip) ? { campaign: filter.campaign || null, ip: filter.ip || null } : {};
+    try { await downloadKql(api, toast, { what: what || w, tables: d.tables, lookback: d.lookback, ...f }); } finally { setBusy(false); }
   };
   return (
     <div class="wp-kql" role="group" aria-label="KQL hunting queries" data-testid={testid}>

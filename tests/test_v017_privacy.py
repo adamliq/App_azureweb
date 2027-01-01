@@ -27,7 +27,8 @@ def _planted() -> list[dict]:
     rid = ("/SUBSCRIPTIONS/00000000-0000-0000-0000-000000000017/RESOURCEGROUPS/RG/PROVIDERS/"
            "MICROSOFT.NETWORK/APPLICATIONGATEWAYS/AGW-CONTOSO-PROD")
     tx = "c0ffee00c0ffee00c0ffee00c0ffee01"
-    q = "password=zzcanarypw1&q=zzcanaryqv1&x=i314"
+    q = ("password=zzcanarypw1&q=zzcanaryqv1&x=i314&pwd=i322_web01__zzcanarypwloot"
+         "&token=artex_zzcanarytokname&pw=pentest_zzcanarypwname")
     return [
         {"TimeGenerated": T, "Type": "AGWAccessLogs", "_ResourceId": rid, "ClientIp": AGENT,
          "HttpMethod": "GET", "RequestUri": "/files/t.ashx", "RequestQuery": q,

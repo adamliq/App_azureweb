@@ -34,8 +34,8 @@
     "strong": 2,
     "workers": [
      "i314",
-     "i329",
-     "i322"
+     "i322",
+     "i329"
     ]
    }
   },
@@ -221,7 +221,9 @@
    "suppressed": {
     "app_namespace": 0,
     "authorized": 0,
-    "not_attack_like": 1
+    "back_tier": 0,
+    "not_attack_like": 1,
+    "relation_only": 0
    },
    "truncated": 0,
    "version": 1,
@@ -271,41 +273,6 @@
      "campaigns": [
       "C1"
      ],
-     "conf": "lead",
-     "evidence": [
-      "keyword"
-     ],
-     "first": 1794689060.0,
-     "hosts": [
-      "portal.contoso.test"
-     ],
-     "id": "i329",
-     "ips": [
-      "203.0.113.77"
-     ],
-     "keyword": true,
-     "last": 1794689060.0,
-     "loot": [],
-     "missing": [
-      "short_run"
-     ],
-     "reasons": [
-      "keyword",
-      "near_id"
-     ],
-     "requests": 1,
-     "score": 3,
-     "sources": [
-      "web:agw"
-     ],
-     "task": "",
-     "wording": "worker-ID-like token; lead, not attribution"
-    },
-    {
-     "authorized": null,
-     "campaigns": [
-      "C1"
-     ],
      "conf": "strong",
      "evidence": [
       "multi_host",
@@ -333,14 +300,50 @@
       "short_run"
      ],
      "reasons": [
+      "loot",
       "near_id",
       "multi_host"
      ],
      "requests": 1,
-     "score": 2,
+     "score": 4,
      "sources": [
       "web:agw",
       "mde_proc"
+     ],
+     "task": "",
+     "wording": "worker-ID-like token; lead, not attribution"
+    },
+    {
+     "authorized": null,
+     "campaigns": [
+      "C1"
+     ],
+     "conf": "lead",
+     "evidence": [
+      "keyword"
+     ],
+     "first": 1794689060.0,
+     "hosts": [
+      "portal.contoso.test"
+     ],
+     "id": "i329",
+     "ips": [
+      "203.0.113.77"
+     ],
+     "keyword": true,
+     "last": 1794689060.0,
+     "loot": [],
+     "missing": [
+      "short_run"
+     ],
+     "reasons": [
+      "keyword",
+      "near_id"
+     ],
+     "requests": 1,
+     "score": 3,
+     "sources": [
+      "web:agw"
      ],
      "task": "",
      "wording": "worker-ID-like token; lead, not attribution"
@@ -1314,6 +1317,36 @@
    ]
   ]
  ],
+ "secret_class": [
+  [
+   "artx_3f9a1c2e",
+   "artx_<hex8>"
+  ],
+  [
+   "artex_drop_12",
+   "artex_<a>_N"
+  ],
+  [
+   "pentest-2026-q4",
+   "pentest-N-<a>"
+  ],
+  [
+   "artex",
+   "artex"
+  ],
+  [
+   "artx_letmein_now",
+   "artx_<a>_<a>"
+  ],
+  [
+   "artex_sk9f8e7d6c",
+   "artex_<a>"
+  ],
+  [
+   "pentest-hijack-check",
+   "pentest-<a>-<a>"
+  ]
+ ],
  "web": [
   [
    [
@@ -1331,7 +1364,7 @@
     false,
     false
    ],
-   "n:~pentest_summer;w:i314"
+   "n:~pentest_<a>;w:i314"
   ],
   [
    [
@@ -1349,7 +1382,7 @@
     false,
     false
    ],
-   ""
+   "w:i314"
   ],
   [
    [
@@ -1395,6 +1428,51 @@
     false
    ],
    "n:~artx_<hex8>"
+  ],
+  [
+   [
+    "/a",
+    "x=%61rtex_out&y=%2561rtx_dbg",
+    false,
+    false
+   ],
+   "n:artex_out;n:artx_dbg"
+  ],
+  [
+   [
+    "/tasks/7/%69314",
+    "id=%69322%2Fx",
+    false,
+    false
+   ],
+   "w:i314!t7;w:i322"
+  ],
+  [
+   [
+    "/login",
+    "password=pentest_hunter&pwd=artx_letmein_now&api_key=artex_sk9f8e7d6c",
+    false,
+    false
+   ],
+   "n:~artex_<a>;n:~artx_<a>_<a>;n:~pentest_<a>"
+  ],
+  [
+   [
+    "/a",
+    "password=i314_web01__zzsecret1&pw=pentest_summer2026&q=i322_web01__C__x.txt",
+    false,
+    false
+   ],
+   "l:i322|web01|C:\\x.txt;n:~pentest_<a>;w:i314;w:i322"
+  ],
+  [
+   [
+    "/a%2",
+    "q=%zz%61",
+    false,
+    false
+   ],
+   ""
   ]
  ]
 }

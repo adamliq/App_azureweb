@@ -16,7 +16,7 @@ const T = TABLES.marks;
 const RE = T.re;
 export const MARKS_VERSION = T.marks_version;
 export const WORKER_SRC = RE.worker, TASK_SRC = RE.task, LOOT_SRC = RE.loot, NAME_SRC = RE.name;
-export const SQL_SRC = RE.sql, GATE_SRC = RE.gate, SPL_GATE_SRC = RE.spl_gate;
+export const SQL_SRC = RE.sql, GATE_SRC = RE.gate, SPL_GATE_SRC = RE.spl_gate, PCT_SRC = RE.pct;
 export const CHUNK_SRC = RE.chunk, PREFIX_SRC = RE.prefix, SECRET_PARAM_SRC = RE.secret_param;
 export const EXCLUDED_IDS = T.excluded_ids;
 export const KEYWORDS = T.keywords;
@@ -36,6 +36,10 @@ export const GAPS = T.gaps;
 // MAcc worker flags / name flags (marks.py)
 export const F_TASK = 1, F_KW = 2, F_ATTACK = 4, F_LOOT = 8;
 export const N_ATTACK = 1, N_WITHHELD = 2;
+// back-tier rows (marks.py, review F2): the flag names the front tier that forwarded the row
+export const FRONT_KINDS = ["afd", "apim", "agw"];
+export const F_BACK = { afd: 16, apim: 32, agw: 64 };
+export const N_BACK = { afd: 4, apim: 8, agw: 16 };
 
 const RE_WORKER = pyre(WORKER_SRC, "", "g");
 const RE_TASK = pyre(TASK_SRC, "", "g");
@@ -43,6 +47,7 @@ const RE_LOOT = pyre(LOOT_SRC, "", "g");
 const RE_NAME = pyre(NAME_SRC, "", "g");
 const RE_SQL = pyre(SQL_SRC, "", "g");
 const RE_GATE = pyre(GATE_SRC);
+const RE_PCT = pyre(PCT_SRC);
 const RE_SPL_GATE = pyre(SPL_GATE_SRC);
 const RE_CHUNK = pyre(CHUNK_SRC, "", "g");
 const RE_PREFIX = pyre(`^(?:${PREFIX_SRC})`);
@@ -106,6 +111,19 @@ export function nameClass(tok) {
     else if (RE_ALLDIGITS.test(p)) out.push("N");
     else if (p.length === 8 && RE_HEX8.test(p)) out.push("<hex8>");
     else out.push(p.replace(RE_DIGITS_G, "N"));
+  }
+  return out.join("");
+}
+
+/** marks.secret_class: the keyword, then each part as N, <hex8> or <a> (no letter kept) */
+export function secretClass(tok) {
+  const parts = tok.split(/([_-])/);
+  const out = [parts[0]];
+  for (const p of parts.slice(1)) {
+    if (p === "_" || p === "-" || !p) out.push(p);
+    else if (RE_ALLDIGITS.test(p)) out.push("N");
+    else if (p.length === 8 && RE_HEX8.test(p)) out.push("<hex8>");
+    else out.push("<a>");
   }
   return out.join("");
 }
@@ -256,12 +274,15 @@ function fold(res, workers, loots, names, withhold, stats) {
     const o = workers.get(wid);
     workers.set(wid, [o ? (o[0] || t) : t, kw || (o ? o[1] : false)]);
   }
-  for (const x of ls) {
-    if (!loots.some((y) => y[0] === x[0] && y[1] === x[1] && y[2] === x[2])) loots.push(x);
+  // a loot name in a password-like value is dropped (its worker ID stays)
+  if (!withhold) {
+    for (const x of ls) {
+      if (!loots.some((y) => y[0] === x[0] && y[1] === x[1] && y[2] === x[2])) loots.push(x);
+    }
   }
-  for (const [lit, cls] of ns) {
+  for (const [lit] of ns) {
     if (withhold) {
-      names.set("~" + cls, 1);
+      names.set("~" + secretClass(lit), 1);
       inc(stats, "marks_literal_withheld");
     } else names.set(lit, 1);
   }
@@ -270,22 +291,28 @@ function fold(res, workers, loots, names, withhold, stats) {
 /** marks.web_marks: the marks of one web request */
 export function webMarks(path, rawq, preRedacted, sqli, stats = null, excl = null) {
   const q = rawq && rawq !== "-" && !preRedacted ? rawq : "";
-  const gp = gate(path);
-  if (!gp && !(q && (sqli || gate(q)))) return "";
+  const gp = gate(path) || (path.includes("%") && RE_PCT.test(path) && gate(final(path, false)));
+  const gq = !!q && (gate(q) || (q.includes("%") && RE_PCT.test(q)));
+  if (!gp && !(q && (sqli || gq))) return "";
   const workers = new Map(), loots = [], names = new Map(), sql = [];
   if (gp) {
     const p = path.includes("%") ? final(path, false) : path;
     fold(scan(p), workers, loots, names, false, stats);
   }
-  if (q && gate(q)) {
+  if (gq) {
     for (const part of q.split("&").slice(0, QUERY_PAIRS_MAX)) {
       if (!part) continue;
       const eq = part.indexOf("=");
       if (eq < 0) continue;
       const v = part.slice(eq + 1);
-      if (!v || !gate(v)) continue;
+      if (!v) continue;
+      let dv;
+      if (gate(v)) dv = final(v, true);
+      else if (v.includes("%") && RE_PCT.test(v)) {
+        dv = final(v, true);
+        if (!gate(dv)) continue;
+      } else continue;
       const k = asciiLower(final(part.slice(0, eq), true));
-      const dv = final(v, true);
       fold(scan(dv), workers, loots, names, RE_SECRET.test(k), stats);
     }
   }
@@ -378,7 +405,7 @@ export function hashNames(marks, hashfn) {
   for (let e of marks.split(";")) {
     if (e.startsWith("n:") && !e.startsWith("n:~") && !e.startsWith("n:#")) {
       const lit = e.slice(2);
-      e = "n:#" + hashfn(lit).slice(2, 10) + "~" + nameClass(lit);
+      e = "n:#" + hashfn(lit).slice(2, 10) + "~" + secretClass(lit);
     }
     out.push(e);
   }

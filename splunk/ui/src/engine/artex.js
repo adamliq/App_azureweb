@@ -60,8 +60,10 @@ export class MAcc {
     this.cap = cap;
   }
 
-  add(marks, ts, cat, host, attack) {
+  /** `back`: the front tier ("afd", "apim", "agw") that forwarded this back-tier row, "" otherwise (review F2) */
+  add(marks, ts, cat, host, attack, back = "") {
     const d = parse(marks);
+    const fb = M.F_BACK[back] || 0, nb = M.N_BACK[back] || 0;
     const bit = srcBit("web:" + cat);
     const ws = this.w;
     for (const [wid, [t, kw]] of d.w) {
@@ -73,7 +75,7 @@ export class MAcc {
       e[0]++;
       if (ts < e[1]) e[1] = ts;
       if (ts > e[2]) e[2] = ts;
-      e[3] |= (t ? M.F_TASK : 0) | (kw ? M.F_KW : 0) | (attack ? M.F_ATTACK : 0);
+      e[3] |= (t ? M.F_TASK : 0) | (kw ? M.F_KW : 0) | (attack ? M.F_ATTACK : 0) | fb;
       if (t && !e[4]) e[4] = t;
       e[5] |= bit;
       if (host && !e[6].includes(host) && e[6].length < HOSTS_MAX) e[6].push(host);
@@ -97,6 +99,7 @@ export class MAcc {
       if (ts > e[2]) e[2] = ts;
       e[3] |= bit;
       if (attack) e[4] |= M.N_ATTACK;
+      e[4] |= nb;
       if (!lit) e[4] |= M.N_WITHHELD;
       else if (!e[5].includes(lit) && e[5].length < LIT_MAX) e[5].push(lit);
     }
@@ -344,7 +347,7 @@ export function configEcho(cfg) {
 /** artex.empty_block */
 export function emptyBlock(cfg, sources) {
   return { version: ARTEX_VERSION, config: configEcho(cfg), workers: [], loot: [],
-    suppressed: { app_namespace: 0, not_attack_like: 0, authorized: 0 },
+    suppressed: { app_namespace: 0, not_attack_like: 0, authorized: 0, relation_only: 0, back_tier: 0 },
     names: { tokens: [], by_ip: {}, authorized: [], benign: [], caveat: W.caveat },
     generic: [], layout: [], sources, gaps: [...M.GAPS],
     caveats: [W.worker, W.name, "marks never change a score, verdict, tier or campaign", "absence is not evidence"],
@@ -367,6 +370,13 @@ export function build(part, x, cfg, { window, memberOf, sources, auth = null }) 
   if (x === null || x === undefined) x = new XMarks(cfg.marks_extra_max);
   const authorized = (ip, ts) => !!auth && auth.size > 0 && !!ip && auth.test(ip, "", "", ts);
   const mo = (sid) => (memberOf.has(sid) ? memberOf.get(sid) : null);
+
+  // ---- back-tier rows (review F2): not counted again when their front tier is in the run
+  const webIn = new Set(Object.entries((sources && sources.web) || {}).filter(([, n]) => n).map(([k]) => k));
+  let fbOn = 0, nbOn = 0;
+  for (const k of M.FRONT_KINDS) if (webIn.has(k)) { fbOn += M.F_BACK[k]; nbOn += M.N_BACK[k]; }
+  const backSids = new Set(), backIds = new Set();
+  let backN = 0;
 
   // ---- worker candidates: web occurrences
   const cand = new Map();
@@ -392,6 +402,7 @@ export function build(part, x, cfg, { window, memberOf, sources, auth = null }) 
     c.sight.push([kk, first]);
   };
   for (const [wid, ent, sid, n, first, last, flags, task, mask, hosts] of part.occ) {
+    if (flags & fbOn) { backSids.add(sid); backIds.add(wid); backN++; continue; }
     const c = cOf(wid);
     c.web = true;
     push(c.ents, ent, 64);
@@ -399,9 +410,9 @@ export function build(part, x, cfg, { window, memberOf, sources, auth = null }) 
       seen(c, first, last, n, flags, task, mask, h ? [h] : [], addrOf(ent), mo(sid), ["web", h]);
     }
   }
-  for (const [wid, lh, lp, n] of part.loot) {
+  for (const [wid, lh, lp, n, , sid] of part.loot) {
     const c = cand.get(wid);
-    if (c !== undefined) {
+    if (c !== undefined && !backSids.has(sid)) {
       const y = c.loot.find((z) => z.host === lh && z.path === lp);
       if (y !== undefined) y.n += n;
       else if (c.loot.length < LOOT_MAX) c.loot.push({ host: lh, path: lp, n });
@@ -451,7 +462,7 @@ export function build(part, x, cfg, { window, memberOf, sources, auth = null }) 
   }
   // ---- not attack-like (R22): IDs seen only on ordinary requests
   let notAttack = 0;
-  for (const wid of part.idips.keys()) if (!cand.has(wid)) notAttack++;
+  for (const wid of part.idips.keys()) if (!cand.has(wid) && !backIds.has(wid)) notAttack++;
   // ---- score
   const near = cfg.worker_near, within = cfg.worker_first_within_s;
   const live = new Map([...cand].filter(([w]) => !nsSup.has(w)));
@@ -467,6 +478,8 @@ export function build(part, x, cfg, { window, memberOf, sources, auth = null }) 
     let score = 0;
     if (c.flags & M.F_TASK) { score += 3; reasons.push("task_path"); }
     if (c.flags & M.F_KW) { score += 2; reasons.push("keyword"); }
+    // a decoded loot name is as specific as a keyword nearby (review F1); not a strong-evidence item
+    if (c.flags & M.F_LOOT) { score += 2; reasons.push("loot"); }
     const num = Number(w.slice(1));
     const peers = new Set();
     for (const k of [...c.ips.map((ip) => "i:" + ip), ...c.camps.map((cp) => "c:" + cp)]) {
@@ -498,7 +511,11 @@ export function build(part, x, cfg, { window, memberOf, sources, auth = null }) 
     else if (c.last - c.first < cfg.worker_lifetime_s) { score += 1; reasons.push("short_lifetime"); }
     rows.push([w, c, score, reasons, missing, multiHost, peers]);
   }
-  const shown = new Set(rows.filter((r) => r[2] >= cfg.worker_show_min).map((r) => r[0]));
+  // shown only with an anchor of its own (review F4): near_id and short_lifetime alone are relations
+  const ANCHOR = ["task_path", "keyword", "loot", "multi_host"];
+  const anchored = (r) => ANCHOR.some((a) => r[3].includes(a));
+  const relationOnly = rows.filter((r) => r[2] >= cfg.worker_show_min && !anchored(r)).length;
+  const shown = new Set(rows.filter((r) => r[2] >= cfg.worker_show_min && anchored(r)).map((r) => r[0]));
   let workers = [];
   for (const [w, c, score, reasons, missing, multiHost, peers] of rows) {
     if (!shown.has(w)) continue;
@@ -518,7 +535,7 @@ export function build(part, x, cfg, { window, memberOf, sources, auth = null }) 
     workers = workers.slice(0, cfg.marks_report_max);
   }
   out.suppressed = { app_namespace: nsSup.size, not_attack_like: notAttack,
-    authorized: workers.filter((r) => r.authorized).length };
+    authorized: workers.filter((r) => r.authorized).length, relation_only: relationOnly, back_tier: backN };
   out.workers = workers.filter((r) => !r.authorized);
   out.workers_authorized = workers.filter((r) => r.authorized);
   out.loot = workers.flatMap((r) => r.loot.map((y) => ({ id: r.id, ...y }))).slice(0, 64);
@@ -599,6 +616,7 @@ export function build(part, x, cfg, { window, memberOf, sources, auth = null }) 
     }
   }
   for (const [cls, ent, sid, n, first, last, mask, flags, lits] of part.names) {
+    if (flags & nbOn) { out.suppressed.back_tier++; continue; }
     nameSeen(cls, lits, n, first, last, mask, !!(flags & M.N_ATTACK), addrOf(ent), mo(sid));
   }
   for (const [src, ts, ip, , , mk] of x.stream) {

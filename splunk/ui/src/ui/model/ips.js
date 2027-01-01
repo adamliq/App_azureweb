@@ -24,7 +24,7 @@ export const IPS_FILTERS = ["all", "anomalous", "malicious", "new", "sab", "dire
 const ARTEX_RANK = { strong: 3, lead: 2, medium: 2, low: 1 };
 /** The ARTEX marks sort value: the best confidence, then workers and name classes; -1 without marks */
 const artexRank = (x) => (x.artex && typeof x.artex === "object"
-  ? (ARTEX_RANK[x.artex.best] || 0) * 10000 + (x.artex.workers?.length || 0) * 100 + (x.artex.names?.length || 0) : -1);
+  ? (x.artex.allowlisted ? 0 : ARTEX_RANK[x.artex.best] || 0) * 10000 + (x.artex.workers?.length || 0) * 100 + (x.artex.names?.length || 0) : -1);
 const MAX_PAGE = 5000;
 
 /** The `ips` block of a report, or null when it has none (an older report). */

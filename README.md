@@ -861,25 +861,35 @@ verdict, tier, campaign or label, and absence is never read as "not ARTEX".
    ID counts only on attack-like requests. Full task paths (`tasks/<n>/i<id>`) and loot file names
    (`i<id>_<host>__<path>`, decoded to the host and the path, user folders shown as `<user>`)
    count anywhere.
-2. **Score and confidence.** A full task path 3, an ARTEX keyword nearby 2, another ID nearby 1,
-   the same ID on more than one host or source 1, a short lifetime 1 (judged only on runs longer
-   than three days); shown from 2. Every shown ID is a *lead*; a *strong lead* needs two of: more
-   than one host within minutes, concurrent IDs, a full task path, an ARTEX keyword. IDs that look
+2. **Score and confidence.** A full task path 3, an ARTEX keyword nearby 2, a decoded loot name
+   2, another ID nearby 1, the same ID on more than one host or source 1, a short lifetime 1
+   (judged only on runs longer than three days); shown from 2, and only with a point of its own
+   (a task path, a keyword, a loot name or a second host): nearby IDs and a short lifetime alone
+   are what a scanner crawling a small `/item/i<digits>` catalogue earns, so those IDs are only
+   counted. A request logged at two tiers (Application Gateway in front of App Service, Front
+   Door in front of Application Gateway) is one request: the back-tier row adds no second source,
+   host or count when the front tier's logs are in the run. Every shown ID is a *lead*; a
+   *strong lead* needs two of: more than one host within minutes, concurrent IDs, a full task
+   path, an ARTEX keyword. IDs that look
    like an application's own namespace (hundreds on one host, or one ID used by five or more
    addresses) are suppressed and counted. A task path in a Defender command line raises the
    confidence but is **not** "AI tooling recorded".
 3. **Self-naming tokens.** `artex`, `artx` and `pentest` tokens in decoded field values (not in
-   `StartExperiencesApp`), kept as a class (`artex_<word>`, `artex_<word>_N`, `artx_<hex8>`) and
-   the literal, never the surrounding value. A name hit is a lead; strong only with worker IDs
-   from the same source and address, or the same literal in two or more source kinds. `pentest`
-   may be your own team: an address in `cisa_authorized` or the IP allow-list moves the hit to
+   `StartExperiencesApp`; a value whose letters are percent-encoded, once or twice, is decoded
+   first), kept as a class (`artex_<word>`, `artex_<word>_N`, `artx_<hex8>`) and the literal,
+   never the surrounding value. From a password-like parameter (`password`, `pwd`, `pw`,
+   `token`, `key`, ...) only a shape is kept (`artx_<a>_<a>`: no letter of the value), and a
+   loot name there is dropped; hashed extras names (`extras_hash_names`) keep the same shape.
+   A name hit is a lead; strong only with worker IDs from the same source and address, or the
+   same literal in two or more source kinds. `pentest` may be your own team: an address in
+   `cisa_authorized` or the IP allow-list moves the hit (and the address's ARTEX cell) to
    *Authorised testing*. Most of an agent's requests carry no name (Cruz reports about 92 % for
    the night he describes), so every hit links to everything else that address did.
 4. **Generic odd prefix** (low confidence): the same unusual prefix in two or more source kinds,
    one of them an SQL identifier in a URL.
 5. **Where to see them.** The **Workers** tab (IDs with score, confidence and reasons, loot
    names, tokens, authorised testing, generic prefixes; filters by campaign and address;
-   *KQL for these workers*), Investigate `worker:i314` or `name:artex_drop`, the ARTEX column of
+   *KQL for these workers*, which follows the filter), Investigate `worker:i314` or `name:artex_drop`, the ARTEX column of
    Threat IPs and Campaigns, and the ARTEX marks card of the Overview. `report.artex`,
    `ips.rows[].artex` and `campaigns[].artex` hold the data.
 6. **Marks-only sources.** AKS audit (`kube-audit`, `kube-audit-admin`, `AKSAudit`,

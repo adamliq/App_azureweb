@@ -508,3 +508,14 @@ if __name__ == "__main__":          # regenerate the golden texts
         for name, text in golden_texts(rep).items():
             (GOLD / name).write_text(text)
             print(GOLD / name, file=sys.stderr)
+
+
+def test_worker_ids_option_limits_the_worker_hunt():
+    """Review: "KQL for these workers" follows the Workers view's filter (worker_ids)."""
+    from webprint import kql
+    rep = kql._vector_report()
+    assert kql.select(rep, {"what": "workers", "worker_ids": ["i314"]})["workers"] == ["i314"]
+    assert kql.select(rep, {"what": "workers", "worker_ids": []})["workers"] == []
+    assert kql.select(rep, {"what": "workers"})["workers"] == ["i314", "i322"]
+    # an ID not shown in the report never enters, whatever the list says
+    assert kql.select(rep, {"what": "workers", "worker_ids": ["i999"]})["workers"] == []

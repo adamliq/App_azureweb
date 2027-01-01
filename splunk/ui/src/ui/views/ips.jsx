@@ -144,7 +144,7 @@ const cellOr = (c) => (c ? <span class={c.missing ? "wp-muted" : ""}>{c.text}</s
 export function artexCellText(a) {
   if (!a || typeof a !== "object") return "";
   const w = (a.workers || []).length, n = (a.names || []).length;
-  return `${w ? `${fmtNum(w)} ${w === 1 ? "worker" : "workers"}` : ""}${w && n ? ", " : ""}${n ? `${fmtNum(n)} ${n === 1 ? "name" : "names"}` : ""}${a.best ? ` \u00b7 ${MARK_CONF_LABEL[a.best] || a.best}` : ""}`;
+  return `${w ? `${fmtNum(w)} ${w === 1 ? "worker" : "workers"}` : ""}${w && n ? ", " : ""}${n ? `${fmtNum(n)} ${n === 1 ? "name" : "names"}` : ""}${a.allowlisted ? " \u00b7 authorised testing (allow-listed)" : a.best ? ` \u00b7 ${MARK_CONF_LABEL[a.best] || a.best}` : ""}`;
 }
 export const artexCellTitle = (a) => (a ? `Worker IDs: ${(a.workers || []).join(", ") || "none"}; name classes: ${(a.names || []).join(", ") || "none"}. ${ARTEX_NOTE}` : "no ARTEX mark");
 

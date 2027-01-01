@@ -43,6 +43,8 @@ async function jsx() {
     `export { artexCampText } from ${src("ui/views/campaigns.jsx")};`,
     `export { thresholdGroups } from ${src("ui/views/settings.jsx")};`,
     `export { kqlDefaults, setKqlDefaults } from ${src("ui/components/KqlExport.jsx")};`,
+    `export { dropLabel } from ${src("ui/components/AiFidelity.jsx")};`,
+    `export { workerWhy } from ${src("ui/components/Marks.jsx")};`,
     `export { TABS } from ${src("ui/app.jsx")};`].join("\n"));
   const out = join(dir, "out.mjs");
   await build({ entryPoints: [entry], outfile: out, bundle: true, format: "esm", platform: "node", write: true, logLevel: "silent",
@@ -264,4 +266,48 @@ test("engine runs keep parse_stats as a Map: the summary and Source coverage rea
   assert.equal(s.parse_stats.agwf, r.parse_stats.agwf);
   assert.equal(s.parse_stats.agw_join, r.parse_stats.agw_join);
   assert.equal(m.overview().sources.agwf, r.parse_stats.agwf);
+});
+
+test("review fixes: allow-listed marks move to authorised testing; roll-up text; KQL follows the Workers filter", { skip: !have }, async () => {
+  const { artexCellText, artexCampText } = await jsx();
+  const r = load(AGW);
+  const a = r.artex;
+  const w0 = a.workers[0];
+  const rr = structuredClone(r);
+  // every address of the first worker and of the first name token allow-listed (as allowlist.apply marks them)
+  rr.artex.workers[0].allowlisted = true;
+  const t0 = rr.artex.names.tokens[0];
+  t0.allowlisted = true;
+  const v = artexView(rr);
+  assert.ok(!v.workers.some((w) => w.id === w0.id));
+  const aw = v.authorizedWorkers.find((w) => w.id === w0.id);
+  assert.ok(aw && aw.authorized === "allowlist" && /authorised tester/.test(aw.note));
+  const an = v.authorizedNames.find((t) => t.class === t0.class);
+  assert.ok(an && !/add the tester/.test(an.note));
+  assert.equal(v.counts.workers, a.workers.length - 1);
+  assert.equal(v.counts.authorized, (a.workers_authorized || []).length + (a.names.authorized || []).length + 2);
+  const ipa = ipArtex(rr, { ip: w0.ips[0] });
+  assert.ok(ipa.authorized.some((x) => x.id === w0.id) && !ipa.workers.some((x) => x.id === w0.id));
+  assert.match(artexCellText({ workers: ["i314"], names: [], best: "strong", allowlisted: true }), /authorised testing/);
+  assert.doesNotMatch(artexCellText({ workers: ["i314"], names: [], best: "strong", allowlisted: true }), /strong/);
+  assert.match(artexCampText({ workers: 1, allowlisted: true }), /authorised testing/);
+  // KQL for these workers: the Workers filter (campaign or address) limits the worker IDs
+  const m = new ReportModel(r, { runId: "demo" });
+  const all = m.kqlExport({ what: "workers" });
+  assert.equal(all.counts.workers, a.workers.length);
+  const none = m.kqlExport({ what: "workers", ip: "198.51.100.9" });
+  assert.equal(none.counts.workers, 0);
+  for (const w of a.workers) assert.doesNotMatch(none.text, new RegExp(`"${w.id}"`));
+  const one = m.kqlExport({ what: "workers", ip: w0.ips[0] });
+  assert.equal(one.counts.workers, artexView(r, { ip: w0.ips[0] }).workers.length);
+});
+
+test("review fixes: label not repeated, evidence wording, loot reason", async () => {
+  const { dropLabel, workerWhy } = await jsx();
+  assert.equal(dropLabel("Varied payload structure", "varied payload structure: 79 shapes over 120 attack requests"), "79 shapes over 120 attack requests");
+  assert.equal(dropLabel("Pause after failures", "12 pauses"), "12 pauses");
+  assert.equal(dropLabel(undefined, "x"), "x");
+  const why = workerWhy({ score: 4, reasons: ["loot", "near_id", "multi_host"], evidence: ["multi_host", "concurrent"] });
+  assert.match(why, /decoded loot name/);
+  assert.match(why, /strong evidence: on more than one host or source within minutes/);
 });

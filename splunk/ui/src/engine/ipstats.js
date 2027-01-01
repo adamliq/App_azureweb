@@ -715,7 +715,8 @@ export function build({ fold, lives, types, prun = null, run = null, state, repo
   const cst = cm !== null
     ? ((rc0 && typeof rc0 === "object" && rc0.status) || cisa.status(cm, pstats)) : "off";
   const cisaOn = cst === "on" || cst.startsWith("partial");
-  const dataWaf = (src.waf || 0) > 0 || mget(report.parse_stats, "waf") > 0;
+  // Front Door WAF or Application Gateway firewall records (agwf), as xmetrics.run_context
+  const dataWaf = (src.waf || 0) > 0 || mget(report.parse_stats, "waf") > 0 || (src.agwf || 0) > 0 || mget(report.parse_stats, "agwf") > 0;
   // asset engagement (DESIGN.md 27): null when Config.assets_enabled is off
   const assetsOn = cfg.assets_enabled !== false && (!fold || fold.cells !== false);
   const apop = assetsOn ? new assets.AssetPop(W.buckets, cisaOn, dataWaf) : null;

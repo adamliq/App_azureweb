@@ -37,6 +37,7 @@ test("marks: gate, scan, web marks, loot names, classes, keep classes and prefix
   for (const [args, want] of MV.web) assert.equal(M.webMarks(...args), want, `web ${JSON.stringify(args)}`);
   for (const [t, want] of MV.loot) assert.equal(M.decodeLoot(t), want, `loot ${JSON.stringify(t)}`);
   for (const [t, want] of MV.class) assert.equal(M.nameClass(t), want);
+  for (const [t, want] of MV.secret_class) assert.equal(M.secretClass(t), want);
   for (const [t, want] of MV.keep) assert.equal(M.keepClass(t), want);
   for (const [t, want] of MV.prefix) assert.equal(M.oddPrefix(t), want);
 });

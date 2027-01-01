@@ -23,7 +23,8 @@ export function artexCampText(a) {
   if (w) parts.push(`${w} ${w === 1 ? "worker" : "workers"}${st ? ` (${st} strong)` : ""}`);
   if (n) parts.push(`${n} ${n === 1 ? "name" : "names"}`);
   if (g) parts.push(`${g} generic`);
-  return parts.join(", ") || "none";
+  // every member address is on the IP allow-list: authorised testing, like a cisa_authorized hit
+  return (parts.join(", ") || "none") + (a?.allowlisted ? " (authorised testing: allow-listed)" : "");
 }
 
 /** The campaign's marks: the Workers link and the host-layout lines (design 0.1.7 6.6) */

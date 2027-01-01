@@ -455,8 +455,13 @@ def _opts(opts: Mapping | None) -> dict:
     if isinstance(mx, bool) or not isinstance(mx, int) or mx < 1:
         raise ValueError("--max-ips must be 1 or more")
     run = o.get("run") or ""
+    # worker_ids: the Workers view's filtered list ("KQL for these workers"); None = all shown
+    wi = o.get("worker_ids")
+    wi = (None if not isinstance(wi, (list, tuple, set, frozenset))
+          else frozenset(x for x in wi if isinstance(x, str)))
     return {"what": what, "tables": tables, "lookback": lb, "max_ips": mx,
-            "run": run if _full(_RE_RUN, run) else "-", "threat_ips": o.get("threat_ips")}
+            "run": run if _full(_RE_RUN, run) else "-", "threat_ips": o.get("threat_ips"),
+            "worker_ids": wi}
 
 
 # --- selection -------------------------------------------------------------------------------
@@ -596,6 +601,8 @@ def select(report: Mapping, opts: Mapping | None = None) -> dict:
         ws: set = set()
         for w in a.get("workers") or ():
             if not isinstance(w, dict) or w.get("authorized") or w.get("allowlisted"):
+                continue
+            if o["worker_ids"] is not None and w.get("id") not in o["worker_ids"]:
                 continue
             try:
                 ws.add(kql_worker(w.get("id")))
@@ -936,7 +943,9 @@ def vectors() -> dict:
                                                   "tables": "web", "lookback": "7d",
                                                   "max_ips": 1}),
             ("names_host", _vector_report(), {"what": "names,workers", "tables": "host,dns"}),
-            ("no_window", {"anomalies": [], "ips": {"rows": []}}, {"what": "hifi,workers"})):
+            ("no_window", {"anomalies": [], "ips": {"rows": []}}, {"what": "hifi,workers"}),
+            ("workers_filtered", _vector_report(), {"what": "workers", "worker_ids": ["i314"]}),
+            ("workers_filter_none", _vector_report(), {"what": "workers", "worker_ids": []})):
         text, counts = build(rep, opts)
         cases.append({"name": name, "report": rep, "opts": opts, "text": text,
                       "counts": counts})

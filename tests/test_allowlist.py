@@ -449,3 +449,35 @@ def test_context_attach_finalizes(vreport):
     assert "203.0.113.10" not in ips and "198.51.100.6" not in ips and "203.0.113.8" in ips
     row = next(x for x in r["ips"]["rows"] if x["ip"] == "203.0.113.10")
     assert A.suppressed_row(row)
+
+
+def test_artex_allowlisted_items_and_rollups_are_marked_and_stripped():
+    """Review F3 (design 0.1.7 7.3): a mark seen only from allow-listed addresses, the address's
+    artex roll-up and a campaign whose addresses are all allow-listed are marked (the UI moves
+    them to "authorised testing"); a re-apply without the entry strips every mark."""
+    from webprint import artex, marks as M
+    from webprint.config import Config
+    cfg = Config()
+    t0 = 1.8e9
+    m = artex.MAcc(cfg.marks_ids_max)
+    for k in range(5):
+        m.add(M.web_marks("/reports/pentest-2026-q4/run", "", False, False), t0 + k, "agw",
+              "portal.contoso.test", True)
+    part = artex.PartAcc()
+    part.add("ip:198.51.100.20", "ip", "s1", m.finish(True), cfg)
+    blk, ips, camps = artex.build(part, None, cfg, window=(t0, t0 + 3600),
+                                  member_of={"s1": "C1"}, sources={})
+    rep = {"artex": blk, "window": {},
+           "ips": {"rows": [{"ip": "198.51.100.20", "artex": ips["198.51.100.20"]}]},
+           "anomalies": [], "campaigns": [{"id": "C1", "ips": ["198.51.100.20"],
+                                           "artex": camps["C1"]}]}
+    ents = A.parse_text("198.51.100.20\n")["entries"]
+    A._artex_allow(rep, A.Matcher(ents))
+    tok = rep["artex"]["names"]["tokens"][0]
+    assert tok["allowlisted"] is True and tok["note"] == M.PENTEST_NOTE   # the UI rewrites it
+    assert rep["ips"]["rows"][0]["artex"]["allowlisted"] is True
+    assert rep["campaigns"][0]["artex"]["allowlisted"] is True
+    A._strip(rep)
+    assert "allowlisted" not in tok
+    assert "allowlisted" not in rep["ips"]["rows"][0]["artex"]
+    assert "allowlisted" not in rep["campaigns"][0]["artex"]

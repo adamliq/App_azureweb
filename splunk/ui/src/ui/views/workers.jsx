@@ -9,7 +9,7 @@ import { useContext, useEffect, useMemo, useState } from "preact/hooks";
 import { Ctx, NoRun } from "../app.jsx";
 import { Card, Empty, ErrorNote, useAsync } from "../components/basic.jsx";
 import { fmtNum } from "../format.js";
-import { ARTEX_NOTE, ARTEX_CISA_NOTE, ARTEX_SOURCES, WORKERS_EMPTY, WORKER_REASON, WORKER_MISSING, NAME_BECAUSE, MARK_SOURCE_STATE, SMB_GAP, markSourceLabel } from "../labels.js";
+import { ARTEX_NOTE, ARTEX_CISA_NOTE, ARTEX_SOURCES, WORKERS_EMPTY, WORKER_REASON, WORKER_EVIDENCE, WORKER_MISSING, NAME_BECAUSE, MARK_SOURCE_STATE, SMB_GAP, markSourceLabel } from "../labels.js";
 import { ConfChip, workerWhy, spanText, sourcesText } from "../components/Marks.jsx";
 import { KqlExport } from "../components/KqlExport.jsx";
 import { strictIp } from "../model/timeline.js";
@@ -37,17 +37,17 @@ function WorkerTable({ rows, sel, setSel, investigate, authorized = false }) {
         <thead><tr><th>ID</th><th class="num">Score</th><th>Confidence</th><th>Addresses</th><th>Hosts</th><th>Sources</th><th>First and last seen (UTC)</th><th class="num">Requests</th><th>Campaign</th><th>Pivot</th></tr></thead>
         <tbody>{rows.map((w) => (
           <tr key={w.id} class={`clickable${sel === w.id ? " selected" : ""}`} tabIndex={0} aria-selected={sel === w.id ? "true" : "false"}
-            onClick={() => setSel(sel === w.id ? null : w.id)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSel(sel === w.id ? null : w.id); } }}>
+            onClick={() => setSel(sel === w.id ? null : w.id)} onKeyDown={(e) => { if (e.target !== e.currentTarget) return; if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSel(sel === w.id ? null : w.id); } }}>
             <td class="wp-mono">{w.id}{w.task ? <span class="wp-small wp-muted"> (task {w.task})</span> : ""}</td>
             <td class="num">{fmtNum(w.score)}</td>
-            <td title={workerWhy(w)}><ConfChip conf={w.conf} /><div class="wp-small wp-muted">{(w.evidence || []).map((k) => WORKER_REASON[k] || k).join(", ") || (w.reasons || []).map((k) => WORKER_REASON[k] || k).join(", ")}</div></td>
+            <td title={workerWhy(w)}><ConfChip conf={w.conf} /><div class="wp-small wp-muted">{(w.evidence || []).map((k) => WORKER_EVIDENCE[k] || WORKER_REASON[k] || k).join(", ") || (w.reasons || []).map((k) => WORKER_REASON[k] || k).join(", ")}</div></td>
             <td class="wp-mono wp-small">{list(w.ips, 4)}</td>
             <td class="wp-small wp-wrap">{list(w.hosts, 4)}</td>
             <td class="wp-small">{sourcesText(w.sources)}</td>
             <td class="wp-small">{spanText(w)}</td>
             <td class="num">{fmtNum(w.requests)}</td>
             <td class="wp-mono wp-small">{list(w.campaigns, 2) || "\u2013"}</td>
-            <td><button class="wp-btn sm" type="button" data-testid="workers-pivot" onClick={(e) => { e.stopPropagation(); investigate(`worker:${w.id}`); }}>Investigate</button></td>
+            <td><button class="wp-btn sm" type="button" data-testid="workers-pivot" onKeyDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); investigate(`worker:${w.id}`); }}>Investigate</button></td>
           </tr>))}</tbody>
       </table>
     </div>
@@ -132,7 +132,7 @@ export function WorkersView() {
   return (
     <div class="wp-grid" data-testid="workers-view">
       <Card title="ARTEX marks" sub={ARTEX_NOTE}
-        actions={<KqlExport what="workers" label="KQL for these workers" compact testid="workers-kql" />}>
+        actions={<KqlExport what="workers" label="KQL for these workers" compact testid="workers-kql" filter={{ campaign, ip }} />}>
         <div class="wp-row" style={{ marginBottom: "8px" }}>
           <label class="wp-field">Campaign<select class="wp-input" data-testid="workers-campaign" value={campaign || ""} onChange={(e) => { setCampaign(e.currentTarget.value || null); setSel(null); }}>
             <option value="">All campaigns</option>{v.campaigns.map((c) => <option key={c.id} value={c.id}>{c.id} ({fmtNum(c.workers)} workers, {fmtNum(c.names)} names)</option>)}
@@ -147,13 +147,15 @@ export function WorkersView() {
         {ipErr && <div class="wp-small wp-warntext" role="alert" id="workers-ip-err">{ipErr}</div>}
         <p class="wp-small" style={{ margin: "0 0 6px" }} data-testid="workers-counts">{fmtNum(v.counts.workers)} worker {v.counts.workers === 1 ? "ID" : "IDs"} ({fmtNum(v.counts.strong)} strong leads, {fmtNum(v.counts.lead)} leads), {fmtNum(v.counts.names)} name {v.counts.names === 1 ? "class" : "classes"}, {fmtNum(v.counts.generic)} generic {v.counts.generic === 1 ? "prefix" : "prefixes"}{filtered ? " in this filter" : ""}.
           {v.suppressed?.not_attack_like ? ` ${fmtNum(v.suppressed.not_attack_like)} ID sightings on requests that were not attack-like are not counted.` : ""}
-          {v.suppressed?.app_namespace ? ` ${fmtNum(v.suppressed.app_namespace)} IDs look like an application's own namespace and are not shown.` : ""}</p>
+          {v.suppressed?.app_namespace ? ` ${fmtNum(v.suppressed.app_namespace)} IDs look like an application's own namespace and are not shown.` : ""}
+          {v.suppressed?.relation_only ? ` ${fmtNum(v.suppressed.relation_only)} IDs had only nearby IDs and a short lifetime (no task path, keyword, loot name or second host) and are not shown.` : ""}
+          {v.suppressed?.back_tier ? ` ${fmtNum(v.suppressed.back_tier)} sightings on back-tier rows a logged front tier forwarded are counted once, in the front tier's row.` : ""}</p>
         <ul class="wp-small wp-muted" style={{ margin: "0 0 0 18px", padding: 0 }}>{(v.caveats || []).map((c) => <li key={c}>{c}</li>)}<li>{ARTEX_CISA_NOTE}</li></ul>
       </Card>
       {none ? <Card title="Worker IDs"><div data-testid="workers-empty"><p style={{ margin: 0 }}>{WORKERS_EMPTY}{filtered ? " (in this filter)" : ""}</p>
         <p class="wp-small wp-muted">Absence is not evidence: an agent can leave no ID or name in the fields these logs carry.</p>
         <ul class="wp-small" style={{ margin: "0 0 0 18px", padding: 0 }}>{srcs.filter((s) => !s.inRun).map((s) => <li key={s.kind}>{s.text}</li>)}</ul></div></Card> : <>
-        <Card title={`Worker IDs (${fmtNum(v.workers.length)})`} sub="Tokens i followed by 2 to 7 digits from names and paths (never random ids), scored: a full task path 3, an ARTEX keyword nearby 2, another ID nearby 1, more than one host or source 1, a short lifetime 1; shown from 2. Strong needs two of: more than one host within minutes, concurrent IDs, a full task path, an ARTEX keyword. Select a row for its details.">
+        <Card title={`Worker IDs (${fmtNum(v.workers.length)})`} sub="Tokens i followed by 2 to 7 digits from names and paths (never random ids), scored: a full task path 3, an ARTEX keyword nearby 2, a decoded loot name 2, another ID nearby 1, more than one host or source 1, a short lifetime 1; shown from 2 with a task path, keyword, loot name or second host. Strong needs two of: more than one host within minutes, concurrent IDs, a full task path, an ARTEX keyword. Select a row for its details.">
           {v.workers.length ? <WorkerTable rows={v.workers} sel={sel} setSel={setSel} investigate={investigate} /> : <p class="wp-small wp-muted" data-testid="workers-none">{WORKERS_EMPTY}</p>}
           <WorkerDetail w={selW} investigate={investigate} />
           {v.layout.length > 0 && <ul class="wp-small" data-testid="workers-layout" style={{ margin: "8px 0 0 18px", padding: 0 }}>{v.layout.map((l, i) => <li key={i}>{l.text}</li>)}</ul>}
@@ -170,7 +172,8 @@ export function WorkersView() {
             {v.authorizedWorkers.length > 0 && <WorkerTable rows={v.authorizedWorkers} sel={sel} setSel={setSel} investigate={investigate} authorized />}
             {v.authorizedNames.length > 0 && <NameTable rows={v.authorizedNames} investigate={investigate} authorized />}
           </div>}
-          {v.benign.length > 0 && <p class="wp-small wp-muted" data-testid="workers-benign">{fmtNum(v.benign.length)} pentest-like {v.benign.length === 1 ? "token" : "tokens"} on addresses with no attack-like request (could be your own team): {v.benign.map((t) => t.class).join(", ")}.</p>}
+          {v.benign.length > 0 && <details class="wp-small wp-muted" data-testid="workers-benign" style={{ marginTop: "8px" }}><summary>Benign context: {fmtNum(v.benign.length)} pentest-like {v.benign.length === 1 ? "token" : "tokens"}</summary>
+            <p style={{ margin: "4px 0 0" }}>On addresses with no attack-like request (could be your own team): {v.benign.map((t) => t.class).join(", ")}.</p></details>}
         </Card>
         {v.generic.length > 0 && <Card title={`Generic prefixes (${fmtNum(v.generic.length)}, low confidence)`} sub="The same unusual prefix in several source kinds, one of them a SQL identifier in a web request: a generic pattern, lower confidence.">
           <div class="wp-table-wrap"><table class="wp-table" aria-label="Generic prefixes" data-testid="generic-table"><thead><tr><th>Prefix</th><th>Examples</th><th>Source kinds</th><th>Addresses</th><th>Confidence</th></tr></thead>

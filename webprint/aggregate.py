@@ -95,6 +95,9 @@ B_DIRECT = FLAG_BIT["direct"]
 B_SNI = FLAG_BIT["sni_mismatch"]
 B_SCANNER = FLAG_BIT["known_scanner"]
 B_WAF_ONLY = FLAG_BIT["waf_only"]     # status 0 there means "no access row", not "no answer"
+# the logged front tier of a forwarded back-tier row (marks, review F2), first match wins
+_VIA_FRONT = ((FLAG_BIT["via_agw"], "agw"), (FLAG_BIT["via_apim"], "apim"),
+              (FLAG_BIT["via_afd"], "afd"))
 _PAYLOADS = tuple((FLAG_BIT[f"payload:{k}"], _intern(k)) for k in PAYLOAD_KINDS)
 _PAYLOAD_MASK = 0
 for _b, _ in _PAYLOADS:
@@ -977,9 +980,16 @@ class SessionAcc:
                 from .artex import MAcc
                 mk = self.mk = MAcc(self.cfg.marks_ids_max)
             w = r.waf
+            back = ""
+            if self.kind == "origin":
+                for b, k in _VIA_FRONT:
+                    if f & b:
+                        back = k
+                        break
             mk.add(r.marks, ts, r.category, r.host,
                    bool(f & _PAYLOAD_MASK) or (w is not None and w.matched
-                                               and not ATTACK_GROUPS.isdisjoint(w.groups)))
+                                               and not ATTACK_GROUPS.isdisjoint(w.groups)),
+                   back)
         s = r.status
         static = f & B_STATIC
         route = r.route

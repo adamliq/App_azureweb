@@ -636,12 +636,31 @@ function artexItems(report) {
   return out;
 }
 
+/** allowlist._artex_rollups: the ips.rows[].artex and campaigns[].artex roll-ups */
+function artexRollups(report) {
+  const out = [];
+  const rows = isObj(report.ips) && Array.isArray(report.ips.rows) ? report.ips.rows : [];
+  for (const r of rows) if (isObj(r) && isObj(r.artex)) out.push(r.artex);
+  for (const c of report.campaigns || []) if (isObj(c) && isObj(c.artex)) out.push(c.artex);
+  return out;
+}
+
 /** allowlist._artex_allow: a worker, token or prefix seen only from allow-listed addresses is
- * marked allowlisted (R26); marks stay leads, nothing else changes */
+ * marked allowlisted (R26), and so are the roll-ups of an allow-listed address and of a campaign
+ * whose addresses are all allow-listed; the UI moves them to "authorised testing" */
 function artexAllow(report, m) {
   for (const d of artexItems(report)) {
     const ips = (d.ips || []).filter((ip) => typeof ip === "string" && ip);
     if (ips.length && ips.every((ip) => m.find(ip) !== null)) d.allowlisted = true;
+  }
+  const rows = isObj(report.ips) && Array.isArray(report.ips.rows) ? report.ips.rows : [];
+  for (const r of rows) {
+    if (isObj(r) && isObj(r.artex) && typeof r.ip === "string" && m.find(r.ip) !== null) r.artex.allowlisted = true;
+  }
+  for (const c of report.campaigns || []) {
+    if (!isObj(c) || !isObj(c.artex)) continue;
+    const ips = (c.ips || []).filter((ip) => typeof ip === "string" && ip);
+    if (ips.length && ips.every((ip) => m.find(ip) !== null)) c.artex.allowlisted = true;
   }
 }
 
@@ -658,7 +677,7 @@ function strip(report) {
   }
   for (const c of report.campaigns || []) if (own(c, "allowlist")) delete c.allowlist;
   if (ips && isObj(ips.totals) && own(ips.totals, "allowlisted")) delete ips.totals.allowlisted;
-  for (const d of artexItems(report)) if (own(d, "allowlisted")) delete d.allowlisted;
+  for (const d of [...artexItems(report), ...artexRollups(report)]) if (own(d, "allowlisted")) delete d.allowlisted;
   if (own(report, "allowlist")) delete report.allowlist;
   ti.delete(null);
   ti.delete(undefined);

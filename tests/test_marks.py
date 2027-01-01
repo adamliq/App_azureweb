@@ -85,7 +85,7 @@ def test_web_marks_reads_values_not_names_and_withholds_secrets():
     assert M.web_marks("/x", "i314=1", False, False) == ""            # never parameter names
     assert M.web_marks("/x", "q=i314", False, False) == "w:i314"
     m = M.web_marks("/x", "password=pentest_summer&q=i314", False, False, Counter())
-    assert m == "n:~pentest_summer;w:i314" and "pentest_summer;" not in m.replace("~", "")[:0]
+    assert m == "n:~pentest_<a>;w:i314" and "summer" not in m      # review: no letter kept
     assert "n:pentest" not in m                                       # review R2
     assert M.web_marks("/x", "q=i314", True, False) == ""             # pre-redacted query
     assert M.web_marks("/a%252Fi314", "", False, False) == "w:i314"   # second decoding round
@@ -415,3 +415,97 @@ def test_scenario_expectations(tmp_path):
         for needle in ("i314", "i322", "artex_", "artx_", "artex-relay", "web01", "<user>",
                        "zqvault"):
             assert needle not in p, needle
+
+
+# ----------------------------------------------------------------- 0.1.7 review fixes
+
+
+def test_secret_class_keeps_no_letter_of_the_value():
+    assert M.secret_class("pentest_hunter") == "pentest_<a>"
+    assert M.secret_class("artx_letmein_now") == "artx_<a>_<a>"
+    assert M.secret_class("artex_sk9f8e7d6c") == "artex_<a>"
+    assert M.secret_class("artx_3f9a1c2e") == "artx_<hex8>"
+    assert M.secret_class("pentest-2026-q4") == "pentest-N-<a>"
+    assert M.secret_class("artex") == "artex"
+    for q, secret in (("password=pentest_hunter", "hunter"), ("pwd=artx_letmein_now", "letmein"),
+                      ("api_key=artex_sk9f8e7d6c", "sk9f"), ("pw=pentest_summer2026", "summer"),
+                      ("user_pw=artx_zzcanary", "zzcanary")):
+        m = M.web_marks("/login", q, False, False)
+        assert m.startswith("n:~") and secret not in m, (q, m)
+
+
+def test_loot_in_a_password_like_value_is_dropped():
+    m = M.web_marks("/a", "password=i314_web01__zzcanarypw1", False, False)
+    assert m == "w:i314" and "zzcanary" not in m and "web01" not in m
+    m = M.web_marks("/a", "token=i314_host__Hunter2Secret&q=i322_web01__C__x.txt", False, False)
+    assert "Hunter2" not in m and "l:i322|web01|C:\\x.txt" in m and "w:i314" in m
+
+
+def test_hash_names_class_carries_no_name():
+    import hashlib
+    h = M.hash_names("n:artex_zzvault_name", lambda s: hashlib.sha256(s.encode()).hexdigest())
+    assert h.startswith("n:#") and h.endswith("~artex_<a>_<a>") and "zzvault" not in h
+
+
+def test_percent_encoded_names_and_ids_are_decoded_before_the_gate():
+    assert M.web_marks("/a", "x=%61rtex_out", False, False) == "n:artex_out"
+    assert M.web_marks("/a", "x=%2561rtex_out", False, False) == "n:artex_out"   # twice
+    assert M.web_marks("/a", "id=%69314%2Fx", False, False) == "w:i314"
+    assert M.web_marks("/tasks/7/%69314", "", False, False) == "w:i314!t7"
+    assert M.web_marks("/a", "x=%2Fhome%2F", False, False) == ""         # no letter encoded
+    assert M.web_marks("/a%2", "q=%zz%61", False, False) == ""
+
+
+def test_loot_name_scores_on_its_own():
+    """Review F1: a worker seen only as decoded loot names (one address, one night) is shown."""
+    cfg = Config()
+    p = _part([("ip:203.0.113.77", "s1", [
+        ("l:i512|web01|C:\\Users\\<user>\\Desktop\\notes.txt;w:i512", T0, True, "h"),
+        ("l:i519|web01|C:\\inetpub\\wwwroot\\web.config;w:i519", T0 + 60, True, "h")],
+                False)], cfg)
+    blk = artex.build(p, None, cfg, window=(T0, T0 + 3600), member_of={},
+                      sources={"web": {"agw": 2}})[0]
+    by = {w["id"]: w for w in blk["workers"]}
+    assert set(by) == {"i512", "i519"}
+    assert "loot" in by["i512"]["reasons"] and by["i512"]["score"] == 3
+    assert "loot" not in by["i512"]["evidence"] and by["i512"]["conf"] == "lead"
+    assert {x["id"] for x in blk["loot"]} == {"i512", "i519"}
+
+
+def test_relations_alone_never_show_a_worker():
+    """Review F4: a scanner crawling /item/i48200 .. i48239 on a 4-day run earns near_id and
+    short_lifetime on every ID; with no anchor of its own no ID is shown."""
+    cfg = Config()
+    p = _part([("ip:203.0.113.50", "s1", [(f"w:i{48200 + k}", T0 + k, True, "shop.contoso.test")
+                                          for k in range(40)], False)], cfg)
+    blk, ips, _ = artex.build(p, None, cfg, window=(T0 - 4 * 86400, T0 + 60), member_of={},
+                              sources={"web": {"agw": 40}})
+    assert blk["workers"] == [] and blk["suppressed"]["relation_only"] == 40
+    assert "203.0.113.50" not in ips
+
+
+def test_back_tier_row_is_not_a_second_source():
+    """Review F2: an App Service row an Application Gateway forwarded (origin: view) is the same
+    request as the gateway's row: with AGW in the run it adds no source, host or count."""
+    cfg = Config()
+    p = artex.PartAcc()
+    m = artex.MAcc(cfg.marks_ids_max)
+    for k in range(20):
+        m.add("n:artx_3f9a1c2e;w:i314!k", T0 + k, "agw", "gw.contoso.test", True)
+    p.add("ip:203.0.113.77", "ip", "s1", m.finish(False), cfg)
+    b = artex.MAcc(cfg.marks_ids_max)
+    for k in range(20):
+        b.add("n:artx_3f9a1c2e;w:i314!k", T0 + k, "app", "portal-prod.azurewebsites.net", True,
+              "agw")
+    p.add("origin:app/portal", "origin", "s2", b.finish(False), cfg)
+    blk = artex.build(p, None, cfg, window=(T0, T0 + 600), member_of={},
+                      sources={"web": {"agw": 20, "app": 20}})[0]
+    t = blk["names"]["tokens"][0]
+    assert t["sources"] == ["web:agw"] and t["count"] == 20 and "cross_source" not in t["because"]
+    w = blk["workers"][0]
+    assert w["requests"] == 20 and "multi_host" not in w["reasons"] and w["conf"] == "lead"
+    assert blk["suppressed"]["back_tier"] == 2
+    # without the front tier's logs the back-tier row is all there is: it counts
+    blk = artex.build(p, None, cfg, window=(T0, T0 + 600), member_of={},
+                      sources={"web": {"app": 20}})[0]
+    assert blk["names"]["tokens"][0]["count"] == 40

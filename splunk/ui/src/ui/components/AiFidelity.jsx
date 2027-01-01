@@ -12,7 +12,21 @@ import { MISSING_TEXT, PV_MISSING_TEXT } from "../../engine/react.js";
 const MARK = { fired: "\u2713", not_fired: "\u2013", contra: "\u2715", missing: "?" };
 
 /** One item: the state word (with a mark) and its text */
+/** The text without a leading repeat of its label ("varied payload structure: 79 shapes" under
+ * the label "Varied payload structure" -> "79 shapes") (pure; tested) */
+export function dropLabel(label, text) {
+  const t = String(text ?? "");
+  if (!label) return t;
+  const l = String(label).toLowerCase();
+  if (t.toLowerCase().startsWith(l)) {
+    const rest = t.slice(l.length).replace(/^[:;,.]?\s*/, "");
+    return rest || t;
+  }
+  return t;
+}
+
 export function StateItem({ state, word, label, text, note }) {
+  text = dropLabel(label, text);
   return (
     <li data-testid={`aif-${state}`}>
       <span class={`wp-aif-st ${state}`}><span aria-hidden="true">{MARK[state] || ""} </span>{word}</span>

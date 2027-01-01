@@ -472,9 +472,11 @@ export class ReportModel {
    * twin); the run's effective threat list goes in as the CLI's --threat-ips. Counts only leave
    * with it (the toast says "KQL file with N queries").
    */
-  kqlExport({ what = "all", tables = "all", lookback = "run", max_ips = 500 } = {}) {
+  kqlExport({ what = "all", tables = "all", lookback = "run", max_ips = 500, campaign = null, ip = null } = {}) {
     const ti = Array.isArray(this.alThreat) && this.alThreat.length ? this.alThreat : null;
-    const opts = { what, tables, lookback, max_ips, run: this.runId, ...(ti ? { threat_ips: ti } : {}) };
+    // the Workers view's filter: only the worker IDs it lists ("KQL for these workers")
+    const ids = what === "workers" && (campaign || ip) ? artexView(this.r, { campaign, ip }).workers.map((w) => w.id) : null;
+    const opts = { what, tables, lookback, max_ips, run: this.runId, ...(ti ? { threat_ips: ti } : {}), ...(ids ? { worker_ids: ids } : {}) };
     const [text, counts] = kqlBuild(this.r, opts);
     return { name: kqlFileName(this.runId), mime: "text/plain", text, count: counts.queries, counts };
   }

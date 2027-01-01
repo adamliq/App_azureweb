@@ -532,8 +532,11 @@ export const ARTEX_NOTE = "Lead, not attribution; absence is not evidence. ARTEX
 export const ARTEX_CISA_NOTE = "CISA indicators are rule-based and can raise a score; ARTEX marks beside them are leads only.";
 export const ARTEX_SOURCES = "Sources: Renzon Cruz, \u201cARTEX workers leave their ID on your machines\u201d (24 Dec 2026) and \u201cARTEX leaves its name in your logs\u201d (25 Dec 2026); Wiz, \u201cInside Agentic Offensive Frameworks: Intent IDs\u201d (25 Nov 2026). The patterns are webprint\u2019s own.";
 export const MARK_CONF_LABEL = { strong: "strong lead", lead: "lead", low: "low (generic)" };
-export const WORKER_REASON = { task_path: "full task path", keyword: "ARTEX keyword nearby", near_id: "another ID nearby", multi_host: "seen on more than one host or source",
+export const WORKER_REASON = { task_path: "full task path", keyword: "ARTEX keyword nearby", loot: "decoded loot name", near_id: "another ID nearby", multi_host: "seen on more than one host or source",
   short_lifetime: "short lifetime", concurrent: "concurrent IDs" };
+/** The strong-evidence items (stricter than the score reasons of the same key): multi_host needs the
+ * two sightings within worker_multi_host_s (10 minutes by default) */
+export const WORKER_EVIDENCE = { multi_host: "on more than one host or source within minutes", concurrent: "concurrent IDs", task_path: "full task path", keyword: "ARTEX keyword nearby" };
 export const WORKER_MISSING = { short_run: "the run is too short to judge the lifetime" };
 export const NAME_BECAUSE = { with_workers: "with worker IDs from the same source", cross_source: "in two or more source kinds", odd_prefix: "an odd prefix across sources" };
 /** "web:agw" -> "Application Gateway access (web)"; "mde_proc" -> "Defender process events" */

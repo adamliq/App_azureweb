@@ -162,8 +162,10 @@ test("Workers: the AGW demo, the table, filters, pivots, CISA note, KQL bytes eq
     if (py !== null) assert.equal(fs.readFileSync(file, "utf8"), py, "the KQL download equals `webprint kql`");
     else test.diagnostic("python not available: KQL byte check skipped");
 
-    // the worker: pivot
-    await page.locator('[data-testid="workers-pivot"]').first().click();
+    // the worker: pivot, from the keyboard (review: Enter on the button pivots, it does not
+    // toggle the row)
+    await page.locator('[data-testid="workers-pivot"]').first().focus();
+    await page.keyboard.press("Enter");
     await page.waitForSelector('[data-testid="inv-mark"]');
     assert.match(await page.textContent('[data-testid="inv-mark-summary"]'), /score \d+/);
     assert.equal(await page.locator('[data-testid="inv-mark-ips"] tbody tr').count(), w0.ips.length);

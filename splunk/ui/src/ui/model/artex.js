@@ -48,6 +48,25 @@ export function parseMarkQuery(text) {
 }
 
 const inList = (v, xs) => arr(xs).includes(v);
+// The authorised-tester rule for the IP allow-list (design 0.1.7 7.3): an item the allow-list
+// marked (`allowlisted`, every address allow-listed) moves to "authorised testing" like a
+// cisa_authorized one, with the authorised note instead of the pentest note, and leaves the counts.
+export const AUTHORIZED_NOTE = "matches an authorised tester entry; check it is your test";
+const isAl = (x) => x.allowlisted === true && !x.authorized;
+const asAuth = (x) => ({ ...x, authorized: "allowlist", note: AUTHORIZED_NOTE });
+/** {workers, workersAuth, tokens, namesAuth, benign} of the block with allow-listed items moved */
+function split(a) {
+  const names = isObj(a.names) ? a.names : {};
+  const w = arr(a.workers).filter(isObj), t = arr(names.tokens).filter(isObj), b = arr(names.benign).filter(isObj);
+  return {
+    workers: w.filter((x) => !isAl(x)),
+    workersAuth: [...arr(a.workers_authorized).filter(isObj), ...w.filter(isAl).map(asAuth)],
+    tokens: t.filter((x) => !isAl(x)),
+    namesAuth: [...arr(names.authorized).filter(isObj), ...t.filter(isAl).map(asAuth), ...b.filter(isAl).map(asAuth)],
+    benign: b.filter((x) => !isAl(x)),
+    generic: arr(a.generic).filter(isObj).filter((x) => !isAl(x)),
+  };
+}
 const byConf = (a, b) => (CONF_RANK[b.conf] || 0) - (CONF_RANK[a.conf] || 0) || (b.score ?? b.count ?? 0) - (a.score ?? a.count ?? 0)
   || cmpStr(String(a.id ?? a.class ?? a.prefix ?? ""), String(b.id ?? b.class ?? b.prefix ?? ""));
 
@@ -82,8 +101,9 @@ export function artexView(r, { campaign = null, ip = null } = {}) {
   const okN = (t) => (!ip || inList(ip, t.ips)) && (!campaign || inList(campaign, t.campaigns) || member(t));
   const okG = (g) => (!ip || inList(ip, g.ips)) && !campaign;
   const names = isObj(a.names) ? a.names : {};
-  const workers = arr(a.workers).filter(isObj).filter(okW).sort(byConf);
-  const tokens = arr(names.tokens).filter(isObj).filter(okN).sort(byConf);
+  const sp = split(a);
+  const workers = sp.workers.filter(okW).sort(byConf);
+  const tokens = sp.tokens.filter(okN).sort(byConf);
   const shownIds = new Set(workers.map((w) => w.id));
   const loot = arr(a.loot).filter(isObj).filter((l) => (!ip && !campaign) || shownIds.has(l.id));
   const ips = new Set();
@@ -91,14 +111,14 @@ export function artexView(r, { campaign = null, ip = null } = {}) {
   return {
     available: true, version: a.version,
     filter: { campaign: campaign || null, ip: ip || null, campaignKnown: !campaign || !!camp || workers.length + tokens.length > 0 },
-    workers, authorizedWorkers: arr(a.workers_authorized).filter(isObj).filter(okW),
-    loot, names: tokens, authorizedNames: arr(names.authorized).filter(isObj).filter(okN), benign: arr(names.benign).filter(isObj).filter(okN),
-    generic: arr(a.generic).filter(isObj).filter(okG), layout: arr(a.layout).filter(isObj).filter((l) => (!ip && !campaign) || shownIds.has(l.id)),
+    workers, authorizedWorkers: sp.workersAuth.filter(okW),
+    loot, names: tokens, authorizedNames: sp.namesAuth.filter(okN), benign: sp.benign.filter(okN),
+    generic: sp.generic.filter(okG), layout: arr(a.layout).filter(isObj).filter((l) => (!ip && !campaign) || shownIds.has(l.id)),
     sources: isObj(a.sources) ? a.sources : {}, gaps: arr(a.gaps), caveats: arr(a.caveats), nameCaveat: names.caveat || null,
     suppressed: isObj(a.suppressed) ? a.suppressed : {}, truncated: Number(a.truncated) || 0,
     counts: { workers: workers.length, strong: workers.filter((w) => w.conf === "strong").length, lead: workers.filter((w) => w.conf !== "strong").length,
-      names: tokens.length, namesStrong: tokens.filter((t) => t.conf === "strong").length, generic: arr(a.generic).filter(isObj).filter(okG).length,
-      authorized: arr(a.workers_authorized).length + arr(names.authorized).length },
+      names: tokens.length, namesStrong: tokens.filter((t) => t.conf === "strong").length, generic: sp.generic.filter(okG).length,
+      authorized: sp.workersAuth.length + sp.namesAuth.length },
     campaigns: camps, ips: [...ips].sort(cmpStr),
   };
 }
@@ -114,11 +134,12 @@ export function ipArtex(r, { ip = "" } = {}) {
   const names = isObj(a.names) ? a.names : {};
   const byIp = isObj(names.by_ip) ? names.by_ip[v] || null : null;
   const row = trow;
-  const workers = arr(a.workers).filter(isObj).filter((w) => inList(v, w.ips)).sort(byConf);
-  const tokens = arr(names.tokens).filter(isObj).filter((t) => inList(v, t.ips)).sort(byConf);
-  const auth = [...arr(a.workers_authorized), ...arr(names.authorized)].filter(isObj).filter((x) => inList(v, x.ips));
+  const sp = split(a);
+  const workers = sp.workers.filter((w) => inList(v, w.ips)).sort(byConf);
+  const tokens = sp.tokens.filter((t) => inList(v, t.ips)).sort(byConf);
+  const auth = [...sp.workersAuth, ...sp.namesAuth].filter((x) => inList(v, x.ips));
   return { available: true, ip: v, workers, names: tokens, authorized: auth,
-    generic: arr(a.generic).filter(isObj).filter((g) => inList(v, g.ips)),
+    generic: sp.generic.filter((g) => inList(v, g.ips)),
     byIp, row: row && isObj(row.artex) ? row.artex : null, traffic, cisa: row && isObj(row.cisa) ? row.cisa : null, caveats: arr(a.caveats) };
 }
 
@@ -183,7 +204,7 @@ export function artexLookup(r, { query = "" } = {}) {
   const sess = sessionsOf(r, [...ips]);
   const notes = [];
   if (q.kind === "name") notes.push("Most of an agent's requests carry no name: the sessions below are everything these addresses did in the run.");
-  if (hits.some((x) => x.authorized)) notes.push("An authorised tester entry matches: check that this is your own test.");
+  if (hits.some((x) => x.authorized || x.allowlisted)) notes.push("An authorised tester entry matches: check that this is your own test.");
   return { ok: true, available: true, kind: q.kind, value: q.value, found: hits.length > 0, workers, names: tokens,
     ips: ipList, sessions: sess.rows, sessionsTotal: sess.total, campaigns: [...campaigns].sort(cmpStr), sources: [...sources].sort(cmpStr),
     caveats: arr(a.caveats), notes };

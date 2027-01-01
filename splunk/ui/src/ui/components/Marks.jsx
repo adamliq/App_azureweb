@@ -7,7 +7,7 @@ import { useContext } from "preact/hooks";
 import { Ctx } from "../app.jsx";
 import { Card, useAsync } from "./basic.jsx";
 import { fmtNum, fmtTime } from "../format.js";
-import { ARTEX_NOTE, ARTEX_CISA_NOTE, MARK_CONF_LABEL, WORKER_REASON, NAME_BECAUSE, markSourceLabel, HPP_NOTE, HEADERS_MISSING, TRAFFIC_NOTE, MULTI_CLIENT_ROTATION } from "../labels.js";
+import { ARTEX_NOTE, ARTEX_CISA_NOTE, MARK_CONF_LABEL, WORKER_REASON, WORKER_EVIDENCE, NAME_BECAUSE, markSourceLabel, HPP_NOTE, HEADERS_MISSING, TRAFFIC_NOTE, MULTI_CLIENT_ROTATION } from "../labels.js";
 import { UA_STATE } from "../model/traffic.js";
 
 const list = (xs, n = 8) => { const a = (xs || []).slice(0, n); return a.join(", ") + ((xs || []).length > n ? ` +${(xs || []).length - n}` : ""); };
@@ -20,7 +20,7 @@ export function ConfChip({ conf }) {
 /** The reasons of a worker (score points) and its strong-evidence items */
 export function workerWhy(w) {
   const r = (w.reasons || []).map((k) => WORKER_REASON[k] || k);
-  const ev = (w.evidence || []).map((k) => WORKER_REASON[k] || k);
+  const ev = (w.evidence || []).map((k) => WORKER_EVIDENCE[k] || WORKER_REASON[k] || k);
   return `score ${fmtNum(w.score)}: ${r.join(", ") || "none"}${ev.length ? `; strong evidence: ${ev.join(", ")}` : ""}${(w.missing || []).includes("short_run") ? "; lifetime not judged (short run)" : ""}`;
 }
 

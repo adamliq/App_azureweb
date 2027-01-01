@@ -16,8 +16,9 @@ AKS object names, DNS query names). Only the token is kept, never the surroundin
 * ``l:i322|web01|C:\\Users_<user>\\Desktop\\notes.txt`` a decoded loot name (user-profile
   segments replaced by ``<user>``, personal segments redacted);
 * ``n:artx_3f9a1c2e`` a self-naming token (lower case, at most 40 characters), or
-  ``n:~artx_<hex8>`` its class only when the value came from a password-like parameter or a
-  hashed extras name (review R2, R3);
+  ``n:~artx_<hex8>`` its redacting class only (``secret_class``: the keyword and the shape of
+  each part, no letter of the value) when the value came from a password-like parameter or a
+  hashed extras name (review R2, R3); a loot name in a password-like value is dropped;
 * ``q:artex_drop_3`` a SQL identifier of an injection value (generic odd-prefix pass, 7.6);
 * ``p:zqvault`` (extras only) the odd prefix of an object name.
 
@@ -55,8 +56,11 @@ SQL_SRC = (r"(?<![a-z0-9_])(?:create[ \t\r\n]+table|insert[ \t\r\n]+into|drop[ \
            r"delete[ \t\r\n]+from|update|from|into)[ \t\r\n]+[`\"\[]?([a-z][a-z0-9_]{3,40})"
            r"(?![a-z0-9_])")
 # the cheap gate (before any decoding: raw text, any case): a worker-ID start or a keyword.
-# An encoded value ('%69314') is not seen; the boundaries are checked after decoding.
+# A web value that fails it but holds a percent-encoded letter or '%25' (PCT_SRC: '%69314',
+# '%61rtex_out', '%2561rtex') is decoded (at most DECODE_ROUNDS) and gated again; the
+# boundaries are checked after decoding.
 GATE_SRC = r"[iI][0-9]{2}|[aA][rR][tT][eE]?[xX]|[pP][eE][nN][tT][eE][sS][tT]"
+PCT_SRC = r"%(?:25|[4-7][0-9A-Fa-f])"
 # the SPL-side gate (review R14): boundary-aware, a superset of every record Python keeps as
 # a mark (worker IDs need a non-alphanumeric character or the start before the 'i')
 SPL_GATE_SRC = r"(?:^|[^A-Za-z0-9])[iI][0-9]{2}|[aA][rR][tT][eE]?[xX]|[pP][eE][nN][tT][eE][sS][tT]"
@@ -69,7 +73,8 @@ STARTEXP = "startexperience"         # Windows StartExperiencesApp: blanked befo
 # parameter names whose values never yield a name literal (review R2: the redact_match_value
 # secret test plus the names R2 lists)
 SECRET_PARAM_SRC = (r"pass|pwd|secret|token|key|sig|auth|code|session|cookie|credential|otp|"
-                    r"pin|state|nonce|email|mail|user(?!-?agent)|login|phone|ssn|card")
+                    r"pin|state|nonce|email|mail|user(?!-?agent)|login|phone|ssn|card|"
+                    r"(?<![a-z])pw(?![a-z])")
 
 _RE_WORKER = re.compile(WORKER_SRC, re.ASCII)
 _RE_TASK = re.compile(TASK_SRC, re.ASCII)
@@ -77,6 +82,7 @@ _RE_LOOT = re.compile(LOOT_SRC, re.ASCII)
 _RE_NAME = re.compile(NAME_SRC, re.ASCII)
 _RE_SQL = re.compile(SQL_SRC, re.ASCII)
 _RE_GATE = re.compile(GATE_SRC, re.ASCII)
+_RE_PCT = re.compile(PCT_SRC, re.ASCII)
 _RE_SPL_GATE = re.compile(SPL_GATE_SRC, re.ASCII)
 _RE_CHUNK = re.compile(CHUNK_SRC, re.ASCII)
 _RE_PREFIX = re.compile(PREFIX_SRC, re.ASCII)
@@ -141,6 +147,12 @@ SRC_BIT = {k: 1 << i for i, k in enumerate(SRC_KINDS)}
 F_TASK, F_KW, F_ATTACK, F_LOOT = 1, 2, 4, 8
 # name flags
 N_ATTACK, N_WITHHELD = 1, 2
+# back-tier rows (review F2): a row a logged front tier forwarded (an origin: view with
+# via_afd / via_apim / via_agw) is the same request as the front tier's own row; the flag names
+# the front tier, and with that tier in the run the row's marks are not counted again
+FRONT_KINDS = ("afd", "apim", "agw")
+F_BACK = {"afd": 16, "apim": 32, "agw": 64}
+N_BACK = {"afd": 4, "apim": 8, "agw": 16}
 
 CAVEAT = "client-written; not attribution evidence; absence is not evidence"
 WORKER_LEAD = "worker-ID-like token; lead, not attribution"
@@ -210,6 +222,25 @@ def name_class(tok: str) -> str:
             out.append("<hex8>")
         else:
             out.append(_RE_DIGITS.sub("N", p))
+    return "".join(out)
+
+
+def secret_class(tok: str) -> str:
+    """The class of a withheld (password-like parameter, R2) or hashed (R3) name: the keyword,
+    then each [_-]-separated part as N (all digits), <hex8> (exactly 8 hex characters) or <a>
+    (anything else), so no letter or digit of the value is kept ('artx_letmein_now' ->
+    'artx_<a>_<a>', 'artx_3f9a1c2e' -> 'artx_<hex8>')."""
+    parts = re.split(r"([_\-])", tok)
+    out = [parts[0]]
+    for p in parts[1:]:
+        if p in ("_", "-") or not p:
+            out.append(p)
+        elif p.isdigit():
+            out.append("N")
+        elif len(p) == 8 and _RE_HEX8.fullmatch(p):
+            out.append("<hex8>")
+        else:
+            out.append("<a>")
     return "".join(out)
 
 
@@ -376,12 +407,15 @@ def _fold(res: tuple, workers: dict, loots: list, names: dict, withhold: bool,
     for wid, t, kw in ws:
         o = workers.get(wid)
         workers[wid] = ((o[0] or t) if o else t, kw or (o[1] if o else False))
-    for x in ls:
-        if x not in loots:
-            loots.append(x)
+    if not withhold:
+        # a loot name in a password-like value is dropped (its worker ID stays): the
+        # 'decoded path' would be the secret itself
+        for x in ls:
+            if x not in loots:
+                loots.append(x)
     for lit, cls in ns:
         if withhold:
-            names["~" + cls] = 1
+            names["~" + secret_class(lit)] = 1
             if stats is not None:
                 stats["marks_literal_withheld"] += 1
         else:
@@ -396,16 +430,19 @@ def web_marks(path: str, rawq: str, pre_redacted: bool, sqli: bool, stats=None,
     parameter gives name classes only (R2). With `sqli` (the request has a SQL injection
     marker), SQL identifiers of the values (7.6)."""
     q = rawq if rawq and rawq != "-" and not pre_redacted else ""
-    if not gate(path) and not (q and (sqli or gate(q))):
+    gp = gate(path) or ("%" in path and _RE_PCT.search(path) is not None
+                        and gate(_final(path, False)))
+    gq = bool(q) and (gate(q) or ("%" in q and _RE_PCT.search(q) is not None))
+    if not gp and not (q and (sqli or gq)):
         return ""
     workers: dict = {}
     loots: list = []
     names: dict = {}
     sql: list = []
-    if gate(path):
+    if gp:
         p = _final(path, False) if "%" in path else path
         _fold(scan(p), workers, loots, names, False, stats)
-    if q and gate(q):
+    if gq:
         for part in q.split("&")[:QUERY_PAIRS_MAX]:
             if not part:
                 continue
@@ -413,10 +450,17 @@ def web_marks(path: str, rawq: str, pre_redacted: bool, sqli: bool, stats=None,
             if eq < 0:
                 continue
             v = part[eq + 1:]
-            if not v or not gate(v):
+            if not v:
+                continue
+            if gate(v):
+                dv = _final(v, True)
+            elif "%" in v and _RE_PCT.search(v) is not None:
+                dv = _final(v, True)
+                if not gate(dv):
+                    continue
+            else:
                 continue
             k = _ascii_lower(_final(part[:eq], True))
-            dv = _final(v, True)
             _fold(scan(dv), workers, loots, names, _RE_SECRET.search(k) is not None, stats)
     if sqli and q:
         for part in q.split("&")[:QUERY_PAIRS_MAX]:
@@ -525,13 +569,14 @@ def with_prefixes(marks: str, names: Iterable[str]) -> str:
 
 def hash_names(marks: str, hashfn) -> str:
     """Name literals replaced by '#<hash8>~<class>' (review R3: extras_hash_names keeps the
-    class and a hash, so hashed extras names still join each other, never a web literal)."""
+    class and a hash, so hashed extras names still join each other, never a web literal). The
+    class is secret_class: no letter of the name is kept next to its hash."""
     if "n:" not in marks:
         return marks
     out = []
     for e in marks.split(";"):
         if e.startswith("n:") and not e.startswith("n:~") and not e.startswith("n:#"):
             lit = e[2:]
-            e = "n:#" + hashfn(lit)[2:10] + "~" + name_class(lit)
+            e = "n:#" + hashfn(lit)[2:10] + "~" + secret_class(lit)
         out.append(e)
     return _intern(";".join(sorted(out)))

@@ -186,8 +186,10 @@ function opts_(opts) {
   const mx = Object.hasOwn(o, "max_ips") ? o.max_ips : MAX_IPS;
   if (typeof mx !== "number" || !Number.isInteger(mx) || mx < 1) throw err("--max-ips must be 1 or more");
   const run = o.run || "";
+  // worker_ids: the Workers view's filtered list ("KQL for these workers"); null = all shown
+  const wi = Array.isArray(o.worker_ids) ? new Set(o.worker_ids.filter((x) => typeof x === "string")) : null;
   return { what, tables, lookback: lb, max_ips: mx, run: isFull(RE_RUN, run) ? run : "-",
-    threat_ips: Object.hasOwn(o, "threat_ips") ? o.threat_ips : null };
+    threat_ips: Object.hasOwn(o, "threat_ips") ? o.threat_ips : null, worker_ids: wi };
 }
 
 // --- selection -------------------------------------------------------------------------------
@@ -329,6 +331,7 @@ function selectParsed(report, o) {
     const ws = new Set();
     for (const w of a.workers || []) {
       if (!isObj(w) || w.authorized || w.allowlisted) continue;
+      if (o.worker_ids !== null && !o.worker_ids.has(w.id)) continue;
       try { ws.add(kqlWorker(w.id)); } catch { stats.refused++; }
     }
     out.workers = [...ws].sort((x, y) => (x.length - y.length) || cmpStr(x, y));

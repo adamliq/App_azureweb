@@ -915,7 +915,9 @@ def build(*, lives, types, prun, spills: Sequence[Path], thins: Sequence[Path] =
     st = ((rc0.get("status") if isinstance(rc0, dict) else None) or cisa.status(cm, stats)
           if cm is not None else "off")
     data_cisa = st == "on" or st.startswith("partial")
-    data_waf = bool(int(stats.get("waf", 0) or 0) or int(sources.get("waf", 0) or 0))
+    # Front Door WAF or Application Gateway firewall records (agwf), as xmetrics.run_context
+    data_waf = bool(int(stats.get("waf", 0) or 0) or int(sources.get("waf", 0) or 0)
+                    or int(stats.get("agwf", 0) or 0) or int(sources.get("agwf", 0) or 0))
     # asset engagement (DESIGN.md 27.6): every address with a resource id, regular and thin
     apop = _assets.AssetPop(nb, cisa_on=data_cisa, data_waf=data_waf) \
         if cfg.assets_enabled else None
