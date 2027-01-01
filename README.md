@@ -149,7 +149,7 @@ Results are deterministic and do not depend on `--workers`.
   [Splunk context](#h-splunk-context-enterprise-security), [IP allow-list](#i-ip-allow-list),
   [Application Gateway](#j-application-gateway), [ARTEX marks and Workers](#k-artex-worker-ids-self-naming-and-the-workers-view),
   [Traffic features and payload structure](#l-traffic-features-and-payload-structure),
-  [KQL hunting queries](#m-kql-hunting-queries)
+  [KQL hunting queries](#m-kql-hunting-queries), [Baseline at scale](#n-baseline-at-scale-quotas-and-sampling)
 * [Command-line quick start](#quick-start), [Connecting to Event Hub](#connecting-to-event-hub),
   [Splunk Cloud app](#splunk-cloud-app), [Command line](#command-line),
   [Evaluation on AIR-DS-2026-001](#evaluation-on-air-ds-2026-001), [Sources](#sources),
@@ -218,6 +218,12 @@ engine's byte for byte. Click an image for full size. To try it yourself, open t
 | [![Threat IPs traffic columns](screenshots/50-threat-ips-traffic.png)](screenshots/50-threat-ips-traffic.png) | [![Threat IPs KQL export](screenshots/51-threat-ips-kql.png)](screenshots/51-threat-ips-kql.png) |
 | **AI fidelity with S**: the agent address in WAF Detection mode: *Varied payload structure* fired (79 shapes over 120 attack requests, 100 % of values 2–5 bits per character, 9 new shapes right after error responses), "Payload adapts: varied structure (S) in place of rephrasing after blocks (P).", missing: 1-second timestamps, no blocked retries (nothing is blocked in Detection mode), host telemetry; "AI involvement unconfirmed · highest reachable from web logs: medium" | |
 | [![AI fidelity with the S line](screenshots/52-investigate-ai-fidelity-s.png)](screenshots/52-investigate-ai-fidelity-s.png) | |
+| **Sampled baseline** (0.1.8, section N; a mock Splunk with a week of 5M records, a plain user's quota and a 0.6 GB memory budget): the Baseline card after Build: the Row budget at its maximum (300,000, what this tab holds), the plan ("22 blocks of 30 min ... sampled 5.9 %, 14 of 14 weekday/half-day periods (a time-block sample)"), the Splunk quota line read from the user's roles, the chosen blocks on the week, and *Baseline in use* with the **Sampled 5.9 %** badge and the Python command for the same baseline | **Refused below the minimum**: with the Settings minimum at 90 %, Plan stops before any search: "This tab holds at most 300,000, which is 5.9 % of them, and the best time-block sample is 5.9 %, below the 90.0 % minimum set in Settings. Nothing was fetched.", with *Lower the minimum to 5.9 % (this page only)*, *Memory settings* and *Close* |
+| [![Sampled baseline on the Data card](screenshots/53-data-baseline-sampled.png)](screenshots/53-data-baseline-sampled.png) | [![Sampled baseline refused](screenshots/54-data-baseline-refused.png)](screenshots/54-data-baseline-refused.png) |
+| **Job panel of a baseline build**: "Slice 5 of 47 · 31,030 of about 299,785 rows · 16 MB", then "about 16 s left" and the rate; Details: searches running against the limit and the role quota (3 searches, 100 MB), records per event, the search job by its own `webprint_ir_...` id, the memory estimate and the sampling warning. Only numbers and fixed words: no address ever appears in the panel | **The sampled badge**: the header pill *Sampled 5.9 %* on a run scored against the sampled baseline, its popover (22 blocks of 30 min, 5.99 % of the window's events, all 14 periods; sessions longer than a block cut at its edges; the quality caveat for 1-3 % samples) and the fixed banner line on every view, which cannot be dismissed |
+| [![Job panel of a baseline build](screenshots/55-job-panel-baseline.png)](screenshots/55-job-panel-baseline.png) | [![Sampled badge and popover](screenshots/56-sampled-badge.png)](screenshots/56-sampled-badge.png) |
+| **Baseline sample minimum** (Settings): below this share of the window's events the app refuses to sample a baseline (default 2 %, 1-100 %; 100 % turns sampling off); a window that fits the Row budget is always used whole | |
+| [![Baseline sample minimum in Settings](screenshots/57-settings-sample-min.png)](screenshots/57-settings-sample-min.png) | |
 
 ## Overview
 
@@ -264,7 +270,10 @@ Two ways to run the same engine, with the same results:
 3. **Point it at your data.** In the app's **Data** tab, *Edit the macros*: set `webprint_index`
    (default `index=azure`) and, if needed, `webprint_sourcetype`.
 4. **Build a baseline.** In **Data**, choose one to four weeks of normal traffic, press **Plan**
-   (shows how many rows it will pull), then **Build**.
+   (shows how many records the window holds, the Row budget, your Splunk search quota and, for
+   a window larger than the tab can hold, the time-block sample it will take), then **Build**.
+   A sampled baseline carries a **Sampled N %** badge wherever it is used (section
+   [N](#n-baseline-at-scale-quotas-and-sampling)).
 5. **Tune** (optional): press **Tune**, then **Apply suggested threshold**.
 6. **Analyse** a live window (default: the last whole hour). Tick **learn** to fold it into the
    baseline afterwards.
@@ -289,7 +298,10 @@ While a job runs (Plan, Build, Analyse, Analyse one IP, Tune, the demo), the pan
 bottom right shows what it is doing: the stage ("Fetching from Splunk", "Building sessions",
 "Classifying sessions" …) as "Step n of m", rows or sessions done out of the total (a `~` marks
 the plan's estimate), the rate and, once it can be known, the time left in that stage, the
-Splunk search job, and warnings such as sampling or retried slices. **Details** lists every
+Splunk search job, and warnings such as sampling or retried slices. While a baseline fetches,
+it reads "Slice 7 of 18 · 412,000 of about 1,046,000 rows · 236 MB" with the time left and
+the rate below, and Details adds the searches running against your quota, queued searches,
+waits ("Splunk busy"), retries and split slices. **Details** lists every
 stage with its time and count (stages a run without a baseline does not need are shown as "not
 run (no baseline)"). **Cancel** stops only that job. When it ends the panel keeps a summary
 ("Done in 41 s · 5,120 sessions · 12 flagged") until you close it.
@@ -948,6 +960,61 @@ are titled `[unverified]`).
   and free text never enter a query. CISA-authorised, allow-listed and authorised-tester
   addresses never enter a list. The queries only read; the analysis stays in Splunk.
 
+### N. Baseline at scale: quotas and sampling
+
+An estate with millions of events a day puts 10-50 million records in a 7-day baseline, far
+more than one browser tab can hold (about 1.4 million records when the tab's memory budget is
+2 GB). From
+0.1.8 the Splunk app plans the baseline inside the tab's memory before anything is fetched,
+and fetches it in a way Splunk's limits and slow networks cannot break.
+
+* **Exact when it fits.** A window that fits the Row budget (default 1,000,000) is fetched
+  whole, and the baseline and every report are byte-identical to 0.1.7 and to the Python
+  engine.
+* **Sampled when it does not.** The window is cut into whole UTC time blocks (12 h down to
+  15 min) and blocks are picked round-robin over the 14 weekday x half-day periods, so every
+  period is represented and sessions stay whole inside a block. The default Row budget is then
+  raised just enough to reach the minimum sample, up to the most this tab holds (the Row
+  budget field shows that maximum). Only the chosen blocks' records leave Splunk (a window
+  clause built from integers). At 50M records and 2 GB the sample is about 2.2 % (1.1M
+  records, 15-minute blocks, all 14 periods) and the worker heap peaks at about 0.93 GB.
+* **"Sampled N %" everywhere.** A sampled baseline shows a badge on the Data card, a pill in the
+  header on every view (its popover gives the blocks, the exact share and the caveats), a fixed
+  banner line, the job summary, the report (`sampling.baseline`), the LLM prompt and KQL header
+  line, and the CSV and PNG export names (`.sampled-2.2pct.csv`). Append is not offered on a
+  sampled baseline; rebuild the window instead.
+* **The minimum.** Below 2 % of the window's events (Settings, *Baseline sample minimum*, 1-100 %;
+  100 % turns sampling off) the build is refused before any search, with the reason and the
+  choices: the newest whole days that would build, lower the minimum for this page, raise the
+  Row budget, or more memory. How well a 1-3 % time-block sample scores against an exact
+  baseline has not been measured yet; the popover says so.
+* **Your Splunk quota.** The app reads your search disk quota and concurrent-search limit at run
+  time from built-in splunkd endpoints (your user context, your roles, your own search jobs).
+  When a role cannot be read it uses Splunk's defaults (admin: 10,000 MB and 50 searches;
+  otherwise 100 MB and 3 searches). It sizes the slices and the number of searches at a time
+  from that, so a build never fills the quota: a 100 MB user runs two searches of about 70,000
+  rows each. If other searches hold the quota, it says so ("Your Splunk search disk quota (100
+  MB) is used by other searches") without naming them.
+* **408, 429 and slow proxies do not abort a build.** Each slice is a normal search job with
+  the app's own id: a lost reply finds the job instead of starting a second one, a page that
+  stalls for 25 s or is cut resumes at its first missing row, 408/429/502/503/504 are retried
+  with a shared, growing back-off that honours Retry-After, the number of searches drops while
+  Splunk is busy and rises again after clean slices, a truncated or finalized job is split and
+  fetched again (never partially kept), and every job is deleted at the end, also on failure or
+  Cancel. The extra sources (Entra, Key Vault, Defender, ...) count against the same budget.
+* **Progress.** The job panel shows slice i of n, rows, MB and the time left; Details shows
+  the searches, the quota, waits and retries. Progress, toasts and errors carry numbers and
+  fixed words only, never an address (Splunk's own messages are scrubbed).
+* **The same baseline in Python.** The Data card's *Python* disclosure gives the commands:
+  `ir fetch --edge-pad --window-pushdown` for each block and `ir run --baseline-window "a,b;..."
+  --baseline-sampled "method=tiles;tile_s=900;..."`, which gives the browser's report byte for
+  byte.
+
+What is measured (mock Splunk and docker Splunk 10.6) is in
+[splunk/PERFORMANCE.md](splunk/PERFORMANCE.md) "The Splunk job path" and "The guarded baseline
+budget"; the design in [splunk/DESIGN.md](splunk/DESIGN.md) section 30. Per-slice resume of an
+interrupted build, compact records and the entity sample come in later versions.
+
 ## Quick start
 
 ```bash
@@ -1205,6 +1272,12 @@ this on every path against `python -m webprint.ir run` on the same Splunk output
   window. The CLI gives the same report for each: `ir run --live-window a,b` (one part),
   `--live-window "a1,b1;a2,b2" --live-budget-rows N` (a sampled run, recorded in
   `report.sampling`) and `--no-detail` (the app's "Analyse without per-session detail").
+* **Large baselines** (0.1.8): a baseline window larger than the tab holds is sampled as whole
+  time blocks within the memory budget, at least 2 % of its events (Settings), and marked
+  "Sampled N %" wherever it is used; the slices are sized from your Splunk search quota and
+  survive 408/429 answers and slow proxies (section
+  [N](#n-baseline-at-scale-quotas-and-sampling)). The CLI rebuilds the same baseline with
+  `ir run --baseline-window ... --baseline-sampled ...`.
 
 ## Command line
 
@@ -1414,6 +1487,11 @@ The main gaps are below; DESIGN.md, section 21, has the full list.
   are redacted and carry no repeated-name counts, payload entropy, header sets or marks
   ("missing: pre-redacted"); raw diagnostic files, Log Analytics exports and the Splunk app have
   them.
+* **Sampled baselines are time blocks, not entities.** A baseline larger than the tab holds is
+  a sample of whole time blocks (at least 2 % by default): sessions longer than a block are cut
+  at its edges, and popularity is counted from the sampled blocks only. How far scores from a
+  1-3 % sample drift from an exact baseline is not measured yet. A build interrupted midway
+  starts again from the first slice (no per-slice resume yet).
 * **Worker IDs and names are client-written.** A site whose own ids look like `i1234` can still
   show a lead (the namespace and attack-like rules keep most of them out); an agent that does not
   write them is not found, and their absence means nothing.

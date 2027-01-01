@@ -7,7 +7,7 @@
 import { useState } from "preact/hooks";
 import { fmtNum, fmtBytes, gbPair } from "../format.js";
 import { stageLabel } from "../../engine/progress.js";
-import { COUNT_LABEL, COMPUTE_STAGES, PHASE_LABEL, UNIT_LABEL, computeLine, countsLine, fetchDetail, fetchLine, jobTitle, paramsLine, rateLine, splunkLine, stepOf } from "../jobs.js";
+import { COUNT_LABEL, COMPUTE_STAGES, PHASE_LABEL, UNIT_LABEL, computeLine, countsLine, etaWords, fetchDetail, fetchLine, jobTitle, paramsLine, rateLine, splunkLine, stepOf } from "../jobs.js";
 
 export { OP_LABEL } from "../jobs.js";
 
@@ -17,8 +17,11 @@ const TERMINAL = new Set(["done", "failed", "cancelled"]);
 const ICON = { done: "\u2713", current: "\u25cf", pending: "\u25cb", skipped: "\u2013", failed: "\u2715", cancelled: "\u2715" };
 
 /** The rate line of a fetch: "12,400 rows/s · 2 retries" */
+// the panel's width holds about 50 characters: the ETA leads the rate line, so it is never cut
+// off the end of the fetch line (which keeps its full text, ETA included, as the title)
 function fetchRate(f) {
   const parts = [];
+  if (typeof f?.etaS === "number" && f.etaS >= 0) parts.push(etaWords(f.etaS));
   if (typeof f?.rate === "number" && f.rate > 0) parts.push(`${fmtNum(f.rate)} rows/s`);
   if (Number(f?.retries) > 0) parts.push(`${fmtNum(f.retries)} ${Number(f.retries) === 1 ? "retry" : "retries"}`);
   return parts.join(" \u00b7 ");
@@ -69,6 +72,7 @@ export function Progress({ job, others = [], now = Date.now(), onCancel, onDismi
   const sub = cur?.sub || null;
   // 0.1.8 (design 7): a Splunk fetch shows slice i/n, rows, MB and the ETA (numbers only)
   const fl = !terminal && cur?.id === "fetch" ? fetchLine(sub?.fetch) : "";
+  const flShort = fl ? fetchLine({ ...sub.fetch, etaS: null }) : "";
   const fd = fl ? fetchDetail(sub.fetch, sub.plan) : "";
   const rate = terminal ? "" : fl ? fetchRate(sub.fetch) : rateLine(cur);
   const showCompute = !!v?.compute && (cur ? COMPUTE_STAGES.has(cur.id) : false);
@@ -97,7 +101,7 @@ export function Progress({ job, others = [], now = Date.now(), onCancel, onDismi
             {typeof job.outcome?.sessions === "number" ? `All ${fmtNum(job.outcome.sessions)} session${job.outcome.sessions === 1 ? " is" : "s are"} listed in Investigate` : "Open Investigate"}</button></div>}
         </>
         : <>
-          <div class="ln tnum" data-testid="job-counts" title={cur?.detail || undefined}>{fl || countsLine(cur, counts)}</div>
+          <div class="ln tnum" data-testid="job-counts" title={fl || cur?.detail || undefined}>{flShort || countsLine(cur, counts)}</div>
           <div class="ln tnum wp-muted" data-testid="job-rate" style={{ visibility: rate ? "visible" : "hidden" }}>{rate || "\u00a0"}</div>
         </>}
       <div class="ln wn" data-testid="job-warn" style={{ visibility: lastWarn ? "visible" : "hidden" }} title={lastWarn?.text || undefined}>

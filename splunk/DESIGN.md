@@ -668,7 +668,10 @@ Target: >= 150 MB/s per worker on ASCII-heavy rows (section 18).
   separated by gaps of at least `idle_gap` (so no session spans two blocks), chosen by a seeded
   stratified rule (every weekday and both halves of the day represented, newest first) until the
   budget is filled. The plan (block list) is saved in the baseline's state metadata and shown in
-  the Data view.
+  the Data view. **Superseded for baselines in 0.1.8** (section 30): the baseline Row budget is
+  checked against the memory model first (exact when it fits), blocks are UTC tiles of 12 h
+  down to 15 min over 14 weekday x half-day strata, a sample below the minimum fraction is
+  refused, and slices are sized from the Splunk role quota.
 * The plan is deterministic for the same census and settings, and the Python side receives the
   same blocks as windows (`ir.run --baseline-window` accepts a list), so sampling never breaks
   parity.
@@ -3956,3 +3959,139 @@ canaries). `ui_audit.cjs` covers the Workers entry. Screenshots 48-52 come from
 source coverage with the Application Gateway lines, Threat IPs with the traffic and ARTEX
 columns, the Threat IPs Export menu with KQL, and the Investigate AI-fidelity card of the agent
 address with the S line.
+
+## 30. 0.1.8: baseline at scale (job path, quotas, sampling)
+
+Goal: at 10-50M records per 7-day baseline, the build never crashes the tab, never exceeds its
+memory budget and never fails on a 408/429; when the window fits, the result is exactly 0.1.7's.
+The design record is `.wp-design/v018/design_final.md` (not in the repository); this section is
+what was built. Measurements: PERFORMANCE.md "The Splunk job path" and "The guarded baseline
+budget"; parity: PARITY.md "0.1.8 stage A/B/C"; docker: `docker/RESULTS.md` steps 5e and 5f.
+
+### 30.1 The job path (`ingest/rest.js`, `source.js`, `splunk.js`)
+
+* Every IR slice is a normal search job (`POST search/jobs`) with the app's own sid
+  `webprint_ir_<nonce8>_<seq>_<attempt>`: the nonce is random per build, nothing else (no plan
+  hash, no user, no window) goes into it, and the charset is validated. Settings: `ttl=600`,
+  `auto_cancel=180`, `max_count` (at least 1.5 x the slice, at most the disk share).
+* A lost dispatch reply (408, 502, 504, network) or "already exists" is answered by `GET
+  search/jobs/<sid>`: never a second job. A 404 on a job is `job_expired` and re-runs the
+  slice without spending an attempt.
+* Results are paged as CSV bytes from `search/v2/jobs/<sid>/results` with an idle guard of 25 s
+  and resume from the first undelivered row. Jobs are touched while paged; QUEUED jobs wait up
+  to 600 s; a job stalled for 600 s is cancelled and queued again. Poll interval 0.75 s growing
+  to 5 s.
+* A finalized or truncated job is always **split and re-run** (docker J3: `cursorTime` of a
+  finalized job is 1970-01-01 and its rows span the whole window, so a remainder fetch would
+  lose rows). Rows reach the engine only per completed slice.
+* The pad is fetched once per block: disjoint `_time` slices of `[a - pad, b + pad)`, each
+  keeping the window `[a, b)` (Python: `ir fetch --edge-pad`).
+* Back-off: one shared cool-down that grows across all workers and lets one probe request go
+  first; Retry-After is a floor; a retry budget of 60 with one refunded per completed slice;
+  adaptive concurrency (down on 429/503 or a slow queue, up after 5 clean slices); a failing
+  slice is queued again in plan order and the build fails (scrubbed message) after 3 tries.
+* Cleanup: every job is deleted on finish, failure and Cancel; cleanup touches only this
+  build's nonce prefix. This applies to live and targeted slices too; the 0.1.7 export path
+  remains only behind the ingest option `irJobs: false` (used by the docker J1 comparison).
+
+### 30.2 Quotas (`ingest/quota.js`)
+
+Read at run time from built-in endpoints only: `authentication/current-context` (user and
+roles), `authorization/roles/<role>` (GET: `srchDiskQuota`, `srchJobsQuota`,
+`cumulativeSrchJobsQuota`, `srchMaxTime` and their `imported_` values) and the user's own
+`search/jobs` listing (searches running, disk held). The quota is the largest over the roles
+and their imported roles (an imported value of 0 means "none"); `srchDiskQuota` is per user,
+shared by all of the user's searches, not per job. A role that cannot be read (403 for
+non-admins reading other roles) falls back to the admin defaults (10 000 MB, 50 searches) for
+`admin`/`sc_admin`, else to the user defaults (100 MB, 3 searches). Role and user names are used
+only inside request paths and never stored, planned, logged or shown.
+
+`jobSizing` gives C = min(jobs - running - 1, 4) (and the cumulative quota), a disk share of
+80 % of the free quota over C, and slice rows = min(1 000 000, disk share / 600 B, 64 MiB hold,
+half of `srchMaxTime` at the measured rate), at least 5 000. A disk-quota refusal waits for the
+build's own jobs, then fails with "Your Splunk search disk quota (N MB) is used by other
+searches; free it or ask an admin".
+
+### 30.3 Planner, budget and refusals (`ingest/plan.js`, `engine/memmodel.js`, `watchdog.js`)
+
+* **Census model**: web rows (C - X) x k plus extras rows X x kx, from the hourly census, a 900 s
+  census for sub-hour tiles, the k probe, the extras census and a kx probe. `fraction_bp` is
+  the events in the chosen blocks over the window's events (independent of k).
+* **Budget**: R1, a default Row budget (1 000 000) over a window that fits is exact (0.1.7's
+  plan and SPL text). Otherwise the budget rises to max(B, ceil(total x min / 0.9)), capped at
+  the Row budget maximum `rowsMax` (90 % of the rows `estimateBaseline` fits in the memory
+  budget, in steps of 100 000). A typed budget is "user" and clamped to [100 000, rowsMax].
+* **Tiles**: the ladder 12 h, 6 h, 3 h, 2 h, 1 h, 30 min, 15 min (UTC multiples, so 0.1.9's 6 h
+  slices align); a tile needs (L + 2 x pad) / L <= 4 (pad 0 under the window clause) and
+  sub-hour tiles need the fine census. Tiles fall into 14 strata (UTC weekday x half day) and
+  are picked round-robin in a seeded shuffle; tiles ending after now - 3600 s are skipped;
+  adjacent tiles merge into blocks.
+* **Window clause** (`spl.windowWhere`, Python `ir.window_where`): integers only; on sampled web
+  slices (`window_pushdown` "sampled" by default), so only the blocks' records leave Splunk.
+  `macros.conf` is unchanged.
+* **Refusals** before any IR search: `sample_below_min` (the best sample is below the minimum;
+  the text names the newest whole days that would build), `sample_disabled` (minimum 100 %),
+  `no_tile_fits`; at build time also `over_budget` (the preflight), `k_underestimated` (a
+  second re-plan) and `append_sampled`.
+* **k re-plan**: a DONE job's `resultCount` (before paging) and each web slice compare the
+  measured rows with the plan; above 1.25 x while less than 25 % is fetched, the build aborts,
+  deletes its jobs and re-plans once (census reused for 10 min).
+* **Memory**: MEM version 5, `estimateBaseline` = fixed + state + runs + pool + max(held + map,
+  join + state, post), counting every typed array; the baseline watchdog stops at 1.00 of the
+  budget (detect keeps 1.15) and projects from the counters and the held bytes.
+
+### 30.4 The sampling block, state and report
+
+`{v: 1, method: "tiles", tile_s, blocks: [[a, b], ...], est_rows, total_rows, fraction_bp,
+min_bp, strata: [covered, present], budget_rows}`: integers, lists of integers and one word,
+so Python (`webprint/budget.py`) and JS (`engine/sampling.js`) print it identically. A sampled
+state is format 3 with the block (an exact state stays format 2); `report.sampling.baseline`
+comes from the state, never on a cold run; the LLM prompt carries "Baseline: sampled N %
+(time blocks of L, C of P periods); scores compare with this sample." and the KQL file
+"// baseline: sampled N % (time blocks)". `method` admits `"entity"` later (0.1.10) without a
+change to the badge, the report or the exports.
+
+### 30.5 UI
+
+* **Settings**: *Baseline sample minimum* (1-100 %, default 2; `localStorage`
+  `webprint:sampleMinPct`, a number, the default not stored). The refusal card's "Lower the
+  minimum" applies to the page load only.
+* **Data, Baseline card**: Row budget with `max` = rowsMax and the hint; the plan text (records,
+  k, budget, tiles, fraction, strata, "a time-block sample") and the quota line ("Splunk quota
+  (your roles): 3 searches, 100 MB of search disk; 2 searches at a time."); the refusal card
+  (`plan-refused`, `data-code`) with "Use the newest N days", "Lower the minimum", "Raise the
+  Row budget", "Memory settings" (focus moves to it, Escape closes it); the *Sampled N %* badge
+  and the Python disclosure; Append disabled with its reason.
+* **Header pill** (`SampledBadge.jsx`): the open run's `report.sampling.baseline`, or with no run
+  the baseline in use; a button with a popover (tiles, exact bp, strata, cut sessions, the 1-3 %
+  caveat); not dismissible. **CapabilityBanner** has a fixed `baseline-sampled` line.
+* **Exports**: `exportName` adds `.sampled-N.Npct` before `.csv`/`.png`; JSON, JSONL, KQL and the
+  state carry the block inside.
+* **Job panel**: the fetch line "Slice i of n · rows of about N rows · MB" with the ETA leading
+  the rate line below it (the 360 px panel cuts longer lines; the counts line's title keeps the
+  whole text); Details: searches running (limit; quota N searches, MB), queued, waits (fixed
+  codes: Splunk busy, unavailable, timed out, waiting for a search slot, no data from Splunk,
+  network error), retries, split slices, k, rows/s. The build's done line adds "sampled N %".
+* **Progress fields** (`collect.js`): `sub.plan` from an allowlist (quota diskMB, jobs, source
+  word, concurrency; totalRows, fractionBp, tileS, strata) and `sub.fetch` (slice, rows,
+  rowsEst, bytes, etaS, rate, jobs, retries, waits, finalized, truncated, requeued, k): numbers
+  and fixed words only; Splunk text passes `ingest/scrub.js` (IPv4/IPv6, `cidrmatch`, `TERM`
+  -> `[address]`).
+
+### 30.6 Privacy, AppInspect, tests and screenshots
+
+* Built-in splunkd endpoints only (APPINSPECT.md "0.1.8"); no new conf file, macro, custom REST
+  endpoint, eval, `new Function` or inline script. No address in progress, toasts, breadcrumbs
+  or `localStorage` (the specs check every tick). No OPFS use in 0.1.8.
+* Node and Chromium give the same canonical state digest (`engine/statedigest.js`,
+  `webprint/statedigest.py`, PARITY.md "0.1.8 stage C").
+* Tests: `test/jobs.test.mjs`, `quota.test.mjs`, `budget.test.mjs`, `statedigest.test.mjs`,
+  `sampled_ui.test.mjs`; browser `baseline_budget.spec.cjs`, `statedigest.spec.cjs`,
+  `memory.spec.cjs`; Python `tests/test_budget.py`, `test_statedigest.py`, `test_ir.py`;
+  docker `jobs_e2e.mjs`, `budget_e2e.mjs`; the mock Splunk `test/mock/mocksplunk.mjs` with
+  `tools/bl_scale.mjs`, `bl_parity.mjs`, `bl_chromium.cjs`.
+* Screenshots 53-57 come from `test/browser/shots_v018.cjs` (1440 x 1000 at device scale 2,
+  the mock Splunk: a week of 500 000 events x k = 10, a plain user, a 0.6 GB budget; written to
+  `splunk/app/screenshot-*.png` and copied to `screenshots/`): the Baseline card with a
+  sampled baseline, the refusal card at a 90 % minimum, the job panel mid-fetch, Overview with
+  the pill's popover, and the Settings minimum.

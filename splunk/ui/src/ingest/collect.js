@@ -173,7 +173,7 @@ export async function collect(source, plan, { purpose, signal, progress = () => 
   if (plan.sampled) {
     const sp = plan.sampling;
     progress({ stage: "fetch", warn: { code: "sampled", text: sp
-      ? `the window is larger than the row budget; sampling ${Math.floor(sp.fraction_bp / 100)}.${Math.floor((sp.fraction_bp % 100) / 10)} % of its events in ${plan.blocks?.length ?? "some"} time blocks (about ${fmtN(est)} rows)`
+      ? `the window is larger than the row budget; sampling ${Math.floor(sp.fraction_bp / 100)}.${Math.floor((sp.fraction_bp % 100) / 10)} % of its events in ${sp.tile_s > 0 && Array.isArray(sp.blocks) ? sp.blocks.reduce((n, [a, b]) => n + Math.round((b - a) / sp.tile_s), 0) : plan.blocks?.length ?? "some"} time blocks (about ${fmtN(est)} rows)`
       : `the window is larger than the row budget; sampling ${plan.blocks?.length ?? "some"} time blocks (about ${fmtN(est)} rows)` } });
   }
   if (plan.overBudget) progress({ stage: "fetch", warn: { code: "over_budget", text: "no block fits the row budget; the newest block alone is fetched" } });

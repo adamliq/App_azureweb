@@ -101,9 +101,13 @@ event.
   Permissions*.
 * **The analyst's role** needs: the `search` capability; read access to the index in
   `webprint_index` (*Settings > Roles > Indexes*); a search time window that covers the baseline
-  you want (for example two weeks: `srchTimeWin` 0 or larger than 1209600); and a disk quota
-  and concurrent-search limit that allow two searches at a time (the app runs at most two
-  slices in parallel). The `rtsearch` and `schedule_search` capabilities are not needed.
+  you want (for example two weeks: `srchTimeWin` 0 or larger than 1209600). The search disk
+  quota and concurrent-search limit are read at run time (section 5, "Large baselines") and the
+  app stays inside them: Splunk's default user quota (100 MB, 3 searches) works, with two
+  searches at a time; even a role with 1 search and 20 MB builds (one search at a time; docker
+  step J5c). The `rtsearch` and
+  `schedule_search` capabilities are not needed. Reading the user's own role needs no extra
+  capability; other roles' quotas are never read.
 * **What leaves Splunk.** Only the projected fields: client IP, host, route, method, status,
   user agent, sizes and times, WAF and API Management fields, and the identity, device and
   resource fields of the optional sources. Request bodies, the Cookie header and every request
@@ -119,9 +123,10 @@ event.
   The engine's parser redacts these in memory as it reads each row (query values replaced,
   WAF values of cookie, body and secret-looking variables replaced by `***`, the rest cut to
   64 characters); only redacted values are kept in baselines, results, exports and browser
-  storage. The raw values are briefly in the tab's memory, and, when the search export is
-  blocked and the app falls back to a search job, in that job's results on the search head
-  until the app deletes the job or its time-to-live (15 minutes) ends. Treat access to the app
+  storage. The raw values are briefly in the tab's memory, and in each search job's results
+  on the search head until the app deletes the job after reading it (every slice is a search
+  job from 0.1.8; jobs are deleted on success, failure and Cancel, and otherwise expire after
+  10 minutes without use). Treat access to the app
   like access to the index itself. The browser stores results under a folder per Splunk user,
   in the browser profile's own storage. The app makes no network call except to your Splunk
   site, and calls no AI service.
@@ -132,11 +137,11 @@ Open **Webprint** from the app bar. The page starts the engine, checks what the 
 and chooses a compute path (section 6). Then, in **Data**:
 
 1. **Baseline.** Choose a window of normal traffic (one to four weeks) and press **Plan** to see
-   how many rows it will pull, then **Build**. Large windows are sampled as whole time blocks
-   (6 to 24 h) within the row budget (default 1 million rows, what one browser tab holds; see
-   PERFORMANCE.md "Sizing"), so sessions stay whole. The rows
-   are fetched in time slices from Splunk's export endpoint (search jobs when a proxy blocks
-   streaming), checked for completeness, and analysed as they arrive.
+   how many records it holds, the Row budget, your Splunk quota and the sample it would take,
+   then **Build**. A window that fits the Row budget (default 1 million rows) is used whole; a
+   larger one is sampled as whole time blocks within what this tab holds ("Large baselines"
+   below), so sessions stay whole. The rows are fetched in time slices as Splunk search jobs
+   sized from your quota, checked for completeness, and analysed as they arrive.
 2. **Tune** shows the leave-one-out similarities of the baseline and suggests an OUTLIER
    threshold; **Apply suggested threshold** uses it.
 3. **Analyse** a live window (default: the last whole hour). Tick **learn** to add the window to
@@ -169,6 +174,48 @@ what this machine can give the tab, it stops and shows a dialog instead:
 | **Analyse without per-session detail** | no `results` in the report and three neighbours per session | only the kept detail does not fit |
 | **Run it in the CLI** | the command for the same window (`python -m webprint.ir run ...`), to run on a machine with more memory | you need the whole window as one report |
 | **Run anyway** | after typing "run anyway" | you know the estimate is too high for your data |
+
+### Large baselines (0.1.8)
+
+A week of a busy estate holds tens of millions of records; one tab holds about 1.4 million at a
+2 GB memory budget. **Plan** and **Build** check the baseline against the memory model before
+anything is fetched:
+
+* **Fits**: the whole window, exactly as before (same report, byte for byte).
+* **Does not fit**: a sample of whole UTC time blocks (12 h down to 15 min), picked round-robin
+  over the 14 weekday x half-day periods. The default Row budget is raised just enough to reach
+  the minimum, up to the maximum shown under the Row budget field; a typed budget is kept within
+  [100 000, maximum]. Only the chosen blocks' records leave Splunk.
+* **Below the minimum** (*Settings > Baseline sample minimum*, default 2 %, 1-100 %; 100 % turns
+  sampling off): refused before any search, with *Use the newest N days*, *Lower the minimum*
+  (this page only), *Raise the Row budget* and *Memory settings*.
+* **Marked everywhere**: *Sampled N %* on the Data card, a header pill on every view (its popover
+  has the blocks, the exact share, the periods covered and the caveats), a fixed banner line,
+  the job summary, `report.sampling.baseline`, the LLM prompt, the KQL header and the CSV and
+  PNG export names (`.sampled-2.2pct.csv`). *Append* is disabled on a sampled baseline. The
+  *Python* disclosure gives `ir fetch` and `ir run --baseline-window ... --baseline-sampled ...`
+  for the same baseline.
+* **Quota and failures**: the quota comes from `authentication/current-context`,
+  `authorization/roles/<role>` and the user's own `search/jobs`; when a role cannot be read,
+  Splunk's defaults apply (admin 10 000 MB and 50 searches, otherwise 100 MB and 3 searches).
+  Slices and searches at a time are sized from it. 408, 429, 502-504, stalled pages and dropped
+  connections are retried (shared back-off, Retry-After honoured, a page resumes at its first
+  missing row, a lost dispatch finds its job); a truncated or finalized job is split and fetched
+  again; every job is deleted at the end.
+* **Progress**: "Slice 7 of 18 · 412,000 of about 1,046,000 rows · 236 MB", the time left and
+  rate below, and in Details the searches running, the quota, waits, retries and split slices.
+
+![The Baseline card with a sampled baseline](app/screenshot-data-baseline-sampled.png)
+
+![The refusal card below the minimum](app/screenshot-data-baseline-refused.png)
+
+![The job panel while a sampled baseline is fetched](app/screenshot-job-panel-baseline.png)
+
+![The Sampled pill and its popover on Overview](app/screenshot-sampled-badge.png)
+
+![Settings: Baseline sample minimum](app/screenshot-settings-sample-min.png)
+
+### While a run goes on
 
 While a run goes on, a watchdog stops it ("Stopped before running out of memory during ...")
 when it grows past the estimate, and the job panel says so; nothing is lost but that run. Before
@@ -678,7 +725,10 @@ OffscreenCanvas / WebGL2 in a render worker.
 | "webprint could not start" | The browser is older than Edge/Chrome 120, or an extension blocks module workers. Try another profile. The classic view (*Webprint (classic)* in the app bar) loads the same app inside a Simple XML dashboard. |
 | Build finds no rows / "no sessions to build a baseline from" | The macros do not match your data: run `` `webprint_base` | stats count by sourcetype `` over the window in Search. Check the role's index access and search time window. |
 | An empty slot in *Data > IR diagnostics* | A field spelling the IR search does not recognise. Every slot is matched case-insensitively, also under Log Analytics names; report it with a sample record. Some slots are empty by nature (for extra sources, only one of the eight time columns is set). |
-| "the stream ended without the ~end sentinel" or slices retried | A proxy cut a long export. The app retries the slice, then switches to search jobs for the rest of the session. |
+| "the stream ended without the ~end sentinel" or slices retried | A proxy cut a long stream. The app resumes the page at its first missing row, or retries the slice. |
+| "Splunk busy" / "waiting for a search slot" in the job panel | Splunk answered 429 or queued the search (your concurrent-search quota, or the search head is busy). The build waits with a growing back-off and continues; nothing to do. |
+| "Your Splunk search disk quota (N MB) is used by other searches" | Other searches of your user hold the disk quota. Let them finish or delete them (*Activity > Jobs*), or ask an admin to raise the role's `srchDiskQuota`. |
+| "This window needs a sample below the minimum" | The window is too large for this tab at the minimum sample. Use the newest days the card offers, lower the minimum (Settings), or raise the memory budget on a bigger machine. |
 | HTTP 401/403 during a build | The Splunk session expired. Log in again and reload; build again. |
 | Slow analysis | Settings > Capabilities: ESM (JIT off), plain HTTP, or a VDI without a GPU. See section 7. |
 | A reload lost the baseline | Baselines and runs built in the page live in that tab's memory (see Known gaps). Rebuild, or build the baseline with the Python engine and analyse it there. |

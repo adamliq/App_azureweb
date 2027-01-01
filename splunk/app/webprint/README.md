@@ -59,8 +59,12 @@ from the engine and should not be edited.
 ## Using it
 
 1. Open **Webprint** and go to **Data**. Pick a baseline window (a week or more of normal
-   traffic) and press **Build**. Long windows are sampled as whole time blocks within a row
-   budget, so sessions stay whole.
+   traffic), press **Plan** to see what it holds, then **Build**. A window that fits the tab's
+   memory is used whole. A larger one is sampled as whole time blocks spread over every weekday
+   and half day, at least 2 % of its events (*Settings > Baseline sample minimum*); below that
+   the build is refused before anything is fetched, with the choices. A sampled baseline shows
+   **Sampled N %** wherever it is used, in the report and in export file names. The searches
+   are sized from your Splunk search quota and retried when Splunk is busy (HTTP 408 or 429).
 2. Pick a live window (by default the last hour) and press **Analyse**.
 3. Read the results:
    * **Overview**: counts, the similarity histogram, a timeline, the riskiest entities and
@@ -179,7 +183,9 @@ itself. Every path gives exactly the same results; only the speed differs.
   Administrators can exempt the Splunk site with the sleeping-tabs
   block-list policy (`SleepingTabsBlockedForUrls`; check the name in the Edge policy reference).
 * **Splunk permissions.** Analysts need the `search` capability, read access to the index named
-  in `webprint_index`, and a search time window long enough for the baseline.
+  in `webprint_index`, and a search time window long enough for the baseline. The app reads the
+  user's own search quota (disk and concurrent searches) from Splunk and stays inside it; with
+  Splunk's default user quota (100 MB, 3 searches) a build runs two searches at a time.
 * **Virtual desktops without a GPU.** WebGPU is skipped; the CPU paths are used.
 
 ## Privacy
@@ -193,9 +199,10 @@ itself. Every path gives exactly the same results; only the speed differs.
   Gateway `DetailedData` included), which can
   contain a cookie value, a POST parameter such as a password, or a header such as
   Authorization. These reach the browser's memory and are redacted there as each row is
-  parsed; only redacted values are stored or exported. When the app falls back to a search job,
-  the raw rows also sit in that job's results on the search head until the job is deleted or
-  expires (15 minutes). Give the app only to users who may read the underlying index.
+  parsed; only redacted values are stored or exported. The rows are fetched through search
+  jobs, so they also sit in each job's results on the search head until the app deletes the job
+  when the slice is read (or the job expires, after 10 minutes without use). Give the app only
+  to users who may read the underlying index.
 * Baselines and results stay in the tab's memory. The benchmark decision and scratch data are
   kept in this browser profile's storage (OPFS or IndexedDB), in a folder per Splunk user. Browser storage is shared by everyone who uses the same browser
   profile on the same Splunk site, so it is not an access-control boundary. Use
@@ -211,6 +218,11 @@ itself. Every path gives exactly the same results; only the speed differs.
 * *An empty slot in Data > IR diagnostics*: your Event Hub data spells a field differently;
   report it with a sample record.
 * *HTTP 401 or 403 during a build*: the Splunk session expired; log in again and reload.
+* *"Your Splunk search disk quota (N MB) is used by other searches"*: other searches of the same
+  user hold the quota; let them finish or delete them in *Activity > Jobs*, or ask an admin to
+  raise the role's disk quota.
+* *"This window needs a sample below the minimum"*: build the newest days it offers, lower the
+  minimum, or raise the memory budget in Settings on a machine with more memory.
 * *Slow analysis*: see Settings > Capabilities. Enhanced security mode and missing HTTPS are the
   usual causes.
 

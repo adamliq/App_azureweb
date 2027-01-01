@@ -763,6 +763,19 @@ So the fix is the digest, not the engine: no engine output, state or report chan
   and the canonical digest does not depend on it, so `keepNames` would only make the walk
   closer without making it a content digest (`uid` stays).
 
+## 0.1.8 in the UI and the docs (stages D and E, 2027-01-01)
+
+* What the UI shows about a sampled baseline comes from the same block both engines write:
+  the badge and the banner use `fmtBp(fraction_bp)` (rounded down to one decimal, as
+  `budget.fmt_bp`), the banner line is `sampledLine` (= `budget.sampled_line`), the export names
+  take `.sampled-N.Npct` with the same rounding (`ui/download.js` `exportName`), and the Data card's *Python* disclosure prints
+  `sampledArg` (= `budget.sampled_arg`) with the blocks as `--baseline-window`, so the
+  commands it shows rebuild the same state and report byte for byte
+  (`tests/test_budget.py::test_sampled_baseline_js_parity`, `test/sampled_ui.test.mjs`).
+* Stage E changed only the job panel's layout (the ETA leads the rate line) and the count in
+  the sampling warning (tiles, as the plan text, not merged blocks): progress text only, no
+  engine output. The demo data, goldens and parity outputs are unchanged.
+
 ## How to re-run
 
 ```
@@ -776,4 +789,5 @@ cd splunk/ui && node --test test/py.test.mjs test/engine.test.mjs
 node tools/parity_dump.mjs --dir ../../docs/demo/data --out OUT --stages   # stage dumps
 node tools/state_digest.mjs --dir ../../docs/demo/data   # the canonical state digests (Node)
 pytest tests/test_js_parity.py -q -k state_digest        # the state itself, JS against Python
+pytest tests/test_budget.py -q                           # the sampling block and the sampled baseline
 ```

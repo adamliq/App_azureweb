@@ -7365,3 +7365,32 @@ quoted in the repository.
   `test_marks.py`, `test_kql.py`, `test_ir.py`, `test_end_to_end.py`, `test_v017_invariants.py`,
   `test_js_parity.py`; `splunk/ui/test/v017.test.mjs`, `v017_ui.test.mjs`; browser specs
   `workers.spec.cjs`, `traffic.spec.cjs`. Screenshots 48-52: `splunk/ui/test/browser/shots_v017.cjs`.
+
+## 32. 0.1.8: baseline at scale (pointer)
+
+0.1.8 changes how the Splunk app fetches and sizes a baseline; the Python engine's detection is
+unchanged and every exact report is byte-identical to 0.1.7. The browser side is specified in
+splunk/DESIGN.md section 30; the Python pieces are:
+
+* `webprint/budget.py`: the sampling block of a sampled baseline (`v`, `method` "tiles",
+  `tile_s`, `blocks`, `est_rows`, `total_rows`, `fraction_bp`, `min_bp`, `strata`,
+  `budget_rows`; integers and one word), `check_sampling`, `parse_sampled`, `sampled_arg`, the
+  report, prompt and KQL lines, and the constants exported to the browser
+  (`jsexport.tables()["baseline_budget"]`: the tile ladder, the 2 % default minimum, the job
+  and quota constants).
+* `ir.py`: `run --baseline-window "a,b;c,d" --baseline-sampled "method=tiles;..."` writes the
+  block into the state (format 3; an exact state stays format 2) and `report.sampling.baseline`;
+  `fetch --edge-pad` (the pad only at the window's edges, disjoint `_time` slices, as the
+  browser's job path) and `fetch --window-pushdown` (the SPL window clause from integers,
+  `window_where` / `window_web_search`, twins of `spl.js`).
+* `engine.py` loads and validates format 3; `cli.py baseline --append` refuses a sampled state;
+  `analyst.py`, `promptexport.py` and `kql.py` carry the one sampled line.
+* `webprint/statedigest.py`: the canonical state digest (test and diagnostics only), the twin
+  of `engine/statedigest.js`; Node, Chromium and Python agree on the demo and AGW states
+  (splunk/PARITY.md "0.1.8 stage C").
+
+The planner that chooses the blocks (census model, quota-sized slices, tile ladder, strata,
+refusals) runs only in the browser; Python takes its blocks and block as inputs, so the same
+sampled baseline is reproducible from the CLI byte for byte. Sampling never changes a score
+rule, and execution labels never change scores. Known gap: a time-block sample of 1-3 % has not
+been measured against an exact baseline (the quality gate of 0.1.10, with the entity sample).

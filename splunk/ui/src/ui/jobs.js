@@ -138,7 +138,7 @@ export const WAIT_LABEL = {
 };
 
 const mb = (b) => `${fmtNum(Math.round((Number(b) || 0) / 2 ** 20))} MB`;
-const etaWords = (s) => (s < 60 ? `about ${Math.max(1, Math.round(s))} s left` : `about ${fmtNum(Math.round(s / 60))} min left`);
+export const etaWords = (s) => (s < 60 ? `about ${Math.max(1, Math.round(s))} s left` : `about ${fmtNum(Math.round(s / 60))} min left`);
 
 /**
  * The job panel's fetch line (0.1.8 design 7), from progress sub.fetch (numbers only):

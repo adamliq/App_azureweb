@@ -1104,6 +1104,11 @@ and its text checked for addresses at every tick:
 | 500k events x k = 10 (5M records), memory budget 0.6 GB | Row budget 300 000 (the maximum), 22 blocks of 30 min, 5.9 %, 14/14 periods | 13 s, "sampled 5.9 %" | 47 slices, the ETA shown on 61 ticks, no address | 0 |
 | `BIG=1`: 5M events x k = 10 (50M records), 2 GB | raised to 1 111 112 (at most 1 400 000), 18 blocks of 15 min, 2.2 %, 14/14 periods | 45 s, "sampled 2.2 %" | 181 slices, the ETA shown on 235 ticks, no address | 0 |
 
+Stage E moved the ETA to the front of the rate line below the fetch line: at the panel's
+360 px the full "Slice i of n · rows of about N rows · MB · about T left" was cut before the
+ETA (the spec now reads the ETA there; the counts line's title keeps the whole line). Re-run
+after the change: 500k x k = 10 at 0.6 GB, 47 slices, the ETA on 66-71 ticks, no address.
+
 `bl_chromium.cjs` on the stage D tree (admin, 50M records, 2 GB): 2.20 % sample, 1.10M planned
 records, build 42 s, peak worker heap **924 MB**, renderer 2.56 GB, no address in the progress
 events or the page's storage, no job left. With a minimum of 90 % the Plan shows the refusal

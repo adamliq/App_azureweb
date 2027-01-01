@@ -75,7 +75,8 @@ async function watchPanel(page, seen, until) {
       assert.doesNotMatch(t, IPV6, t);
       const c = await page.locator('[data-testid="job-counts"]').textContent().catch(() => "");
       if (/^Slice \d+ of \d+ \u00b7 [\d,]+ (of about [\d,]+ )?rows \u00b7 [\d,]+ MB/.test(c || "")) seen.fetch++;
-      if (/left$/.test(c || "")) seen.eta++;
+      const r = await page.locator('[data-testid="job-rate"]').textContent().catch(() => "");
+      if (/^about \d+ (s|min) left/.test(r || "") && /left$/.test(await page.locator('[data-testid="job-counts"]').getAttribute("title").catch(() => "") || "")) seen.eta++;
       const d = await page.locator('[data-testid="job-fetch"]').textContent().catch(() => "");
       if (d) seen.detail = d;
     }

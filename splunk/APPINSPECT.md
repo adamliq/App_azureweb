@@ -78,6 +78,34 @@ heuristic check still warns only on the long bundle lines and the description le
 synthetic tool, credential-artefact and web-shell names are built from fragments or r18-encoded,
 and `tools/av_scan.mjs` (default, `--demo`, `--repo`) passes.
 
+The 0.1.8 work (2027-01-01, baseline at scale; still packaged as `webprint-0.1.7.spl` until the
+release; splunk/DESIGN.md section 30) gives the same counts: cloud 0 error, 0 failure, 0
+future_failure, 1 warning, 96 success, 150 not_applicable, 1 skipped; private_victoria 0/0/0, 1
+warning, 94 success, 148 not_applicable, 1 skipped. The warning is still only
+`check_hostnames_and_ips` (the justified 169.254.169.254 signature and the CISA addresses). It
+adds no file, conf stanza, macro, lookup, collection, saved search, capability, dependency or
+host, and **no custom REST endpoint** (no `restmap.conf`). The browser calls only built-in
+splunkd endpoints through Splunk Web's own proxy (`/<locale>/splunkd/__raw/servicesNS/<user>/
+webprint/...`), with the analyst's own session:
+
+| Endpoint | Method | Why |
+|---|---|---|
+| `search/jobs` | POST | dispatch an IR slice as a normal job with the app's own sid (`id=webprint_ir_<nonce>_<seq>_<attempt>`, charset validated), `ttl`, `auto_cancel`, `max_count` |
+| `search/jobs/<sid>` | GET, DELETE | job status (and finding a job whose dispatch reply was lost); delete every job on finish, failure and Cancel |
+| `search/jobs/<sid>/control` | POST | `touch` while paging, `cancel` a stalled job |
+| `search/v2/jobs/<sid>/results` | GET | results as CSV pages (`output_mode=csv`, `offset`, `count`) |
+| `search/v2/jobs/export` | POST | the 0.1.7 export path (kept behind an ingest option) and the census searches |
+| `search/jobs` (listing) | GET | the user's own running searches and the disk they hold (the quota read) |
+| `authentication/current-context` | GET | the user's roles, to read their quotas |
+| `authorization/roles/<role>` | GET | `srchDiskQuota`, `srchJobsQuota`, `cumulativeSrchJobsQuota`, `srchMaxTime` of the user's roles (403 falls back to Splunk's defaults) |
+
+Role and user names appear only inside request paths; they are never stored, logged or shown.
+Every SPL text is built from the generated macros and validated integers (the window clause
+of a sampled baseline is `_time` bounds as integers; `macros.conf` is unchanged). No `eval`,
+`new Function` or inline script; `localStorage` gains only `webprint:sampleMinPct` (a number).
+`tools/av_scan.mjs --demo` and `--repo` pass (clamav: 0 detections); the mock Splunk and the
+generators are plain JS and their data is made at run time, never committed.
+
 The skipped check is `check_for_valid_package_id`. It applies only to packages that ship an
 `app.manifest`. Webprint does not ship one; `app.conf` carries `[package] id = webprint`.
 
