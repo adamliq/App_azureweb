@@ -16,6 +16,7 @@ import { accFactory, NetGroupFilter, projections, distributedMarks, BlockIndex, 
 import { BatchAcc, BatchStats } from "./fingerprint.js";
 import { FirstUse } from "./baseline.js";
 import { episodeKey, reduceEvents } from "./extras.js";
+import { XMarks } from "./artex.js";
 import { cmpStr } from "./pystr.js";
 import { thinAdd, thinSorted, signinsCapped } from "./ipstats.js";
 
@@ -214,7 +215,7 @@ function bJoin(sp, cfg, shard, stats, target = null) {
   }
 }
 
-function reduceExtras(sp, cfg, stats) {
+function reduceExtras(sp, cfg, stats, xm = null) {
   let eps = [];
   // the sign-in tally of every aad_signin episode (splunk/DESIGN.md 23.3), summed over the
   // partitions
@@ -224,7 +225,9 @@ function reduceExtras(sp, cfg, stats) {
     if (!recs) continue;
     const st = {};
     const si = new Map();
-    eps.push(...reduceEvents(recs.map((x) => x[4]), cfg, st, { presorted: true, signins: si }));
+    const px = new XMarks(cfg.marks_extra_max);
+    eps.push(...reduceEvents(recs.map((x) => x[4]), cfg, st, { presorted: true, signins: si, marks: px }));
+    if (xm !== null) xm.mergeTuple(px.toTuple());
     for (const [k, v] of Object.entries(st)) inc(stats, k, v);
     for (const [ip, [f, o]] of si) {
       const c = signins.get(ip);
@@ -436,10 +439,12 @@ export class PlanBuilder {
     step({ stage: "join", total: 2 * cfg.join_shards, unit: "shards", done: 0 });
     for (let s = 0; s < cfg.join_shards; s++) { tJoin(sp, cfg, s, stats, target); step({ stage: "join", inc: 1 }); yield; }
     for (let s = 0; s < cfg.join_shards; s++) { bJoin(sp, cfg, s, stats, target); step({ stage: "join", inc: 1 }); yield; }
-    let episodes = [], signins = new Map();
+    let episodes = [], signins = new Map(), artexX = null;
     if (sp.dest.x.size) {
       step("extras");
-      [episodes, signins] = reduceExtras(sp, cfg, stats);
+      const xm = new XMarks(cfg.marks_extra_max);
+      [episodes, signins] = reduceExtras(sp, cfg, stats, xm);
+      artexX = xm.toTuple();
       yield;
     }
     step({ stage: "reduce", total: cfg.partitions, unit: "partitions", done: 0 });
@@ -455,6 +460,7 @@ export class PlanBuilder {
     for (const [k, v] of Object.entries(stats)) inc(res.parse_stats, k, v);
     res.episodes = episodes;
     res.signins = signins;
+    res.artex_x = artexX;
     res.target = target;
     return new AggRun(cfg, res);
   }

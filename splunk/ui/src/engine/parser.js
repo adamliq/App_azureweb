@@ -8,9 +8,14 @@
 import { stripIpPort, uaFamily, uaFamilyNotProbe, w3cUa, webCategory, extraCategory } from "./config.js";
 import { classifier, internalIp } from "./net.js";
 import { FLAG_BIT, FLAGS, apiRoute, classify, normalisePath, queryKeys, redactedPath, splitUrl,
-  stripPort, template, memo, payloadShape3 } from "./route.js";
-import { MAX_MATCH_VARS, normaliseAction, normaliseMode, parseRuleName, redactMatchValue, wafHit } from "./waf.js";
-import { pyStrip, lower, upper, pyInt, pyFloat as pyParseFloat, isDigit, cpSlice, cmpStr } from "./pystr.js";
+  stripPort, template, memo, payloadShape4, payloadKinds, queryPollution } from "./route.js";
+import { MAX_MATCH_VARS, normaliseAction, normaliseMode, parseRuleName, redactMatchValue, wafHit,
+  agwRule, agwAction } from "./waf.js";
+import { pyStrip, lower, upper, pyInt, pyFloat as pyParseFloat, isDigit, cpSlice, cpLen, cmpStr } from "./pystr.js";
+import { gate, webMarks } from "./marks.js";
+import { hash32 } from "./hash.js";
+import GEN_TABLES from "./generated/tables.json" with { type: "json" };
+const TRAFFIC = GEN_TABLES.traffic;
 import { PyFloat, pyStr, pyLoads } from "./pyjson.js";
 import * as cisa from "./cisa.js";
 import { sha1Hex, utf8 } from "./hash.js";
@@ -36,11 +41,12 @@ export const WEB_FIELDS = ["id", "category", "ts", "resource", "host", "method",
   "tracking_ref", "ref", "corr", "origin_forwarded", "origin_status", "cache", "http_version",
   "tls", "ja4", "sni", "result", "pop", "referer_host", "api", "operation", "subscription",
   "product", "user", "backend_host", "backend_path", "computer", "waf", "flags", "sensitive",
-  "asn", "country", "threat", "resource_id", "origin_rid", "ioc", "origin_rid2", "pshape", "penc"];
+  "asn", "country", "threat", "resource_id", "origin_rid", "ioc", "origin_rid2", "pshape", "penc",
+  "waf_mode", "qpol", "hset", "hpres", "pstat", "marks"];
 // Field defaults of the NamedTuple (WebRequest(...) with fewer positional values).
 const WEB_DEFAULTS = ["", "", 0, "", "", "", "", "", [], [], 0, "", "", "", null, 0, 0, 0.0, "",
   "none", "", "", "", "", "", "", false, null, "", "", "", "", "", "", "", "", "", "", "", "",
-  "", "", "", "", null, 0, "", 0, "", "", "", "", "", "", 0, 0];
+  "", "", "", "", null, 0, "", 0, "", "", "", "", "", "", 0, 0, "", 0, 0, 0, 0, ""];
 
 /** A WebRequest from positional values (Python field order); missing ones take the defaults.
  * Written as one object literal (keys in WEB_FIELDS order, test/engine.test.mjs checks it): a
@@ -78,6 +84,10 @@ export function webRequest(...v) {
     // the payload shape hashes of the query's class strings, computed before redaction
     // (route.payloadShape; DESIGN.md 30); 0 = none
     pshape: n > 54 ? v[54] : D[54], penc: n > 55 ? v[55] : D[55],
+    // 0.1.7: the Application Gateway access row's WAFMode (read by the join), and the traffic
+    // and payload numbers and marks computed before redaction (integers and tokens only)
+    waf_mode: n > 56 ? v[56] : D[56], qpol: n > 57 ? v[57] : D[57], hset: n > 58 ? v[58] : D[58],
+    hpres: n > 59 ? v[59] : D[59], pstat: n > 60 ? v[60] : D[60], marks: n > 61 ? v[61] : D[61],
   };
 }
 
@@ -155,7 +165,8 @@ const resource = memo((rid) => {
 // it next to the last segment above, which every existing use reads as before
 const resourceId = memo(ridOf, 4096);
 const withRid = (r, rid) => { r.resource_id = resourceId(rid); return r; };
-const withShape = (r, [ps, pe]) => { r.pshape = ps; r.penc = pe; return r; };
+const withShape = (r, [ps, pe, pst, qp]) => { r.pshape = ps; r.penc = pe; r.pstat = pst; r.qpol = qp; return r; };
+const withMore = (r, o) => Object.assign(r, o);
 const up = (s) => upper(pyStrip(s));
 const low = (s) => lower(pyStrip(s));
 const istr = (s) => pyStrip(s);
@@ -204,10 +215,20 @@ const FIELDS = {
     "lasterrorsource", "correlationid", QDIGEST],
   app: ["time", "resourceid", "cip", "cshost", "csmethod", "csuristem", "csuriquery", "scstatus",
     "scsubstatus", "timetaken", "csbytes", "scbytes", "useragent", "referer", "csusername",
-    "result", "computername", "sport", QDIGEST],
+    "result", "computername", "sport", "cookie", QDIGEST],
+  // Application Gateway access log (design 0.1.7 section 3.2)
+  agw: ["time", "resourceid", "transactionid", "httpmethod", "httpversion", "requesturi",
+    "requestquery", "originalrequesturiwithargs", "host", "originalhost", "useragent",
+    "clientip", "httpstatus", "serverstatus", "receivedbytes", "sentbytes", "timetaken",
+    "sslprotocol", "ja4fingerprint", "error_info", "errorinfo", "wafmode", "wafpolicyid",
+    "serverrouted", "instanceid", "listenername", QDIGEST],
+  // Application Gateway firewall log (3.3); message is never read (review R8)
+  agwf: ["time", "resourceid", "transactionid", "clientip", "requesturi", "hostname",
+    "policyid", "policyscope", "rulesettype", "rulesetversion", "ruleid", "rulegroup",
+    "action", "details", "detaileddata", "details_data", QDIGEST],
 };
 export { FIELDS as PARSER_FIELDS };
-const LA_ALIASES = { timegenerated: "time", _resourceid: "resourceid" };
+const LA_ALIASES = { timegenerated: "time", _resourceid: "resourceid", timestamp: "time" };
 const LA_SUFFIXES = new Set(["_s", "_d", "_b", "_g"]);
 
 function canon(kl) {
@@ -289,12 +310,41 @@ function category(rec) {
  * redactQuery: review R2) */
 function pshapeOf(path, rawq, qd, stats) {
   if (truthy(qd)) {
-    inc(stats, "f_q_preredacted");
-    return [0, 0];
+    if (stats) inc(stats, "f_q_preredacted");
+    return [0, 0, 0, 0];
   }
-  const [ps, pe, pre] = payloadShape3(path, rawq);
-  if (pre) inc(stats, "f_q_preredacted");
-  return [ps, pe];
+  const [ps, pe, pre, pst] = payloadShape4(path, rawq);
+  if (pre) {
+    if (stats) inc(stats, "f_q_preredacted");
+    return [ps, pe, 0, 0];
+  }
+  const [qp, trunc] = queryPollution(rawq);
+  if (trunc && stats) inc(stats, "hpp_truncated");
+  return [ps, pe, pst, qp];
+}
+
+const B_SQLI = FLAG_BIT["payload:sqli"];
+const EXCL = new WeakMap();
+function exclOf(cfg) {
+  const x = cfg.worker_excl_extra;
+  if (!x || !x.length) return null;
+  let e = EXCL.get(x);
+  if (e === undefined) EXCL.set(x, e = new Set(x));
+  return e;
+}
+
+/** parser._marks: the marks of a request before redaction ('' with marks off) */
+function marksOf(path, rawq, qd, bits, cfg, stats) {
+  if (!cfg.marks_enabled) return "";
+  const m = webMarks(path, rawq, truthy(qd), !!(bits & B_SQLI), stats, exclOf(cfg));
+  if (m && stats) inc(stats, "marks_requests");
+  return m;
+}
+
+/** parser._waf_bits: the SQL injection bit of a WAF row's requestUri */
+function wafBits(path, rawq) {
+  if (!rawq || !gate(rawq)) return 0;
+  return payloadKinds(path, rawq).has("sqli") ? B_SQLI : 0;
 }
 
 const qdigest = (stored, rawq) => (stored ? toStr(stored) : rawq && rawq !== "-" ? sha(rawq) : "");
@@ -326,11 +376,26 @@ export function truthy(v) {
 
 const KEEP_HEADERS = new Set(["user-agent", "x-forwarded-for", "x-azure-ref", "referer"]);
 
-function headers(h) {
+// Header names and presence (design 0.1.7 section 4.3, review R18)
+export const EXPECTED_HEADERS = TRAFFIC.expected_headers;
+export const HP_BIT = Object.fromEntries(EXPECTED_HEADERS.map((h, i) => [h, 1 << i]));
+export const HP_COOKIE = HP_BIT.cookie, HP_REFERER = HP_BIT.referer;
+export const HP_AFD = TRAFFIC.hp_afd, HP_APP = TRAFFIC.hp_app, HP_LOGGED = TRAFFIC.hp_logged;
+export const HP_EXPECTED_MASK = (1 << EXPECTED_HEADERS.length) - 1;
+export const HSET_MAX_NAMES = TRAFFIC.hset_max_names, HSET_MAX_NAME_LEN = TRAFFIC.hset_max_name_len;
+const TOKEN_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
+
+function hval(v) {
+  if (Array.isArray(v)) v = v.map((x) => pyStr(x)).join(",");
+  return toStr(v);
+}
+
+/** parser._headers_and_set: [kept headers, hset, hpres, names skipped] of an APIM header object */
+function headersAndSet(h) {
   const out = {};
-  if (!truthy(h)) return out;
+  if (!truthy(h)) return [out, 0, 0, 0];
   if (typeof h === "string") {
-    try { h = pyLoads(h); } catch { return out; }
+    try { h = pyLoads(h); } catch { return [out, 0, 0, 0]; }
   }
   let items;
   if (isDict(h)) items = Object.entries(h);
@@ -338,17 +403,24 @@ function headers(h) {
     items = h.filter(isDict).map((d) => [
       truthy(get(d, "name")) ? get(d, "name") : get(d, "Name"),
       truthy(get(d, "value")) ? get(d, "value") : get(d, "Value")]);
-  } else return out;
-  for (let [k, v] of items) {
-    if (typeof k === "string") {
-      const kl = lower(k);
-      if (KEEP_HEADERS.has(kl) && !Object.hasOwn(out, kl)) {
-        if (Array.isArray(v)) v = v.map((x) => pyStr(x)).join(",");
-        out[kl] = toStr(v);
-      }
+  } else return [out, 0, 0, 0];
+  const names = new Set();
+  let pres = 0, bad = 0;
+  for (const [k, v] of items) {
+    if (typeof k !== "string") continue;
+    const kl = lower(k);
+    if (KEEP_HEADERS.has(kl) && !Object.hasOwn(out, kl)) out[kl] = hval(v);
+    if (cpLen(k) > HSET_MAX_NAME_LEN || !TOKEN_NAME.test(k)) { bad++; continue; }
+    if (!names.has(kl)) {
+      if (names.size >= HSET_MAX_NAMES) continue;
+      names.add(kl);
     }
+    const b = Object.hasOwn(HP_BIT, kl) ? HP_BIT[kl] : 0;
+    if (b && !(pres & b) && hval(v)) pres |= b;
   }
-  return out;
+  if (!names.size) return [out, 0, 0, bad];
+  const hs = hash32([...names].sort(cmpStr).join(","), 11) || 1;
+  return [out, hs, pres | HP_LOGGED, bad];
 }
 
 export const inc = (stats, k, n = 1) => { stats[k] = (stats[k] || 0) + n; };
@@ -473,14 +545,15 @@ function afd(rec, props, ctx, stats, keep) {
     : "afd|" + sha(timeS, cip, sip, host, method, spath, qdigest(qd, rawq), statusRaw, ua,
       toStr(reqb), toStr(respb), toStr(taken));
   const shp = pshapeOf(path, rawq, qd, stats);
-  return withShape(withRid(webRequest(
+  return withMore(withShape(withRid(webRequest(
     rid_, "afd", ts, resource(toStr(rid)), host, method, spath, route, qk, ids, status, sub,
     err, "", null, toInt(reqb), toInt(respb), toFloat(taken) * 1000.0, cpSlice(w3cUa(ua), 0, MAX_UA), fam,
     cip, sip, "", tracking, "", "", forwarded, null,
     truthy(cache) ? up(toStr(cache)) : "", truthy(httpver) ? httpVersion(toStr(httpver)) : "",
     truthy(secproto) ? tlsVersion(toStr(secproto)) : "", truthy(ja4) ? istr(toStr(ja4)) : "", sniS,
     result, truthy(pop) ? istr(toStr(pop)) : "", ref ? splitUrl(ref)[0] : "", "", "", "", "", "",
-    bh, bp, "", null, flags | bits, family), toStr(rid)), shp);
+    bh, bp, "", null, flags | bits, family), toStr(rid)), shp),
+  { hpres: ref ? (HP_AFD | HP_REFERER) : HP_AFD, marks: marksOf(path, rawq, qd, bits, ctx.cfg, stats) });
 }
 
 function waf(rec, props, ctx, stats) {
@@ -528,17 +601,19 @@ function waf(rec, props, ctx, stats) {
   tracking = toStr(tracking);
   const hid = tracking ? `waf|${tracking}|${rule}|${act}`
     : "waf|" + sha(timeS, cip, host, redactedPath(path), rule, act);
+  const [ps, pe, pst, qp] = pshapeOf(path, rawq, null, null);     // counted on the access rows only
   return wafHit(hid, ts, tracking, resource(toStr(rid)), istr(toStr(policy)),
     normaliseMode(toStr(mode)), rule, ruleset, version, group, ruleId, act, host,
     redactedPath(path), queryKeys(rawq), cip, sip, names, values, resourceId(toStr(rid)), "",
-    ...payloadShape3(path, rawq).slice(0, 2));     // counted on the access rows only
+    ps, pe, "waf", qp, pst, marksOf(path, rawq, null, wafBits(path, rawq), ctx.cfg, null));
 }
 
 function apim(rec, props, ctx, stats, keep) {
   let [timeS, rid, method, url, statusRaw, bstatus, reqsize, respsize, duration, total, api, op,
     sub, product, user, burl, cache, tlsv, proto, caller, hdrs, lasterr, lreason, lsource, corr,
     qd] = read("apim", rec, props);
-  const hdr = headers(hdrs);
+  const [hdr, hset, hpres, bad] = headersAndSet(hdrs);
+  if (bad) inc(stats, "hset_bad_name", bad);
   const ua = Object.hasOwn(hdr, "user-agent") ? hdr["user-agent"] : "";
   let fam = uaFamily(ua);
   let flags = 0;
@@ -592,7 +667,7 @@ function apim(rec, props, ctx, stats, keep) {
   const ref = Object.hasOwn(hdr, "referer") ? hdr.referer : "";
   const azref = hdr["x-azure-ref"];
   const shp = pshapeOf(path, rawq, qd, stats);
-  return withShape(withRid(webRequest(
+  return withMore(withShape(withRid(webRequest(
     rid_, "apim", ts, resource(toStr(rid)), host, method, spath, route, qk, ids,
     toInt(statusRaw), "", reason ? istr(reason) : "", source ? istr(source) : "",
     bstatus === null || toStr(bstatus) === "" ? null : toInt(bstatus), toInt(reqsize),
@@ -603,14 +678,14 @@ function apim(rec, props, ctx, stats, keep) {
     truthy(proto) ? httpVersion(toStr(proto)) : "", truthy(tlsv) ? tlsVersion(toStr(tlsv)) : "",
     "", "", "", "", ref ? splitUrl(ref)[0] : "", api, op, subS,
     truthy(product) ? istr(toStr(product)) : "", toStr(user), bh, bp, "", null, flags | bits,
-    family), toStr(rid)), shp);
+    family), toStr(rid)), shp), { hset, hpres, marks: marksOf(path, rawq, qd, bits, ctx.cfg, stats) });
 }
 
 const SUCCESS_RESULTS = new Set(["", "success", "succeeded", "ok"]);
 
 function app(rec, props, ctx, stats, keep) {
   let [timeS, rid, cip, cshost, method, stem, query, statusRaw, substatus, taken, csbytes,
-    scbytes, ua, referer, username, result, computer, sport, qd] = read("app", rec, props);
+    scbytes, ua, referer, username, result, computer, sport, cookie, qd] = read("app", rec, props);
   ua = typeof ua === "string" ? w3cUa(ua) : "";
   let fam = uaFamily(ua);
   let flags = 0;
@@ -647,16 +722,181 @@ function app(rec, props, ctx, stats, keep) {
     toStr(taken), ua, toStr(csbytes), toStr(scbytes), toStr(sport));
   const ref = toStr(referer);
   const shp = pshapeOf(path, rawq, qd, stats);
-  return withShape(withRid(webRequest(
+  // presence only: the cookie value is never kept (design 0.1.7 section 4.3)
+  const hp = HP_APP | (toStr(cookie) ? HP_COOKIE : 0) | (ref ? HP_REFERER : 0);
+  return withMore(withShape(withRid(webRequest(
     rid_, "app", ts, resource(toStr(rid)), host, method, spath, route, qk, ids,
     toInt(statusRaw), sub && sub !== "0" ? istr(sub) : "",
     !SUCCESS_RESULTS.has(lower(res)) ? istr(res) : "", "", null, toInt(csbytes),
     toInt(scbytes), toFloat(taken), cpSlice(ua, 0, MAX_UA), fam, cip, "", "", "", "", "", false, null,
     "", "", "", "", "", "", "", ref ? splitUrl(ref)[0] : "", "", "", "", "", user,
-    "", "", comp, null, flags | bits, family), toStr(rid)), shp);
+    "", "", comp, null, flags | bits, family), toStr(rid)), shp),
+  { hpres: hp, marks: marksOf(path, rawq, qd, bits, ctx.cfg, stats) });
 }
 
-const NORMALISERS = { afd, waf, apim, app };
+const AGW_NO_ERROR = new Set(["", "ERRORINFO_NO_ERROR", "NoError"]);
+const AGW_LOOPBACK = new Set(["127.0.0.1", "::1"]);
+
+/** parser._agw_query */
+function agwQuery(uri, rquery, orig) {
+  if (rquery) return rquery[0] === "?" ? rquery.slice(1) : rquery;
+  if (orig) {
+    const q = splitUrl(orig)[2];
+    if (q) return q;
+  }
+  return uri ? splitUrl(uri)[2] : "";
+}
+
+function agw(rec, props, ctx, stats, keep) {
+  let [timeS, rid, txid, method, httpver, uri, rquery, orig, hostS, ohost, ua, cip, statusRaw,
+    sstatus, recvb, sentb, taken, sslproto, ja4, err1, err2, wmode, , routed, , , qd] = read("agw", rec, props);
+  uri = toStr(uri);
+  orig = toStr(orig);
+  method = typeof method === "string" && method ? up(method) : "";
+  if (!method && !uri && !orig) {
+    inc(stats, "agw_l4");                           // a layer-4 (TCP / TLS proxy) row
+    return null;
+  }
+  cip = stripIpPort(toStr(cip));
+  let flags = 0;
+  if (AGW_LOOPBACK.has(cip)) {
+    inc(stats, "agw_internal");                     // the gateway's own security process
+    if (!keep) return null;
+    flags |= B_PROBE;
+  }
+  ua = typeof ua === "string" ? ua : "";
+  let fam = uaFamily(ua);
+  if (fam === "healthprobe") {
+    let probe;
+    [fam, probe] = probeCheck(fam, ua, ctx, cip, stats);
+    if (probe) {
+      if (!keep) return null;
+      flags |= B_PROBE;
+    }
+  }
+  const ts = parseTime(timeS);
+  if (ts === null || ts === undefined) {
+    inc(stats, "bad_time");
+    return null;
+  }
+  const hostHint = toStr(ohost) || toStr(hostS);
+  const rawp = splitUrl(uri || orig)[1];
+  const host = hostHint ? stripPort(hostHint) : splitUrl(orig || uri)[0];
+  const [path] = normalisePath(rawp);
+  const rawq = agwQuery(uri, toStr(rquery), orig);
+  if (!host && !uri && !orig) {
+    inc(stats, "bad_record");
+    return null;
+  }
+  if (cip && ctx.allow !== null && ctx.allow.contains(cip)) flags |= B_ALLOW;
+  const [route, ids, qk, bits, family, spath] = web(method, path, rawq, ctx.cfg);
+  const status = toInt(statusRaw);
+  const ss = toStr(sstatus);
+  const ostatus = ss ? toInt(ss, -1) : -1;
+  let err = toStr(err1) || toStr(err2);
+  err = AGW_NO_ERROR.has(err) ? "" : istr(err);
+  const routedS = toStr(routed);
+  const bh = routedS ? stripIpPort(pyStrip(routedS.split(",")[0])) : "";
+  const mode = normaliseMode(toStr(wmode));
+  if (mode === "detection") inc(stats, "waf_mode_detection");
+  txid = truthy(txid) ? low(toStr(txid)) : "";
+  const shp = pshapeOf(path, rawq, qd, stats);
+  const rid_ = txid ? "agw|" + txid
+    : "agw|" + sha(timeS, cip, host, method, spath, qdigest(qd, rawq), toStr(statusRaw), ua,
+      toStr(recvb), toStr(sentb), toStr(taken));
+  return withMore(withShape(withRid(webRequest(
+    rid_, "agw", ts, resource(toStr(rid)), host, method, spath, route, qk, ids, status, "",
+    err, "", null, toInt(recvb), toInt(sentb), toFloat(taken) * 1000.0, cpSlice(w3cUa(ua), 0, MAX_UA),
+    fam, cip, "", "", txid, "", "", !!routedS, ostatus >= 0 ? ostatus : null, "",
+    truthy(httpver) ? httpVersion(toStr(httpver)) : "",
+    truthy(sslproto) ? tlsVersion(toStr(sslproto)) : "", truthy(ja4) ? istr(toStr(ja4)) : "", "",
+    "", "", "", "", "", "", "", "", bh, "", "", null, flags | bits, family), toStr(rid)), shp),
+  { waf_mode: mode, marks: marksOf(path, rawq, qd, bits, ctx.cfg, stats) });
+}
+
+// "<data> found within [VAR:name:value]" and "Matched Data: <x> found within VAR:name: <y>":
+// the variable and its name; the value is never kept (ASCII classes, as parser._AGW_WITHIN)
+const AGW_WITHIN = /found within \[?([A-Z_]{2,40})(?::([A-Za-z0-9_.-]{1,64})(?=[:\] \t\n\r\f\v]|$))?/;
+const AGW_NAMED = new Set(["ARGS", "ARGS_GET", "ARGS_POST", "ARGS_JSON", "REQUEST_HEADERS",
+  "REQUEST_COOKIES", "FILES", "XML", "TX"]);
+const AGW_MATCHED = "matched data:";
+const AGW_VARS = { ARGS: "QueryParamValue", ARGS_GET: "QueryParamValue",
+  ARGS_POST: "PostParamValue", ARGS_JSON: "PostParamValue",
+  REQUEST_HEADERS: "RequestHeader", REQUEST_COOKIES: "CookieValue",
+  REQUEST_COOKIES_NAMES: "CookieValue", REQUEST_BODY: "RequestBody",
+  XML: "RequestBody", JSON: "RequestBody", FILES: "RequestBody",
+  FILES_NAMES: "RequestBody", REQUEST_FILENAME: "RequestUri", REQUEST_BASENAME: "RequestUri",
+  REQUEST_URI: "UriText", REQUEST_URI_RAW: "UriText", REQUEST_LINE: "UriText", QUERY_STRING: "UriText" };
+
+/** parser._agw_var */
+function agwVar(v) {
+  if (!v) return "data";
+  const i = v.indexOf(":");
+  const col = i < 0 ? v : v.slice(0, i);
+  const sep = i < 0 ? "" : ":", name = i < 0 ? "" : v.slice(i + 1);
+  const cu = upper(col);
+  if (!Object.hasOwn(AGW_VARS, cu)) return v;
+  return AGW_VARS[cu] + sep + name;
+}
+
+/** parser._agw_match: [match variable, redacted matched value] or null */
+function agwMatch(data) {
+  const s = typeof data === "string" ? data : "";
+  if (!s) return null;
+  const m = AGW_WITHIN.exec(s);
+  let v, head;
+  if (m === null) { v = ""; head = s; }
+  else {
+    v = m[1] + (m[2] && AGW_NAMED.has(m[1]) ? ":" + m[2] : "");
+    head = s.slice(0, m.index);
+  }
+  head = pyStrip(head);
+  if (lower(cpSlice(head, 0, AGW_MATCHED.length)) === AGW_MATCHED) head = pyStrip(cpSlice(head, AGW_MATCHED.length));
+  v = cpSlice(v, 0, MAX_MATCH_NAME);
+  return [v, redactMatchValue(agwVar(v), head)];
+}
+
+function agwf(rec, props, ctx, stats) {
+  let [timeS, rid, txid, cip, uri, hostHint, policy, , rstype, rsver, ruleid, rgroup,
+    action, details, ddata, ddata2] = read("agwf", rec, props);
+  cip = stripIpPort(toStr(cip));
+  if (ctx.allow !== null && ctx.allow.contains(cip)) {
+    inc(stats, "allow_rejected");
+    return null;
+  }
+  const ts = parseTime(timeS);
+  if (ts === null || ts === undefined) {
+    inc(stats, "bad_time");
+    return null;
+  }
+  uri = toStr(uri);
+  const [host, path, rawq] = urlParts(uri, toStr(hostHint));
+  if (!host && !uri) {
+    inc(stats, "bad_record");
+    return null;
+  }
+  const [ruleset, version, group, ruleId, rule, known] = agwRule(toStr(rstype), toStr(rsver), toStr(ruleid), toStr(rgroup));
+  if (!known) inc(stats, "agwf_unknown_rule");
+  const [act, mode] = agwAction(toStr(action));
+  if (typeof details === "string" && details) {
+    try { details = pyLoads(details); } catch { details = null; }
+  }
+  let data = null;
+  if (isDict(details)) data = Object.hasOwn(details, "data") ? details.data : get(details, "Data");
+  if (!truthy(data)) data = truthy(ddata) ? ddata : ddata2;
+  const m = agwMatch(data);
+  const names = m === null ? [] : [m[0]], values = m === null ? [] : [m[1]];
+  txid = truthy(txid) ? low(toStr(txid)) : "";
+  const [ps, pe, pst, qp] = pshapeOf(path, rawq, null, null);     // counted on the access rows only
+  const hid = txid ? `agwf|${txid}|${ruleId}|${act}`
+    : "agwf|" + sha(timeS, cip, host, redactedPath(path), rule, act);
+  return wafHit(hid, ts, txid, resource(toStr(rid)), istr(toStr(policy)), mode, rule,
+    ruleset, version, group, ruleId, act, host, redactedPath(path), queryKeys(rawq), cip, "",
+    names, values, resourceId(toStr(rid)), "", ps, pe, "agwf", qp, pst,
+    marksOf(path, rawq, null, wafBits(path, rawq), ctx.cfg, null));
+}
+
+const NORMALISERS = { afd, waf, apim, app, agw, agwf };
 let parseExtra = null;
 /** extras.js registers its parser here (it imports this module). */
 export function setExtraParser(fn) { parseExtra = fn; }

@@ -54,7 +54,7 @@ test("memmodel: estimate is monotone in rows, bytes, sessions, detail, learn, po
     const r = estimate({ liveRows, sessions, baseSessions, poolWorkers: 3 }).peak / 2 ** 20 / mb;
     assert.ok(r >= 1 && r < 1.2, `${liveRows} rows: model / measured ${r.toFixed(2)}`);
   }
-  assert.equal(MEM.version, 3);
+  assert.equal(MEM.version, 4);
   assert.ok(estimate({ liveRows: 0 }).peak >= MEM.fixed);
 });
 
@@ -467,22 +467,33 @@ test("MemoryGuard helpers: Shorten from the census or the measured share; the CL
 
 test("memmodel: the per-IP time lapse fold (MEM.ipTlKey) is in the detect peak, not retained", () => {
   const e = estimate({ liveRows: 30_000, sessions: 1000 });
-  assert.equal(e.parts.iptl, Math.round(1000 * MEM.ipTlKey * MEM.ipTlShare));
-  const none = estimate({ liveRows: 30_000, sessions: 1000, m: { ...MEM, ipTlKey: 0 } });
+  assert.equal(e.parts.iptl, Math.round(1000 * (MEM.ipTlKey * MEM.ipTlShare + MEM.ipTraffic)));
+  const none = estimate({ liveRows: 30_000, sessions: 1000, m: { ...MEM, ipTlKey: 0, ipTraffic: 0 } });
   assert.equal(e.peak - none.peak, e.parts.iptl);
   assert.equal(e.retained, none.retained);
 });
 
 test("memmodel: the open reaction states (MEM.react) are P x react in fixed, held and retained, not per session (R14)", () => {
   const e = estimate({ liveRows: 30_000, sessions: 1000 });
-  assert.equal(e.parts.fixed, Math.round(MEM.fixed + MEM.partitions * MEM.react));
+  const open = MEM.react + MEM.traffic + MEM.marks;
+  assert.equal(e.parts.fixed, Math.round(MEM.fixed + MEM.siteKmv + MEM.partitions * open));
   const p8 = estimate({ liveRows: 30_000, sessions: 1000, partitions: 8 });
-  assert.equal(e.peak - p8.peak, Math.round((MEM.partitions - 8) * MEM.react));
-  assert.equal(e.retained - p8.retained, Math.round((MEM.partitions - 8) * MEM.react));
+  assert.equal(e.peak - p8.peak, Math.round((MEM.partitions - 8) * open));
+  assert.equal(e.retained - p8.retained, Math.round((MEM.partitions - 8) * open));
   // the sessions do not scale it: 100 times the sessions add no reaction bytes
   const many = estimate({ liveRows: 30_000, sessions: 100_000 });
   assert.equal(many.parts.fixed, e.parts.fixed);
   const none = estimate({ liveRows: 30_000, sessions: 1000, m: { ...MEM, react: 0 } });
   assert.equal(e.peak - none.peak, MEM.partitions * MEM.react);
   assert.equal(MEM.react, 4400);
+});
+
+test("memmodel: 0.1.7 traffic, payload-structure and marks state (MEM 4) are P x open states plus the site sketch in fixed", () => {
+  const e = estimate({ liveRows: 30_000, sessions: 1000 });
+  const none = estimate({ liveRows: 30_000, sessions: 1000, m: { ...MEM, traffic: 0, marks: 0, siteKmv: 0 } });
+  assert.equal(e.parts.fixed - none.parts.fixed, MEM.partitions * (MEM.traffic + MEM.marks) + MEM.siteKmv);
+  assert.equal(e.retained - none.retained, MEM.partitions * (MEM.traffic + MEM.marks) + MEM.siteKmv);
+  assert.equal(MEM.traffic, 2200);
+  assert.equal(MEM.marks, 6000);
+  assert.ok(MEM.ipTraffic > 0 && MEM.siteKmv === 128 * 4 * 400);
 });

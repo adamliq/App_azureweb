@@ -1,4 +1,4 @@
-#wp {"cisa":{"state":"on","tables":["c261455@fceb8a6c854a"]},"ir":3,"kind":"mixed"}
+#wp {"cisa":{"state":"on","tables":["c261455@aeb3d58b7298"]},"ir":4,"kind":"mixed"}
 cat,f00,f01,f02,f03,f04,f05,f06,f07,f08,f09,f10,f11,f12,f13,f14,f15,f16,f17,f18,f19,f20,f21,f22,f23,f24,f25,f26,f27,f28,f29
 afd,2026-12-15T10:00:01.1234567Z,/subscriptions/00000000-0000-0000-0000-000000000000/resourcegroups/rg/providers/microsoft.cdn/profiles/shop-fd,ref-001,GET,2.0,"https://www.contoso-shop.test:443/search?q=%22a,b%22&x=1 y",www.contoso-shop.test,715,380,"Mozilla/5.0 (X11; ""quoted"", comma)
 next line",203.0.113.45,203.0.113.45,0.003,TLS 1.2,,,200,200,SJC,CONFIG_NOCACHE,NoError,,https://shop-web.azurewebsites.net:443/search,shop-web.azurewebsites.net,,https://www.contoso-shop.test/a?b=c,,True,,
@@ -22,4 +22,4 @@ aad_audit,,,,,2026-12-15T10:00:16.1234567Z,2026-12-15T10:00:16.1234567Z,,,Update
 aad_signin,,,,2026-12-15T10:00:17.1234567Z,,2026-12-15T10:00:17.1234567Z,,,203.0.113.46,203.0.113.46,"{""errorCode"":50126,""failureReason"":""bad password""}",50126,Bob@Contoso.test,,APP-2,s1,python-requests/2.31,,,,,,,,,,,,,
 graph,,,2026-12-15T10:00:18.1234567Z,,,2026-12-15T10:00:18.1234567Z,,,https://graph.microsoft.com/v1.0/users/abc/memberOf?$top=5,get,200,203.0.113.47,APP-3,,UID,g1,,,,,,,,,,,,,,
 mde_proc,2026-12-15T10:00:19.1234567Z,,,,,2026-12-15T10:00:19.1234567Z,,,w3wp.exe,,cmd.exe,web-iis01.contoso.test,cmd /c whoami & net user,77,d1,IIS APPPOOL\shop,,,,,,,,,,,,,,
-~end,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,c261455@fceb8a6c854a
+~end,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,c261455@aeb3d58b7298

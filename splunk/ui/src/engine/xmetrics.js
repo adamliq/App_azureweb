@@ -8,15 +8,18 @@
 // Integer counters first; floats only with + - * / and sqrt, in the Python order, rounded with
 // pyRound. No log, exp or fractional pow.
 
-import { BROWSERS, STEP_SYMBOLS } from "./config.js";
-import { FLAG_BIT, PAYLOAD_MASK, routeFamily } from "./route.js";
+import { BROWSERS, FRONT_CATS, STEP_SYMBOLS } from "./config.js";
+import { FLAG_BIT, PAYLOAD_MASK, routeFamily, qpolNames } from "./route.js";
 import { hash32, hash32Raw } from "./hash.js";
 import { ATTACK_GROUPS } from "./waf.js";
 import { evaluate as reactEvaluate } from "./react.js";
+import { sessionBlock } from "./traffic.js";
 import { pyRound } from "./pyfmt.js";
 import { cmpStr, lower } from "./pystr.js";
+import GEN_TABLES from "./generated/tables.json" with { type: "json" };
+const TRAFFIC = GEN_TABLES.traffic;
 
-export const XM_VERSION = 2;
+export const XM_VERSION = 3;          // 3: xm.traffic (design 0.1.7 sections 4, 5); 2 still reads
 export const CLASSIFY_VERSION = 2;
 export const TRIGGERS = ["ok", "D", "B", "N", "Q", "E", "K", "l", "CH"];
 export const [T_OK, T_D, T_B, T_N, T_Q, T_E, T_K, T_L, T_CH] = TRIGGERS.map((_, i) => i);
@@ -79,6 +82,12 @@ export function countFields(inc, stats, r) {
   if (r.status === 0 && !(r.flags & B_WAF_ONLY)) inc(stats, "f_status0");
   if (r.waf && r.waf.bot) inc(stats, "f_bot");
   if (r.pshape) inc(stats, "f_pshape");
+  const cat = r.category;
+  if (cat === "agw" || cat === "agwf") {
+    // Application Gateway logs whole seconds (design 0.1.7 section 3.7)
+    inc(stats, "f_agw");
+    if (r.ts !== Math.trunc(r.ts)) inc(stats, "f_ms_ts_agw");
+  }
 }
 
 const COMPACT = 1024;   // a window list drops its expired head once it is this long
@@ -168,6 +177,7 @@ export class RAcc {
     this.fr = [];
     this.shape_errors = this.revisited = this.follows = this.new_max = 0;
     this.body_only = this.follow_unknown = 0;
+    this.tied = 0;
   }
 
   routeSlot(rh) {
@@ -224,7 +234,185 @@ export class RAcc {
         shapes_sat: this.shapes_sat },
       fw: { shape_errors: this.shape_errors, revisited: this.revisited, follows: this.follows,
         new_max: this.new_max, body_only: this.body_only, follow_unknown: this.follow_unknown },
+      tied: this.tied,
     };
+  }
+}
+
+// ------------------------------------------------- traffic features (design 0.1.7 sections 4-5)
+// Descriptive per-session state, fixed-size and lazily allocated (review R38): TAcc on the first
+// of a second distinct user agent, a repeated parameter name or an APIM header set; SAcc on the
+// first attack request with a payload shape (R21). Integers, hashes and parameter names only.
+export const UA_SLOTS = TRAFFIC.ua_slots, UA_RING = TRAFFIC.ua_ring, HPP_NAMES = TRAFFIC.hpp_names;
+export const HSETS = TRAFFIC.hsets, PV_SHAPES = TRAFFIC.pv_shapes, PV_FAMS = TRAFFIC.pv_fams;
+export const PV_BINS = TRAFFIC.pv_bins, PV_KMV = TRAFFIC.pv_kmv;
+const U16 = 65535;
+const HP_LOGGED = 1 << 15, HP_AL = 1 << 1, HP_SF = 1 << 5;
+
+/** xmetrics.ua_hash: hash32(ua, 7), the empty UA 1 */
+export const uaHash = (ua) => (ua ? hash32(ua, 7) || 1 : 1);
+
+/** Two requests in the same whole second (review R31) */
+export const tiedTs = (a, b) => a === b && a === Math.trunc(a);
+
+export class TAcc {
+  constructor() {
+    this.uh = new Uint32Array(UA_SLOTS);
+    this.uc = new Uint16Array(UA_SLOTS);
+    this.uf = new Uint32Array(UA_SLOTS);
+    this.un = 0;
+    this.over = 0;
+    this.rt = new Float64Array(UA_RING);
+    this.rh = new Uint32Array(UA_RING);
+    this.ri = this.rn = 0;
+    this.win = 1;
+    this.sw = 0;
+    this.hpp = this.hconf = this.hrep = 0;
+    this.hnames = null;
+    this.hs = [];
+    this.hsc = [];
+    this.hs_over = 0;
+  }
+
+  uaAdd(h, ts, n = 1) {
+    const uh = this.uh;
+    for (let i = 0; i < this.un; i++) {
+      if (uh[i] === h) {
+        const c = this.uc[i] + n;
+        this.uc[i] = c < U16 ? c : U16;
+        return false;
+      }
+    }
+    if (this.un < UA_SLOTS) {
+      const i = this.un;
+      uh[i] = h;
+      this.uc[i] = n < U16 ? n : U16;
+      this.uf[i] = ts > 0 ? Math.trunc(ts) : 0;
+      this.un++;
+    } else this.over = this.over + n < U16 ? this.over + n : U16;
+    return true;
+  }
+
+  ring(h, ts, changed, window) {
+    const i = this.ri;
+    this.rt[i] = ts;
+    this.rh[i] = h;
+    this.ri = (i + 1) % UA_RING;
+    if (this.rn < UA_RING) this.rn++;
+    if (changed) {
+      const seen = new Set();
+      const rt = this.rt, rh = this.rh;
+      for (let j = 0; j < this.rn; j++) if (ts - rt[j] < window && rt[j] <= ts) seen.add(rh[j]);
+      if (seen.size > this.win) this.win = seen.size;
+    }
+  }
+
+  out() {
+    const tab = [];
+    for (let i = 0; i < this.un; i++) tab.push([this.uh[i], this.uc[i], this.uf[i]]);
+    const hn = this.hnames || new Map();
+    return { tab, over: this.over, win: this.win, sw: this.sw, hpp: [this.hpp, this.hconf, this.hrep],
+      hpp_names: [...hn.entries()].sort((a, b) => cmpStr(a[0], b[0]) || a[1] - b[1]),
+      hs: this.hs.map((h, i) => [h, this.hsc[i]]), hs_over: this.hs_over };
+  }
+}
+
+function bisectLeft(a, x) {
+  let lo = 0, hi = a.length;
+  while (lo < hi) {
+    const m = (lo + hi) >> 1;
+    if (a[m] < x) lo = m + 1; else hi = m;
+  }
+  return lo;
+}
+
+export class SAcc {
+  constructor() {
+    this.n = 0;
+    this.sh = new Uint32Array(PV_SHAPES);
+    this.shc = new Uint16Array(PV_SHAPES);
+    this.shf = new Uint8Array(PV_SHAPES);
+    this.ns = 0;
+    this.over = 0;
+    this.fams = [];
+    this.famc = new Uint32Array(PV_FAMS);
+    this.fam_over = 0;
+    this.hq = new Uint32Array(PV_BINS);
+    this.nq = this.qs = this.qq = this.rs = 0;
+    this.react = this.tied = 0;
+    this.kmv = [];
+  }
+
+  famSlot(fam) {
+    const fl = this.fams;
+    for (let i = 0; i < fl.length; i++) if (fl[i] === fam) return i;
+    if (fl.length < PV_FAMS) { fl.push(fam); return fl.length - 1; }
+    return -1;
+  }
+
+  seen(h) {
+    const sh = this.sh;
+    for (let i = 0; i < this.ns; i++) if (sh[i] === h) return i;
+    return -1;
+  }
+
+  add(ps, pst, fam, afterFail, tied) {
+    this.n++;
+    const fi = this.famSlot(fam);
+    if (fi >= 0) this.famc[fi]++;
+    else this.fam_over++;
+    const km = this.kmv;
+    const j = bisectLeft(km, ps);
+    if (j === km.length || km[j] !== ps) {
+      if (km.length < PV_KMV) km.splice(j, 0, ps);
+      else if (ps < km[km.length - 1]) { km.splice(j, 0, ps); km.pop(); }
+    }
+    let i = this.seen(ps);
+    if (afterFail) {
+      if (tied) this.tied++;
+      else if (i < 0) this.react++;
+    }
+    if (i < 0) {
+      if (this.ns < PV_SHAPES) {
+        i = this.ns;
+        this.sh[i] = ps;
+        this.ns++;
+      } else this.over++;
+    }
+    if (i >= 0) {
+      const c = this.shc[i] + 1;
+      this.shc[i] = c < U16 ? c : U16;
+      if (fi >= 0) this.shf[i] |= 1 << fi;
+    }
+    if (pst) {
+      const q = pst & 255;
+      const b = q >> 5;
+      this.hq[b < PV_BINS ? b : PV_BINS - 1]++;
+      this.nq++;
+      this.qs += q;
+      this.qq += q * q;
+      this.rs += (pst >> 8) & 255;
+    }
+  }
+
+  out() {
+    let top = 0;
+    for (let i = 0; i < this.ns; i++) if (this.shc[i] > top) top = this.shc[i];
+    const fc = Array.from(this.famc.subarray(0, this.fams.length)).sort((a, b) => b - a);
+    let sweep = 0;
+    for (let i = 0; i < this.ns; i++) {
+      const m = this.shf[i];
+      if (m & (m - 1)) sweep++;
+    }
+    let d = this.ns;
+    if (this.over && this.kmv.length >= PV_KMV) {
+      const est = Math.floor((PV_KMV - 1) * 4294967296.0 / this.kmv[this.kmv.length - 1]);
+      d = est > d ? est : d + 1;
+    } else if (this.over) d = this.kmv.length;
+    return { n: this.n, distinct: this.ns, distinct_est: d, top, over: this.over,
+      hq: Array.from(this.hq), nq: this.nq, q_sum: this.qs, q_sq: this.qq, rep_sum: this.rs,
+      routes: this.fams.length + (this.fam_over ? 1 : 0), focus: (fc[0] || 0) + (fc[1] || 0),
+      sweep, react: this.react, tied: this.tied };
   }
 }
 
@@ -334,6 +522,95 @@ export class XAcc {
     this.rkLo = Number(cfg.react_backoff_lo);
     this.rkHi = Number(cfg.react_backoff_hi);
     this.rkApim = new Set((cfg.react_apim_validation || []).map((x) => lower(x)));
+    // traffic features (design 0.1.7): the first UA (hash, requests, first second), the previous
+    // request's UA and time, header presence OR / AND, browser requests without logged
+    // accept-language / sec-fetch-site, the lazy TAcc and SAcc, the UA window
+    this.u0 = this.u0n = this.uph = this.tn = this.bal = this.bsf = 0;
+    this.u0t = this.upt = 0.0;
+    this.hpo = 0;
+    this.hpa = -1;
+    this.tr = null;
+    this.sa = null;
+    this.uwin = Number(cfg.ua_window_s);
+  }
+
+  tacc() {
+    let t = this.tr;
+    if (t === null) {
+      t = this.tr = new TAcc();
+      if (this.u0n) {
+        t.uaAdd(this.u0, this.u0t, this.u0n);
+        t.ring(this.u0, this.upt, false, this.uwin);
+      }
+    }
+    return t;
+  }
+
+  /** xmetrics.XAcc.tadd: the traffic features of one request (every request, static too) */
+  tadd(r, ts) {
+    this.tn++;
+    const h = uaHash(r.ua);
+    let t = this.tr;
+    let changed = false;
+    if (t === null) {
+      if (this.u0n === 0) { this.u0 = h; this.u0n = 1; this.u0t = ts; }
+      else if (h === this.u0) this.u0n++;
+      else t = this.tacc();
+    }
+    if (t !== null) {
+      changed = h !== this.uph && this.tn > 1;
+      t.uaAdd(h, ts);
+      t.ring(h, ts, changed, this.uwin);
+      if (changed && !tiedTs(ts, this.upt)) t.sw++;
+    }
+    this.uph = h;
+    this.upt = ts;
+    const hp = r.hpres;
+    this.hpo |= hp;
+    this.hpa = this.hpa < 0 ? hp : this.hpa & hp;
+    if (hp & HP_LOGGED && BROWSERS.has(r.ua_family)) {
+      if (!(hp & HP_AL)) this.bal++;
+      if (!(hp & HP_SF)) this.bsf++;
+    }
+    const qp = r.qpol;
+    if (qp) {
+      t = this.tacc();
+      t.hpp++;
+      if ((qp >> 4) & 15) t.hconf++;
+      const rp = (qp >> 8) & 255;
+      if (rp > t.hrep) t.hrep = rp;
+      let hn = t.hnames;
+      if (hn === null) hn = t.hnames = new Map();
+      for (const k of qpolNames(qp, r.query_keys)) {
+        if (hn.has(k)) hn.set(k, hn.get(k) + 1);
+        else if (hn.size < HPP_NAMES) hn.set(k, 1);
+      }
+    }
+    const hs = r.hset;
+    if (hs) {
+      t = this.tacc();
+      const i = t.hs.indexOf(hs);
+      if (i >= 0) t.hsc[i]++;
+      else if (t.hs.length < HSETS) { t.hs.push(hs); t.hsc.push(1); }
+      else t.hs_over++;
+    }
+  }
+
+  trafficOut() {
+    const t = this.tr;
+    let out;
+    if (t !== null) out = t.out();
+    else {
+      out = { tab: this.u0n ? [[this.u0, Math.min(this.u0n, U16), Math.trunc(this.u0t)]] : [],
+        over: 0, win: this.u0n ? 1 : 0, sw: 0, hpp: [0, 0, 0], hpp_names: [], hs: [], hs_over: 0 };
+    }
+    out.n = this.tn;
+    out.hp_or = this.hpo;
+    out.hp_and = this.hpa >= 0 ? this.hpa : 0;
+    out.bcm = [this.bal, this.bsf];
+    out.pv = this.sa !== null ? this.sa.out() : null;
+    out.prered = this.prered;
+    return out;
   }
 
   row(t) {
@@ -492,6 +769,15 @@ export class XAcc {
     let rxa = this.rx;
     if (rxa === null && (trig > 0 || f & PAYLOAD_MASK || (w && w.matched))) rxa = this.rx = new RAcc();
     if (rxa !== null) this.react(rxa, r, pv, t0, trig, ts, late, host, route, fam, method, qk, dbl, f, w, latJ, newn);
+    // payload structure (S; design 0.1.7 section 5.2 with R21, R31): attack requests only
+    if (f & PAYLOAD_MASK && r.pshape) {
+      let sa = this.sa;
+      if (sa === null) sa = this.sa = new SAcc();
+      const ps_ = this.pst;
+      sa.add(r.pshape, r.pstat, fam,
+        t0 > -2 && !late && fam === pv[6] && ((ps_ >= 400 && ps_ < 500 && ps_ !== 404) || ps_ >= 500),
+        tiedTs(ts, this.pts));
+    }
     this.pts = ts;
     this.plat = latJ;
     this.pend = latJ ? ts + latJ / 1000.0 : ts;
@@ -582,7 +868,9 @@ export class XAcc {
     const ag = attackGroups(w);
     const attJ = !!(f & PAYLOAD_MASK) || (!!(f & B_WAF_ONLY) && ag.length > 0);
     let slot = -1, rh = 0;
-    if ((t0 === T_B || (t0 === T_D && this.pwm)) && !late && host === pv[1] && fam === pv[6]
+    const tie = tiedTs(ts, this.pts);
+    if (tie && (t0 === T_B || (t0 === T_D && this.pwm))) rx.tied++;     // review R31
+    if ((t0 === T_B || (t0 === T_D && this.pwm)) && !late && !tie && host === pv[1] && fam === pv[6]
         && ts - this.pts <= this.rkWin) {
       const pf = this.pfl, pag = this.pag;
       const attI = !!(pf & PAYLOAD_MASK) || (!!(pf & B_WAF_ONLY) && pag.length > 0);
@@ -637,6 +925,10 @@ export class XAcc {
       while (fr.length && ts - fr[0][3] > win) fr.shift();
       for (let i = fr.length - 1; i >= 0; i--) {
         const e = fr[i];
+        if (e[0] === route && tiedTs(ts, e[3])) {
+          rx.tied++;        // review R31: a same-second pair is no reaction
+          continue;
+        }
         if (e[0] === route) {
           fr.splice(i, 1);
           rx.revisited++;
@@ -698,7 +990,7 @@ export class XAcc {
       params_n: this.params !== null ? this.params.size : 0, params_sat: this.psat,
       ref_n: this.refn, ref_self: this.refself, status_unknown: this.stu, ja4_n: this.ja4n,
       rm, recovered: this.recov, recover_n: this.recn, abandon: pv !== null && pv[0] > 0,
-      limit: lim, seq_sig: sig, react: this.reactOut(),
+      limit: lim, seq_sig: sig, react: this.reactOut(), traffic: this.trafficOut(),
     };
   }
 }
@@ -866,6 +1158,9 @@ export function metrics(agg, cfg, { shared = false, goodBot = false } = {}) {
   // reaction to failures (DESIGN.md 30): the derived block only (no samples, no hashes)
   o.set("react", reactEvaluate(x, o, cfg, { kind: agg.kind, shared, goodBot, uaFamilies: agg.ua_families,
     ja4s: agg.ja4s, requests: agg.requests }));
+  // traffic features (design 0.1.7 section 4): descriptive only, read by nothing that scores
+  o.set("traffic", sessionBlock(x, cfg, { kind: agg.kind, goodBot, ja4s: agg.ja4s, ja4Share: o.get("ja4_share"),
+    uaFamilies: agg.ua_families }));
   return o;
 }
 
@@ -915,13 +1210,14 @@ const has = (m, k) => (m instanceof Map ? m.has(k) : Object.hasOwn(m, k));
 /** xmetrics.is_front */
 export function isFront(features) {
   const cats = get(features, "categories") || {};
-  return has(cats, "afd") || has(cats, "waf");
+  return FRONT_CATS.some((c) => has(cats, c));
 }
 
 /** xmetrics.run_context (parseStats and sources: Maps or objects) */
 export function runContext(parseStats, sources) {
   // WAF records joined to Front Door requests count under afd in sources: read the parse counter too
-  return { referer: !!get(parseStats, "f_referer"), waf: !!(get(parseStats, "waf") || get(sources, "waf")),
+  return { referer: !!get(parseStats, "f_referer"), waf: !!(get(parseStats, "waf") || get(sources, "waf") ||
+    get(parseStats, "agwf") || get(sources, "agwf")),
            bot: !!get(parseStats, "f_bot") };
 }
 

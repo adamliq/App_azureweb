@@ -11,8 +11,18 @@ import { parseNet } from "./net.js";
 export const CATEGORY_ALIASES = {
   frontdooraccesslog: "afd", frontdoorwebapplicationfirewalllog: "waf", gatewaylogs: "apim",
   apimanagementgatewaylogs: "apim", appservicehttplogs: "app", httplogs: "app",
+  // Azure Application Gateway (0.1.7): Event Hub / AzureDiagnostics categories and the
+  // resource-specific Log Analytics tables
+  applicationgatewayaccesslog: "agw", agwaccesslogs: "agw",
+  applicationgatewayfirewalllog: "agwf", agwfirewalllogs: "agwf",
 };
-export const WEB_CATEGORIES = ["afd", "waf", "apim", "app"];
+export const WEB_CATEGORIES = ["afd", "waf", "apim", "app", "agw", "agwf"];
+const WEB_CATEGORIES_016 = ["afd", "waf", "apim", "app"];
+/** Front-tier semantics (WAF verdict, Bot Manager, waf_* signals): Front Door and Application
+ * Gateway; AFD-only facts use AFD_ONLY_CATS (design 0.1.7 R40) */
+export const FRONT_CATS = ["afd", "waf", "agw", "agwf"];
+export const AFD_ONLY_CATS = ["afd", "waf"];
+export const AGW_CATS = ["agw", "agwf"];
 export const STATIC_EXT = new Set([".js", ".mjs", ".css", ".map", ".png", ".jpg", ".jpeg", ".gif", ".svg",
   ".webp", ".ico", ".woff", ".woff2", ".ttf", ".eot", ".otf", ".mp4", ".webm", ".avif"]);
 export const WRITE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
@@ -55,6 +65,8 @@ export const HOSTILE_APIM_ERRORS = new Set([...APIM_KEY_ERRORS, ...APIM_TOKEN_ER
   "OperationNotFound", "IpAddressBlocked"]);
 export const ORIGIN_AFD_ERRORS_PREFIX = "Origin";
 export const HOSTILE_AFD_ERRORS = new Set(["InvalidRequest", "RestrictedIP", "ClientGeoBlocked"]);
+export const HOSTILE_AGW_ERRORS = new Set(["ERRORINFO_INVALID_METHOD", "ERRORINFO_INVALID_REQUEST_URI",
+  "ERRORINFO_REQUEST_URI_INVALID", "ERRORINFO_REQUEST_URI_TOO_LARGE", "ERRORINFO_INVALID_HEADER"]);
 
 export const SCRIPTED_UA_SRC = String.raw`(?:^|[\s(;,])(` +
   String.raw`python-requests|python-httpx|python-urllib|httpx|aiohttp|requests|urllib3|` +
@@ -103,8 +115,14 @@ export const EXTRA_CATEGORY_ALIASES = {
   signinlogs: "aad_signin", noninteractiveusersigninlogs: "aad_signin",
   serviceprincipalsigninlogs: "aad_signin", managedidentitysigninlogs: "aad_signin",
   microsoftgraphactivitylogs: "graph",
+  // marks-only sources (design 0.1.7 section 7.4): AKS control-plane audit and DNS queries
+  "kube-audit": "aks_audit", "kube-audit-admin": "aks_audit", aksaudit: "aks_audit",
+  aksauditadmin: "aks_audit",
+  dnsquerylogs: "dns", azfwdnsquery: "dns", azurefirewalldnsproxy: "dns",
 };
-export const EXTRA_CATEGORIES = ["mde_proc", "kv", "aad_audit", "aad_signin", "graph"];
+export const EXTRA_CATEGORIES = ["mde_proc", "kv", "aad_audit", "aad_signin", "graph", "aks_audit", "dns"];
+const EXTRA_CATEGORIES_016 = ["mde_proc", "kv", "aad_audit", "aad_signin", "graph"];
+export const MARKS_ONLY_SOURCES = ["aks_audit", "dns"];
 export const WEB_SERVER_PROCS = ["w3wp.exe", "node", "node.exe", "java", "java.exe", "python", "python.exe",
   "python3", "dotnet", "dotnet.exe", "php-cgi.exe", "httpd", "tomcat*"];
 export const SHELL_PROCS = new Set(["cmd.exe", "powershell.exe", "pwsh.exe", "pwsh", "bash", "sh", "dash"]);
@@ -274,7 +292,29 @@ export function checkReact(c) {
     "react_mining_min", "hifi_web_min_signals"]) {
     if (Math.trunc(c[k]) < 1) throw new Error(`${k} must be at least 1`);
   }
+  for (const k of ["pv_template_top", "pv_distinct_lo", "pv_distinct_min", "pv_struct_share",
+    "pv_random_share", "pv_focus_share", "pv_sweep_share", "ua_rot_switch_share", "hset_rare_share"]) {
+    if (!(0 <= c[k] && c[k] <= 1)) throw new Error(`${k} must be in [0, 1]`);
+  }
+  if (!(0 <= c.pv_h_lo && c.pv_h_lo < c.pv_h_hi && c.pv_h_hi <= 8)) throw new Error("pv_h_lo must be >= 0 and below pv_h_hi (<= 8)");
+  for (const k of ["pv_min_n", "pv_react_min", "ua_rot_min_req", "ua_rot_min_distinct", "ua_rot_min_window",
+    "ua_kmv_k", "ua_spike_hist", "ua_spike_min_hist"]) {
+    if (Math.trunc(c[k]) < 1) throw new Error(`${k} must be at least 1`);
+  }
+  if (Math.trunc(c.ua_kmv_k) < 2) throw new Error("ua_kmv_k must be at least 2");
+  for (const k of ["worker_show_min", "worker_strong_min", "worker_ns_max_ids", "worker_ns_min_ips",
+    "marks_ids_max", "marks_report_max", "marks_extra_max"]) {
+    if (Math.trunc(c[k]) < 1) throw new Error(`${k} must be at least 1`);
+  }
+  for (const k of ["worker_near", "worker_first_within_s", "worker_lifetime_s", "worker_multi_host_s"]) {
+    if (c[k] < 0) throw new Error(`${k} must be >= 0`);
+  }
+  for (const x of c.worker_excl_extra || []) {
+    if (typeof x !== "string" || !WORKER_ID.test(x)) throw new Error(`worker_excl_extra: not a worker id (i and 2-7 digits): ${JSON.stringify(x)}`);
+  }
 }
+const WORKER_ID = /^i[0-9]{2,7}$/;
+const sameList = (a, b) => Array.isArray(a) && a.length === b.length && a.every((x, i) => x === b[i]);
 
 export class Config {
   constructor(d = {}) {
@@ -304,7 +344,15 @@ export class Config {
     return out;
   }
 
-  static fromDict(d) { return new Config(d); }
+  /** Unknown keys are ignored; a 0.1.6 default category list is upgraded (config.from_dict). */
+  static fromDict(d) {
+    if (d && (sameList(d.categories, WEB_CATEGORIES_016) || sameList(d.extra_categories, EXTRA_CATEGORIES_016))) {
+      d = { ...d };
+      if (sameList(d.categories, WEB_CATEGORIES_016)) d.categories = [...WEB_CATEGORIES];
+      if (sameList(d.extra_categories, EXTRA_CATEGORIES_016)) d.extra_categories = [...EXTRA_CATEGORIES];
+    }
+    return new Config(d);
+  }
 
   wants(kind) {
     const w = kindsSet(this.kinds || "all");

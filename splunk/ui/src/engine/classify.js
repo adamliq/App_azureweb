@@ -6,7 +6,7 @@
 import R from "./generated/classify_rules.json" with { type: "json" };
 import { reprFloat, pyRound } from "./pyfmt.js";
 import { classificationBlock } from "./xmetrics.js";
-import { firedSubs, letters, configEcho as reactEcho } from "./react.js";
+import { firedSubs, letters, pvState, slotS, configEcho as reactEcho } from "./react.js";
 
 export const RULES = R;
 const CONF_RANK = { low: 1, medium: 2, high: 3 };
@@ -52,6 +52,13 @@ export function inputs(features, refererLogged, clusterNets = 0) {
     F.rca_fixed_all = vals.length > 0 && vals.every((v) => v >= 0.9);
   } else F.rca_fixed_all = null;
   F.cluster_nets = Math.trunc(clusterNets || 0);
+  // S, varied payload structure (design 0.1.7 section 5.3): the rule table's view
+  const rb = get(features, "react");
+  const pv = rb && typeof rb === "object" && !Array.isArray(rb) ? get(rb, "payload") : null;
+  const isPv = !!pv && typeof pv === "object" && !Array.isArray(pv);
+  F.pv_state = pvState(isPv ? pv : null);
+  F.pv_n = isPv ? (get(pv, "n") ?? null) : null;
+  F.pv_distinct = isPv ? (get(pv, "distinct") ?? null) : null;
   return F;
 }
 
@@ -298,7 +305,7 @@ export function execution(features, signals, cfg, { completeness = null, cx = nu
       const because = cor.map((c) => R.corroborator[c]);
       const evidence = cor.map((c) => ({ k: "corroborator", v: c }));
       if (rf) {
-        because.push((alone ? R.react_alone_text : R.react_text).replaceAll("{signals}", firedSubs(react).map((k) => R.react_names[k]).join(", ")));
+        because.push((alone ? R.react_alone_text : R.react_text).replaceAll("{signals}", [...firedSubs(react), ...(slotS(react) ? ["payload"] : [])].map((k) => R.react_names[k]).join(", ")));
         evidence.push({ k: "reaction", v: letters(react) });
       }
       labels.set("ai_suspected", { label: "ai_suspected", confidence: conf, score: cor.length, groups: [],

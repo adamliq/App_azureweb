@@ -18,6 +18,7 @@
 import { BROWSERS } from "./config.js";
 import { pyRound, pyRoundInt } from "./pyfmt.js";
 import { cmpStr } from "./pystr.js";
+import { PV_MIN_LEN } from "./route.js";
 
 export const REACT_VERSION = 1;
 export const SUBS = ["think", "rephrase", "follow"];
@@ -304,10 +305,78 @@ function follow(rx, cfg) {
   return out;
 }
 
+// --- S, varied payload structure (design 0.1.7 section 5.3 with review R16, R20, R21, R31) -----
+export const PV_STATES = ["missing", "band", "fired", "template", "random", "sweep"];
+export const PV_MISSING = ["few_payloads", "pre_redacted"];
+export const PV_CONTRAS = ["template", "random", "sweep"];
+export const PV_MISSING_TEXT = {
+  few_payloads: "{n} attack requests with a payload shape (needs {k})",
+  pre_redacted: "the input was redacted before ingestion: payload structure not measured",
+};
+const sumSlice = (a, lo, hi) => { let s = 0; for (const x of a.slice(lo, hi)) s += x; return s; };
+
+/** react.payload_variation: the S block of one session from xm.traffic.pv */
+export function payloadVariation(pv, prered, cfg, { older = false } = {}) {
+  const out = { state: "missing", reason: null, n: 0, distinct: 0, top: 0, struct_share: null, high_share: null,
+    cv: null, focus_share: null, sweep_share: null, react: 0, tied: 0, slot: false, missing: [] };
+  if (older) { out.reason = "older_aggregate"; return out; }
+  if (!pv || !fget(pv, "n")) {
+    const code = prered ? "pre_redacted" : "few_payloads";
+    out.reason = code;
+    out.missing.push(code);
+    return out;
+  }
+  const n = Math.trunc(fget(pv, "n"));
+  const de = fget(pv, "distinct_est");
+  const d = Math.trunc(de !== undefined ? de : fget(pv, "distinct"));
+  Object.assign(out, { n, distinct: d, top: Math.trunc(fget(pv, "top")), react: Math.trunc(fget(pv, "react") || 0),
+    tied: Math.trunc(fget(pv, "tied") || 0) });
+  const hq = fget(pv, "hq") || new Array(10).fill(0);
+  const nq = Math.trunc(fget(pv, "nq") || 0);
+  const lo = Math.floor(cfg.pv_h_lo), hi = Math.floor(cfg.pv_h_hi), rb = Math.trunc(cfg.pv_random_bits);
+  const struct = sumSlice(hq, lo, hi);
+  const high = sumSlice(hq, rb, hq.length);
+  if (nq) {
+    out.struct_share = r_(struct / nq, 3);
+    out.high_share = r_(high / nq, 3);
+    const qs = Math.trunc(fget(pv, "q_sum")), qq = Math.trunc(fget(pv, "q_sq"));
+    if (qs > 0) out.cv = r_(Math.sqrt(nq * qq - qs * qs) / qs, 3);
+  }
+  const focus = Math.trunc(fget(pv, "focus") || 0), sweep = Math.trunc(fget(pv, "sweep") || 0);
+  out.focus_share = r_(focus / n, 3);
+  out.sweep_share = d ? r_(sweep / d, 3) : null;
+  if (n < Math.trunc(cfg.pv_min_n)) {
+    out.reason = "few_payloads";
+    out.missing.push("few_payloads");
+    return out;
+  }
+  if (d && sweep >= cfg.pv_sweep_share * d && Math.trunc(fget(pv, "routes") || 0) >= 2) { out.state = "sweep"; return out; }
+  if (out.top >= cfg.pv_template_top * n || d < cfg.pv_distinct_lo * n) { out.state = "template"; return out; }
+  if (nq && high >= cfg.pv_random_share * nq && out.cv !== null && out.cv < cfg.pv_random_cv) {
+    out.state = "random";
+    return out;
+  }
+  if (d < cfg.pv_distinct_min * n) { out.state = "band"; out.reason = "low_variety"; }
+  else if (!nq || struct < cfg.pv_struct_share * nq) { out.state = "band"; out.reason = "unstructured"; }
+  else if (focus < cfg.pv_focus_share * n) { out.state = "band"; out.reason = "unfocused"; }
+  else if (out.react < Math.trunc(cfg.pv_react_min)) { out.state = "band"; out.reason = "no_reaction"; }
+  else out.state = "fired";
+  return out;
+}
+
+/** react.pv_state: "fired", "band", "contra:<code>", "missing:<code>"; null without a block */
+export function pvState(block) {
+  if (!isObj(block)) return null;
+  const st = block.state;
+  if (PV_CONTRAS.includes(st)) return "contra:" + st;
+  if (st === "missing") return "missing:" + String(block.reason || "few_payloads");
+  return st === undefined ? null : st;
+}
+
 /** react.not_assessed */
 export function notAssessed(reason) {
   return { v: REACT_VERSION, family: "not_assessed", reason, think: null, rephrase: null, follow: null,
-    effect: "none", note: NOTE };
+    payload: null, effect: "none", note: NOTE };
 }
 
 /** react.family_of: [family state, contra code] */
@@ -317,6 +386,8 @@ export function familyOf(subs) {
     if (contra === null && subs[k].state === "contra") contra = subs[k].reason;
     if (subs[k].state === "fired") fired++;
   }
+  const pv = subs.payload;
+  if (isObj(pv) && pv.state === "fired" && subs.rephrase.state !== "fired") fired++;
   if (contra !== null) return ["contra", contra];
   if (fired >= 2) return ["fired", null];
   if (fired === 1) return ["partial", null];
@@ -335,11 +406,18 @@ export function evaluate(xm, feats, cfg, { kind = "ip", shared = false, goodBot 
   const rx = xm.react || { pools: null, rp: null, fw: null, ok_hist: null, backoff: false, ok_newnames: 0 };
   if (multiClient(uaFamilies || {}, ja4s || {}, requests)) {
     const sub = () => ({ state: "missing", reason: "multi_client", missing: ["multi_client"] });
+    const pvm = payloadVariation(null, 0, cfg);
+    pvm.reason = "multi_client";
+    pvm.missing = ["multi_client"];
     return { v: REACT_VERSION, family: "not_fired", reason: "multi_client", think: sub(), rephrase: sub(),
-      follow: sub(), effect: "none", note: NOTE };
+      follow: sub(), payload: pvm, effect: "none", note: NOTE };
   }
-  const subs = { think: think(rx, feats, cfg), rephrase: rephrase(rx, cfg), follow: follow(rx, cfg) };
+  const tr = xm.traffic;
+  const subs = { think: think(rx, feats, cfg), rephrase: rephrase(rx, cfg), follow: follow(rx, cfg),
+    payload: payloadVariation(tr ? tr.pv : null, Math.trunc((tr && tr.prered) || 0), cfg,
+      { older: tr === undefined || tr === null }) };
   const [fam, contra] = familyOf(subs);
+  subs.payload.slot = subs.payload.state === "fired" && subs.rephrase.state !== "fired";
   return { v: REACT_VERSION, family: fam, reason: contra, ...subs, effect: "none", note: NOTE };
 }
 
@@ -349,8 +427,23 @@ export function firedSubs(block) {
   return SUBS.filter((k) => isObj(block[k]) && block[k].state === "fired");
 }
 
-/** react.letters */
-export const letters = (block) => firedSubs(block).map((k) => LETTER[k]).join("+");
+/** react.slot_s: S filled the payload slot (it fired and P did not) */
+export function slotS(block) {
+  if (!isObj(block)) return false;
+  const pv = block.payload;
+  return isObj(pv) && !!pv.slot;
+}
+
+/** react.letters: "T+P+F" style; "S" in P's place when S filled the payload slot */
+export function letters(block) {
+  const fs = firedSubs(block);
+  const out = [];
+  for (const k of SUBS) {
+    if (fs.includes(k)) out.push(LETTER[k]);
+    else if (k === "rephrase" && slotS(block)) out.push("S");
+  }
+  return out.join("+");
+}
 
 /** react.missing_codes: the missing-data codes of a session block, closed-list order */
 export function missingCodes(block) {
@@ -421,16 +514,50 @@ export function contraOf(c) {
   return out;
 }
 
+// --- the packed S form (sx; review R20: PACK has no room left) -----------------------------------
+export const SX = { st: 0, n: 3, d: 10, slot: 17, miss: 18 };
+const SX_ST = new Map([[null, 0], ["missing", 1], ["band", 2], ["fired", 3], ["template", 4], ["random", 5], ["sweep", 6]]);
+const SX_ST_OF = [null, "missing", "band", "fired", "template", "random", "sweep"];
+
+/** react.pack_s: S as 20 bits (state, n, distinct, slot, missing) */
+export function packS(block) {
+  if (!isObj(block)) return 0;
+  const pv = block.payload;
+  if (!isObj(pv) || !SX_ST.get(pv.state ?? null)) return 0;
+  let v = SX_ST.get(pv.state);
+  v |= Math.min(Math.trunc(pv.n || 0), 127) << SX.n;
+  v |= Math.min(Math.trunc(pv.distinct || 0), 127) << SX.d;
+  if (pv.slot) v |= 1 << SX.slot;
+  let bits = 0;
+  for (const c of pv.missing || []) if (PV_MISSING.includes(c)) bits |= 1 << PV_MISSING.indexOf(c);
+  return v | (bits << SX.miss);
+}
+
+/** react.unpack_s */
+export function unpackS(v) {
+  if (!v) return null;
+  const m = (v >> SX.miss) & 3;
+  return { S: SX_ST_OF[v & 7], n: (v >> SX.n) & 127, d: (v >> SX.d) & 127, slot: !!((v >> SX.slot) & 1),
+    miss: PV_MISSING.filter((_, i) => (m >> i) & 1) };
+}
+
 // --- report.classify.counts.react -------------------------------------------------------------
 
 export function tallyNew() {
   return { assessed: 0, family: 0, partial: 0, think: 0, rephrase: 0, follow: 0, raised: 0, behaviour_only: 0,
-    contra: Object.fromEntries(CONTRAS.map((c) => [c, 0])) };
+    contra: Object.fromEntries(CONTRAS.map((c) => [c, 0])),
+    s_fired: 0, s_contra: Object.fromEntries(PV_CONTRAS.map((c) => [c, 0])), slot_s: 0 };
 }
 
-export function tallyAdd(t, lo, hi) {
+export function tallyAdd(t, lo, hi, sx = 0) {
   const c = unpack(lo, hi);
   if (c === null || c.st === null || c.st === "not_assessed") return;
+  const s = unpackS(sx);
+  if (s !== null) {
+    if (s.S === "fired") t.s_fired++;
+    else if (PV_CONTRAS.includes(s.S)) t.s_contra[s.S]++;
+    if (s.slot) t.slot_s++;
+  }
   t.assessed++;
   if (c.st === "fired") t.family++;
   else if (c.st === "partial") t.partial++;
@@ -448,7 +575,10 @@ export const ECHO_KEYS = ["react_min_n", "react_script_s", "react_llm_max_s", "r
   "react_rephrase_window_s", "react_rephrase_min", "react_rephrase_share",
   "react_follow_window_s", "react_follow_new_max", "react_follow_min",
   "react_follow_share", "react_mining_min", "react_apim_validation",
-  "ai_reaction_mode", "hifi_min_families", "hifi_web_min_signals"];
+  "ai_reaction_mode", "hifi_min_families", "hifi_web_min_signals",
+  "pv_min_n", "pv_template_top", "pv_distinct_lo", "pv_distinct_min",
+  "pv_struct_share", "pv_h_lo", "pv_h_hi", "pv_random_bits", "pv_random_share",
+  "pv_random_cv", "pv_focus_share", "pv_sweep_share", "pv_react_min"];
 
 /** react.config_echo */
 export function configEcho(cfg) {
@@ -457,5 +587,6 @@ export function configEcho(cfg) {
     const v = cfg[k];
     out[k] = Array.isArray(v) ? [...v] : v;
   }
+  out.pv_min_len = PV_MIN_LEN;
   return out;
 }

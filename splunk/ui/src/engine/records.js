@@ -78,13 +78,17 @@ function setdefault(o, k, v) {
   else o[k] = v;
 }
 
+// the typed slots that are plain text (ir._decode): rid, lastseg, present ("1"), path (0.1.7)
+const TEXT_TYPES = new Set(["lastseg", "rid", "present", "path"]);
+
 /** ir._decode with Python types */
 export function decodeTyped(type, s) {
-  if (type === "lastseg" || type === "rid") return s;     // text (ir.js decodeCell)
+  if (TEXT_TYPES.has(type)) return s;     // text (ir.js decodeCell)
   if (type === "bool") {
     const k = lower(s);
     return Object.hasOwn(SCHEMA.bools, k) ? SCHEMA.bools[k] : s;
   }
+  if (type === "agwdata") return { data: s };
   let v;
   try { v = pyLoads(s[0] === "\ufeff" ? s.slice(1) : s); } catch { return s; }
   if (type === "matches") return { matches: v };
@@ -112,8 +116,8 @@ export function recordOf(row, it = null) {
       const s = row[k + 1];
       if (!s) continue;
       const slot = sl[k];
-      // a typed cell is parsed into new strings, except the text types (lastseg, rid)
-      const v = slot.type && slot.type !== "lastseg" && slot.type !== "rid" ? decodeTyped(slot.type, s) : it ? it.cell(slot.ix, s) : s;
+      // a typed cell is parsed into new strings, except the text types (lastseg, rid, present, path)
+      const v = slot.type && !TEXT_TYPES.has(slot.type) ? decodeTyped(slot.type, s) : it ? it.cell(slot.ix, s) : s;
       if (slot.fresh) (slot.level === "p" ? props : rec)[slot.name] = v;
       else setdefault(slot.level === "p" ? props : rec, slot.name, v);
     }

@@ -382,11 +382,32 @@ def react_vectors() -> dict:
             # above 2^53)
             packs.append({"name": s["name"], "packed": p, "words": [p & 0xFFFFFFFF, p >> 32],
                           "unpacked": RX.unpack(p)})
-    from .route import payload_shape3
+    from .route import payload_shape3, payload_shape4, query_pollution
     shapes = [{**c, "out": list(payload_shape3(c["path"], c["rawq"]))}
               for c in rvectors.shape_cases()]
+    # 0.1.7 (design 5.1, 4.2): pstat and qpol of the same cases and of S / HPP edge cases
+    extra = [{"path": "/q", "rawq": q} for q in (
+        "a=1&a=2&b=3", "a=1&a=1", "a%5B%5D=1&a%5B%5D=2&a[]=3&a[]=4", "A=1&a=2&+a=3",
+        "x=%27union+select+1%2C2--&x=abcd", "&".join(f"k{i}=v" for i in range(70)) + "&k1=z",
+        "q=\u00e9\u00e9\u00e9\u00e9\u00e9&q=abcd", "=1&=2", "a=&a=", "p=aaaaaaaa&p=abababab")]
+    shapes4 = [{**c, "out4": list(payload_shape4(c["path"], c["rawq"])),
+                "qpol": list(query_pollution(c["rawq"]))}
+               for c in list(rvectors.shape_cases()) + extra]
+    # the packed S (react.pack_s; review R20): every state, slot and missing code
+    blocks = [None, {"payload": None}]
+    for st in RX.PV_STATES:
+        for slot in (False, True):
+            for miss in ([], ["few_payloads"], ["pre_redacted"], ["few_payloads", "pre_redacted"]):
+                blocks.append({"payload": {"state": st, "n": 200 if slot else 9,
+                                           "distinct": 7, "slot": slot, "missing": miss}})
+    packs_s = [{"block": b, "sx": RX.pack_s(b), "unpacked": RX.unpack_s(RX.pack_s(b))}
+               for b in blocks]
+    packs_s += [{"name": s["name"], "block": s["react"], "sx": RX.pack_s(s["react"]),
+                 "unpacked": RX.unpack_s(RX.pack_s(s["react"]))}
+                for s in streams if isinstance(s.get("react"), dict)]
     return {"fields": list(rvectors.FIELDS), "streams": streams, "packs": packs,
-            "shapes": shapes, "config": RX.config_echo(Config())}
+            "shapes": shapes, "shapes4": shapes4, "packs_s": packs_s,
+            "config": RX.config_echo(Config())}
 
 
 def hifi_vectors() -> dict:

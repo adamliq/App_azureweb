@@ -63,13 +63,16 @@ const RES_PROVIDER = Object.freeze({
   "microsoft.network/frontdoors": "frontdoor",
   "microsoft.network/frontdoorwebapplicationfirewallpolicies": "waf",
   "microsoft.apimanagement/service": "apim",
+  "microsoft.network/applicationgateways": "appgateway",
+  "microsoft.network/applicationgatewaywebapplicationfirewallpolicies": "waf",
   "microsoft.web/sites": "appservice",
 });
-const RES_CAT = Object.freeze({ afd: "frontdoor", waf: "frontdoor", apim: "apim", app: "appservice" });
+const RES_CAT = Object.freeze({ afd: "frontdoor", waf: "frontdoor", apim: "apim", app: "appservice",
+  agw: "appgateway", agwf: "appgateway" });
 
 /** The SessionAgg.resource_ids key of a request: "<cat>|<resourceId>", WAF-only requests under
  * "afd" (WAF log records carry the Front Door profile's id) */
-export const ridKey = (category, rid) => (category === "waf" ? "afd" : category) + "|" + rid;
+export const ridKey = (category, rid) => (category === "waf" ? "afd" : category === "agwf" ? "agw" : category) + "|" + rid;
 
 /** ipstats.resource_entry: "<cat>|<resourceId>" -> {id, type, subscription, resource_group,
  * provider, name}; type from the provider when it is a known one, else from the category */

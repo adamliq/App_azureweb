@@ -3,7 +3,8 @@
 // origin host + path in a time window, and the origin-direct marks. The streaming Correlator
 // is not ported (the browser runs batches).
 
-import { HOSTILE_AFD_ERRORS, HOSTILE_APIM_ERRORS, VIEWSTATE_KEYS, stripIpPort } from "./config.js";
+import { HOSTILE_AFD_ERRORS, HOSTILE_AGW_ERRORS, HOSTILE_APIM_ERRORS, VIEWSTATE_KEYS, stripIpPort,
+  AFD_ONLY_CATS, AGW_CATS } from "./config.js";
 import { classifier as netClassifier } from "./net.js";
 import { webRequest, replace, inc } from "./parser.js";
 import { FLAG_BIT, PAYLOAD_MASK, classify, template, memo } from "./route.js";
@@ -15,9 +16,10 @@ const B_STATIC = FLAG_BIT.static, B_HOSTILE = FLAG_BIT.hostile, B_WAF_ONLY = FLA
 const B_VIA_AFD = FLAG_BIT.via_afd, B_VIA_APIM = FLAG_BIT.via_apim, B_DIRECT = FLAG_BIT.direct;
 const B_XFF = FLAG_BIT.xff_spoof, B_ALLOW = FLAG_BIT.allow, B_SCANNER = FLAG_BIT.known_scanner;
 const B_VIEWSTATE = FLAG_BIT["aspnet:viewstate"];
+export const B_VIA_PROXY = FLAG_BIT.via_proxy, B_VIA_AGW = FLAG_BIT.via_agw;
 const B_ASPNET_PROBE = FLAG_BIT["aspnet:tilde"] | FLAG_BIT["aspnet:diag"] | FLAG_BIT["aspnet:bin"];
 const HOSTILE_STATUS = new Set([401, 403, 405, 429]);
-const HOSTILE_ERRORS = new Set([...HOSTILE_APIM_ERRORS, ...HOSTILE_AFD_ERRORS]);
+const HOSTILE_ERRORS = new Set([...HOSTILE_APIM_ERRORS, ...HOSTILE_AFD_ERRORS, ...HOSTILE_AGW_ERRORS]);
 export const LATENCY_CAP = 240.0, WINDOW_BEFORE = 5.0, WINDOW_AFTER = 2.0;
 export const B_HORIZON = LATENCY_CAP + WINDOW_BEFORE + WINDOW_AFTER;
 
@@ -40,7 +42,7 @@ export const classifier = (cidrs) => netClassifier(cidrs);
 const CTX = new WeakMap();
 export function ctx(cfg) {
   const key = JSON.stringify([cfg.afd_backend, cfg.apim_vips, cfg.trusted_proxies, cfg.allow_cidrs,
-    cfg.known_scanners, cfg.apim_behind_afd, cfg.join_ttl, cfg.cisa_rules, cfg.cisa_suppress]);
+    cfg.known_scanners, cfg.apim_behind_afd, cfg.join_ttl, cfg.cisa_rules, cfg.cisa_suppress, cfg.agw_subnets]);
   let c = CTX.get(cfg);
   if (c && c.key === key) return c;
   c = {
@@ -49,6 +51,7 @@ export function ctx(cfg) {
     scanners: classifier(cfg.known_scanners), behind: !!cfg.apim_behind_afd, ttl: Number(cfg.join_ttl),
     cisa: cisa.forCfg(cfg),
     sup: cfg.cisa_suppress && cfg.cisa_suppress.length ? cisa.suppressMap(cfg.cisa_suppress) : null,
+    agw: classifier(cfg.agw_subnets || []),
   };
   CTX.set(cfg, c);
   return c;
@@ -87,9 +90,14 @@ export function finalize(r) {
 
 /** The join key of an item after premark ("t:", "w:", "b:" or "") */
 export function joinKey(r) {
-  if (r.kind === "waf") return r.tracking_ref ? "t:" + r.tracking_ref : "w:" + r.id;
+  if (r.kind === "waf") {
+    if (r.src === "agwf") return r.tracking_ref ? "x:" + r.tracking_ref : "w:" + r.id;
+    return r.tracking_ref ? "t:" + r.tracking_ref : "w:" + r.id;
+  }
   const cat = r.category;
   if (cat === "afd" || cat === "apim") return r.tracking_ref ? "t:" + r.tracking_ref : "";
+  // Application Gateway transactionId ("x:": never meets a "t:" key)
+  if (cat === "agw") return r.tracking_ref ? "x:" + r.tracking_ref : "";
   if (cat === "app" && r.flags & (B_VIA_AFD | B_VIA_APIM)) return bKey(r.host, r.path);
   return "";
 }
@@ -125,13 +133,20 @@ export function premark(r, cfg) {
   let f = r.flags;
   const cat = r.category;
   const cip = r.client_ip;
-  if (cat === "afd" || cat === "waf") {
+  if (AFD_ONLY_CATS.includes(cat)) {
     const sip = r.socket_ip;
     if (cip && sip && cip !== sip && !inNet(c.trusted, sip)) f |= B_XFF;
+  } else if (AGW_CATS.includes(cat)) {
+    // clientIP is the TCP peer: behind Front Door or another proxy it is that proxy (3.5)
+    if (cip) {
+      if (inNet(c.afd, cip)) f |= B_VIA_AFD;
+      else if (inNet(c.trusted, cip)) f |= B_VIA_PROXY;
+    }
   } else if (cat === "app") {
     if (cip) {
       if (inNet(c.afd, cip)) f |= B_VIA_AFD;
       else if (inNet(c.vips, cip)) f |= B_VIA_APIM;
+      else if (inNet(c.agw, cip)) f |= B_VIA_AGW;
       else if (!(f & B_ALLOW || inNet(c.trusted, cip) || inNet(c.allow, cip))) f |= B_DIRECT;
     }
   }
@@ -189,6 +204,23 @@ function suppressed(sup, x, cat) {
   return v === null || v.has(cat);
 }
 
+/** The marks of the first firewall row that has any (review R25: counted once) */
+function hitsMarks(hits) {
+  for (const h of hits) if (h.marks) return h.marks;
+  return "";
+}
+
+/** correlate._agw_modes (R32): an explicit action's mode wins; the access row's WAFMode fills
+ * the rest; disagreements are counted */
+function agwModes(hits, mode, stats) {
+  if (!mode) return [...hits];
+  return hits.map((h) => {
+    if (!h.mode) return replace(h, { mode });
+    if (h.mode !== mode) inc(stats, "agw_mode_conflict");
+    return h;
+  });
+}
+
 const hitsIoc = (hits) => hits.filter((h) => h.ioc).flatMap((h) => h.ioc.split(";"));
 
 /** The heuristic-join fact of a front request, or null */
@@ -215,12 +247,13 @@ function wafOnly(hits, cfg) {
   const [bits, family] = classify("-", h0.path || "/", "", cfg, { qkeys: h0.query_keys });
   if (bits & B_STATIC) ids = [];
   const rid = "wafonly|" + (h0.tracking_ref || h0.id);
-  const r = webRequest(rid, "waf", h0.ts, h0.resource, h0.host, "-", h0.path, route, h0.query_keys,
+  const r = webRequest(rid, h0.src || "waf", h0.ts, h0.resource, h0.host, "-", h0.path, route, h0.query_keys,
     ids, v.blocked ? 403 : 0);
   Object.assign(r, { client_ip: h0.client_ip, socket_ip: h0.socket_ip, tracking_ref: h0.tracking_ref,
     resource_id: h0.resource_id || "",
     waf: v, flags: bits | B_WAF_ONLY, sensitive: family, ioc: cisa.merge("", hitsIoc(hits)),
-    pshape: h0.pshape || 0, penc: h0.penc || 0 });
+    pshape: h0.pshape || 0, penc: h0.penc || 0, qpol: h0.qpol || 0, pstat: h0.pstat || 0,
+    marks: hitsMarks(hits) });
   return finalize(premark(r, cfg));
 }
 
@@ -234,7 +267,7 @@ export function joinTGroup(items, cfg, stats) {
     if (it.id === prev) { inc(stats, "duplicates"); continue; }
     prev = it.id;
     if (it.kind === "waf") hits.push(it);
-    else if (it.category === "afd") afd.push(it);
+    else if (it.category === "afd" || it.category === "agw") afd.push(it);
     else apim.push(it);
   }
   const out = [];
@@ -243,13 +276,23 @@ export function joinTGroup(items, cfg, stats) {
     let access = afd[0];
     if (hits.length) {
       const ttl = c.ttl;
-      const near = hits.filter((h) => Math.abs(h.ts - access.ts) <= ttl);
+      let near = hits.filter((h) => Math.abs(h.ts - access.ts) <= ttl);
       far = hits.filter((h) => Math.abs(h.ts - access.ts) > ttl);
+      if (near.length && access.category === "agw") {
+        near = agwModes(near, access.waf_mode, stats);
+        inc(stats, "agw_join");
+      }
       if (near.length) {
         const v = verdict(near);
         const hio = hitsIoc(near);
         // the WAF rows' text indicators (details) belong to the request they judged
         afd = afd.map((a) => (hio.length ? replace(a, { waf: v, ioc: cisa.merge(a.ioc, hio) }) : replace(a, { waf: v })));
+        // marks are counted once per joined request (R25): the access row's own, else the
+        // first firewall row's
+        if (!afd[0].marks) {
+          const hm = hitsMarks(near);
+          if (hm) afd[0] = replace(afd[0], { marks: hm });
+        }
       }
     }
     if (apim.length) {
@@ -272,7 +315,7 @@ export function joinTGroup(items, cfg, stats) {
       // (ip: sessions count the request once, aggregate.SessionAcc)
       if (aio.length) afd[0] = replace(afd[0], { ioc: cisa.merge(afd[0].ioc, aio) });
     }
-    for (const a of afd) out.push(finalize(a));
+    for (const a of afd) out.push(finalize(a.waf_mode ? replace(a, { waf_mode: "" }) : a));
   } else if (apim.length && c.behind) {
     apim = apim.map((a) => (a.client_ip && !(a.flags & (B_VIA_AFD | B_ALLOW)) && !inNet(c.trusted, a.client_ip)
       ? replace(a, { flags: a.flags | B_DIRECT }) : a));
@@ -391,7 +434,7 @@ export function* joinBGroup(items, cfg, stats) {
 
 /** A Front Door row joined exactly to an APIM request (join 2), which can carry the backend
  * that APIM request reached as origin_rid2 (DESIGN.md 27.3) */
-export const rid2Target = (r) => (r.category === "afd" || r.category === "waf") && r.origin_rid.startsWith("apim|");
+export const rid2Target = (r) => AFD_ONLY_CATS.includes(r.category) && r.origin_rid.startsWith("apim|");
 
 /** origin_status (and the joined row's resource id) always; sub_status only when the front
  * request has none. A rid2_only patch sets origin_rid2 of an exact-join Front Door row that has

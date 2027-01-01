@@ -806,7 +806,11 @@ test("CISA indicators on Threat IPs: filter, narrowing, sort, haystack, tile, no
   // the settings card: the coverage matrix in source order, gaps kept, unknown sources last
   const cov = coverageRows(m.r.cisa.tables[0].coverage);
   assert.deepEqual(cov.sources.slice(0, 4), ["afd", "waf", "apim", "app"]);
-  assert.ok(cov.rows.some(([cat, cells]) => cat === "ja4" && cells[0] && cells.slice(1).every((c) => c === null)));
+  // ja4: Front Door and (0.1.7) Application Gateway only
+  const agwAt = cov.sources.indexOf("agw");
+  assert.ok(agwAt > 0);
+  assert.ok(cov.rows.some(([cat, cells]) => cat === "ja4" && cells[0] && cells[agwAt] &&
+    cells.every((c, i) => i === 0 || i === agwAt || c === null)));
   assert.deepEqual(coverageRows(null), { sources: [], rows: [] });
   assert.match(cisaStatusText("partial: x; y"), /part of the data only: x; y\./);
   assert.match(cisaStatusText(null), /not evaluated/);

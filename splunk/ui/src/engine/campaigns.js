@@ -6,7 +6,7 @@
 // lists, so running detect twice on the same input changes nothing. Qualifying extra-source
 // episodes join campaigns by IP, /24, device and identity to build the kill chain.
 
-import { EXTRA_CATEGORIES, KILL_CHAIN } from "./config.js";
+import { EXTRA_CATEGORIES, KILL_CHAIN, MARKS_ONLY_SOURCES } from "./config.js";
 import { subnetOf } from "./net.js";
 import { hash32 } from "./hash.js";
 import { HyperLogLog } from "./sketch.js";
@@ -528,7 +528,8 @@ export function killChain(web, events, success, cfg, missingSources) {
 }
 
 /** Extra sources with no records at all in the run */
-export const missingSourcesOf = (counts) => EXTRA_CATEGORIES.filter((s) => !counts[s]);
+// the kill-chain sources: the marks-only sources (design 0.1.7 7.4) feed no stage, never "missing"
+export const missingSourcesOf = (counts) => EXTRA_CATEGORIES.filter((s) => !MARKS_ONLY_SOURCES.includes(s) && !counts[s]);
 
 export function reportDict(ps, c, created, anomalies, idx = null) {
   refresh(ps, c, idx);

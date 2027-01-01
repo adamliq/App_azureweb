@@ -256,8 +256,9 @@ export function buildView(a, fp, cfg) {
   for (const fam of a.ua_families.keys()) if (fam !== OTHER) uab |= uaClasses(fam);
   if (sizeOf(a.agent_ua)) uab |= UA_CLASS_BIT.agent;
   let obs = 0;
-  if (a.waf_groups.size || a.waf_modes.size || a.bots.size || mapGet(a.categories, "waf")) obs |= OBS_WAF;
-  if (mapGet(a.categories, "afd") || mapGet(a.categories, "app")) obs |= OBS_LOGIN;
+  if (a.waf_groups.size || a.waf_modes.size || a.bots.size || mapGet(a.categories, "waf") ||
+      mapGet(a.categories, "agwf")) obs |= OBS_WAF;
+  if (mapGet(a.categories, "afd") || mapGet(a.categories, "app") || mapGet(a.categories, "agw")) obs |= OBS_LOGIN;
   if (mapGet(a.categories, "apim")) obs |= OBS_APIM;
   if (a.ja4s.size) obs |= OBS_JA4;
   const timing = featGet(fp, "timing", "") || timingShape(a, cfg);

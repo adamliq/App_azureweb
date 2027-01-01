@@ -28,6 +28,9 @@ import * as RU from "./rollup.js";
 import * as IPS from "./ipstats.js";
 import * as cisa from "./cisa.js";
 import * as xmetrics from "./xmetrics.js";
+import * as traffic from "./traffic.js";
+import * as artex from "./artex.js";
+import * as M from "./marks.js";
 import { PyRandom } from "./pyrandom.js";
 import { SparseStore, takeCsr, normCsr } from "../vdb/store.js";
 import { scoreRow } from "../vdb/links.js";
@@ -365,13 +368,26 @@ export async function detect(run, state, { learn = false, detail = false, patter
   // the per-IP partials of report.ips (splunk/DESIGN.md 23.6), folded in the part loop
   const tctx = xmetrics.runContext(stats, sources);
   const ipFold = new IPS.IpFold(IPS.windowUnit(window), { cells: cfg.assets_enabled !== false });
+  // the per-partition traffic and marks partials (engine._detect_part: traffic*.run, artex*.run),
+  // merged in partition order after ipstats (design 0.1.7 sections 4, 6)
+  const siteParts = [], artexParts = [];
   run.parts.forEach((part, pno) => {
     const blk = [];
+    const site = new traffic.SiteAcc(window, cfg);
+    const mpart = new artex.PartAcc();
     for (const a of run.iterPart(part)) {
       if ((++nfp & 1023) === 0) step({ stage: "fingerprint", done: nfp });
       const fp = fingerprintAgg(a, state.profiles, cfg, batch, null, { cold });
       blk.push({ a, fp, row: emb.embedOne(fp.tokens), part: pno });
+      if (a.marks && Object.keys(a.marks).length) mpart.add(a.entity, a.kind, a.session_id, a.marks, cfg);
+      if (a.kind === "ip") {
+        const tr = fp.features.get("traffic");
+        const ua = tr && tr.ua ? tr.ua : null;
+        site.add(a.entity, IPS.addressOf(a.entity), a.xm, ua ? ua.state : undefined);
+      }
     }
+    siteParts.push(site.toTuple());
+    artexParts.push(mpart.toTuple());
     const pats = pctx ? pctx.liveBlock(blk) : blk.map(() => [null, null]);
     blk.forEach((b, i) => {
       b.pat = pats[i][0]; b.extra = pats[i][1]; items.push(b);
@@ -386,8 +402,8 @@ export async function detect(run, state, { learn = false, detail = false, patter
   const fps = new Map();
   for (const { a, fp, part, pat, extra } of items) {
     const sigd = fp.signals.map(signalToDict);
-    const [pc, [rxl, rxh]] = sessionCls(fp.features, sigd, a.cisa, pat, cfg, tctx);
-    lives.push({ cls: pc, rxl, rxh, sid: a.session_id, entity: a.entity, kind: a.kind, display: a.display, start: a.start,
+    const [pc, [rxl, rxh], sx] = sessionCls(fp.features, sigd, a.cisa, pat, cfg, tctx);
+    lives.push({ cls: pc, rxl, rxh, sx, sid: a.session_id, entity: a.entity, kind: a.kind, display: a.display, start: a.start,
       end: a.end, requests: a.requests, maxsev: fp.max_severity,
       eligible: fp.signals.some((s) => s.severity >= 2 && s.kind !== "new_client"),
       scanner: a.known_scanner, peers: [...a.peers.keys()].sort(cmpStr), signals: fp.signals.map((s) => s.kind),
@@ -512,6 +528,7 @@ export async function detect(run, state, { learn = false, detail = false, patter
     const lv = lives[jOf.get(a.session_id)];
     lv.cls = classify.pack(c, c.completeness.tc);
     [lv.rxl, lv.rxh] = react.pack(c.execution.react);
+    lv.sx = react.packS(c.execution.react);
   }
   quiet({ stage: "classify", done: flagged.length, count: { classified: anomalies.length } });
   quiet({ stage: "classify", detail: `tallying ${lives.length} sessions` });
@@ -519,7 +536,7 @@ export async function detect(run, state, { learn = false, detail = false, patter
   const rtally = react.tallyNew();
   for (const x of lives) {
     classify.tallyAdd(tally, x.cls);
-    react.tallyAdd(rtally, x.rxl, x.rxh);
+    react.tallyAdd(rtally, x.rxl, x.rxh, x.sx);
   }
   const scores = empty ? [] : nn.filter((s) => s > -1.0);
   const enr = new Enricher(cfg);
@@ -536,6 +553,8 @@ export async function detect(run, state, { learn = false, detail = false, patter
     anomalies,
     sources: Object.fromEntries(srcKeys.map((s) => [s, Math.trunc(sources.get(s) || 0)])),
   };
+  // Application Gateway (0.1.7): listed when the run has its rows (never 0)
+  for (const s of ["agw", "agwf"]) if (sources.get(s)) report.sources[s] = Math.trunc(sources.get(s));
   // report.cisa (DESIGN.md 26.6): the parse counters now, the sessions with ipstats.build
   report.cisa = cisa.reportBase(cisa.forCfg(cfg), report.parse_stats);
   report.classify = classify.deepPlain(xmetrics.reportBlock(report.parse_stats));
@@ -556,6 +575,16 @@ export async function detect(run, state, { learn = false, detail = false, patter
     compared: !cold,
     log: (line) => quiet({ stage: "ips", detail: line }) });
   quiet({ stage: "ips", count: { addresses: report.ips?.rows?.length ?? 0 } });
+  // traffic features (design 0.1.7 section 4): the partitions' partials, in partition order
+  const site = new traffic.SiteAcc(window, cfg);
+  for (const t of siteParts) site.mergeTuple(t);
+  report.traffic = site.report(cfg, { baseline: !cold });
+  for (const row of (report.ips && report.ips.rows) || []) {
+    const tr = site.ipRow(row.ip || "");
+    if (tr !== null) row.traffic = tr;
+  }
+  // ARTEX marks (design 0.1.7 sections 6, 7): descriptive only, after every score
+  artexReport(report, artexParts, cfg, window, prun, lives, run.artex_x || null, stats, sources);
   quiet({ stage: "results", total: detail ? lives.length : anomalies.length, unit: detail ? "sessions" : "anomalies" });
   cisa.reportFinal(report.cisa);
   if (canStop) watchdog?.results(lives.length, detail, "results");
@@ -575,6 +604,9 @@ export async function detect(run, state, { learn = false, detail = false, patter
         neighbours: { any: ns, same_entity: ns.filter((n) => n.entity === x.entity),
           other_entities: ns.filter((n) => n.entity !== x.entity) },
         vector: Array.from(row.cols, (c, i) => [c, row.vals[i]]), cls: classify.unpack(x.cls) };
+      const ff = fpd ? fpd.features : null;
+      const fr = ff ? mg(ff, "react") : null;
+      r.traffic = traffic.compact(ff ? mg(ff, "traffic") : null, react.pvState(fr ? mg(fr, "payload") : null));
       if (prun) prun.resultFields(r, j, fpd || {});
       return r;
     });
@@ -613,7 +645,51 @@ function sessionCls(feats, sigs, cx, pat, cfg, tctx) {
   const c = classify.classify(feats, sigs, cfg, { tier: classify.tierSignals(sigs, pat ? pat[1] : null), basis: "signals",
     outcome: attackOutcome({ signals: sigs, features: feats }), completeness: comp,
     cx: cx ? cisa.anomalyCisa(cx) : null, refererLogged: !!tctx.referer });
-  return [classify.pack(c, comp.get("tc")), react.pack(c.execution.react)];
+  return [classify.pack(c, comp.get("tc")), react.pack(c.execution.react), react.packS(c.execution.react)];
+}
+
+/** engine._artex: report.artex, ips.rows[].artex and campaigns[].artex (artex.build); nothing here
+ * reads or changes a score */
+function artexReport(report, parts, cfg, window, prun, lives, artexX, stats, sources) {
+  const mp = new artex.PartAcc();
+  for (const t of parts) mp.mergeTuple(t, cfg);
+  let x = null;
+  if (artexX) {
+    x = new artex.XMarks(cfg.marks_extra_max);
+    x.mergeTuple(artexX);
+  }
+  const memberOf = new Map();
+  if (prun && prun.memberOf && prun.memberOf.size) {
+    const sids = new Set([...mp.occ.map((t) => t[2]), ...mp.names.map((t) => t[2]), ...mp.sql.map((t) => t[2])]);
+    for (const [j, cid] of prun.memberOf) {
+      const sid = lives[j].sid;
+      if (sids.has(sid)) memberOf.set(sid, cid);
+    }
+  }
+  const web = {};
+  for (const c of M.WEB_KINDS) web[c] = Math.trunc(Number(sources.get(c) || 0));
+  const xs = {};
+  for (const s of artex.EXTRA_KINDS) xs[s] = Math.trunc(Number(stats["extras_" + s] || 0)) + Math.trunc(Number(stats[s] || 0));
+  const src = artex.sourcesBlock(web, xs);
+  if (!cfg.marks_enabled) {
+    report.artex = artex.emptyBlock(cfg, src);
+    report.artex.missing = ["marks_off"];
+    return;
+  }
+  const [blk, ipRows, campRows] = artex.build(mp, x, cfg, { window, memberOf, sources: src, auth: cisa.authorizer(cfg) });
+  report.artex = blk;
+  for (const row of (report.ips && report.ips.rows) || []) {
+    const v = ipRows.get(row.ip || "");
+    if (v !== undefined) row.artex = v;
+  }
+  const camps = report.campaigns || [];
+  if (camps.length) {
+    artex.joinCampaignIps(campRows, camps, ipRows);
+    for (const c of camps) {
+      const v = campRows.get(c.id);
+      if (v !== undefined) c.artex = v;
+    }
+  }
 }
 
 /** extend_baseline: sessions the store already holds are skipped; in order against the

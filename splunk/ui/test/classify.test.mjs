@@ -97,7 +97,7 @@ test("execution metrics: every metric stream gives Python's xm and metrics (C.1-
     assert.deepEqual(toPlain(XM.metrics(agg, cfg)), s.metrics, `metrics of ${s.name}`);
     // the aggregate's JSON form keeps xm, and a schema-1 aggregate reads with xm null
     const d = aggToDict(agg);
-    assert.equal(d.v, 2);
+    assert.equal(d.v, 3);
     assert.deepEqual(toPlain(aggFromDict(JSON.parse(JSON.stringify(d))).xm), s.xm);
     delete d.xm;
     d.v = 1;

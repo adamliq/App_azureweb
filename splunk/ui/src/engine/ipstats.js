@@ -20,13 +20,13 @@ import * as RU from "./rollup.js";
 import { cmpStr } from "./pystr.js";
 import { pyRound } from "./pyfmt.js";
 import { subnetOf } from "./net.js";
-import { KILL_CHAIN } from "./config.js";
+import { AFD_ONLY_CATS, KILL_CHAIN } from "./config.js";
 import { resourceEntry } from "./azres.js";
 import * as cisa from "./cisa.js";
 import * as assets from "./assets.js";
 import { RULES as CR, unpack } from "./classify.js";
 
-export const IPS_VERSION = 5;               // 2: rows[].cisa, totals.cisa, caps.cisa, other.cisa_ips, data.cisa
+export const IPS_VERSION = 6;               // 6: rows[].traffic, rows[].artex (design 0.1.7); 2: rows[].cisa, totals.cisa, caps.cisa, other.cisa_ips, data.cisa
                                             // 3: rows[].classify (two-axis rollup, DESIGN.md 13.14 F.5)
                                             // 4: rows[].timeline, timeline, caps.timeline (per-IP time lapse)
                                             // 5: rows[].classify.react (reaction to failures, DESIGN.md 30)
@@ -412,7 +412,7 @@ export class IpAcc {
     for (const e of a.edges) {
       ok += e.ok;
       if (e.host === OTHER) continue;          // the capped edge: not a name (Python too)
-      if ((e.category === "afd" || e.category === "waf") && e.ok > 0) this.put("afd", e.host);
+      if (AFD_ONLY_CATS.includes(e.category) && e.ok > 0) this.put("afd", e.host);   // Front Door hosts only
       else if (e.category === "app" && e.ok > 0) this.put("apps", siteName(e.host));
       else if (e.category === "apim" && e.api) this.put("apis", e.api);
     }

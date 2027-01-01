@@ -9,11 +9,13 @@ import { APP_CRED_OPS, BENIGN_CHILDREN, KV_READ_OPS, PRIV_OPS, SHELL_PROCS, stri
 import { splitUrl, template, memo } from "./route.js";
 import { setExtraParser, parseTime, inc, truthy } from "./parser.js";
 import { pyre } from "./pyre.js";
-import { pyStrip, lower, upper, pyInt, cmpStr, pyCmp, sortedBy } from "./pystr.js";
+import { pyStrip, lower, upper, pyInt, cmpStr, pyCmp, sortedBy, cpLen } from "./pystr.js";
 import { PyFloat, pyLoads } from "./pyjson.js";
 import { reprFloat } from "./pyfmt.js";
 import { blake2bHex, utf8 } from "./hash.js";
 import * as cisa from "./cisa.js";
+import * as M from "./marks.js";
+import { tap } from "./artex.js";
 
 export const SOURCES = ["mde_proc", "kv", "aad_audit", "aad_signin", "graph"];
 export const STAGE_OF = { mde_proc: "foothold", kv: "credential_access", aad_audit: "privilege",
@@ -21,12 +23,14 @@ export const STAGE_OF = { mde_proc: "foothold", kv: "credential_access", aad_aud
 export const TARGETS_CAP = 64, EXAMPLES = 5, PROFILE_NETS = 16, PROFILE_CHILDREN = 32;
 export const PROFILE_KEYS = 1_000_000;
 export const EXTRA_FIELDS = ["id", "source", "ev_kind", "ts", "ip", "actor", "device", "target",
-  "parent", "detail", "ok", "ioc"];
+  "parent", "detail", "ok", "ioc", "marks"];
+export const MARKS_ONLY = ["aks_audit", "dns"];         // marks-only sources (design 0.1.7 7.4)
+export const MARK_KINDS = new Set(["mark", "mark_id"]);
 
 /** An ExtraEvent from positional values (Python field order) */
 export function extraEvent(id, source, evKind, ts, ip = "", actor = "", device = "", target = "",
-  parent = "", detail = "", ok = true, ioc = "") {
-  return { kind: "x", id, source, ev_kind: evKind, ts, ip, actor, device, target, parent, detail, ok, ioc };
+  parent = "", detail = "", ok = true, ioc = "", marks = "") {
+  return { kind: "x", id, source, ev_kind: evKind, ts, ip, actor, device, target, parent, detail, ok, ioc, marks };
 }
 
 const APP_CRED_LOWER = new Set([...APP_CRED_OPS].map((x) => lower(x).replaceAll("\u2013", "-")));
@@ -387,7 +391,248 @@ function graph(rec, props, cfg, stats) {
     String(status), (status >= 200 && status < 400) || status === 0);
 }
 
-const PARSERS = { mde_proc: mde, kv, aad_audit: audit, aad_signin: signin, graph };
+// ----------------------------------------------------------------- marks (design 0.1.7)
+
+const KEY_DISPLAY = /(?:^|[[,])DisplayName=([^,\]]{0,200})/u;
+const AUDIT_NAME_PROPS = new Set(["displayname", "keydisplayname"]);
+export const NEWVALUE_MAX = 8192;                  // review R4
+const DNS_PROXY = /DNS Request: [^ ]+ - [0-9]+ ([A-Z0-9]+) IN ([^ ]+) /;
+
+const EXCL = new WeakMap();
+function exclOf(cfg) {
+  const x = cfg.worker_excl_extra;
+  if (!x || !x.length) return null;
+  let e = EXCL.get(x);
+  if (e === undefined) EXCL.set(x, e = new Set(x));
+  return e;
+}
+
+/** extras._json_value: modifiedProperties[].newValue, JSON text parsed (bounded, R4) */
+function jsonValue(v, stats) {
+  if (typeof v === "string") {
+    if (cpLen(v) > NEWVALUE_MAX) { inc(stats, "marks_newvalue_skipped"); return null; }
+    const t = pyStrip(v);
+    const c = t.slice(0, 1);
+    if (c === '"' || c === "[" || c === "{") {
+      try { return pyLoads(t); } catch { return v; }
+    }
+  }
+  return v;
+}
+
+const first16 = (v) => {
+  if (!truthy(v)) return [];
+  if (Array.isArray(v)) return v.slice(0, 16);
+  if (typeof v === "string") return Array.from(v).slice(0, 16);
+  throw new TypeError("not sliceable");
+};
+
+/** extras._audit_names (6.2 with R4): target display names; DisplayName / KeyDisplayName values and
+ * the DisplayName members of KeyDescription entries; key ids, hints and types never read */
+function auditNames(props, stats) {
+  const out = [];
+  const trs = getf(props, [], "targetResources");
+  if (!Array.isArray(trs)) return out;
+  for (const t of trs.slice(0, 4)) {
+    if (!isDict(t)) continue;
+    const dn = own(t, "displayName");
+    if (typeof dn === "string" && dn) out.push(dn);
+    for (const mp of first16(own(t, "modifiedProperties"))) {
+      if (!isDict(mp)) continue;
+      const nm = lower(s_(own(mp, "displayName")));
+      if (AUDIT_NAME_PROPS.has(nm)) {
+        let v = jsonValue(nn(own(mp, "newValue")), stats);
+        if (Array.isArray(v)) v = v.length ? v[0] : null;
+        if (typeof v === "string" && v) out.push(v);
+      } else if (nm === "keydescription") {
+        const v = jsonValue(nn(own(mp, "newValue")), stats);
+        for (let e of (Array.isArray(v) ? v : []).slice(0, 16)) {
+          if (typeof e === "string") {
+            const dm = KEY_DISPLAY.exec(e);
+            if (dm !== null) {
+              if (dm[1]) out.push(dm[1]);
+              continue;
+            }
+            e = jsonValue(e, stats);
+          }
+          if (isDict(e)) {
+            const d = Object.hasOwn(e, "DisplayName") ? e.DisplayName : own(e, "displayName");
+            if (typeof d === "string" && d) out.push(d);
+          }
+        }
+      }
+    }
+  }
+  return out;
+}
+
+/** extras._kv_name: the raw object name of a Key Vault record */
+function kvName(props) {
+  const low = [];
+  let oid = s_(getf(props, low, "id"));
+  if (!oid) oid = s_(getf(props, low, "requestUri"));
+  if (!oid) return "";
+  const i = oid.indexOf("://");
+  let rest = i < 0 ? oid : oid.slice(i + 3);
+  const q = rest.indexOf("?");
+  if (q >= 0) rest = rest.slice(0, q);
+  const p = rest.split("/");
+  return p.length >= 3 ? p[2] : "";
+}
+
+/** extras.record_marks: the marks of an extras record's named fields */
+export function recordMarks(rec, props, cat, cfg, stats) {
+  if (!cfg.marks_enabled) return "";
+  const low = [];
+  const ex = exclOf(cfg);
+  if (cat === "mde_proc") {
+    const texts = ["ProcessCommandLine", "FolderPath", "InitiatingProcessCommandLine", "FileName"]
+      .map((k) => s_(getf(props, low, k)));
+    return M.textMarks(texts, { excl: ex, stats });
+  }
+  if (cat === "kv") {
+    const name = kvName(props);
+    const m = M.textMarks([name], { excl: ex, stats });
+    if (cfg.extras_hash_names) return M.hashNames(m, nameHash);
+    return M.withPrefixes(m, [name]);
+  }
+  if (cat === "aad_audit") {
+    const names = auditNames(props, stats);
+    const m = M.textMarks(names, { excl: ex, stats });
+    if (cfg.extras_hash_names) return M.hashNames(m, nameHash);
+    return M.withPrefixes(m, names);
+  }
+  if (cat === "aks_audit") {
+    const a = aksFields(rec, props);
+    if (a === null) return "";
+    const m = M.textMarks([a.name, a.namespace, a.path], { excl: ex, stats });
+    return m ? M.withPrefixes(m, [a.namespace, a.name]) : "";
+  }
+  if (cat === "dns") {
+    const qn = dnsFields(rec, props)[0];
+    const m = M.textMarks([qn], { excl: ex, stats });
+    return m ? M.withPrefixes(m, [qn.split(".")[0]]) : "";
+  }
+  return "";
+}
+
+function aksEvent(rec, props) {
+  let log = isDict(props) ? nn(own(props, "log")) : null;
+  if (log === null) log = Object.hasOwn(rec, "log_s") ? nn(rec.log_s) : nn(own(rec, "log"));
+  if (typeof log === "string" && log) {
+    let ev;
+    try { ev = pyLoads(log); } catch { return null; }
+    return isDict(ev) ? ev : null;
+  }
+  if (isDict(log)) return log;
+  return null;
+}
+
+function unjson(v) {
+  if (typeof v === "string" && (v[0] === "{" || v[0] === "[")) {
+    try { return pyLoads(v); } catch { return v; }
+  }
+  return v;
+}
+
+const splitQ = (u) => u.split("?")[0];
+
+/** extras._aks_fields: requestObject and responseObject are never read */
+function aksFields(rec, props) {
+  const ev = aksEvent(rec, props);
+  let ref, user, ips, st, uri, aid, verb, tt;
+  if (ev !== null) {
+    ref = isDict(own(ev, "objectRef")) ? ev.objectRef : {};
+    user = isDict(own(ev, "user")) ? ev.user : {};
+    ips = nn(own(ev, "sourceIPs"));
+    st = isDict(own(ev, "responseStatus")) ? ev.responseStatus : {};
+    uri = s_(own(ev, "requestURI"));
+    aid = s_(own(ev, "auditID"));
+    verb = s_(own(ev, "verb"));
+    tt = s_(orv(own(ev, "stageTimestamp"), own(ev, "requestReceivedTimestamp")));
+  } else {
+    const low = [];
+    ref = unjson(getf(rec, low, "ObjectRef"));
+    user = unjson(getf(rec, low, "User"));
+    ips = unjson(getf(rec, low, "SourceIps"));
+    st = unjson(getf(rec, low, "ResponseStatus"));
+    uri = s_(getf(rec, low, "RequestUri"));
+    aid = s_(getf(rec, low, "AuditId"));
+    verb = s_(getf(rec, low, "Verb"));
+    tt = "";
+    if (!truthy(ref) && !uri && !verb) return null;
+    ref = isDict(ref) ? ref : {};
+    user = isDict(user) ? user : {};
+    st = isDict(st) ? st : {};
+  }
+  let ip = "";
+  if (Array.isArray(ips) && ips.length) ip = s_(ips[0]);
+  else if (typeof ips === "string") ip = pyStrip(ips.split(",")[0]);
+  const code = nn(own(st, "code"));
+  return { name: s_(own(ref, "name")), namespace: s_(own(ref, "namespace")), resource: s_(own(ref, "resource")),
+    verb, user: s_(own(user, "username")), ip: stripIpPort(ip),
+    status: typeof code === "number" && Number.isInteger(code) ? code : 0,
+    path: splitQ(uri), id: aid, ts_text: tt };
+}
+
+const isDigits = (x) => /^\p{Nd}+$/u.test(x);
+
+/** extras._dns_fields: [query name, response code, query type, source IP] */
+function dnsFields(rec, props) {
+  const low = [];
+  const src = truthy(props) ? props : rec;
+  const qn = s_(getf(src, low, "QueryName"));
+  if (qn) {
+    const rc = getf(src, low, "ResponseCode");
+    let rcode;
+    if (typeof rc === "number" || rc instanceof PyFloat || (typeof rc === "string" && isDigits(rc))) {
+      const iv = typeof rc === "string" ? pyInt(rc) : Math.trunc(Number(rc instanceof PyFloat ? rc.v : rc));
+      const n = typeof iv === "bigint" ? iv : BigInt(iv);
+      rcode = n === 3n ? "NXDOMAIN" : n.toString();
+    } else rcode = upper(s_(rc));
+    const ip = s_(orv(getf(src, low, "SourceIpAddress"), getf(src, low, "SourceIp")));
+    return [qn.replace(/\.+$/, ""), rcode, upper(s_(getf(src, low, "QueryType"))), stripIpPort(ip)];
+  }
+  const msg = s_(isDict(props) ? orv(own(rec, "msg_s"), own(props, "msg")) : own(rec, "msg_s"));
+  const m = msg ? DNS_PROXY.exec(msg) : null;
+  if (m === null) return ["", "", "", ""];
+  const rcode = msg.includes(" NXDOMAIN ") ? "NXDOMAIN" : "";
+  const head = msg.split(" - ")[0];
+  const ip = head ? stripIpPort(head.slice(head.lastIndexOf(" ") + 1)) : "";
+  return [m[2].replace(/\.+$/, ""), rcode, m[1], ip];
+}
+
+function aks(rec, props, cfg, stats) {
+  const a = aksFields(rec, props);
+  if (a === null) { inc(stats, "extras_bad_record"); return null; }
+  const m = recordMarks(rec, props, "aks_audit", cfg, stats);
+  if (!m) { inc(stats, "extras_rejected_aks"); return null; }
+  let ts = timeOf(rec, props);
+  if (ts === null && a.ts_text) ts = parseTime(a.ts_text) ?? null;
+  if (ts === null) { inc(stats, "extras_bad_time"); return null; }
+  const u = a.user;
+  const SA = "system:serviceaccount:";
+  const actor = u.startsWith(SA) ? "sa:" + u.slice(SA.length) : u ? "upn:" + lower(u) : "";
+  const eid = "aks|" + (a.id || `${tsStr(ts)}|${a.verb}|${a.resource}`);
+  return extraEvent(eid, "aks_audit", "mark", ts, a.ip, actor, "", a.resource, "", `${a.verb};${a.status}`,
+    a.status < 400, "", m);
+}
+
+function dns(rec, props, cfg, stats) {
+  const [qn, rcode, qtype, ip] = dnsFields(rec, props);
+  if (!qn) { inc(stats, "extras_bad_record"); return null; }
+  const m = recordMarks(rec, props, "dns", cfg, stats);
+  if (!m) { inc(stats, "extras_rejected_dns"); return null; }
+  const ts = timeOf(rec, props);
+  if (ts === null) { inc(stats, "extras_bad_time"); return null; }
+  const qid = s_(orv(getf(truthy(props) ? props : rec, [], "QueryId"), ""));
+  const n = M.parse(m).n;
+  const eid = `dns|${tsStr(ts)}|${ip}|${qid}|${n.length ? `['${n[0]}']` : "[]"}`;
+  return extraEvent(eid, "dns", "mark", ts, ip, "", "", qtype, "", rcode, rcode !== "NXDOMAIN", "", m);
+}
+
+const PARSERS = { mde_proc: mde, kv, aad_audit: audit, aad_signin: signin, graph, aks_audit: aks, dns };
+const MARKED = new Set(["mde_proc", "kv", "aad_audit"]);
 
 // The cheap rejects a CISA indicator overrides (DESIGN.md 26.3, the extras keep rule): a record
 // with a text hit or a listed address in an IP field is kept as an "ioc_event" of its source.
@@ -407,8 +652,7 @@ export function parseExtra(rec, cat, cfg, stats) {
   if (fn === null) { inc(stats, "extras_unknown_source"); return null; }
   let props = propsOf(rec);
   if (cat === "kv" && !truthy(props)) props = {};
-  const m = cisa.forCfg(cfg);
-  if (m === null) {
+  if (MARKS_ONLY.includes(cat)) {
     try {
       return fn(rec, props, cfg, stats);
     } catch (e) {
@@ -417,18 +661,31 @@ export function parseExtra(rec, cat, cfg, stats) {
       return null;
     }
   }
+  const m = cisa.forCfg(cfg);
   let tmp = {};
   try {
+    const mk = MARKED.has(cat) ? recordMarks(rec, props, cat, cfg, tmp) : "";
     let ev = fn(rec, props, cfg, tmp);
     const cs = {};
-    const sup = cfg.cisa_suppress && cfg.cisa_suppress.length ? cisa.suppressMap(cfg.cisa_suppress) : null;
-    const slot = cisa.recordSlot(m, rec, cat, cs, sup);
-    if (ev === null && FORCE.has(cat) && Object.keys(tmp).some((k) => tmp[k] && KEEPABLE.has(k)) &&
-        (slot || m.ipsetHit(rec, cat))) {
-      ev = fn(rec, props, cfg, {}, true);
-      if (ev !== null) tmp = { extras_kept_ioc: 1 };
+    const sup = m !== null && cfg.cisa_suppress && cfg.cisa_suppress.length ? cisa.suppressMap(cfg.cisa_suppress) : null;
+    const slot = m !== null ? cisa.recordSlot(m, rec, cat, cs, sup) : "";
+    if (ev === null && FORCE.has(cat) && Object.keys(tmp).some((k) => tmp[k] && KEEPABLE.has(k))) {
+      if (m !== null && (slot || m.ipsetHit(rec, cat))) {
+        ev = fn(rec, props, cfg, {}, true);
+        if (ev !== null) tmp = { extras_kept_ioc: 1 };
+      } else if (mk) {
+        const kc = M.keepClass(mk);
+        if (kc) {
+          ev = fn(rec, props, cfg, {}, true);
+          if (ev !== null) {
+            ev = { ...ev, ev_kind: kc };
+            tmp = { [kc === "mark" ? "extras_kept_mark" : "extras_kept_mark_id"]: 1 };
+          }
+        }
+      }
     }
-    if (ev !== null) {
+    if (ev !== null && mk) ev = { ...ev, marks: mk };
+    if (ev !== null && m !== null) {
       let roles = m.roles(rec, cat);
       if (roles.length && sup) roles = cisa.applySuppress(roles.join(";"), cat, sup, cs).split(";").filter(Boolean);
       const ioc = cisa.merge(slot, roles);
@@ -437,8 +694,8 @@ export function parseExtra(rec, cat, cfg, stats) {
         inc(cs, "cisa_extras_events");
       }
       cisa.countHits(cs, cat, ioc);
-      update(stats, cs);
     }
+    update(stats, cs);
     update(stats, tmp);
     return ev;
   } catch (e) {
@@ -629,8 +886,11 @@ export function* episodes(events, cfg, stats = {}) {
 }
 
 /** The reduce step of one partition: episodes, qualifying ones and novelty candidates. */
-export function reduceEvents(events, cfg, stats, { presorted = false, signins = null } = {}) {
+export function reduceEvents(events, cfg, stats, { presorted = false, signins = null, marks = null } = {}) {
   if (!presorted) events = sortedBy(events, (e) => [episodeKey(e), e.ts, e.id]);
+  // marks (design 0.1.7 6.4): folded into `marks` (artex XMarks); "mark" / "mark_id" events
+  // never become episodes
+  events = tap(events, marks);
   let out = [];
   for (const d of episodes(events, cfg, stats)) {
     inc(stats, `episodes_${d.source}`);

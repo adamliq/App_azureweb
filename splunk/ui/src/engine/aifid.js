@@ -112,6 +112,22 @@ function bestOf(anoms) {
   return best;
 }
 
+const PV_CONTRA = {
+  template: "attack payloads follow one template: a payload list",
+  random: "high-entropy values of near-constant randomness: fuzz strings",
+  sweep: "the same payloads across many routes: a scanner sweep",
+};
+const PV_BAND = {
+  low_variety: "attack payloads varied little",
+  unstructured: "attack payloads were not mostly structured text (2-5 bits per character)",
+  unfocused: "attack payloads spread over many route families",
+  no_reaction: "new payload shapes did not follow error responses",
+};
+const pvText = (x) => `varied payload structure: ${num(x.distinct || 0)} shapes over ` +
+  `${num(x.n || 0)} attack requests; ` +
+  `${num(pyRoundInt((x.struct_share || 0) * 100))}% of values 2-5 bits per ` +
+  `character; ${num(x.react || 0)} new shapes right after error responses`;
+
 const cfgInt = (cfg, k, d) => Math.trunc(cfg && cfg[k] !== undefined ? cfg[k] : d);
 
 /** aifid.reasons: the AI-fidelity reason list of one address */
@@ -158,6 +174,24 @@ export function reasons(report, ip, cfg = null) {
       notFired.push({ id: k, text: txt });
     }
   }
+  // S, varied payload structure (design 0.1.7 section 5.3): it fills the payload slot only where P
+  // did not fire; its contras never veto the family (R21)
+  const pvx = best !== null ? best.payload : null;
+  const pvMissing = [];
+  if (isObj(pvx)) {
+    const st = pvx.state;
+    if (st === "fired") fired.push({ id: "payload", text: pvText(pvx) });
+    else if (RX.PV_CONTRAS.includes(st)) contra.push({ id: "payload", text: PV_CONTRA[st] });
+    else if (st === "band") notFired.push({ id: "payload", text: PV_BAND[pvx.reason] || PV_BAND.low_variety });
+    else if (st === "missing") {
+      for (const c of pvx.missing || []) {
+        if (RX.PV_MISSING.includes(c)) {
+          pvMissing.push({ id: c, text: RX.PV_MISSING_TEXT[c].replaceAll("{n}", num(pvx.n || 0))
+            .replaceAll("{k}", num(cfgInt(cfg, "pv_min_n", 8))) });
+        }
+      }
+    }
+  }
   if (best !== null && best.reason === "interactive") contra.push({ id: "family", text: CONTRA_TEXT.interactive });
   const codes = [];
   const ctx = {};
@@ -173,7 +207,8 @@ export function reasons(report, ip, cfg = null) {
   const plainOf = (m) => (m instanceof Map ? Object.fromEntries(m) : isObj(m) ? m : {});
   const ps = plainOf(report.parse_stats);
   const src = plainOf(report.sources);
-  const wafRows = Math.trunc(Number(ps.waf || 0)) + Math.trunc(Number(src.waf || 0));
+  const wafRows = Math.trunc(Number(ps.waf || 0)) + Math.trunc(Number(src.waf || 0)) +
+    Math.trunc(Number(ps.agwf || 0)) + Math.trunc(Number(src.agwf || 0));
   const waf = row !== null && isObj(row.waf) ? row.waf : {};
   const st = row !== null && isObj(row.status) ? row.status : {};
   if (!wafRows || (!Object.values(waf).some((v) => isNum(v) && v) && (st["4xx"] || 0) > 0)) codes.push("no_waf");
@@ -191,6 +226,8 @@ export function reasons(report, ip, cfg = null) {
   if (rfAny && !present.length && ai !== "confirmed" && met) codes.push("no_external_corroborator");
   const missing = RX.MISSING_CODES.filter((c) => codes.includes(c)).map((c) => ({ id: c,
     text: c === "no_external_corroborator" && !alone ? NO_COR_NO_LABEL : missingText(c, ctx) }));
+  const seenM = new Set(missing.map((m) => m.id));
+  for (const m of pvMissing) if (!seenM.has(m.id)) missing.push(m);
   let nxt;
   if (ai === "confirmed") nxt = NEXT.confirmed;
   else if (!met) nxt = NEXT.no_adaptive;

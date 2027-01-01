@@ -624,6 +624,27 @@ function markKey(a) {
   return null;
 }
 
+/** allowlist._artex_items: the report.artex entries that carry addresses (design 0.1.7 7.3) */
+function artexItems(report) {
+  const a = report.artex;
+  if (!isObj(a)) return [];
+  const names = isObj(a.names) ? a.names : {};
+  const out = [];
+  for (const lst of [a.workers, names.tokens, names.benign, a.generic]) {
+    if (Array.isArray(lst)) for (const d of lst) if (isObj(d)) out.push(d);
+  }
+  return out;
+}
+
+/** allowlist._artex_allow: a worker, token or prefix seen only from allow-listed addresses is
+ * marked allowlisted (R26); marks stay leads, nothing else changes */
+function artexAllow(report, m) {
+  for (const d of artexItems(report)) {
+    const ips = (d.ips || []).filter((ip) => typeof ip === "string" && ip);
+    if (ips.length && ips.every((ip) => m.find(ip) !== null)) d.allowlisted = true;
+  }
+}
+
 const hasTi = (m) => isObj(m) && Array.isArray(m.conflict) && m.conflict.includes("threat_intel");
 
 function strip(report) {
@@ -637,6 +658,7 @@ function strip(report) {
   }
   for (const c of report.campaigns || []) if (own(c, "allowlist")) delete c.allowlist;
   if (ips && isObj(ips.totals) && own(ips.totals, "allowlisted")) delete ips.totals.allowlisted;
+  for (const d of artexItems(report)) if (own(d, "allowlisted")) delete d.allowlisted;
   if (own(report, "allowlist")) delete report.allowlist;
   ti.delete(null);
   ti.delete(undefined);
@@ -676,6 +698,7 @@ export function apply(report, entries, threatIps = null) {
     if (e !== null) r.allowlist = { net: e.net, conflict: [] };
     else if (mExp.find(r.ip) !== null) expHit.add(r.ip);
   }
+  artexAllow(report, mAct);
   for (const a of report.anomalies || []) {
     const k = markKey(a);
     if (k === null) continue;

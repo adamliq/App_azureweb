@@ -1,17 +1,17 @@
 {
- "about": "T-MEM (test/memory.test.mjs, splunk/PERFORMANCE.md \"Memory guard\"): node --max-old-space-size=ceilMB bench/mem_fit.mjs on bench/gen_ir.sh 100000 --split must finish with this canonical sha. Node has no pointer compression, so the ceiling is Node-relative; ratchet it down after each memory fix. Measured minimum at 7342317 and after S5/O3: 464 MB (fails at 436); after O-EXP/O1 (export digested in the engine, streamed): 254 MB (fails at 236), the same as without the export; after O2 (flat, interned text cells): 170 MB (fails at 145). sha256 regenerated for IPS 4 (rows[].timeline, the per-IP time lapse) and for the reaction to failures (IPS 5, xm.react, classify version 2) and for classify version 3 (behaviour-only AI suspected, think median bin and fail_fast_share), then for its review fixes (success reactions counted after the first failure, the slow-success contrast).",
+ "about": "T-MEM (test/memory.test.mjs, splunk/PERFORMANCE.md \"Memory guard\"): node --max-old-space-size=ceilMB bench/mem_fit.mjs on bench/gen_ir.sh 100000 --split must finish with this canonical sha. Node has no pointer compression, so the ceiling is Node-relative; ratchet it down after each memory fix. Measured minimum at 7342317 and after S5/O3: 464 MB (fails at 436); after O-EXP/O1 (export digested in the engine, streamed): 254 MB (fails at 236), the same as without the export; after O2 (flat, interned text cells): 170 MB (fails at 145). sha256 regenerated for IPS 4 (rows[].timeline, the per-IP time lapse) and for the reaction to failures (IPS 5, xm.react, classify version 2) and for classify version 3 (behaviour-only AI suspected, think median bin and fail_fast_share), then for its review fixes (success reactions counted after the first failure, the slow-success contrast). Regenerated for 0.1.7 (Application Gateway, traffic features and payload structure S, ARTEX marks: bench IR regenerated, 2721 sessions).",
  "records": 100000,
  "ceilMB": 224,
- "sha256": "e77841139ebb90acfa9085387e0045ed8cbff3fffaa37f75cf6c05cebf193081",
- "sessions": 2711,
+ "sha256": "67bfa47d7f42e815876fc27f0aaa669aab53db4669eb092781594c39d79234d4",
+ "sessions": 2721,
  "detects": 3,
  "retainedGrowthMax": 0.1,
  "flood": {
-  "about": "bench/flood_ir.mjs DIR 3000 --max-anomalies 100: the demo IR plus 3 000 sessions that send the same novel requests (the emerging pass links every pair; 3 486 flagged, 100 kept). sha256 made before O5/O6' (a149c1a), regenerated for IPS 4 (the per-IP time lapse) and for the reaction to failures, then for the behaviour-only AI low and the sturdier pause contrast (classify rules 3; equal to webprint.ir.run on the same IR), then for its review fixes (equal to webprint.ir.run again). Smallest old space: 947 MB before (fails at 919), 310 MB after (fails at 284).",
+  "about": "bench/flood_ir.mjs DIR 3000 --max-anomalies 100: the demo IR plus 3 000 sessions that send the same novel requests (the emerging pass links every pair; 3 486 flagged, 100 kept). sha256 made before O5/O6' (a149c1a), regenerated for IPS 4 (the per-IP time lapse) and for the reaction to failures, then for the behaviour-only AI low and the sturdier pause contrast (classify rules 3; equal to webprint.ir.run on the same IR), then for its review fixes (equal to webprint.ir.run again). Smallest old space: 947 MB before (fails at 919), 310 MB after (fails at 284). Regenerated for 0.1.7 on the current demo IR (4300 sessions; equal to webprint.ir.run).",
   "sessions": 3000,
   "maxAnomalies": 100,
-  "totalSessions": 4290,
+  "totalSessions": 4300,
   "ceilMB": 384,
-  "sha256": "01b4f4d81bca1144b454addddd97ea30778c79a23f61d68c6ad124580ece932e"
+  "sha256": "2c84f1f21f3441a1a6cf8463268b9223b31af28c4d4afc441ab38b0847979229"
  }
 }

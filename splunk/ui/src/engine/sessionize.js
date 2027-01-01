@@ -2,7 +2,7 @@
 // primary view and zero or more copies; each view is sessionized on its own by the batch
 // Sessionizer (input sorted by (entity, ts, id)). The streaming sessionizer is not ported.
 
-import { APIM_KEY_ERRORS } from "./config.js";
+import { APIM_KEY_ERRORS, AFD_ONLY_CATS, AGW_CATS } from "./config.js";
 import { classifier } from "./net.js";
 import { netKey } from "./enrich.js";
 import { FLAG_BIT } from "./route.js";
@@ -12,6 +12,7 @@ import * as cisa from "./cisa.js";
 
 const B_ALLOW = FLAG_BIT.allow, B_XFF = FLAG_BIT.xff_spoof, B_HOSTILE = FLAG_BIT.hostile;
 const B_VIA_AFD = FLAG_BIT.via_afd, B_VIA_APIM = FLAG_BIT.via_apim;
+const B_VIA_PROXY = FLAG_BIT.via_proxy, B_VIA_AGW = FLAG_BIT.via_agw;
 
 /** View: one entity a request is counted for */
 export function viewOf(kind, entity, display, target = "", group = "", peers = []) {
@@ -43,7 +44,8 @@ export function names(kind, key) {
   else {
     const [what, , res] = partition(key, "/");
     display = what === "app" ? `Front-tier traffic to App Service ${res}`
-      : what === "apim" ? `API calls without a client identity (${res})` : `Traffic to ${res}`;
+      : what === "apim" ? `API calls without a client identity (${res})`
+        : what === "agw" ? `Proxied traffic to Application Gateway ${res}` : `Traffic to ${res}`;
   }
   v = [`${kind}:${key}`, display];
   if (NAMES.size >= 65536) NAMES.clear();
@@ -111,7 +113,7 @@ export function views(r, cfg) {
   const allow = f & B_ALLOW;
   let ip = "";
   const out = [];
-  if (cat === "afd" || cat === "waf") {
+  if (AFD_ONLY_CATS.includes(cat)) {
     ip = r.socket_ip || r.client_ip;
     if (r.socket_ip && r.client_ip && c.trusted !== null && c.trusted.contains(r.socket_ip)) ip = r.client_ip;
     out.push(ip ? ["ip", ip] : ["origin", "afd/" + (r.resource || r.host)]);
@@ -128,8 +130,16 @@ export function views(r, cfg) {
       if (ip && r.corr !== "exact") out.push(["ip", ip]);
     } else if (ip) out.push(["ip", ip]);
     else out.push(["origin", "apim/" + r.resource]);
+  } else if (AGW_CATS.includes(cat)) {
+    // Application Gateway: clientIP is the TCP peer; a row from Front Door or a trusted proxy is
+    // about the gateway, never an attacker address (design 0.1.7 section 3.5)
+    if (f & (B_VIA_AFD | B_VIA_PROXY) || allow || !r.client_ip) out.push(["origin", "agw/" + (r.resource || r.host)]);
+    else {
+      ip = r.client_ip;
+      out.push(["ip", ip]);
+    }
   } else {
-    if (f & (B_VIA_AFD | B_VIA_APIM) || allow || !r.client_ip) out.push(["origin", "app/" + r.resource]);
+    if (f & (B_VIA_AFD | B_VIA_APIM | B_VIA_AGW) || allow || !r.client_ip) out.push(["origin", "app/" + r.resource]);
     else {
       ip = r.client_ip;
       out.push(["ip", ip]);

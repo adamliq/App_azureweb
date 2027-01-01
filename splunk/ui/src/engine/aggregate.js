@@ -5,7 +5,7 @@
 // are Maps (insertion order is Python's, and keys such as rule ids "942100" would be
 // reordered by a plain object). Edges are plain objects with Edge's fields.
 
-import { APIM_KEY_ERRORS, APIM_TOKEN_ERRORS, BROWSERS, UNUSUAL_METHODS, STEP_SYMBOLS, isBogon,
+import { AFD_ONLY_CATS, APIM_KEY_ERRORS, APIM_TOKEN_ERRORS, BROWSERS, UNUSUAL_METHODS, STEP_SYMBOLS, isBogon,
   subnetOf } from "./config.js";
 import { netKey } from "./enrich.js";
 import { FLAG_BIT, PAYLOAD_KINDS } from "./route.js";
@@ -19,14 +19,15 @@ import TABLES from "./generated/tables.json" with { type: "json" };
 import { ridKey } from "./azres.js";
 import * as cisa from "./cisa.js";
 import { XAcc } from "./xmetrics.js";
+import { MAcc } from "./artex.js";
 
 /** distinct resource ids per ip: session (resource_ids); the requests of further ids go under
  * OTHER_RID (aggregate.RID_SESSION_CAP) */
 export const RID_SESSION_CAP = 32;
 export const OTHER_RID = "(other)";
 
-export const SCHEMA_VERSION = 2;   // 2: xm (execution metrics); 1 still reads (xm null)
-export const SCHEMA_READ = new Set([1, 2]);
+export const SCHEMA_VERSION = 3;   // 3: marks (design 0.1.7 6.4); 2: xm; 1 and 2 still read
+export const SCHEMA_READ = new Set([1, 2, 3]);
 export const FIELD_CAP = 64, IDS_CAP = 4096, QSET_CAP = 1024, QKEYS_CAP = 16, EDGE_ERRORS_CAP = 16;
 export const ROUTES_CAP = 65536, SENS_ROUTES = 5, SENS_OK = 10, XFF_IPS = 64, SMALL_SET = 16;
 export const PEERS_TOP = 16, IVH_BUCKETS = 32, OTHER = "(other)", WAF_SUCCESS_MAX = 10;
@@ -112,6 +113,9 @@ const AGG_DEFAULTS = [
   ["edge_rm", () => []], ["rid_rules", map],
   // execution metrics (schema 2, DESIGN.md 13.14): XAcc.finish(), null in schema-1 aggregates
   ["xm", () => null],
+  // ARTEX marks (schema 3, design 0.1.7 6.4): MAcc.finish(), {} when none (and in older
+  // aggregates); never kept in baseline state (review R6)
+  ["marks", () => ({})],
 ];
 export const AGG_FIELDS = AGG_DEFAULTS.map(([n]) => n);
 
@@ -514,6 +518,11 @@ export class SessionAcc {
     this.rrules = null;            // rid key -> Map(WAF rule label -> front requests) (assets)
     this.rrules_over = 0;
     this.cx = null;                // cisa.SummaryAcc of the requests with indicator hits
+    // marks (design 0.1.7 6.4): counted once per request - in its ip: or origin: view, or in a
+    // key / user view of a request with no ip: view; never in net: copies
+    this.mk = null;
+    this.mk_on = !!cfg.marks_enabled && (view.kind === "ip" || view.kind === "origin" ||
+      ((view.kind === "key" || view.kind === "user") && !(view.peers || []).some((x) => x.startsWith("ip:"))));
   }
 
   /** One request towards resource key "<cat>|<resourceId>" (RID_SESSION_CAP keys, the rest
@@ -605,7 +614,15 @@ export class SessionAcc {
       this.joined++;
       return;
     }
+    if (!(this.kind === "ip" && r.corr === "exact" && r.category === "apim")) this.xm.tadd(r, ts);
     const f = r.flags, s = r.status;
+    if (r.marks && this.mk_on && !(r.corr === "exact" && r.category === "apim")) {
+      let mk = this.mk;
+      if (mk === null) mk = this.mk = new MAcc(this.cfg.marks_ids_max);
+      const w0 = r.waf;
+      mk.add(r.marks, ts, r.category, r.host,
+        !!(f & PAYLOAD_MASK_) || (!!w0 && w0.matched && w0.groups.some((g) => ATTACK_GROUPS.has(g))));
+    }
     const st = f & B_STATIC;
     const route = r.route, host = r.host, method = r.method;
     const sc = statusClass(r);
@@ -661,7 +678,7 @@ export class SessionAcc {
       this.nblk++;
       if (this.fb === 0.0 || ts < this.fb) this.fb = ts;
     } else if (this.fb && s >= 200 && s < 400 && ts >= this.fb) this.oab++;
-    if (this.addr && this.addr !== (r.category === "afd" || r.category === "waf" ? r.socket_ip : r.client_ip)) this.fwd++;
+    if (this.addr && this.addr !== (AFD_ONLY_CATS.includes(r.category) ? r.socket_ip : r.client_ip)) this.fwd++;
     if (f & PAYLOAD_MASK_) {
       this.attack_seen = true;
       for (const [bit, kind] of PAYLOADS) if (f & bit) this.cnt(F.payloads, kind);
@@ -868,6 +885,8 @@ export class SessionAcc {
     }
     this.mot.finish(agg, edgeAccs, cfg);
     agg.xm = this.xm.finish(agg.step_head);
+    // review R22: a session with an upload or web-shell signal makes all its IDs attack-like
+    if (this.mk !== null) agg.marks = this.mk.finish(agg.uploads.length > 0 || agg.shell_calls > 0);
     return agg;
   }
 }

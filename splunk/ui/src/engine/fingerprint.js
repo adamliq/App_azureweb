@@ -659,6 +659,9 @@ function novelty(c) {
 
 // -------------------------------------------------------------------- edge-walk signals
 
+// 200-answer credential guessing (design 0.1.7 R33)
+export const LOGIN_REPEAT_MIN = 30, LOGIN_REPEAT_IV_MAX = 10, LOGIN_REPEAT_SIZE_PCT = 105;
+
 function edgeSignals(c) {
   const a = c.agg, cfg = c.cfg, kind = c.kind;
   const routeHosts = new Map();
@@ -713,6 +716,23 @@ function edgeSignals(c) {
     const s = c.add("structure", "credential_stuffing", 3, `${attempts} login attempts, ${pct(loginFailed, attempts)} failed` +
       (loginOk ? `; ${loginOk} succeeded` : ""));
     if (loginOk) s.tags.push("success");
+  } else if (attempts >= cfg.stuffing_min && !loginFailed) {
+    // design 0.1.7 R33: credential guessing against a sign-in that answers every failure with
+    // 200 - many POSTs to one login route at machine pace, every answer 2xx and of a
+    // near-constant size. Status-inferred support for credential_stuffing.
+    for (const e of a.edges) {
+      const n = e.requests;
+      if (e.host !== OTHER && e.login && e.method === "POST" && n >= LOGIN_REPEAT_MIN && e.login_failed === 0 &&
+          e.s2xx * 10 >= n * 9 && e.max_bytes_out * n * 100 <= e.bytes_out * LOGIN_REPEAT_SIZE_PCT &&
+          e.last - e.first <= LOGIN_REPEAT_IV_MAX * (n - 1)) {
+        c.add("structure", "credential_stuffing", 2,
+          `${n} sign-in POSTs to ${e.route} answered 2xx with a near-constant ` +
+          "response size at machine pace: password guessing against a sign-in " +
+          "that answers failures with 200 (status-inferred)", [],
+          ["login_post_repeat", routeTag(e.method, e.route)]);
+        break;
+      }
+    }
   }
   if (idenum.length) {
     const e = idenum[0];

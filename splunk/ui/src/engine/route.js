@@ -12,6 +12,9 @@ import {
 import { pyre, pyFull, lastgroup, escape } from "./pyre.js";
 import { pyStrip, lower, isDigit, cpLen, cpSlice, countOf, cmpStr } from "./pystr.js";
 import { hash32Raw } from "./hash.js";
+import { fromHex, pyRoundInt } from "./pyfmt.js";
+import GEN_TABLES from "./generated/tables.json" with { type: "json" };
+const TRAFFIC = GEN_TABLES.traffic;
 
 export const MAX_SEGMENTS = 12, MAX_ROUTE_LEN = 200, MAX_IDS = 4;
 export const MAX_QUERY_KEYS = 16, MAX_QUERY_KEY_LEN = 32;
@@ -36,9 +39,11 @@ export const PAYLOAD_KINDS = ["traversal", "sqli", "xss", "jndi", "cmd", "ssrf"]
 export const FLAGS = ["static", "secret", "login", "write", "script", "double_encoded",
   ...PAYLOAD_KINDS.map((k) => `payload:${k}`), ...ASPNET_KINDS.map((k) => `aspnet:${k}`),
   "health_probe", "edge_shield", "waf_only", "via_afd", "via_apim", "direct", "xff_spoof",
-  "hostile", "sni_mismatch", "allow", "known_scanner"];
+  "hostile", "sni_mismatch", "allow", "known_scanner",
+  // 0.1.7: an Application Gateway row from a trusted proxy; an App Service row from agw_subnets
+  "via_proxy", "via_agw"];
 export const FLAG_BIT = Object.fromEntries(FLAGS.map((n, i) => [n, 2 ** i]));
-// 29 flags: bit 28 is the highest, so plain JS bit operators (32-bit) are exact.
+// 31 flags: bit 30 is the highest, so plain JS bit operators (32-bit) are exact and positive.
 export let PAYLOAD_MASK = 0;
 for (const k of PAYLOAD_KINDS) PAYLOAD_MASK |= FLAG_BIT[`payload:${k}`];
 export let ASPNET_MASK = 0;
@@ -165,13 +170,14 @@ export function normalisePath(raw) {
 
 // ------------------------------------------------------------------------------- templating
 
-const GUID = pyFull("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
+export const GUID = pyFull("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
 const EMAIL = pyFull("[^@]+@[^@]*\\.[^@]*");
 const DATE = pyFull(String.raw`\d{4}-\d{2}-\d{2}|(?:19|20)\d{6}`);
 const ID = pyFull(String.raw`\d+|[A-Za-z]\d{3,}`);
 const HEXRE = pyFull("[0-9a-fA-F]{16,}");
 const B64 = pyFull(String.raw`[A-Za-z0-9_\-+/=]{20,}`);
-const JWT = pyFull(String.raw`[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]*`);
+export const JWT_SRC = String.raw`[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]*`;
+const JWT = pyFull(JWT_SRC);
 export const MAX_HEX_ID = 32;
 const HAS_DIGIT = pyre(String.raw`\d`);
 const HAS_ALPHA = /[A-Za-z]/;
@@ -367,7 +373,7 @@ export const PAYLOAD_EXEMPLAR = { traversal: "../", sqli: "' or ", xss: "<script
 export const MAX_DECODE = 3;
 const SQL_COMMENT = /\/\*[\s\S]*?\*\//g;
 
-function decoded(s, plus, rounds) {
+export function decoded(s, plus, rounds) {
   const out = [];
   for (let r = 0; r < rounds; r++) {
     if (!s.includes("%") && !(plus && s.includes("+"))) break;
@@ -484,7 +490,7 @@ export function rawClass(text) {
   return out.replace(RUN, "$1");
 }
 
-const asciiLower = (s) => s.replace(UPPER, (c) => String.fromCharCode(c.charCodeAt(0) + 32));
+export const asciiLower = (s) => s.replace(UPPER, (c) => String.fromCharCode(c.charCodeAt(0) + 32));
 
 let EXEMPLAR_FORMS = null;
 function exemplarForms() {
@@ -536,8 +542,8 @@ const splitKV = (part) => { const eq = part.indexOf("="); return eq < 0 ? [part,
 function shape(seg, rawq) {
   const q = rawq && rawq !== "-" ? rawq : "";
   const mark = !!seg && payloadKinds(seg, "").size > 0;
-  if (!q && !mark) return [0, 0, false];
-  if (q && queryPreredacted(q)) return [0, 0, true];
+  if (!q && !mark) return [0, 0, false, 0];
+  if (q && queryPreredacted(q)) return [0, 0, true, 0];
   const pairs = [], raw = [];
   if (q) {
     for (const part of cpSlice(q, 0, SHAPE_RAW_MAX).split("&")) {
@@ -548,22 +554,27 @@ function shape(seg, rawq) {
     for (const part of q.split("&")) {
       if (!part) continue;
       const [k, v] = splitKV(part);
-      pairs.push([shapeName(k), classShape(shapeValue(v))]);
+      const sv = shapeValue(v);
+      pairs.push([shapeName(k), classShape(sv), sv]);
     }
   }
   if (mark) {
-    pairs.push(["~path", classShape(cpSlice(asciiLower(seg), 0, SHAPE_VALUE_MAX))]);
+    const sv = cpSlice(asciiLower(seg), 0, SHAPE_VALUE_MAX);
+    pairs.push(["~path", classShape(sv), sv]);
     raw.push("~path=" + rawClass(cpSlice(seg, 0, SHAPE_VALUE_MAX)));
   }
-  pairs.sort((a, b) => cmpStr(a[0], b[0]) || cmpStr(a[1], b[1]));
-  const ps = nz(hash32Raw(pairs.slice(0, SHAPE_PAIRS).map(([k, v]) => k + "=" + v).join("&"), 0));
+  // (name, class string) decide the order; the value only breaks ties between identical
+  // (name, class) pairs, which hash the same, so pshape is as before
+  pairs.sort((a, b) => cmpStr(a[0], b[0]) || cmpStr(a[1], b[1]) || cmpStr(a[2], b[2]));
+  const top = pairs.slice(0, SHAPE_PAIRS);
+  const ps = nz(hash32Raw(top.map(([k, v]) => k + "=" + v).join("&"), 0));
   const pe = nz(hash32Raw(raw.join("&"), 1));
-  return [ps, pe, false];
+  return [ps, pe, false, pstatOf(top)];
 }
 
 const SHAPE_MEMO = new Map();
-/** route.payload_shape3: [pshape, penc, pre-redacted] of a decoded path and a raw query */
-export function payloadShape3(path, rawq) {
+/** route.payload_shape4: [pshape, penc, pre-redacted, pstat] of a decoded path and a raw query */
+export function payloadShape4(path, rawq) {
   const seg = lastSegment(path || "");
   if (rawq && cpLen(rawq) <= SHAPE_RAW_MAX) {
     const k = seg + "\u0000" + rawq;
@@ -576,6 +587,106 @@ export function payloadShape3(path, rawq) {
     return v;
   }
   return shape(seg, rawq || "");
+}
+
+/** route.payload_shape3: [pshape, penc, pre-redacted] of a decoded path and a raw query */
+export function payloadShape3(path, rawq) {
+  return payloadShape4(path, rawq).slice(0, 3);
+}
+
+// --- payload structure numbers (design 0.1.7 section 5.1, review R16): LOG2 is Python's table
+// (exact doubles), the sums run in ascending code point with the non-ASCII class last
+export const PV_MIN_LEN = TRAFFIC.pv_min_len;
+export const LOG2 = TRAFFIC.log2.map(fromHex);
+
+/** route.value_entropy_q: [q, rep_q] of one shaped value (at least PV_MIN_LEN code points) */
+export function valueEntropyQ(v) {
+  const cps = Array.from(v);
+  const n = cps.length;
+  const counts = new Map();
+  let u = 0;
+  for (const ch of cps) {
+    if (ch.codePointAt(0) < 0x80) counts.set(ch, (counts.get(ch) || 0) + 1);
+    else u++;
+  }
+  let s = 0.0;
+  for (const ch of [...counts.keys()].sort(cmpStr)) {
+    const c = counts.get(ch);
+    s += c * LOG2[c];
+  }
+  if (u) s += u * LOG2[u];
+  const h = LOG2[n] - s / n;
+  let q = pyRoundInt(h * 32);
+  if (q > 255) q = 255;
+  if (q < 0) q = 0;
+  const big = new Set();
+  for (let i = 0; i < n - 1; i++) big.add(cps[i] + cps[i + 1]);
+  const d = big.size;
+  const rep = Math.floor((2 * 255 * (n - 1 - d) + (n - 1)) / (2 * (n - 1)));
+  return [q, rep];
+}
+
+function pstatOf(pairs) {
+  let best = -1, bq = 0, brep = 0, qmax = 0, nv = 0;
+  for (const [, , v] of pairs) {
+    const n = cpLen(v);
+    if (n < PV_MIN_LEN) continue;
+    const [q, rep] = valueEntropyQ(v);
+    nv++;
+    if (q > qmax) qmax = q;
+    if (n > best) { best = n; bq = q; brep = rep; }
+  }
+  if (!nv) return 0;
+  return (bq | brep << 8 | qmax << 16 | (nv < 15 ? nv : 15) << 24) >>> 0;
+}
+
+// --- repeated parameter names (design 0.1.7 section 4.2, review R30)
+export const HPP_PAIRS_MAX = TRAFFIC.hpp_pairs_max;
+
+/** route.query_pollution: [qpol, truncated] of a raw query, before redaction. qpol can exceed
+ * 32 bits (mask << 16): it is built with arithmetic, never bit operators. */
+export function queryPollution(rawq) {
+  if (!rawq || rawq === "-" || !rawq.includes("&")) return [0, false];
+  const parts = rawq.split("&");
+  const trunc = parts.length > HPP_PAIRS_MAX;
+  const seen = new Map();
+  for (const part of parts.slice(0, HPP_PAIRS_MAX)) {
+    if (!part) continue;
+    let [k, v] = splitKV(part);
+    if (k.includes("%") || k.includes("+")) k = unquotePlus(k);
+    k = cpSlice(lower(pyStrip(k)), 0, MAX_QUERY_KEY_LEN);
+    if (!k || k.endsWith("[]")) continue;
+    const e = seen.get(k);
+    if (e === undefined) seen.set(k, [1, v, false]);
+    else {
+      e[0]++;
+      if (v !== e[1]) e[2] = true;
+    }
+  }
+  let dup = 0, conf = 0, rep = 0;
+  const names = [];
+  for (const [k, e] of seen) {
+    if (e[0] >= 2) {
+      dup++;
+      names.push(k);
+      if (e[2]) conf++;
+      if (e[0] > rep) rep = e[0];
+    }
+  }
+  if (!dup) return [0, trunc];
+  let mask = 0;
+  const qk = queryKeys(rawq);
+  for (const k of names) {
+    const i = qk.indexOf(k);
+    if (i >= 0) mask += 2 ** i;
+  }
+  return [(dup < 15 ? dup : 15) + (conf < 15 ? conf : 15) * 16 + (rep < 255 ? rep : 255) * 256 + mask * 65536, trunc];
+}
+
+/** route.qpol_names: the repeated names of a packed qpol, from the request's query keys */
+export function qpolNames(qpol, qk) {
+  const m = Math.floor(qpol / 65536);
+  return qk.filter((k, i) => Math.floor(m / 2 ** i) % 2 === 1);
 }
 
 /** route.payload_shape: [pshape, penc]; [0, 0] is "no shape" */

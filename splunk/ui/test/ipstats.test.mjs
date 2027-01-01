@@ -293,7 +293,7 @@ test("ipstats: per-IP formulas on hand-built aggregates", () => {
   const rep = scenario();
   const ips = rep.ips;
   const t = D0 + 1000;
-  assert.equal(ips.version, 5);
+  assert.equal(ips.version, 6);
   assert.deepEqual([ips.unit, ips.t0, ips.buckets], ["hour", D0, 13]);
   assert.deepEqual([ips.rows_total, ips.rows_kept], [4, 4]);
   const row = (ip) => ips.rows.find((r) => r.ip === ip);
@@ -611,7 +611,7 @@ test("time lapse: rows, sums, points cap in build order, finish leaves it (T-PY-
   if (!inp) return t.skip("no timeline case");
   const out = runCase(inp);
   const b = out.ips;
-  assert.equal(b.version, 5);
+  assert.equal(b.version, 6);
   assert.deepEqual(b.rows.map((r) => r.ip), ["203.0.113.160", "198.51.100.71", "198.51.100.70", "2001:db8:5::97"]);
   assert.deepEqual(b.rows.filter((r) => r.timeline_omitted).map((r) => r.ip), ["198.51.100.71"]);
   const tb = b.timeline;

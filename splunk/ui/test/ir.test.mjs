@@ -28,8 +28,8 @@ test("schema: 30 slots (f29 = the CISA cell), header, every web category and ext
   assert.equal(CISA_KEY, "webprintCisa");
   assert.equal(SLICE_CATEGORY, "webprint:slice");
   assert.deepEqual(HEADER, ["cat", ...Array.from({ length: 30 }, (_, i) => `f${String(i).padStart(2, "0")}`)]);
-  assert.deepEqual(WEB_CATS, ["afd", "waf", "apim", "app"]);
-  assert.deepEqual(EXTRA_SOURCES, ["mde_proc", "kv", "aad_audit", "aad_signin", "graph"]);
+  assert.deepEqual(WEB_CATS, ["afd", "waf", "apim", "app", "agw", "agwf"]);
+  assert.deepEqual(EXTRA_SOURCES, ["mde_proc", "kv", "aad_audit", "aad_signin", "graph", "aks_audit", "dns"]);
   assert.deepEqual(Object.keys(SCHEMA.web).sort(), [...WEB_CATS].sort());
 });
 
@@ -137,7 +137,7 @@ test("row times and windows equal ir.row_time / read_ir", () => {
 });
 
 test("IR 1 files (web resourceId slot: the last segment only) read the same but for resource_id", () => {
-  assert.equal(IR_VERSION, 3);
+  assert.equal(IR_VERSION, 4);
   assert.equal(IR_MIN, 1);
   assert.equal(SCHEMA.web.afd.types.resourceid, "rid");
   const v1 = readFileSync(join(FIX, "odd.v1.wpir.csv"), "utf8");
@@ -152,8 +152,9 @@ test("IR 1 files (web resourceId slot: the last segment only) read the same but 
     const p1 = parseRecord(r1, cfg, {}), p2 = parseRecord(r2, cfg, {});
     if (p1 === null || p2 === null) { assert.equal(p1, p2, `row ${i}`); return; }
     web++;
-    // everything the engine read before is the same; only the new whole id differs
-    const strip = (x) => { const o = { ...x }; delete o.resource_id; return o; };
+    // everything the engine read before is the same; only the new whole id differs (and, IR 4,
+    // the header-name set and presence bits of the names IR 1 did not carry)
+    const strip = (x) => { const o = { ...x }; delete o.resource_id; delete o.hset; delete o.hpres; return o; };
     assert.deepEqual(strip(p1), strip(p2), `row ${i}`);
     assert.equal(p1.resource_id, p1.resource, `row ${i}: an IR 1 id is its last segment`);
     if (p2.resource_id.startsWith("/subscriptions/")) ids++;
@@ -171,7 +172,17 @@ test("IR 2 files (no f29) read as IR 3 without the CISA key; the slice record ca
   a.rows.forEach((row, i) => {
     assert.equal(row.length, NSLOTS + 1, `row ${i} padded`);
     const r2 = rowToRecord(row), r3 = rowToRecord(b.rows[i]);
-    const strip = (x) => { const o = { ...x }; delete o[CISA_KEY]; return o; };
+    // IR 4 adds header names with presence only ("1" / "") and the App Service cookie presence
+    const KEEP = ["user-agent", "x-forwarded-for", "x-azure-ref", "referer"];
+    const strip = (x) => {
+      const o = { ...x };
+      delete o[CISA_KEY];
+      delete o.cookie;
+      if (o.requestheaders && typeof o.requestheaders === "object") {
+        o.requestheaders = Object.fromEntries(Object.entries(o.requestheaders).filter(([k]) => KEEP.includes(k.toLowerCase())));
+      }
+      return o;
+    };
     assert.deepEqual(strip(r2), strip(r3), `row ${i}`);
     if (r2 && CISA_KEY in r2) assert.equal(r2[CISA_KEY], "", `row ${i}: an IR 2 row has no stored cell`);
   });

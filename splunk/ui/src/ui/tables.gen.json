@@ -4,7 +4,9 @@
   "kv",
   "aad_audit",
   "aad_signin",
-  "graph"
+  "graph",
+  "aks_audit",
+  "dns"
  ],
  "kill_chain": [
   "recon",

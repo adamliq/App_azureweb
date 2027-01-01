@@ -28,8 +28,9 @@ without it the parity tests skip. On the demo, the JS flow takes about 11 s and 
 about 23 s.
 
 The canonical report sha256 of the demo is
-`86e1a6df2753b547e2d50f1619176eaee71f9669380c34a7c3574a002329e0de`, the value in the demo
-manifest (regenerated 2026-12-31 for the reaction to failures, `report.ips` version 5).
+`88b00be60f3d503a200bd1302fab29a371c2740a19dd85b26c0df5d446ad833d`, the value in the demo
+manifest (regenerated for 0.1.7: Application Gateway, traffic features, payload structure S,
+`report.artex`, `report.ips` version 6).
 
 ## In Splunk, on every compute rung (integration, 2026-12-17)
 
@@ -627,6 +628,36 @@ B did not hide them, for example by splitting strings, because that would defeat
 The fix belongs in D's rules and `APPINSPECT.md`. The bundle-ASCII check now passes: the two
 control-character key separators are built with `String.fromCodePoint` in `parser.js` and
 `aggregate.js`, because esbuild writes `"\u0001"` and `"\x1f"` as raw bytes.
+
+## 0.1.7: Application Gateway, traffic features, payload structure, ARTEX marks, KQL (2027-01-01)
+
+The JS twin of the 0.1.7 engine stages A-D (design 0.1.7 stage E): `parser.js` (the `agw` /
+`agwf` normalisers, the `timeStamp` alias, header-name sets and presence bits, App Service cookie
+presence, marks taken before redaction), `waf.js` (Application Gateway rule groups and actions,
+the R32 block fold), `correlate.js` (the `x:` join, mode precedence, `via_proxy` / `via_agw`),
+`sessionize.js`, `route.js` (`payloadShape4` with the exported LOG2 table, `queryPollution`),
+`xmetrics.js` (TAcc, SAcc, XM 3), `react.js` (S, the payload slot, the packed `sx`),
+`classify.js` (rules 4), `aifid.js`, `extras.js` (marks, AKS and DNS sources), the new
+`marks.js`, `artex.js`, `traffic.js` and `kql.js`, `ipstats.js` (IPS 6), `ir.js` / `records.js`
+(IR 4 cell types), `memmodel.js` (MEM 4) and `runspill.js` (spill 3). Every regex of the marks
+and KQL grammars is Python's source (`generated/tables.json`), translated by `pyre.js`.
+
+| Check | Where | Result |
+|---|---|---|
+| Marks grammar: gate, SPL gate, scan (43 cases incl. the R15 Unicode traps), web marks, loot names, classes, keep classes, odd prefixes | `splunk/ui/test/v017.test.mjs` against `generated/marks_vectors.json` | pass |
+| `MAcc` -> `PartAcc` / `XMarks` -> `artex.build` on hand-made sessions: `report.artex`, `ips.rows[].artex`, `campaigns[].artex` | `v017.test.mjs` (`marks_vectors.json` `build`) | pass |
+| KQL validators (R10, R13 cases), `kql_str`, times, ISO parse; five export cases (all, hostile, threats web 7d, names host, no window) byte for byte with their counts | `v017.test.mjs` against `generated/kql_vectors.json` | pass |
+| `payload_shape4` (pstat) and `query_pollution` (qpol) on 70 cases; `pack_s` / `unpack_s` on every S state, slot and missing code and on every reaction stream | `v017.test.mjs` against `react_vectors.json` (`shapes4`, `packs_s`) | pass |
+| Execution-metric streams with `xm.traffic`, `aggToDict` schema 3 | `classify.test.mjs` | pass |
+| AGW scenario (`synth --scenario agw-artex`, projected to IR with its extras): report and tune byte-identical (AGW join, Detection-mode folds, traffic, S, `report.artex`) | `tests/test_js_parity.py::test_agw_scenario_report_identical` | pass |
+| KQL file of the AGW scenario report (3 option sets) and of the demo report, `kql.js` on the JS report against `kql.py` on the Python report | `test_agw_scenario_kql_identical[...]`, `test_demo_kql_identical` | pass |
+| Demo IR, targeted runs, estate 3 variants, CISA, allow-list: unchanged checks, byte-identical with the 0.1.7 blocks | the checks above | pass |
+
+T-MEM goldens (`test/fixtures/mem_ceiling.json`) were regenerated: the flood case equals
+`webprint.ir.run` on the same IR; the 100 000-record bench IR still differs from Python in the
+`related` lists and analyst techniques of a few `net:` anomalies. The same difference is there
+at 0.1.6 (checked on the 0.1.6 tree with the 0.1.6 bench IR), so it is older than 0.1.7 and is
+not a 0.1.7 regression; it is left for a separate fix.
 
 ## How to re-run
 

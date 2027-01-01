@@ -51,7 +51,7 @@ test("table: counts of the r1v1 compile", () => {
   assert.deepEqual(t.indicators.filter((i) => i.shared_egress).map((i) => i.id),
     ["c261455:131", "c261455:138", "c261455:139", "c261455:140"]);
   t.indicators.forEach((i, k) => assert.equal(idNum(i.id), k + 1));
-  assert.deepEqual(Object.keys(t.fields).sort(), ["aad_audit", "aad_signin", "afd", "apim", "app", "graph", "kv", "mde_proc", "waf"]);
+  assert.deepEqual(Object.keys(t.fields).sort(), ["aad_audit", "aad_signin", "afd", "agw", "agwf", "apim", "app", "graph", "kv", "mde_proc", "waf"]);
 });
 
 test("fold: ASCII only (no Unicode case mapping)", () => {

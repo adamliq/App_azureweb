@@ -1029,3 +1029,96 @@ def test_targeted_allowlist_identical(tmp_path):
     assert_same(py, (tmp_path / "js" / "report.json").read_text(encoding="utf-8"),
                 "allow-listed targeted report")
     _check_demo_allowlist(json.loads(py), targeted=True)
+
+
+# ---------------------------------------------------------------- 0.1.7: AGW scenario, KQL
+
+@pytest.fixture(scope="module")
+def agw_scenario(tmp_path_factory):
+    """The synthetic Application Gateway + ARTEX scenario (synth --scenario agw-artex, seed 17:
+    three baseline nights, one attack night, AKS / DNS / Defender / Entra extras) projected to
+    IR and run through both engines (design 0.1.7 stage E)."""
+    from webprint import ir, synth_agw
+    out = tmp_path_factory.mktemp("agw")
+    raw = out / "raw"
+    paths = synth_agw.generate(raw)
+    ir.project_files([paths["baseline"]], out / "baseline.wpir.csv.gz")
+    ir.project_files([], out / "baseline_extras.wpir.csv.gz")
+    ir.project_files([paths["live"]], out / "live.wpir.csv.gz")
+    ir.project_files([paths["extras"]], out / "live_extras.wpir.csv.gz")
+    shutil.copy(paths["config"], out / "config.json")
+    cfg = json.loads((out / "config.json").read_text(encoding="utf-8"))
+    p = run_node(out, out / "js", cfg=out / "config.json")
+    try:
+        from webprint import ir as _ir
+        res = _ir.run(cfg=cfg, baseline=[out / f for f in FILES[:2]],
+                      live=[out / f for f in FILES[2:]])
+    finally:
+        wait_node(p)
+    return {"dir": out, "py_report": res["report"], "py": _ir.canonical(res["report"]),
+            "tune": _ir.canonical(res["tune"]), "js": out / "js",
+            "expected": json.loads(paths["expected"].read_text(encoding="utf-8"))}
+
+
+@needs_node
+def test_agw_scenario_report_identical(agw_scenario):
+    """Application Gateway access and firewall rows, the x: join, Detection-mode folds, traffic
+    features, payload structure S and the ARTEX marks: the same canonical report in both
+    engines."""
+    s = agw_scenario
+    assert_same(s["tune"], (s["js"] / "tune.json").read_text(encoding="utf-8"), "tune")
+    assert_same(s["py"], (s["js"] / "report.json").read_text(encoding="utf-8"), "report")
+    rep = json.loads(s["py"])
+    # the scenario exercises what the twin ports (otherwise the equality proves little)
+    assert rep["sources"].get("agw") and rep["parse_stats"].get("agw_join")
+    assert rep["artex"]["workers"] and rep["artex"]["names"]["tokens"]
+    assert rep["traffic"]["ua_series"]["buckets"]
+    assert any((r.get("traffic") or {}).get("pv") for r in rep.get("results") or ())
+
+
+KQL_DUMP = r"""
+import { readFileSync, writeFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+const [eng, inp, out, opts] = process.argv.slice(2);
+const K = await import(pathToFileURL(eng + "/kql.js").href);
+writeFileSync(out, K.exportKql(JSON.parse(readFileSync(inp, "utf8")), JSON.parse(opts)));
+"""
+
+
+def _kql_js(tmp_path, report_text: str, opts: dict) -> str:
+    inp, out, script = tmp_path / "rep.json", tmp_path / "out.kql", tmp_path / "kql_dump.mjs"
+    inp.write_text(report_text, encoding="utf-8")
+    script.write_text(KQL_DUMP, encoding="utf-8")
+    p = subprocess.run([NODE, str(script), str(UI / "src" / "engine"), str(inp), str(out),
+                        json.dumps(opts)], cwd=str(UI), capture_output=True, text=True,
+                       timeout=600)
+    assert p.returncode == 0, p.stderr[-2000:]
+    return out.read_text(encoding="utf-8")
+
+
+KQL_OPTS = ({"run": "agw"}, {"run": "agw", "what": "threats,hifi", "tables": "web",
+                             "lookback": "7d", "max_ips": 3},
+            {"what": "workers,names", "tables": "host,identity,aks,dns"})
+
+
+@needs_node
+@pytest.mark.parametrize("k", range(len(KQL_OPTS)))
+def test_agw_scenario_kql_identical(agw_scenario, tmp_path, k):
+    """The KQL file (design 0.1.7 section 8): kql.js on the JS report == kql.py on the Python
+    report, byte for byte, for several option sets."""
+    from webprint import kql
+    opts = KQL_OPTS[k]
+    want = kql.export(agw_scenario["py_report"], opts)
+    js_text = (agw_scenario["js"] / "report.json").read_text(encoding="utf-8")
+    assert _kql_js(tmp_path, js_text, opts) == want
+    if k == 0:
+        assert "let wp_workers" in want and "// ==== Threat IPs" in want
+
+
+@needs_node
+def test_demo_kql_identical(demo, tmp_path):
+    """The default demo's KQL file in both engines (no marks: the generic hunts only)."""
+    from webprint import kql
+    want = kql.export(json.loads(demo["py"]["report"]), {"run": "demo"})
+    js_text = (demo["js"] / "report.json").read_text(encoding="utf-8")
+    assert _kql_js(tmp_path, js_text, {"run": "demo"}) == want

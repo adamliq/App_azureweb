@@ -48,7 +48,7 @@ export const TIER = Object.freeze({ high: 0, medium: 1, low: 2 });
 export const RANK = Object.freeze({ strong: 3, medium: 2, weak: 1, "": 0 });
 export const STRENGTHS = Object.freeze(["strong", "medium", "weak"]);
 export const CONF_IDX = Object.freeze({ high: 0, medium: 1, low: 2 });
-export const WEB = Object.freeze(["afd", "waf", "apim", "app"]);
+export const WEB = Object.freeze(["afd", "waf", "apim", "app", "agw", "agwf"]);
 const K1_7 = new Set(["keywords_1", "keywords_2", "keywords_3", "keywords_4", "keywords_5", "keywords_6", "keywords_7"]);
 
 const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -304,6 +304,8 @@ export class Matcher {
     this.prefix = t.prefix;
     this.digest = t.digest;
     this.tag = `${this.prefix}@${this.digest.slice(0, 12)}`;
+    // earlier revisions whose stored cells keep their ids (compile.COMPAT_DIGESTS)
+    this.compat = new Set((t.compat_digests || []).map((d) => d.slice(0, 12)));
     this.maxIds = t.max_ids;
     this.cacheMax = t.cache_max_len;
     this.ind = new Map(t.indicators.map((i) => [i.id, i]));
@@ -659,7 +661,7 @@ export class Matcher {
     if (typeof stored !== "string") return ["", "bad"];
     const m = CELL_RE.exec(stored);
     if (!m) return ["", "bad"];
-    if (m[1] !== this.prefix || m[2] !== this.digest.slice(0, 12)) return ["", "digest"];
+    if (m[1] !== this.prefix || (m[2] !== this.digest.slice(0, 12) && !this.compat.has(m[2]))) return ["", "digest"];
     const ids = [...new Set(m[3].split(";").filter((x) => this.ind.has(x.split("@")[0])))];
     return [ids.sort(byNum).join(";"), ""];
   }
@@ -1100,7 +1102,7 @@ export function ipRow(x) {
 
 // ------------------------------------------------------------------ report.cisa (11.5)
 
-export const SOURCES = Object.freeze(["afd", "waf", "apim", "app", "mde_proc", "kv", "aad_audit", "aad_signin", "graph"]);
+export const SOURCES = Object.freeze(["afd", "waf", "apim", "app", "agw", "agwf", "mde_proc", "kv", "aad_audit", "aad_signin", "graph"]);
 export const INDICATORS_MAX = 500;
 
 /** report.cisa from the parse counters; the session and address fields of `hits` and the
