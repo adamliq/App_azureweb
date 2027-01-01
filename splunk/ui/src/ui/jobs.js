@@ -3,6 +3,8 @@
 // functions (test/progress.test.mjs); the panel itself is components/Progress.jsx.
 import { fmtNum, fmtBytes } from "./format.js";
 import { stageLabel } from "../engine/progress.js";
+import { buildSummaryExtra } from "./model/sampled.js";
+import { fmtBp } from "../engine/sampling.js";
 
 export const OP_LABEL = {
   buildBaseline: "Building baseline", detect: "Analysing", tune: "Tuning thresholds", embeddingMap: "Projecting sessions",
@@ -129,6 +131,53 @@ export function splunkLine(sub) {
   return parts.join(" \u00b7 ");
 }
 
+/** The Splunk waits (design 7; fixed words only) */
+export const WAIT_LABEL = {
+  http_429: "Splunk busy", http_503: "Splunk unavailable", http_408: "Splunk timed out", http_5xx: "Splunk error",
+  queued: "waiting for a search slot", idle: "no data from Splunk", network: "network error",
+};
+
+const mb = (b) => `${fmtNum(Math.round((Number(b) || 0) / 2 ** 20))} MB`;
+const etaWords = (s) => (s < 60 ? `about ${Math.max(1, Math.round(s))} s left` : `about ${fmtNum(Math.round(s / 60))} min left`);
+
+/**
+ * The job panel's fetch line (0.1.8 design 7), from progress sub.fetch (numbers only):
+ * "Slice 7 of 18 · 412,000 of about 1,046,000 rows · 236 MB · about 3 min left"
+ */
+export function fetchLine(f) {
+  if (!f || !Array.isArray(f.slice)) return "";
+  const [i, n] = f.slice;
+  const parts = [`Slice ${fmtNum(i)} of ${fmtNum(n)}`];
+  const rows = Number(f.rows) || 0;
+  parts.push(Number(f.rowsEst) > 0 ? `${fmtNum(rows)} of about ${fmtNum(f.rowsEst)} rows` : `${fmtNum(rows)} rows`);
+  parts.push(mb(f.bytes));
+  if (typeof f.etaS === "number" && f.etaS >= 0) parts.push(etaWords(f.etaS));
+  return parts.join(" \u00b7 ");
+}
+
+/**
+ * The Details line of a fetch: "3 searches running (limit 4; quota 50 searches, 10,000 MB) ·
+ * waiting 8 s (Splunk busy) · 2 retries". `plan`: progress sub.plan ({quota}).
+ */
+export function fetchDetail(f, plan = null) {
+  if (!f) return "";
+  const parts = [];
+  const j = f.jobs || {};
+  const q = plan?.quota || null;
+  const lim = [Number(j.limit) > 0 ? `limit ${fmtNum(j.limit)}` : "", q && Number(q.jobs) > 0 ? `quota ${fmtNum(q.jobs)} search${q.jobs === 1 ? "" : "es"}, ${fmtNum(Math.round(q.diskMB || 0))} MB` : ""].filter(Boolean).join("; ");
+  const running = (Number(j.running) || 0) + (Number(j.paging) || 0);
+  parts.push(`${fmtNum(running)} search${running === 1 ? "" : "es"} running${lim ? ` (${lim})` : ""}`);
+  if (Number(j.queued) > 0) parts.push(`${fmtNum(j.queued)} queued in Splunk`);
+  const w = f.waits;
+  if (w && WAIT_LABEL[w.code]) parts.push(`waiting ${fmtNum(Math.max(0, Math.round(Number(w.s) || 0)))} s (${WAIT_LABEL[w.code]})`);
+  if (Number(f.retries) > 0) parts.push(`${fmtNum(f.retries)} ${Number(f.retries) === 1 ? "retry" : "retries"}`);
+  const cut = (Number(f.finalized) || 0) + (Number(f.truncated) || 0);
+  if (cut) parts.push(`${fmtNum(cut)} slice${cut === 1 ? "" : "s"} split`);
+  if (Number(f.k) > 1) parts.push(`${fmtNum(f.k)} records per event`);
+  if (typeof f.rate === "number" && f.rate > 0) parts.push(`${fmtNum(f.rate)} rows/s`);
+  return parts.join(" \u00b7 ");
+}
+
 export function computeLine(c) {
   if (!c || !c.rung) return "";
   const r = RUNG_LABEL[c.rung] || c.rung;
@@ -162,14 +211,16 @@ export function summaryText(job) {
   if (st === "failed" && job.error?.name === "MemoryGuardError") {
     // the memory guard (splunk/PERFORMANCE.md "Memory guard"): refused before the fetch, or stopped by the watchdog
     const code = job.error.detail?.code;
-    return code === "mem_watchdog" ? `Stopped before running out of memory${at ? ` during ${at}` : ""}: ${job.error.message}. Nothing was saved.`
-      : `Not started: ${job.error.message}. Nothing was fetched.`;
+    const msg = String(job.error.message || "").replace(/\.\s*$/, "");
+    if (code === "k_underestimated") return `Stopped${at ? ` during ${at}` : ""}: ${msg}. Nothing was saved.`;
+    return code === "mem_watchdog" ? `Stopped before running out of memory${at ? ` during ${at}` : ""}: ${msg}. Nothing was saved.`
+      : `Not started: ${msg}. Nothing was fetched.`;
   }
   if (st === "failed") return `Failed${at ? ` during ${at}` : ""}: ${job.error?.message || "error"}`;
   const o = job.outcome || {};
   const c = job.counts || {};
   if (job.name === "buildBaseline" && o.version !== undefined && o.version !== null) {
-    return `Done in ${secsText(secs)} \u00b7 baseline "${o.name || "baseline"}" v${o.version} \u00b7 ${plural(o.sessions ?? 0, "session")}${o.added !== null && o.added !== undefined && job.params?.mode === "append" ? ` (+${fmtNum(o.added)})` : ""}`;
+    return `Done in ${secsText(secs)} \u00b7 baseline "${o.name || "baseline"}" v${o.version} \u00b7 ${plural(o.sessions ?? 0, "session")}${o.added !== null && o.added !== undefined && job.params?.mode === "append" ? ` (+${fmtNum(o.added)})` : ""}${buildSummaryExtra(o, job.fetch)}`;
   }
   if (job.name === "detect" || o.runId) {
     const sessions = o.sessions ?? c.sessions;
@@ -186,6 +237,8 @@ export function summaryText(job) {
     return parts.join(" \u00b7 ");
   }
   if (job.name === "tune" && o.threshold !== undefined) return `Done in ${secsText(secs)} \u00b7 ${plural(o.sessions ?? 0, "session")} \u00b7 suggested threshold ${Number(o.threshold).toFixed(3)}`;
+  if (job.name === "planIr" && o.refused) return `Done in ${secsText(secs)} \u00b7 the window cannot be built within the limits (see the Baseline card)`;
+  if (job.name === "planIr" && o.sampledBp) return `Done in ${secsText(secs)} \u00b7 ${plural(o.slices ?? 0, "slice")} \u00b7 about ${fmtNum(o.estRows)} rows (sampled ${fmtBp(o.sampledBp)})`;
   if (job.name === "planIr" && o.slices !== undefined) return `Done in ${secsText(secs)} \u00b7 ${plural(o.slices ?? 0, "slice")} \u00b7 about ${fmtNum(o.estRows)} rows${o.sampled ? " (sampled)" : ""}`;
   return `Done in ${secsText(secs)}`;
 }

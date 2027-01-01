@@ -716,3 +716,23 @@ abbr.wp-basis { text-decoration: none; font-size: 10px; font-weight: 700; border
   .wp-tag.wp-mark-conf { forced-color-adjust: none; color: CanvasText; background: Canvas; border-color: CanvasText; }
   .wp-menu[open] > .wp-menu-body, .wp-mark-detail { border-color: CanvasText; }
 }
+/* 0.1.8 (design 8.1): the sampled-baseline pill and its popover; always visible, never dismissed */
+.wp-sampled { position: relative; display: inline-flex; }
+.wp-sampled.card { vertical-align: middle; margin: 0 2px; }
+.wp-sampled-pill { cursor: pointer; font: inherit; font-size: 11.5px; color: var(--text-primary); background: var(--surface-2);
+  border: 1px solid var(--warning); border-left-width: 4px; max-width: none; }
+.wp-sampled-pill:hover { background: var(--surface-3); }
+.wp-sampled-pill:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.wp-sampled-pop { position: absolute; top: calc(100% + 6px); right: 0; z-index: 40; width: min(360px, 80vw); display: grid; gap: 6px;
+  padding: 10px 12px; font-size: 12px; line-height: 1.45; white-space: normal; text-align: left; color: var(--text-primary);
+  background: var(--surface-1); border: 1px solid var(--border-strong); border-left: 4px solid var(--warning); border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0,0,0,.18); }
+.wp-sampled.card .wp-sampled-pop { left: 0; right: auto; }
+.wp-banner.fixed { border-left-color: var(--warning); }
+.wp-progress .det .ln.wrap { height: auto; white-space: normal; overflow: visible; }
+.wp-refused { border-left-color: var(--critical); }
+@media (forced-colors: active) {
+  .wp-sampled-pill { border: 1px solid ButtonText; border-left: 4px solid Highlight; forced-color-adjust: auto; }
+  .wp-sampled-pop { border: 1px solid CanvasText; border-left: 4px solid Highlight; box-shadow: none; }
+  .wp-refused, .wp-banner.fixed { border: 1px solid CanvasText; border-left: 4px solid Highlight; }
+}

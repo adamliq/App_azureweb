@@ -9,7 +9,7 @@ import { fmtScore, fmtTime, fmtNum } from "../format.js";
 import { TYPES, VERDICTS, VERDICT_LABEL, KIND_LABEL, CISA_FILTERS, sigLabel, patternLabel, EXEC_LABEL, TIER_LABEL, AI_LABEL, AI_SHORT,
   ATTACK_BASIS_LABEL, OUTCOME_LABEL, attackTitle } from "../labels.js";
 import { CisaBadge, cisaTitle } from "../components/CisaBadge.jsx";
-import { download } from "../download.js";
+import { download, exportName } from "../download.js";
 import { investigateQuery } from "../model/lookup.js";
 import { AllowlistBadge, AllowlistToggle, AllowlistBanners, AL_BADGE_W } from "../components/Allowlist.jsx";
 
@@ -104,7 +104,7 @@ export function AnomaliesView() {
     try {
       // json and jsonl come back as a Blob streamed in the worker (never one string of the report)
       const r = await api.q("exportRun", { format, includeContext, as: format === "csv" ? "text" : "blob" });
-      download(r.name, r.blob ?? r.text ?? new Uint8Array(r.data), r.mime);
+      download(exportName(r.name, run?.sampling), r.blob ?? r.text ?? new Uint8Array(r.data), r.mime);
     } catch (e) { toast(e.message, "error"); }
   };
   const f = facets.data || {};

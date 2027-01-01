@@ -7,7 +7,7 @@
 import { useState } from "preact/hooks";
 import { fmtNum, fmtBytes, gbPair } from "../format.js";
 import { stageLabel } from "../../engine/progress.js";
-import { COUNT_LABEL, COMPUTE_STAGES, PHASE_LABEL, UNIT_LABEL, computeLine, countsLine, jobTitle, paramsLine, rateLine, splunkLine, stepOf } from "../jobs.js";
+import { COUNT_LABEL, COMPUTE_STAGES, PHASE_LABEL, UNIT_LABEL, computeLine, countsLine, fetchDetail, fetchLine, jobTitle, paramsLine, rateLine, splunkLine, stepOf } from "../jobs.js";
 
 export { OP_LABEL } from "../jobs.js";
 
@@ -15,6 +15,14 @@ const EXPANDED_KEY = "wp.jobPanel.expanded";
 const readExpanded = () => { try { return localStorage.getItem(EXPANDED_KEY) === "1"; } catch { return false; } };
 const TERMINAL = new Set(["done", "failed", "cancelled"]);
 const ICON = { done: "\u2713", current: "\u25cf", pending: "\u25cb", skipped: "\u2013", failed: "\u2715", cancelled: "\u2715" };
+
+/** The rate line of a fetch: "12,400 rows/s · 2 retries" */
+function fetchRate(f) {
+  const parts = [];
+  if (typeof f?.rate === "number" && f.rate > 0) parts.push(`${fmtNum(f.rate)} rows/s`);
+  if (Number(f?.retries) > 0) parts.push(`${fmtNum(f.retries)} ${Number(f.retries) === 1 ? "retry" : "retries"}`);
+  return parts.join(" \u00b7 ");
+}
 
 export const elapsedText = (s) => { s = Math.max(0, Math.floor(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 
@@ -58,8 +66,11 @@ export function Progress({ job, others = [], now = Date.now(), onCancel, onDismi
   const stepText = terminal ? "" : job.phases ? `${phaseNo ? `Phase ${phaseNo} of ${job.phases.length}` : ""}${m && cur ? ` \u00b7 step ${n} of ${m}` : ""}` : m ? `Step ${n} of ${m}` : "";
   const warns = terminal ? job.warn || v?.warn || [] : v?.warn || [];
   const lastWarn = warns[warns.length - 1];
-  const rate = terminal ? "" : rateLine(cur);
   const sub = cur?.sub || null;
+  // 0.1.8 (design 7): a Splunk fetch shows slice i/n, rows, MB and the ETA (numbers only)
+  const fl = !terminal && cur?.id === "fetch" ? fetchLine(sub?.fetch) : "";
+  const fd = fl ? fetchDetail(sub.fetch, sub.plan) : "";
+  const rate = terminal ? "" : fl ? fetchRate(sub.fetch) : rateLine(cur);
   const showCompute = !!v?.compute && (cur ? COMPUTE_STAGES.has(cur.id) : false);
   const counts = (terminal ? job.counts : v?.counts) || {};
   const other = others[0] || null;
@@ -86,7 +97,7 @@ export function Progress({ job, others = [], now = Date.now(), onCancel, onDismi
             {typeof job.outcome?.sessions === "number" ? `All ${fmtNum(job.outcome.sessions)} session${job.outcome.sessions === 1 ? " is" : "s are"} listed in Investigate` : "Open Investigate"}</button></div>}
         </>
         : <>
-          <div class="ln tnum" data-testid="job-counts" title={cur?.detail || undefined}>{countsLine(cur, counts)}</div>
+          <div class="ln tnum" data-testid="job-counts" title={cur?.detail || undefined}>{fl || countsLine(cur, counts)}</div>
           <div class="ln tnum wp-muted" data-testid="job-rate" style={{ visibility: rate ? "visible" : "hidden" }}>{rate || "\u00a0"}</div>
         </>}
       <div class="ln wn" data-testid="job-warn" style={{ visibility: lastWarn ? "visible" : "hidden" }} title={lastWarn?.text || undefined}>
@@ -103,6 +114,7 @@ export function Progress({ job, others = [], now = Date.now(), onCancel, onDismi
               {p.child?.stages?.length > 0 && <ol class="kids"><StageRows stages={p.child.stages} indent /></ol>}
             </li>)) : <StageRows stages={stages} />}
         </ol>
+        {fd && <div class="ln wp-small wrap" data-testid="job-fetch">{fd}</div>}
         {sub && splunkLine(sub) && <div class="ln wp-small" data-testid="job-splunk" title={splunkLine(sub)}>{splunkLine(sub)}</div>}
         {sub?.mem && Number.isFinite(sub.mem.est) && Number.isFinite(sub.mem.budget) && <div class="ln wp-small" data-testid="job-mem">
           Memory (estimated) {gbPair(sub.mem.est, sub.mem.budget).join(" of ")}</div>}

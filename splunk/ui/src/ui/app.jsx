@@ -5,6 +5,9 @@ import { createContext } from "preact";
 import { fmtNum, rungLabel, storageLabel } from "./format.js";
 import { CapabilityBanner, bannerNotes } from "./components/CapabilityBanner.jsx";
 import { samplingText } from "./components/MemoryGuard.jsx";
+import { SampledBadge } from "./components/SampledBadge.jsx";
+import { sampledLine } from "../engine/sampling.js";
+import { baselineSampling } from "./model/sampled.js";
 import { Progress, viewOf } from "./components/Progress.jsx";
 import { progressSinks } from "./model/api.js";
 import { mergeSnap, stepOf, summaryText, jobTitle, PHASE_LABEL } from "./jobs.js";
@@ -169,6 +172,8 @@ export function App({ api, env, boot = null }) {
     return () => ro.disconnect();
   }, []);
   const [badge, setBadge] = useState(boot?.badge || null);
+  // the baseline in use's sampling block (baselineSummary), read again whenever a job ends
+  const [curSampling, setCurSampling] = useState(null);
   // the tab bar's scroll fade: on while more tabs are to the right
   const tabsRef = useRef(null);
   const [tabsMore, setTabsMore] = useState(false);
@@ -251,6 +256,8 @@ export function App({ api, env, boot = null }) {
     const next = mergeSnap(prev, ev);
     if (next === prev) return;
     holder.child = next;
+    // 0.1.8: the last fetch counters (numbers only) for the done line (finalized, re-queued slices)
+    if (next.cur?.sub?.fetch) j.fetch = next.cur.sub.fetch;
     let now = false;
     const sid = next.cur?.id || null;
     const key = `${holder.id || ""}:${next.job ?? ""}:${sid}`;
@@ -273,6 +280,14 @@ export function App({ api, env, boot = null }) {
     scheduleJobs(now);
   }, [scheduleJobs, setLive]);
 
+  // the baseline in use may change when a job ends (build, import, demo, restore): its sampling
+  const endedKey = jobs.filter((j) => TERMINAL.includes(j.status)).map((j) => j.id).join(",");
+  useEffect(() => {
+    if (!api.has?.("baselineSummary")) return undefined;
+    let live = true;
+    api.call("baselineSummary").then((s) => { if (live) setCurSampling(s?.sampling || null); }, () => {});
+    return () => { live = false; };
+  }, [engine, endedKey]);
   // elapsed time between events: one 1 s timer, only while a job runs
   const anyRunning = jobs.some((j) => !TERMINAL.includes(j.status));
   useEffect(() => {
@@ -512,8 +527,11 @@ export function App({ api, env, boot = null }) {
     setTab(k);
     requestAnimationFrame(() => { if (document.activeElement !== el()) el()?.focus(); });
   };
+  // 0.1.8 (design 8.1): the sampled baseline of the open run, or without a run the baseline in use
+  const baseSmp = run ? baselineSampling(run.sampling) : baselineSampling(curSampling);
   const notes = bannerNotes({ caps, storage: init.storage, ladder, jobs: init.jobs || [], wasDiscarded: !!document.wasDiscarded, gpuLost, readOnlyRun: !!run?.readOnly,
-    crashed: crashed ? crumbText(crashed, { stageLabel, fmtNum }) : null, sampled: run?.sampling ? samplingText(run.sampling) : null });
+    crashed: crashed ? crumbText(crashed, { stageLabel, fmtNum }) : null, sampled: run?.sampling?.live ? samplingText({ live: run.sampling.live }) : null,
+    baseSampled: baseSmp ? sampledLine(baseSmp) : null });
   if (boot?.engineError) notes.unshift({ id: "engine", level: "error", text: `The browser engine did not start (${boot.engineError}). Imported reports still open read-only.` });
   const ctx = { api, engine, env, run, setRun: openRunSummary, ladder, setLadder, caps, runOp, toast, openSession, openCampaign, openPattern, jobs, bgJob, jobHistory,
     showGraph, focus, setFocus, setTab, openWorkers, logs, theme, render, badge, setBadge, init, investigate, analyseTarget, openIps, openIpDrawer, ctxGen, bumpCtx: () => setCtxGen((g) => g + 1),
@@ -528,6 +546,7 @@ export function App({ api, env, boot = null }) {
         <div class="wp-pills" data-testid="pills">
           <span class="wp-pill" title="Where the data comes from">source <b>{SOURCE_LABEL[env.source] || env.source}</b></span>
           {init.baselines?.length > 0 && <span class="wp-pill" title={`Baselines in this browser: ${init.baselines[0].name || init.baselines[0]}`}>baseline <b>{init.baselines[0].name || init.baselines[0]}</b>{init.baselines[0].version ? ` ${init.baselines[0].version}` : ""}</span>}
+          {baseSmp && <SampledBadge sampling={baseSmp} />}
           {run && <span class="wp-pill" title={`${run.readOnly ? "An imported report (read-only)" : "The open analysis"}: ${run.label || run.runId}`}>run <b>{run.label || run.runId}</b>{run.readOnly ? " (read-only)" : ""}</span>}
           <span class={`wp-pill ${ladder?.rung ? "" : "warn"}`} data-testid="rung" title="The compute rung chosen by the capability check and benchmark">compute <b>{ladder ? rungLabel(ladder.rung, ladder.P) : engine ? "starting" : "none"}</b></span>
           <span class={`wp-pill ${init.storage === "memory" ? "warn" : ""}`} title="Where state and spills live">storage <b>{storageLabel(init.storage)}</b></span>

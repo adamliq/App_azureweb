@@ -6,7 +6,7 @@
 // never an address, an ID or a token).
 import { useContext, useState } from "preact/hooks";
 import { Ctx } from "../app.jsx";
-import { download } from "../download.js";
+import { download, exportName } from "../download.js";
 import { KQL_WHATS, KQL_TABLES, KQL_LOOKBACKS, KQL_NOTE, kqlToast } from "../labels.js";
 
 const KEY = "webprint:kql";
@@ -32,7 +32,7 @@ export function setKqlDefaults({ lookback, tables }) {
 export async function downloadKql(api, toast, opts) {
   try {
     const f = await api.q("kqlExport", opts);
-    download(f.name, f.text, f.mime);
+    download(exportName(f.name), f.text, f.mime);
     toast(kqlToast(f.count));
     return f.count;
   } catch (e) { toast(e.message, "error"); return null; }

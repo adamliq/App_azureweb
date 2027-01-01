@@ -7,13 +7,16 @@ import { Card, useAsync, ErrorNote } from "../components/basic.jsx";
 import { VirtualTable } from "../components/VirtualTable.jsx";
 import { Chart, binsOption } from "../charts.jsx";
 import { fmtNum, fmtBytes, fmtTime, fmtPct, fmtScore, gbPair } from "../format.js";
-import { download, readMaybeGzip, importTextSize, importRefusal } from "../download.js";
+import { download, exportName, readMaybeGzip, importTextSize, importRefusal } from "../download.js";
 import { runDemo, runDemoTarget, runDemoScenario, demoLiveWindow } from "../demo.js";
 import { checkTarget, targetEstimateText } from "../model/lookup.js";
 import { targetParams } from "../../engine/target.js";
 import { MemoryGuard } from "../components/MemoryGuard.jsx";
 import { importSource } from "../components/Allowlist.jsx";
-import { fmtBp, fmtTile } from "../../engine/sampling.js";
+import { SampledBadge } from "../components/SampledBadge.jsx";
+import { planText, quotaLine, clampBudget, refusalOf, refusalActions, REFUSAL_TITLE, baselineCliText } from "../model/sampled.js";
+import { sampleMinPct, setSessionSampleMin } from "../prefs.js";
+import { fmtBp } from "../../engine/sampling.js";
 
 /**
  * The preflight of a Splunk window (splunk/PERFORMANCE.md "Memory guard"): the plan (k probe,
@@ -223,15 +226,44 @@ function TargetCard({ loaded, saved, NO_BASELINE, refresh, openSummary }) {
   );
 }
 
+/**
+ * The refusal card of a baseline window (design 4.6, 8.3): why nothing was fetched, and the
+ * choices (the newest whole days that build, a lower minimum for this page load, the memory
+ * budget, a larger Row budget). Non-modal: focus moves to its heading, Escape closes it.
+ */
+export function RefusalCard({ r, onClose, onDays, onLower, onRaise, onMemory }) {
+  const head = useRef(null);
+  useEffect(() => { head.current?.focus(); }, [r]);
+  const a = refusalActions(r);
+  return (
+    <div class="wp-memguard wp-refused" role="region" aria-labelledby="wp-refused-h" aria-describedby="wp-refused-why" data-testid="plan-refused" data-code={r.code}
+      onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } }}>
+      <h3 id="wp-refused-h" tabIndex={-1} ref={head}>{REFUSAL_TITLE[r.code] || "This baseline window cannot be built"}</h3>
+      <p id="wp-refused-why" class="wp-small" data-testid="plan-refused-why">{r.text} {r.code === "k_underestimated" ? "Nothing was kept." : "Nothing was fetched."}</p>
+      <div class="wp-row">
+        {a.days && <button class="wp-btn sm primary" type="button" data-testid="refused-days" onClick={() => onDays(a.days)}>Use the newest {a.days} day{a.days === 1 ? "" : "s"}</button>}
+        {a.lowerTo && <button class="wp-btn sm" type="button" data-testid="refused-lower" onClick={() => onLower(a.lowerTo)}>Lower the minimum to {String(a.lowerTo)} % (this page only)</button>}
+        {a.raise && <button class="wp-btn sm" type="button" data-testid="refused-raise" onClick={() => onRaise(a.raise)}>Raise the Row budget to {fmtNum(a.raise)}</button>}
+        {a.memory && <button class="wp-btn sm" type="button" data-testid="refused-memory" onClick={onMemory}>Memory settings</button>}
+        <button class="wp-btn sm" type="button" data-testid="refused-close" onClick={onClose}>Close</button>
+      </div>
+    </div>
+  );
+}
+
 export function DataView() {
-  const { api, env, runOp, toast, setRun, setBadge, init, logs, run, bumpCtx, analyseTarget, alAsk } = useContext(Ctx);
+  const { api, env, runOp, toast, setRun, setBadge, init, logs, run, bumpCtx, analyseTarget, alAsk, setTab } = useContext(Ctx);
   // Splunk context (design ctx 2): skip the ip_intel pre-pass for one run
   const [skipTi, setSkipTi] = useState(false);
   const now = Date.now();
   const hour = 3600e3;
   const [bwin, setBwin] = useKept("bwin", { earliest: isoLocal(Math.floor(now / hour) * hour - 7 * 24 * hour), latest: isoLocal(Math.floor(now / hour) * hour - hour) });
   const [lwin, setLwin] = useKept("lwin", { earliest: isoLocal(Math.floor(now / hour) * hour - hour), latest: isoLocal(Math.floor(now / hour) * hour) });
-  const [budget, setBudget] = useKept("budget", 1000000);   // PERFORMANCE.md "Sizing"
+  // the Row budget: "" is the default (1,000,000, raised to reach the minimum sample when the
+  // window must be sampled; design 3.3); a typed value is clamped to [100 000, rowsMax]
+  const [budget, setBudget] = useKept("budget", "");
+  const [planKey, setPlanKey] = useKept("planKey", null);
+  const [refused, setRefused] = useState(null);      // the refusal card (design 4.6, 8.3)
   const [name, setName] = useKept("name", "default");
   const [learn, setLearn] = useKept("learn", false);
   const [plan, setPlan] = useKept("plan", null);
@@ -244,6 +276,9 @@ export function DataView() {
   const diag = useAsync(() => (api.has("irDiagnostics") ? api.call("irDiagnostics") : null), [tick]);
   const store = useAsync(() => (api.has("storeStats") ? api.call("storeStats") : null), [tick]);
   const cur = useAsync(() => (api.has("baselineSummary") ? api.call("baselineSummary") : null), [tick]);
+  // the Row budget maximum: what the baseline model fits in this tab's memory budget
+  const bmem = useAsync(() => (api.has("memEstimate") && env.source === "splunk" ? api.call("memEstimate", { kind: "baseline" }) : null), [tick]);
+  const rowsMax = Number(bmem.data?.rowsMax) > 0 ? Number(bmem.data.rowsMax) : null;
   const jobs = init.jobs || [];
   const baselines = init.baselines || [];
   const hasBaseline = cur.data?.version > 0 || baselines.length > 0;
@@ -320,10 +355,23 @@ export function DataView() {
   }, { params: { source: "demo" }, phases: ["read", "baseline", "tune", "detect", "restore", "verify"] });
 
   const bw = () => [toEpoch(bwin.earliest), toEpoch(bwin.latest)];
-  const doPlan = () => job("planIr", async (signal) => setPlan(await api.call("planIr", { purpose: "baseline", earliest: toEpoch(bwin.earliest), latest: toEpoch(bwin.latest), budgetRows: budget, budgetSource: budget === 1000000 ? "default" : "user", extras: true }, { signal })),
-    { params: { source: "splunk", window: bw(), budgetRows: budget } });
-  const build = (mode) => job("buildBaseline", (signal) => api.call("buildBaseline", { plan: plan && plan.window?.[0] === toEpoch(bwin.earliest) && plan.window?.[1] === toEpoch(bwin.latest) ? plan : { earliest: toEpoch(bwin.earliest), latest: toEpoch(bwin.latest), budgetRows: budget, budgetSource: budget === 1000000 ? "default" : "user" }, name, mode }, { signal }),
-    { params: { source: "splunk", mode, baselineName: name, window: bw(), budgetRows: budget } });
+  // the budget's inputs of a baseline request: the typed Row budget or the default, and the
+  // minimum sample fraction of Settings (a number; design 8.4)
+  const budgetReq = () => { const n = clampBudget(budget, rowsMax); return n === null ? { budgetSource: "default" } : { budgetRows: n, budgetSource: "user" }; };
+  const reqKey = () => JSON.stringify([bw(), budgetReq(), sampleMinPct()]);
+  const showRefusal = (r, w = bw()) => setRefused(r ? { ...r, window: w } : null);
+  const doPlan = () => { const key = reqKey(); setRefused(null); return job("planIr", async (signal) => {
+    const p = await api.call("planIr", { purpose: "baseline", earliest: bw()[0], latest: bw()[1], ...budgetReq(), minPct: sampleMinPct(), extras: true }, { signal });
+    setPlan(p); setPlanKey(key);
+    showRefusal(refusalOf(p));
+  }, { params: { source: "splunk", window: bw(), budgetRows: budgetReq().budgetRows } }); };
+  const build = (mode) => {
+    const same = plan && planKey === reqKey() && !plan.refused;
+    setRefused(null);
+    return runOp("buildBaseline", (signal) => api.call("buildBaseline", { plan: same ? plan : { earliest: bw()[0], latest: bw()[1], ...budgetReq() }, name, mode, minPct: sampleMinPct() }, { signal }),
+      { params: { source: "splunk", mode, baselineName: name, window: bw(), budgetRows: budgetReq().budgetRows } })
+      .then((r) => { refresh(); return r; }, (e) => { showRefusal(refusalOf(e)); refresh(); return null; });
+  };
   const lw = () => [toEpoch(lwin.earliest), toEpoch(lwin.latest)];
   const runDetect = (plan, { allow = null, keepRuns = null, detail = true } = {}) => job("detect", async (signal) => {
     // inside Splunk the engine adds the Splunk context when Settings turned it on (a learning run never does)
@@ -358,7 +406,7 @@ export function DataView() {
         }
         if (dl) {
           const r = await api.call("exportRun", { runId: last.runId, format: "json", as: "blob" }, { signal });
-          download(r.name.replace(/\.json$/, `.part${i + 1}of${parts.length}.json`), r.blob ?? r.text, r.mime);
+          download(exportName(r.name.replace(/\.json$/, `.part${i + 1}of${parts.length}.json`), last.sampling), r.blob ?? r.text, r.mime);
         }
       }
       if (last) openSummary(await api.openRun(last.runId));
@@ -393,10 +441,11 @@ export function DataView() {
   // the export side of the Source card's import: a report file opens again here (read-only)
   const exportRunFile = (runId, format) => job("exportRun", async () => {
     const r = await api.exportRunById(runId, { format });
-    download(r.name, r.blob ?? r.text ?? new Uint8Array(r.data), r.mime);
-    toast(`Exported ${r.name}`);
+    const smp = run?.runId === runId ? run.sampling : null;
+    download(exportName(r.name, smp), r.blob ?? r.text ?? new Uint8Array(r.data), r.mime);
+    toast(`Exported ${exportName(r.name, smp)}`);
   });
-  const exportState = (b) => job("exportState", async (signal) => { const r = await api.call("exportState", { baseline: b }, { signal }); download(r.name, new Uint8Array(r.data), "application/gzip"); });
+  const exportState = (b) => job("exportState", async (signal) => { const r = await api.call("exportState", { baseline: b }, { signal }); download(exportName(r.name), new Uint8Array(r.data), "application/gzip"); });
 
   return (
     <div class="wp-grid cols-2">
@@ -421,24 +470,35 @@ export function DataView() {
       <Card title="Baseline" sub="Normal behaviour, learned from a long window. Large windows are sampled as whole time blocks within the row budget, so sessions stay whole.">
         <div class="wp-row">
           <label class="wp-field">Name<input value={name} onInput={(e) => setName(e.target.value.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64))} /></label>
-          <label class="wp-field">From (UTC)<input type="datetime-local" value={bwin.earliest} onInput={(e) => setBwin({ ...bwin, earliest: e.target.value })} /></label>
-          <label class="wp-field">To (UTC)<input type="datetime-local" value={bwin.latest} onInput={(e) => setBwin({ ...bwin, latest: e.target.value })} /></label>
-          <label class="wp-field">Row budget<input type="number" min="100000" step="100000" value={budget} onInput={(e) => setBudget(Number(e.target.value) || 1000000)} /></label>
+          <label class="wp-field">From (UTC)<input type="datetime-local" data-testid="base-earliest" value={bwin.earliest} onInput={(e) => setBwin({ ...bwin, earliest: e.target.value })} /></label>
+          <label class="wp-field">To (UTC)<input type="datetime-local" data-testid="base-latest" value={bwin.latest} onInput={(e) => setBwin({ ...bwin, latest: e.target.value })} /></label>
+          <label class="wp-field">Row budget<input type="number" min="100000" step="100000" max={rowsMax ?? undefined} value={budget} placeholder="1,000,000 (default)" style={{ minWidth: "12.5em" }}
+            data-testid="row-budget-input" aria-describedby="wp-row-budget-hint" onInput={(e) => setBudget(e.currentTarget.value)}
+            onChange={(e) => { const n = clampBudget(e.currentTarget.value, rowsMax); setBudget(n === null ? "" : String(n)); }} /></label>
         </div>
+        {env.source === "splunk" && <p class="wp-small wp-muted" id="wp-row-budget-hint" data-testid="row-budget">
+          {rowsMax ? `At most ${fmtNum(rowsMax)}: what this tab's memory holds. ` : ""}Empty: 1,000,000, raised when the window must be sampled to reach the {String(sampleMinPct())} % minimum (Settings).</p>}
         <div class="wp-row">
-          <Btn api={api} method="planIr" onClick={doPlan}>Plan</Btn>
-          <Btn api={api} method="buildBaseline" primary onClick={() => build("replace")}>Build</Btn>
-          <Btn api={api} method="buildBaseline" disabled={!hasBaseline} disabledTitle={NO_BASELINE} onClick={() => build("append")}>Append</Btn>
+          <Btn api={api} method="planIr" onClick={doPlan} testid="base-plan">Plan</Btn>
+          <Btn api={api} method="buildBaseline" primary onClick={() => build("replace")} testid="base-build">Build</Btn>
+          <Btn api={api} method="buildBaseline" disabled={!hasBaseline || !!cur.data?.sampling} disabledTitle={cur.data?.sampling ? "Append is not available for a sampled baseline; rebuild the window" : NO_BASELINE} onClick={() => build("append")}>Append</Btn>
         </div>
-        {plan && <div class="wp-small" style={{ marginTop: "8px" }} data-testid="plan">
-          {fmtNum(plan.blocks?.length)} blocks, about {fmtNum(plan.estRows ?? plan.estimates?.rows)} rows and {fmtBytes(plan.estBytes ?? plan.estimates?.bytes)} to transfer
-          {plan.sampled && plan.sampling ? ` (sampled: ${fmtBp(plan.sampling.fraction_bp)} of the window's events, time blocks of ${fmtTile(plan.sampling.tile_s)})` : plan.sampled ? " (sampled)" : ""}.
+        {refused && <RefusalCard r={refused} onClose={() => setRefused(null)} onDays={(n) => { const w = refused.window; setRefused(null); setBwin({ earliest: isoLocal((w[1] - n * 86400) * 1000), latest: isoLocal(w[1] * 1000) }); setPlan(null); }}
+          onLower={(pct) => { setSessionSampleMin(pct); setRefused(null); toast(`The minimum sample is ${pct} % until the page is reloaded; Settings keeps its own value`, "info"); doPlan(); }}
+          onRaise={(n) => { setBudget(String(n)); setRefused(null); }} onMemory={() => setTab("settings")} />}
+        {plan && !plan.refused && <div class="wp-small" style={{ marginTop: "8px" }} data-testid="plan">
+          {plan.totalRows !== undefined ? <span data-testid="plan-text">{planText(plan)} </span> : null}
+          About {fmtNum(plan.fetchEstRows ?? plan.estRows ?? plan.estimates?.rows)} rows{plan.estBytes ?? plan.estimates?.bytes ? ` and ${fmtBytes(plan.estBytes ?? plan.estimates?.bytes)}` : ""} to transfer in {fmtNum(plan.slices?.length ?? 0)} slice{plan.slices?.length === 1 ? "" : "s"}.
+          {quotaLine(plan.quota) && <div class="wp-muted" data-testid="plan-quota">{quotaLine(plan.quota)}</div>}
           <div style={{ display: "flex", height: "14px", marginTop: "6px", background: "var(--surface-3)", borderRadius: "3px", position: "relative" }}>
             {(plan.blocks || []).map((b, i) => { const w0 = toEpoch(bwin.earliest), w1 = toEpoch(bwin.latest), s = (b.earliest ?? b[0]), e = (b.latest ?? b[1]);
               return <i key={i} title={`${fmtTime(s)} \u2192 ${fmtTime(e)}`} style={{ position: "absolute", left: `${(100 * (s - w0)) / (w1 - w0)}%`, width: `${Math.max(0.3, (100 * (e - s)) / (w1 - w0))}%`, top: 0, bottom: 0, background: "var(--accent)" }} />; })}
           </div>
         </div>}
-        {cur.data?.version > 0 && <p class="wp-small" data-testid="current-baseline">Baseline in use: <b>{cur.data.name}</b> (version {cur.data.version}, {fmtNum(cur.data.rows)} sessions{cur.data.outlier_threshold !== null ? `, OUTLIER threshold ${fmtScore(cur.data.outlier_threshold)}` : ""}). It lives in this tab until you export it.</p>}
+        {cur.data?.version > 0 && <p class="wp-small" data-testid="current-baseline">Baseline in use: <b>{cur.data.name}</b> (version {cur.data.version}, {fmtNum(cur.data.rows)} sessions{cur.data.outlier_threshold !== null ? `, OUTLIER threshold ${fmtScore(cur.data.outlier_threshold)}` : ""}). It lives in this tab until you export it.
+          {cur.data.sampling && <> <SampledBadge sampling={cur.data.sampling} where="card" testid="baseline-card-sampled" /> Built from a {fmtBp(cur.data.sampling.fraction_bp)} time-block sample of its window.</>}</p>}
+        {cur.data?.sampling && <details class="wp-small" data-testid="baseline-cli"><summary>Python: the same sampled baseline with the CLI</summary>
+          <pre class="wp-pre" style={{ whiteSpace: "pre-wrap", wordBreak: "break-all", maxHeight: "160px", overflow: "auto" }}>{baselineCliText(cur.data.sampling)}</pre></details>}
         <h3>Baselines saved in this browser</h3>
         {baselines.length ? <table class="wp-table"><thead><tr><th>Name</th><th>Version</th><th class="num">Sessions</th><th></th></tr></thead>
           <tbody>{baselines.map((b) => { const nm = b.name || b; return <tr key={nm}><td>{nm}</td><td>{b.version || b.current || "\u2013"}</td><td class="num">{fmtNum(b.sessions)}</td>
@@ -463,7 +523,7 @@ export function DataView() {
           <span>This window needs {memLine(memWarn.mem)} ({fmtNum(memWarn.mem.liveRows)} rows). Earlier runs are released to make room (kept in this browser's storage when it has room); export the ones you want to keep.</span>
           <button class="wp-btn sm primary" type="button" data-testid="mem-warn-run" onClick={() => { const p = memWarn.plan; setMemWarn(null); runDetect(p, { keepRuns: 1 }); }}>Analyse</button>
           <button class="wp-btn sm" type="button" onClick={() => setMemWarn(null)}>Cancel</button></div>}
-        {guard && <MemoryGuard g={guard} returnTo='[data-testid="live-analyse"]' onClose={() => setGuard(null)}
+        {guard && <MemoryGuard g={guard} baseSampling={cur.data?.sampling || null} returnTo='[data-testid="live-analyse"]' onClose={() => setGuard(null)}
           onShorten={(w) => { setLwin({ earliest: isoLocal(w[0] * 1000), latest: isoLocal(w[1] * 1000) }); setGuard(null); toast("Window shortened: Analyse again", "info"); }}
           onTarget={(w) => { setGuard(null); analyseTarget?.("", { earliest: w[0], latest: w[1] }); }}
           onOverride={() => { const p = guard.plan; setGuard(null); runDetect(p, { allow: "override", keepRuns: 1 }); }}

@@ -17,7 +17,7 @@ import { CisaBadge, CisaLegend, cisaTitle } from "../components/CisaBadge.jsx";
 import { cisaPartial } from "../model/cisa.js";
 import { portalUrl } from "../../engine/azres.js";
 import { ctxCell, tiTag, asOf, ctxFilterOptions, chipParts } from "../model/context.js";
-import { download, copyText } from "../download.js";
+import { download, exportName, copyText } from "../download.js";
 import { AllowlistBadge, AllowlistAction, AllowlistToggle, AllowlistBanners, AL_BADGE_W } from "../components/Allowlist.jsx";
 import { markOf } from "../model/allowlist.js";
 import { uaCell, hppCell } from "../model/traffic.js";
@@ -520,7 +520,7 @@ function hifiAllowNote(h) {
 
 /** The High-fidelity bar: the note, the caveats and the Export disclosure (CSV, IP list, Splunk
  * lookup). Downloads come from the worker or the page model (no REST call); the toast gives a count only. */
-function HifiBar({ h, error, api, alArg, toast }) {
+function HifiBar({ h, error, api, alArg, toast, sampling = null }) {
   const [busy, setBusy] = useState(false);
   if (error) return <ErrorNote error={error} />;
   if (!h) return <div class="wp-small wp-muted">Selecting High-fidelity addresses{"\u2026"}</div>;
@@ -530,7 +530,7 @@ function HifiBar({ h, error, api, alArg, toast }) {
     setBusy(true);
     try {
       const f = await api.q("ipsHifiExport", { format, ...alArg });
-      download(f.name, f.text, f.mime);
+      download(exportName(f.name, sampling), f.text, f.mime);
       toast(`Exported ${fmtNum(f.count)} ${f.count === 1 ? "address" : "addresses"}`);
     } catch (e) { toast(e.message, "error"); } finally { setBusy(false); }
   };
@@ -648,7 +648,7 @@ export function IpsView() {
   const exportInput = cst.data?.run?.hasInput ? async (copy) => {
     try {
       const f = await api.call("ctxExportInput", { runId: run.runId });
-      if (copy) { const ok = await copyText(f.text); toast(ok ? "Copied the context input" : "Copy failed", ok ? "info" : "warn"); } else download(f.name, f.text, f.mime);
+      if (copy) { const ok = await copyText(f.text); toast(ok ? "Copied the context input" : "Copy failed", ok ? "info" : "warn"); } else download(exportName(f.name), f.text, f.mime);
     } catch (e) { toast(e.message, "error"); }
   } : null;
   const refresh = () => runOp("ctxFetch", () => api.call("ctxFetch", { runId: run.runId }), { quiet: false }).catch(() => {});
@@ -684,7 +684,7 @@ export function IpsView() {
           {resF && <span class="wp-tag own wp-chip" data-testid="ips-resource-chip" title={resF.resource}>{resF.blocked ? "blocked on" : "engaged"}: {capText(resF.name, 30)} <button class="wp-iconbtn x" type="button" aria-label="Clear the asset filter" onClick={() => setResF(null)}>{"\u2715"}</button></span>}
           {(sub || rg) && <span class="wp-tag own wp-chip" title={sub || ""}>resource: {rg ? capText(rg, 30) : `sub ${shortSub(sub)}`} <button class="wp-iconbtn x" type="button" aria-label="Clear the resource filter" onClick={() => { setSub(""); setRg(""); }}>{"\u2715"}</button></span>}
         </div>
-        {filter === "hifi" && <HifiBar h={hifi.data} error={hifi.error} api={api} alArg={alArg} toast={toast} />}
+        {filter === "hifi" && <HifiBar sampling={run?.sampling || null} h={hifi.data} error={hifi.error} api={api} alArg={alArg} toast={toast} />}
         {!s.react && <p class="wp-small wp-muted" data-testid="ips-no-react" style={{ margin: "0 0 8px" }}>Reaction evidence not in this report (older engine): the AI fidelity column is not shown.</p>}
         {resF && total !== null && <p class="wp-small wp-muted" data-testid="ips-resource-note" style={{ margin: "0 0 8px" }}>{resourceNote(total, resF, !!(q.trim() || attack || sub || rg || ipF || filter !== "all"))}</p>}
         <VirtualTable columns={columns} fetchPage={fetchPage} queryKey={queryKey} refreshKey={`${ctxGen}:${alGen}`} sort={sort} onSort={setSort} height={520} freeze={2}

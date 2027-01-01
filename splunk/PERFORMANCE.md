@@ -1093,6 +1093,22 @@ against the mock Splunk: 5M events x k = 10 = 50M records over a week, 2 GB defa
   is 1.11M rows (2 % of 50M over the 90 % fill), and the mock sends 1.27M; the design's
   expectation for this case was 0.85-0.95 GB.
 
+### Through the UI (0.1.8 stage D, `test/browser/baseline_budget.spec.cjs`)
+
+The same mock, driven through the Data view (Plan, Build, Analyse, Analyse one IP, the exports,
+Settings), as a plain user (100 MB of search disk, 3 searches), with the job panel's Details open
+and its text checked for addresses at every tick:
+
+| Case | Plan shown | Build | Job panel | Jobs left |
+|---|---|---|---|---|
+| 500k events x k = 10 (5M records), memory budget 0.6 GB | Row budget 300 000 (the maximum), 22 blocks of 30 min, 5.9 %, 14/14 periods | 13 s, "sampled 5.9 %" | 47 slices, the ETA shown on 61 ticks, no address | 0 |
+| `BIG=1`: 5M events x k = 10 (50M records), 2 GB | raised to 1 111 112 (at most 1 400 000), 18 blocks of 15 min, 2.2 %, 14/14 periods | 45 s, "sampled 2.2 %" | 181 slices, the ETA shown on 235 ticks, no address | 0 |
+
+`bl_chromium.cjs` on the stage D tree (admin, 50M records, 2 GB): 2.20 % sample, 1.10M planned
+records, build 42 s, peak worker heap **924 MB**, renderer 2.56 GB, no address in the progress
+events or the page's storage, no job left. With a minimum of 90 % the Plan shows the refusal
+card and a Build is refused before any IR search.
+
 ## Other checks
 
 * **JIT probe** (16 passes over 64K):

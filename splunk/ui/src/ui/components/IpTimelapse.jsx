@@ -11,7 +11,7 @@ import { VirtualTable } from "./VirtualTable.jsx";
 import { Chart, themeVars, ipTimelapseOption, tlCursorArea, TL_OUTCOME_GLYPH } from "../charts.jsx";
 import { fmtNum, fmtTime } from "../format.js";
 import { TL_TEXT } from "../labels.js";
-import { download } from "../download.js";
+import { download, exportName } from "../download.js";
 import { strictIp, stepText, tableRows, toCsv, csvName, cursorText, TL_TABLE_COLS } from "../model/timeline.js";
 
 /** Playback: the base tick (ms) at 1x, the speeds offered, the shortest tick with reduced motion */
@@ -142,7 +142,7 @@ export function TimelapseBody({ ip, compact = false }) {
     num: !["time", "class", "outcome", "notes", "waf"].includes(key), grow: key === "notes",
     render: key === "requests" ? (r) => r.requestsText : ["blocked", "s2xx", "s3xx", "s4xx", "s5xx", "s_none", "active", "started", "new_resources"].includes(key) ? (r) => fmtNum(r[key]) : undefined,
   }));
-  const csv = () => download(csvName(run.runId, v.ip), toCsv(v), "text/csv");
+  const csv = () => download(exportName(csvName(run.runId, v.ip), run.sampling), toCsv(v), "text/csv");
   const markers = v.markers || [];
   const autoLabel = `Auto (${stepText(v.base_step)})`;
   const tableH = Math.max(160, Math.min(360, (typeof window !== "undefined" ? window.innerHeight : 800) - 220));

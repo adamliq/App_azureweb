@@ -6,13 +6,13 @@ import { useContext, useState } from "preact/hooks";
 import { Ctx } from "../app.jsx";
 import { Card, useAsync, ErrorNote } from "../components/basic.jsx";
 import { fmtNum, fmtBytes, fmtMs, rungLabel, storageLabel } from "../format.js";
-import { download } from "../download.js";
+import { download, exportName } from "../download.js";
 import { esmBanner } from "../../app/esm.js";
 import { CisaRulesCard } from "../components/CisaRules.jsx";
 import { ContextSettingsCard } from "../components/ContextSettings.jsx";
 import { AllowlistCard } from "../components/Allowlist.jsx";
 import { kqlDefaults, setKqlDefaults } from "../components/KqlExport.jsx";
-import { marksSourcesOn, setMarksSourcesOn } from "../prefs.js";
+import { marksSourcesOn, setMarksSourcesOn, sampleMinPct, setSampleMinPct, checkSampleMin, SAMPLE_MIN_RANGE } from "../prefs.js";
 import { KQL_TABLES, KQL_LOOKBACKS, KQL_NOTE, ARTEX_NOTE, TRAFFIC_NOTE, SOURCE_NOTE } from "../labels.js";
 
 /** The read-only threshold groups of 0.1.7 (traffic features, payload structure, ARTEX marks) */
@@ -170,6 +170,7 @@ function Ladder() {
           {Object.keys(mem.workers || {}).length ? ` \u00b7 ${Object.keys(mem.workers).length} pool workers reporting` : ""}</div>
       </div> : <p class="wp-small wp-muted">{"\u2013"}</p>}
       <MemBudget />
+      <SampleMin />
     </div>
   );
 }
@@ -199,6 +200,29 @@ function MemBudget() {
   </div>;
 }
 
+/** 0.1.8 (design 8.4): the baseline sample minimum, 1 to 100 % (100 %: never sample) */
+export function SampleMin() {
+  const { toast } = useContext(Ctx);
+  const [v, setV] = useState(() => String(sampleMinPct()));
+  const [bad, setBad] = useState(false);
+  const apply = (x) => {
+    const n = checkSampleMin(x);
+    setBad(n === null);
+    if (n === null) return;
+    const now = setSampleMinPct(n);
+    setV(String(now));
+    toast(now >= 100 ? "Baselines are never sampled: a window larger than the Row budget is refused" : `Baselines are sampled at ${now} % of the window's events or more`, "info");
+  };
+  return <div data-testid="sample-min">
+    <h3>Baseline sample minimum</h3>
+    <p class="wp-small" id="wp-sample-min-help">Below this share of the window's events the app refuses to sample a baseline. 100 % turns sampling off.
+      A window that fits the Row budget is always used whole (exact).</p>
+    <div class="wp-row"><label class="wp-field">Minimum (%)<input type="number" min={SAMPLE_MIN_RANGE[0]} max={SAMPLE_MIN_RANGE[1]} step="0.5" value={v} data-testid="sample-min-pct"
+      aria-describedby="wp-sample-min-help" aria-invalid={bad ? "true" : undefined} onInput={(e) => setV(e.currentTarget.value)} onChange={(e) => apply(e.currentTarget.value)} /></label></div>
+    {bad && <p class="wp-small wp-err" role="alert" data-testid="sample-min-error">Enter a number from {SAMPLE_MIN_RANGE[0]} to {SAMPLE_MIN_RANGE[1]}.</p>}
+  </div>;
+}
+
 function Config() {
   const { api, toast } = useContext(Ctx);
   const cfg = useAsync(() => (api.has("getConfig") ? api.call("getConfig") : null), []);
@@ -220,7 +244,7 @@ function Config() {
       {errors && <ul class="wp-small">{Object.entries(errors).map(([k, v]) => <li key={k}><b>{k}</b>: {v}</li>)}</ul>}
       <div class="wp-row" style={{ marginTop: "8px" }}>
         <button class="wp-btn primary" type="button" onClick={save}>Save</button>
-        <button class="wp-btn" type="button" onClick={() => download("webprint-config.json", value, "application/json")}>Export</button>
+        <button class="wp-btn" type="button" onClick={() => download(exportName("webprint-config.json"), value, "application/json")}>Export</button>
         <button class="wp-btn" type="button" disabled={!api.has("resetConfig")} onClick={() => api.call("resetConfig").then(() => { setText(null); toast("Defaults restored"); }, (e) => toast(e.message, "error"))}>Reset to defaults</button>
       </div>
     </div>

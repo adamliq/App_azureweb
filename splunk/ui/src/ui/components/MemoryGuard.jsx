@@ -5,7 +5,7 @@
 // typed confirmation (the watchdog still applies), split the window into consecutive runs
 // (learn off; each run is kept in browser storage or downloaded), or sample whole time blocks
 // within a row budget (opt-in, disclosed in the report as report.sampling).
-import { sampledLine } from "../../engine/sampling.js";
+import { sampledLine, sampledArg } from "../../engine/sampling.js";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { fmtNum, fmtGB as gb, gbPair } from "../format.js";
 import { windowThatFits, splitWindows, planBlocks } from "../../ingest/plan.js";
@@ -75,20 +75,23 @@ export function sampleOptions(g) {
 }
 
 /** The CLI text of a window (copyable; nothing is sent anywhere). `sample`: {blocks, budgetRows}. */
-export function cliText(w, { target = null, cold = false, sample = null } = {}) {
+export function cliText(w, { target = null, cold = false, sample = null, baseSampling = null } = {}) {
   const [a, b] = Array.isArray(w) ? w : ["EARLIEST", "LATEST"];
+  // 0.1.8 (design 8.2): a sampled baseline is rebuilt from the same blocks and recorded as such
+  const bs = baseSampling && !cold && Array.isArray(baseSampling.blocks) && baseSampling.blocks.length
+    ? ` --baseline-window "${baseSampling.blocks.map(([x, y]) => `${x},${y}`).join(";")}" --baseline-sampled "${sampledArg(baseSampling)}"` : "";
   const t = target && target.length ? target.map((x) => ` --target-ip ${x}`).join("") : "";
   const head = "# on a machine permitted to export this data from Splunk (it stays under your organisation's control)";
   if (sample && sample.blocks?.length) {
     // the blocks are fetched one by one; the run keeps the rows whose time is in a block
     return [head, ...sample.blocks.map(([x, y], i) => `python -m webprint.ir fetch --url https://SPLUNKD_HOST:8089 --earliest ${x} --latest ${y} --out live/block${i + 1}`),
-      `python -m webprint.ir run --config config.json --baseline baseline/*.wpir.csv* --live live/*/*.wpir.csv* --live-window "${sample.blocks.map(([x, y]) => `${x},${y}`).join(";")}" --live-budget-rows ${sample.budgetRows} --report report.json`].join("\n");
+      `python -m webprint.ir run --config config.json --baseline baseline/*.wpir.csv*${bs} --live live/*/*.wpir.csv* --live-window "${sample.blocks.map(([x, y]) => `${x},${y}`).join(";")}" --live-budget-rows ${sample.budgetRows} --report report.json`].join("\n");
   }
   return [
     head,
     `python -m webprint.ir fetch --url https://SPLUNKD_HOST:8089 --earliest ${a} --latest ${b} --out live${t}`,
     cold ? `python -m webprint.ir run --no-baseline --config config.json --live live/*.wpir.csv* --live-window ${a},${b}${t} --report report.json`
-      : `python -m webprint.ir run --config config.json --baseline baseline/*.wpir.csv* --live live/*.wpir.csv* --live-window ${a},${b}${t} --report report.json`,
+      : `python -m webprint.ir run --config config.json --baseline baseline/*.wpir.csv*${bs} --live live/*.wpir.csv* --live-window ${a},${b}${t} --report report.json`,
   ].join("\n");
 }
 
@@ -107,7 +110,7 @@ export function samplingText(sm) {
  * the error's detail: est/estBytes, budget, verdict, overLimit, limitRows, liveRows/rows, fits),
  * plan, window, target (CIDRs, only for the CLI text)}
  */
-export function MemoryGuard({ g, onShorten, onTarget, onOverride, onClose, onSplit = null, onSample = null, onDetailOff = null, returnTo = null }) {
+export function MemoryGuard({ g, onShorten, onTarget, onOverride, onClose, onSplit = null, onSample = null, onDetailOff = null, returnTo = null, baseSampling = null }) {
   const [typed, setTyped] = useState("");
   const [copied, setCopied] = useState(false);
   const [dl, setDl] = useState(false);
@@ -149,7 +152,7 @@ export function MemoryGuard({ g, onShorten, onTarget, onOverride, onClose, onSpl
     : over ? `This window holds about ${fmtNum(rows)} rows, more than the ${fmtNum(m.limitRows)} one Analyse in a browser tab supports (about ${estGB} of memory, ${budgetGB} available). Nothing was fetched.`
       : `This window needs about ${estGB} of memory, more than the ${budgetGB} this tab can use (${fmtNum(rows)} rows). Nothing was fetched.`;
   const copy = async () => {
-    try { await navigator.clipboard.writeText(cliText(g.window, { target: g.target, cold: g.kind === "cold" })); setCopied(true); } catch { setCopied(false); }
+    try { await navigator.clipboard.writeText(cliText(g.window, { target: g.target, cold: g.kind === "cold", baseSampling })); setCopied(true); } catch { setCopied(false); }
   };
   return (
     <div class="wp-memguard" ref={root} role="region" aria-labelledby="wp-memguard-h" aria-describedby="wp-memguard-why" data-testid="mem-guard"
@@ -176,7 +179,7 @@ export function MemoryGuard({ g, onShorten, onTarget, onOverride, onClose, onSpl
           The report says it was sampled (a banner, and <span class="wp-mono">report.sampling</span>); sessions outside the blocks are not analysed. The CLI gives the same report with <span class="wp-mono">--live-window "a,b;c,d" --live-budget-rows {smp.budgetRows}</span>.{" "}
           <button class="wp-btn sm" type="button" data-testid="mem-sample" onClick={() => onSample(smp)}>Analyse a sample</button></li>}
         <li data-testid="mem-opt-cli"><b>Run it in the CLI</b> on a machine with more memory (the same report, byte for byte):
-          <pre class="wp-pre" data-testid="mem-cli">{cliText(g.window, { target: g.target, cold: g.kind === "cold" })}</pre>
+          <pre class="wp-pre" data-testid="mem-cli">{cliText(g.window, { target: g.target, cold: g.kind === "cold", baseSampling })}</pre>
           <button class="wp-btn sm" type="button" onClick={copy}>{copied ? "Copied" : "Copy"}</button></li>
         <li data-testid="mem-opt-override"><b>Run anyway.</b> Earlier runs are released (moved to this browser's storage when it has room) and the watchdog still stops the run before the tab would crash.{" "}
           <label class="wp-field">Type "{CONFIRM}" to confirm<input value={typed} data-testid="mem-confirm" autocomplete="off" spellcheck={false} onInput={(e) => setTyped(e.currentTarget.value)} /></label>{" "}

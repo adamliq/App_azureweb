@@ -562,7 +562,10 @@ export class EngineSession {
         const next = await source.replan(e.plan, { k: e.k, kx: e.kx, signal });
         if (next.refused) {
           const r = next.refused;
-          throw Object.assign(new MemoryGuardError(`The records per event turned out to be ${e.k} (probe: ${from}). Re-planned: ${r.text}`, { code: "k_underestimated", stage: "plan", kind: "baseline" }), { facts: r.facts || null });
+          const err = Object.assign(new MemoryGuardError(`The records per event turned out to be ${e.k} (probe: ${from}). Re-planned: ${r.text}`, { code: "k_underestimated", stage: "plan", kind: "baseline" }), { facts: r.facts || null });
+          // the refusal card reads the facts from the detail (worker/host.js forwards it)
+          err.detail.facts = r.facts || null;
+          throw err;
         }
         step({ warn: { code: "k_replanned", text: `the records per event were about ${e.k}, not ${from}; the plan was redone within the budget` }, quiet: true });
         plan = next;
@@ -1083,7 +1086,9 @@ export function engineMethods() {
   const runOutcome = (out, tr) => (out ? { sessions: out.sessions ?? null, anomalies: out.anomalies ?? null, flagged: tr.counts.flagged ?? null,
     patterns: tr.counts.patterns ?? null, campaigns: tr.counts.campaigns ?? null, classified: tr.counts.classified ?? null,
     runId: out.runId ?? null, baseline: out.target ? out.target.baseline || "used" : null } : null);
-  const baseOutcome = (out) => (out ? { version: out.version ?? null, sessions: out.rows ?? null, added: out.added ?? null, name: out.name ?? null } : null);
+  // 0.1.8: a sampled build's fraction (basis points) and a k re-plan, for the job panel's done line
+  const baseOutcome = (out) => (out ? { version: out.version ?? null, sessions: out.rows ?? null, added: out.added ?? null, name: out.name ?? null,
+    ...(out.sampling?.fraction_bp ? { sampledBp: out.sampling.fraction_bp } : {}), ...(out.replanned ? { replanned: true } : {}) } : null);
   // the Splunk source of this engine (one per init; it remembers the export → jobs fallback)
   const source = (host) => {
     if (host.wpSourceFor !== host.args) { host.wpSource = splunkSource(host.args); host.wpSourceFor = host.args; }
@@ -1325,7 +1330,8 @@ export function engineMethods() {
       return tracked(host, x, "planIr", p, {}, (tr) => {
         tr.stage("plan", { total: req.target && req.extras ? 3 : 2, unit: "searches" });
         return src.plan(req, { signal: x.signal, onSearch: () => tr.add(1).pulse() });
-      }, (out) => (out ? { slices: out.slices?.length ?? null, estRows: out.estRows ?? null, sampled: !!out.sampled } : null));
+      }, (out) => (out ? { slices: out.slices?.length ?? null, estRows: out.estRows ?? null, sampled: !!out.sampled, ...(out.refused ? { refused: true } : {}),
+        ...(out.sampling?.fraction_bp ? { sampledBp: out.sampling.fraction_bp } : {}) } : null));
     },
     // the bundled CISA rule tables and the ones the config enables (settings view); describe:
     // display fields of hit ids ({ids, source}) -> [{id, list, category, confidence, value, ...}]

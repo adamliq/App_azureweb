@@ -1,5 +1,21 @@
 // The only place the app creates an object URL: a download of bytes the user asked to save.
 // The URL is never passed to a Worker, import() or a script element (check_package enforces it).
+/**
+ * The file name of an export (0.1.8 design 8.2, R27): every download goes through here. A CSV or
+ * PNG of a run scored against a sampled baseline gets ".sampled-2.0pct" before its extension (the
+ * CSV schema stays as it is); JSON, JSONL, KQL and state archives carry the fraction inside.
+ *   sampling: the run's report.sampling ({baseline, live}), a bare sampling block, or null
+ */
+export function exportName(name, sampling = null) {
+  const s = sampling && typeof sampling === "object" ? (Number.isFinite(Number(sampling.fraction_bp)) ? sampling : sampling.baseline) : null;
+  const bp = Math.floor(Number(s?.fraction_bp));
+  const m = /\.(csv|png)(\.gz)?$/i.exec(String(name));
+  if (!m || !(bp > 0)) return name;
+  const pct = `${Math.floor(bp / 100)}.${Math.floor((bp % 100) / 10)}pct`;
+  if (String(name).includes(`.sampled-${pct}.`)) return name;
+  return `${String(name).slice(0, m.index)}.sampled-${pct}${String(name).slice(m.index)}`;
+}
+
 export function download(name, data, mime = "application/octet-stream") {
   const blob = data instanceof Blob ? data : new Blob([data], { type: mime });
   const a = document.createElement("a");

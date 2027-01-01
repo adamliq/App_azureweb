@@ -68,6 +68,20 @@ const KREPLAN = BB.k_replan, KREPLAN_BEFORE = BB.k_replan_before, KREPLAN_MIN_ES
  * every warning text that may carry Splunk text goes through scrubText; `finally` deletes every
  * job of the build still alive (10 s cap).
  */
+/** progress sub.plan (design 7): numbers and fixed words only, from an allowlist of the plan's
+ * fields (never the target, the search text, a user or a role name) */
+export function planSub(plan) {
+  const q = plan?.quota || null;
+  const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : null);
+  const QS = new Set(["roles", "admin_default", "user_default"]);
+  const sp = plan?.sampling || null;
+  return {
+    quota: q ? { diskMB: num(q.diskMB), jobs: num(q.jobs), source: QS.has(q.source) ? q.source : null, concurrency: num(q.concurrency ?? plan.concurrency) } : null,
+    totalRows: num(plan?.totalRows), fractionBp: sp ? num(sp.fraction_bp) : null, tileS: sp ? num(sp.tile_s) : null,
+    strata: sp && Array.isArray(sp.strata) ? [num(sp.strata[0]), num(sp.strata[1])] : null,
+  };
+}
+
 export async function collect(source, plan, { purpose, signal, progress = () => {}, concurrency = 2, preflight = null, watchdog = null,
   onText = null, holdBytes = HOLD_BYTES, ...opts } = {}) {
   const { replan: _replan, ...runOpts } = opts;
@@ -137,6 +151,12 @@ export async function collect(source, plan, { purpose, signal, progress = () => 
     rate = rate === null ? r : rate + a * (r - rate);
     lastT = now; lastRows = liveRows;
   };
+  // the wait in force (a cool-down, a queue): {code, s left} while it lasts, else null
+  const waitNow = () => {
+    if (!lastWait) return null;
+    const left = lastWait.until - Date.now();
+    return left > 0 ? { code: lastWait.code, s: Math.max(0, Math.ceil(Math.min(lastWait.s * 1000, left) / 1000)) } : null;
+  };
   const fetchSub = () => {
     speed();
     let running = 0, queued = 0, paging = 0;
@@ -145,10 +165,10 @@ export async function collect(source, plan, { purpose, signal, progress = () => 
     const etaS = (done >= 2 || Date.now() - t0 >= 20000) && rate > 0 && rem !== null ? Math.round(rem / rate) : null;
     return { slice: [done, total], rows: liveRows, rowsEst: rowsEst !== null ? Math.round(rowsEst) : null, bytes: liveBytes, etaS,
       rate: rate === null ? null : Math.round(rate), jobs: { running, queued, paging, limit: adaptive ? adaptive.limit() : C },
-      retries: (source.client?.retryCount || 0) + retries, waits: lastWait, finalized, truncated, requeued, k: Number(plan.rowsPerEvent) || 1 };
+      retries: (source.client?.retryCount || 0) + retries, waits: waitNow(), finalized, truncated, requeued, k: Number(plan.rowsPerEvent) || 1 };
   };
   const sub = () => ({ slices: [done, total], bytes: liveBytes, ...(pages ? { pages } : {}), ...(source.mode ? { mode: source.mode } : {}), fetch: fetchSub() });
-  progress({ stage: "fetch", unit: "rows", done: 0, ...(Number.isFinite(est) && est > 0 ? { total: est, totalKind: "estimate" } : {}), sub: sub(),
+  progress({ stage: "fetch", unit: "rows", done: 0, ...(Number.isFinite(est) && est > 0 ? { total: est, totalKind: "estimate" } : {}), sub: { ...sub(), plan: planSub(plan) },
     detail: `${total} slice${total === 1 ? "" : "s"}` });
   if (plan.sampled) {
     const sp = plan.sampling;
@@ -184,7 +204,7 @@ export async function collect(source, plan, { purpose, signal, progress = () => 
   source.onWarn = (m) => progress({ stage: "fetch", quiet: true, sub: sub(), warn: { code: "fallback", text: scrubText(m) } });
   if (client) {
     client.onWait = (w) => {
-      lastWait = { code: String(w.code), s: Number(w.s) || 0 };
+      lastWait = { code: String(w.code), s: Number(w.s) || 0, until: Date.now() + Math.max(2, Number(w.s) || 0) * 1000 };
       // a busy search head or a long queue: one search fewer for a minute
       if (adaptive && (w.code === "http_429" || w.code === "http_503" || (w.code === "queued" && w.s > JOBS.QUEUE_SLOW_S))) adaptive.down();
       progress({ stage: "fetch", quiet: true, sub: sub() });

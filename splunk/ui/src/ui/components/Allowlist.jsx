@@ -7,7 +7,7 @@ import { useContext, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { Ctx } from "../app.jsx";
 import { Card, useAsync } from "./basic.jsx";
 import { fmtNum, DASH } from "../format.js";
-import { download, copyText } from "../download.js";
+import { download, exportName, copyText } from "../download.js";
 import { focusablesOf, trapNext } from "./IpTimelapse.jsx";
 import { MESSAGES, MAX_BYTES, REASON_MAX, display, expiresEpoch } from "../../engine/allowlist.js";
 import { checkItem, conflictText, widerNet, CONFLICT_LABEL, Matcher } from "../model/allowlist.js";
@@ -417,7 +417,7 @@ export function AllowlistCard() {
   const exp = async (fmt, copy = false) => {
     try {
       const f = await api.call("allowlistExport", { format: fmt });
-      if (copy) { const ok = await copyText(f.text); toast(ok ? "Copied the allow-list" : "Copy failed", ok ? "info" : "warn"); } else download(f.name, f.text, f.mime);
+      if (copy) { const ok = await copyText(f.text); toast(ok ? "Copied the allow-list" : "Copy failed", ok ? "info" : "warn"); } else download(exportName(f.name), f.text, f.mime);
     } catch (e) { toast(e.message, "error"); }
   };
   const pick = async (e) => {

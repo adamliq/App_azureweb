@@ -13,7 +13,7 @@ import { Card, Seg, Empty, forcedColors, reducedMotion } from "../components/bas
 import { VirtualTable } from "../components/VirtualTable.jsx";
 import { Chart, themeVars, graphTimeOption } from "../charts.jsx";
 import { fmtNum } from "../format.js";
-import { download } from "../download.js";
+import { download, exportName } from "../download.js";
 import { investigateQuery } from "../model/lookup.js";
 import { VIEW_CAPS, csvCell, clampNodes } from "../model/report.js";
 import { strictIp } from "../model/timeline.js";
@@ -556,7 +556,7 @@ export function GraphView() {
     const cols = tableTab === "nodes" ? NODE_COLS : LINK_COLS, rows = tableTab === "nodes" ? nodeTable : linkTable;
     const text = [cols.map(([, h]) => csvCell(h)).join(","), ...(rows || []).map((r) => cols.map(([k]) => csvCell(r[k])).join(","))].join("\r\n");
     const safe = String(run?.runId || "run").replace(/[^A-Za-z0-9._-]/g, "") || "run";
-    download(`${safe}.graph-${tableTab}.csv`, `${text}\r\n`, "text/csv");
+    download(exportName(`${safe}.graph-${tableTab}.csv`, run?.sampling), `${text}\r\n`, "text/csv");
   };
 
   const png = async () => {
@@ -568,7 +568,7 @@ export function GraphView() {
       const caption = `webprint \u00b7 ${run?.label || run?.runId || "run"} \u00b7 ${status} \u00b7 exported ${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC`;
       const { blob, width, height } = await graphImage(sigma.current, optsRef.current, { long, bg: t.surface || (t.dark ? "#191919" : "#ffffff"), text: t.text2 || "#555", caption });
       const safe = String(run?.runId || "run").replace(/[^A-Za-z0-9._-]/g, "") || "run";
-      download(`${safe}.graph-${width}x${height}.png`, blob, "image/png");
+      download(exportName(`${safe}.graph-${width}x${height}.png`, run?.sampling), blob, "image/png");
       toast(`Graph image saved (${fmtNum(width)} \u00d7 ${fmtNum(height)} px)`);
     } catch (e) { toast(`Graph image: ${e.message || e}`, "error"); } finally { setImgBusy(false); }
   };
