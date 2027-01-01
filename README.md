@@ -1054,6 +1054,10 @@ webprint allowlist check FILE... [--config C] [--window-end T] | export FILE... 
 webprint ips       --report FILE [--high-fidelity] [--format table|csv|txt|lookup|json] [--out F]
                    [--threat-ips F] [--allowlisted hide|show] [--allowlist F] [--ip IP --ai-fidelity]
                                                               Threat IPs, High fidelity, AI fidelity
+webprint kql       --report FILE [--what hifi,threats,workers,names|all] [--tables web,agw,afd,
+                   apim,app,host,identity,kv,aks,dns,smb|all] [--lookback run|7d|14d|30d]
+                   [--max-ips 500] [--threat-ips F] [--allowlist F] [--out F]
+                                                              KQL hunting queries (Sentinel)
 ```
 
 Commands that read logs also take:
@@ -1084,6 +1088,18 @@ Commands that read logs also take:
 
 Other commands and options:
 
+* `webprint kql --report live.report.json --out live.webprint.kql` (or `detect ... --kql F`)
+  writes self-contained hunting queries for Microsoft Sentinel / Log Analytics: the
+  High-fidelity IPs, the Threat IPs with an attack tier of medium or above (their detections
+  as catalogue ids in a comment), the shown ARTEX-style worker IDs and self-naming tokens, and
+  generic worker and name hunts, per Azure table (Application Gateway, Front Door, API
+  Management, App Service, Defender, Entra audit, Key Vault, AKS audit, DNS, SMB share
+  events). Only validated addresses, IDs and tokens enter a query; CISA-authorised,
+  allow-listed and authorised-tester addresses never do. The queries only read; the analysis
+  stays in Splunk. The worker and name hunts follow Renzon Cruz, "ARTEX workers leave their ID
+  on your machines" (24 Dec 2026) and "ARTEX leaves its name in your logs" (25 Dec 2026), and
+  Wiz, "Inside Agentic Offensive Frameworks: Intent IDs" (25 Nov 2026); the queries are
+  webprint's own.
 * `webprint patterns explain --report live.report.json --session ID` shows every pattern's score
   for one session, with the evidence for and against it.
 * `webprint patterns show --state state --campaigns` shows the campaigns and their kill chains.

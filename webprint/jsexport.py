@@ -21,7 +21,8 @@ from .config import Config, EXEC_FIELDS
 
 FILES = ("config.json", "tables.json", "library.json", "catalogue.json", "vectors.json",
          "classify_vectors.json", "xmetric_vectors.json", "classify_rules.json",
-         "react_vectors.json", "hifi_vectors.json", "marks_vectors.json")
+         "react_vectors.json", "hifi_vectors.json", "marks_vectors.json",
+         "kql_vectors.json")
 _COMPACT = ("xmetric_vectors.json", "react_vectors.json", "hifi_vectors.json")
 
 
@@ -54,7 +55,14 @@ def tables() -> dict:
     from .aggregate import _IV_EDGES
     return {"log1p_qn": log1p, "iv_edges": [float.hex(x) for x in _IV_EDGES],
             "assets": assets_constants(), "context": context_constants(),
-            "traffic": traffic_constants(), "marks": _marks_constants()}
+            "traffic": traffic_constants(), "marks": _marks_constants(),
+            "kql": _kql_constants()}
+
+
+def _kql_constants() -> dict:
+    """KQL export templates and validator sources (design 0.1.7 section 8; kql.constants)."""
+    from . import kql
+    return kql.constants()
 
 
 def _marks_constants() -> dict:
@@ -417,6 +425,8 @@ def write(out: Path) -> list[Path]:
     docs["hifi_vectors.json"] = hifi_vectors()
     from . import artex
     docs["marks_vectors.json"] = artex.vectors()
+    from . import kql
+    docs["kql_vectors.json"] = kql.vectors()
     paths = []
     for name in FILES:
         p = out / name

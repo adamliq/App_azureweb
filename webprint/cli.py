@@ -241,6 +241,9 @@ def build_parser() -> argparse.ArgumentParser:
                         "seen-before or novelty; config from --config; never with --state")
     p.add_argument("--hifi", action="store_true",
                    help="embed the High-fidelity Threat IPs (report.hifi, DESIGN.md section 30)")
+    p.add_argument("--kql", metavar="FILE",
+                   help="also write KQL hunting queries for Microsoft Sentinel / Log Analytics "
+                        "(every section and table; see 'webprint kql')")
     p.add_argument("--ai-reaction-mode", choices=("raise", "strict", "off"),
                    help="the effect of the reaction to failures (pause, rephrase, follow) on "
                         "'AI assistance suspected': raise (default) gives low from the "
@@ -388,6 +391,39 @@ def build_parser() -> argparse.ArgumentParser:
                         "the missing data, the ceiling and what would raise it")
     p.add_argument("--limit", type=int, default=50, help="table rows (default 50)")
     p.add_argument("--config", help="a config JSON (trusted proxies, allow_cidrs, hifi_*)")
+
+    p = sub.add_parser(
+        "kql", help="KQL hunting queries of a report for Microsoft Sentinel / Log Analytics",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description="Hunting queries for Microsoft Sentinel / Log Analytics from a report: the "
+                    "High-fidelity\nIPs, the Threat IPs with an attack tier of medium or above "
+                    "(their detections as\ncatalogue ids), the shown worker IDs and self-naming "
+                    "tokens, and generic worker and\nname hunts. Only validated addresses, "
+                    "IDs and tokens enter a query; addresses that\nare CISA-authorised, "
+                    "allow-listed or an authorised tester never do. The queries read\ndata and "
+                    "change nothing; the analysis stays in Splunk.",
+        epilog="examples:\n"
+               "  webprint kql --report live.report.json --out live.webprint.kql\n"
+               "  webprint kql --report live.report.json --what hifi,threats --tables web\n"
+               "  webprint kql --report live.report.json --what workers,names --tables "
+               "host,identity --lookback 30d")
+    p.add_argument("--report", required=True, help="the report JSON (gzip allowed)")
+    p.add_argument("--what", default="all",
+                   help="comma list of hifi, threats, workers, names or all (default all)")
+    p.add_argument("--tables", default="all",
+                   help="comma list of web, agw, afd, apim, app, host, identity, kv, aks, dns, "
+                        "smb or all (default all)")
+    p.add_argument("--lookback", choices=("run", "7d", "14d", "30d"), default="run",
+                   help="run (default): the run window plus and minus a day; 7d/14d/30d: the "
+                        "days before the run's end")
+    p.add_argument("--max-ips", type=int, default=500,
+                   help="addresses per IP list (default 500)")
+    p.add_argument("--threat-ips", metavar="FILE",
+                   help="the effective threat list (one address or CIDR a line), for the "
+                        "High-fidelity listing family")
+    p.add_argument("--allowlist", action="append", default=[], metavar="FILE",
+                   help="re-apply these allow-list files to the report first")
+    p.add_argument("--out", help="write the queries to this file (default stdout)")
 
     p = sub.add_parser("bench", help="measure the pipeline (section 2.8)")
     p.add_argument("--records", type=int, default=1_000_000)
@@ -790,6 +826,9 @@ def cmd_detect(args) -> int:
     if prog:
         prog.finish(outcome={"sessions": report.get("sessions"), "anomalies": len(report["anomalies"]),
                              "baseline": (report.get("target") or {}).get("baseline")})
+    if getattr(args, "kql", None):
+        _write_kql(report, args.kql, {"run": _run_id(args.report) if args.report else
+                                      _run_id(args.kql), "threat_ips": effective or None})
     if args.report:
         # streamed item by item: the same bytes as json.dumps(indent=1, sort_keys=True), without
         # two whole-report copies (text and its UTF-8) in memory
@@ -1426,6 +1465,56 @@ def cmd_ips(args) -> int:
     return EXIT_OK
 
 
+def _read_report(path: str) -> dict:
+    import gzip
+    try:
+        raw = Path(path).read_bytes()
+        if raw[:2] == b"\x1f\x8b":
+            raw = gzip.decompress(raw)
+        report = json.loads(raw.decode("utf-8"))
+    except (OSError, ValueError) as e:
+        raise UsageError(f"--report {path}: {e}") from None
+    if not isinstance(report, dict) or not isinstance(report.get("anomalies"), list):
+        raise UsageError(f"--report {path}: not a webprint report")
+    return report
+
+
+def _run_id(path) -> str:
+    return Path(path).name.split(".", 1)[0] if path else "webprint"
+
+
+def _write_kql(report: dict, out: str, opts: dict) -> int:
+    from . import kql
+    text, counts = kql.build(report, opts)
+    if out:
+        with open(out, "w", encoding="utf-8", newline="") as fp:
+            fp.write(text)
+        print(f"KQL file with {counts['queries']} queries written to {out}", file=sys.stderr)
+    else:
+        sys.stdout.write(text)
+    return counts["queries"]
+
+
+def cmd_kql(args) -> int:
+    """webprint kql: KQL hunting queries of a report (design 0.1.7 section 8)."""
+    from . import allowlist as AL
+    from . import kql
+    report = _read_report(args.report)
+    threat = _lines(args.threat_ips) if args.threat_ips else None
+    if args.allowlist:
+        AL.apply(report, allowlist_from_args(args.allowlist), threat_ips=threat)
+    if args.max_ips < 1:
+        raise UsageError("--max-ips must be 1 or more")
+    try:
+        opts = {"what": kql.parse_what(args.what), "tables": kql.parse_tables(args.tables),
+                "lookback": args.lookback, "max_ips": args.max_ips,
+                "run": _run_id(args.report), "threat_ips": threat}
+    except ValueError as e:
+        raise UsageError(str(e)) from None
+    _write_kql(report, args.out, opts)
+    return EXIT_OK
+
+
 def _iso_end(report: dict) -> str:
     w = report.get("window") if isinstance(report.get("window"), dict) else {}
     end = w.get("end")
@@ -1498,7 +1587,7 @@ COMMANDS = {"synth": cmd_synth, "eval-dataset": cmd_eval_dataset, "consume": cmd
             "baseline": cmd_baseline, "tune": cmd_tune, "detect": cmd_detect, "show": cmd_show,
             "export": cmd_export, "graph": cmd_graph, "catalogue": cmd_catalogue,
             "patterns": cmd_patterns, "bench": cmd_bench, "allowlist": cmd_allowlist,
-            "ips": cmd_ips}
+            "ips": cmd_ips, "kql": cmd_kql}
 
 
 def main(argv: list[str] | None = None) -> int:

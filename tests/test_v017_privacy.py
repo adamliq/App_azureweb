@@ -5,8 +5,8 @@ that must never leave the parser: a password= value and an ordinary query value,
 and other header values, the App Service Cookie column, AGW DetailedData / details.data /
 Message, a Defender command line, an Entra key hint, an AKS requestObject and a DNS answer.
 No canary may appear in the report JSON, the spill files, the baseline state, the Event Hub
-sink output, the IR run report, the analyst prompt and prompt export, or the eval-dataset JSON.
-(The KQL file joins the sweep in stage D.) Every value is synthetic.
+sink output, the IR run report, the analyst prompt and prompt export, the eval-dataset JSON, or
+the KQL hunting file (stage D). Every value is synthetic.
 """
 from __future__ import annotations
 
@@ -193,3 +193,16 @@ def test_eval_dataset_json_is_clean(flow):
     assert res["artex"]["workers"]["shown"] >= 1
     for tok in ("i314", "artex_", "artx_", "web01", "<user>"):
         assert tok not in text, tok
+
+
+def test_kql_file_is_clean(flow, tmp_path):
+    """Review R7: the KQL hunting file of the canary run (CLI and the pure export)."""
+    from webprint import kql
+    from webprint.cli import main
+    out = tmp_path / "r.webprint.kql"
+    rep = flow["dir"] / "r.json"
+    assert main(["kql", "--report", str(rep), "--out", str(out)]) == 0
+    text = out.read_text()
+    _clean(text, "kql")
+    assert text == kql.export(json.loads(flow["report"]), {"run": "r"})
+    assert "i314" in text                         # the worker ID hunt ran on the same report

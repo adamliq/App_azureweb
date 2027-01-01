@@ -512,8 +512,10 @@ def test_extras_census_macro_counts_every_extra_category():
     assert d.startswith("tstats count where `webprint_base` (") and d.endswith(") by _time span=1h")
     assert '"' not in d
     inner = d[len("tstats count where `webprint_base` ("):-len(") by _time span=1h")]
+    # the marks-only sources (AKS audit, DNS) are off by default in the app (review R41)
     assert set(inner.split(" OR ")) == {f"TERM({n})" if "-" in n else n
-                                        for n in ir.EXTRA_CATEGORY_ALIASES}
+                                        for n, src in ir.EXTRA_CATEGORY_ALIASES.items()
+                                        if src not in ir.MARKS_ONLY_SOURCES}
 
 
 def test_targeted_search_texts():
