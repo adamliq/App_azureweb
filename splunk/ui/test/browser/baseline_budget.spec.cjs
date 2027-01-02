@@ -74,7 +74,7 @@ async function watchPanel(page, seen, until) {
       assert.doesNotMatch(t, IPV4, t);
       assert.doesNotMatch(t, IPV6, t);
       const c = await page.locator('[data-testid="job-counts"]').textContent().catch(() => "");
-      if (/^Slice \d+ of \d+ \u00b7 [\d,]+ (of about [\d,]+ )?rows \u00b7 [\d,]+ MB/.test(c || "")) seen.fetch++;
+      if (/^(Slice|Search) \d+ of \d+ \u00b7 [\d,]+ (of about [\d,]+ )?rows \u00b7 [\d,]+ MB/.test(c || "")) seen.fetch++;
       const r = await page.locator('[data-testid="job-rate"]').textContent().catch(() => "");
       if (/^about \d+ (s|min) left/.test(r || "") && /left$/.test(await page.locator('[data-testid="job-counts"]').getAttribute("title").catch(() => "") || "")) seen.eta++;
       const d = await page.locator('[data-testid="job-fetch"]').textContent().catch(() => "");
@@ -121,11 +121,10 @@ test("sampled baseline in the UI: plan, progress, badge on every view, exports, 
     const max = Number(/At most ([\d,]+)/.exec(hint)[1].replace(/,/g, ""));
     assert.ok(max >= 100000 && max % 100000 === 0, hint);
     assert.equal(await page.locator('[data-testid="row-budget-input"]').getAttribute("max"), String(max));
-    // review F3: the default shown is never above the maximum, and it is "raised" only when it can be
-    const def = Math.min(1000000, max);
-    assert.equal(await page.locator('[data-testid="row-budget-input"]').getAttribute("placeholder"), `${def.toLocaleString("en-US")} (default)`);
-    if (max <= 1000000) assert.ok(hint.includes(`Empty: ${def.toLocaleString("en-US")}, the most this tab holds.`) && !/raised/.test(hint), hint);
-    else assert.ok(/Empty: 1,000,000, raised when/.test(hint), hint);
+    // review F3: the default shown is never above the maximum; 0.1.9 (design 14, D6, D7): a
+    // baseline built in slices is exact up to the maximum, else sampled to min(max, 3,000,000)
+    assert.equal(await page.locator('[data-testid="row-budget-input"]').getAttribute("placeholder"), `${max.toLocaleString("en-US")} (default)`);
+    assert.ok(hint.startsWith(`At most ${max.toLocaleString("en-US")}: what this tab's memory holds when the baseline is built in slices. Empty: a window of up to ${max.toLocaleString("en-US")} records is used whole (exact); a larger one is sampled to about ${Math.min(max, 3000000).toLocaleString("en-US")} records`), hint);
     res.rowsMax = max;
     // a typed value above the maximum is clamped
     await page.fill('[data-testid="row-budget-input"]', String(max * 10));
@@ -150,7 +149,7 @@ test("sampled baseline in the UI: plan, progress, badge on every view, exports, 
     assert.ok(seen.fetch > 0, "the fetch line was shown");
     assert.match(seen.detail, /^\d+ searche?s? running \(limit \d; quota 3 searches, 100 MB\)/, seen.detail);
     res.etaSeen = seen.eta;
-    const slicesTotal = Math.max(...seen.texts.map((t) => Number((/Slice \d+ of (\d+)/.exec(t) || [])[1] || 0)));
+    const slicesTotal = Math.max(...seen.texts.map((t) => Number((/(?:Slice|Search) \d+ of (\d+) \u00b7/.exec(t) || [])[1] || 0)));
     res.slices = slicesTotal;
     if (res.panelS > 40 && slicesTotal >= 4) assert.ok(seen.eta > 0, "the ETA appears once two slices are done");
     assert.equal(mock.leftJobs().length, 0, "no job left in Splunk");

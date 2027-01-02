@@ -1217,7 +1217,8 @@ export class BaselineSink {
     this.progress?.({ quiet: true, sub: { build: { mode: "sliced", store: bd.store.kind, cells: [k + 1, bd.cells.length],
       cell: { i: k, s0: bd.cells[k].s0, s1: bd.cells[k].s1, sub: bd.cells[k].sub || null }, reused: st.reused, rebased: st.rebased,
       fetched: st.built, redone: st.corrupt, variants: st.fresh, sticky: bd.sticky.size, restarts: st.restarts,
-      cacheMB: Math.round(bd.store.bytesWritten / 2 ** 20), phase: "cells" } } });
+      cacheMB: Math.round(bd.store.bytesWritten / 2 ** 20), carry: { rows: st.lastCarryRows ?? 0 },
+      keptH: bd.store.kind === "opfs" && Number.isFinite(bd.store.ttlS) ? Math.round(bd.store.ttlS / 3600) : null, cellS: CELL_S, phase: "cells" } } });
   }
   async slice(s) {
     this._one();

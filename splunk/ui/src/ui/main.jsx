@@ -8,7 +8,7 @@ import { render } from "preact";
 import css from "./style.css";
 import { App } from "./app.jsx";
 import { splunkEnv } from "./env.js";
-import { marksSourcesOn } from "./prefs.js";
+import { marksSourcesOn, blCacheTtlH } from "./prefs.js";
 import { Api } from "./model/api.js";
 import { runDemo } from "./demo.js";
 import { EngineClient, urlOptions } from "../app/engine-client.js";
@@ -40,7 +40,7 @@ export async function startEngine(env, { timeoutMs = 8000 } = {}) {
   const marks = marksSourcesOn();
   const init = await engine.init({
     user: env.user, source: env.source, rung, pool: typeof o.pool === "number" ? o.pool : undefined, storage: o.storage || "auto",
-    mem: { heapLimit, budgetGB }, marks,
+    mem: { heapLimit, budgetGB }, marks, cacheTtlH: blCacheTtlH(),
     splunk: env.inSplunk ? { root: env.root, locale: env.locale, app: env.app, splunkdPath: env.splunkdPath, csrf: env.csrf } : null,
   });
   return { engine, init };

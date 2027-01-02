@@ -195,8 +195,11 @@ export class EngineHost {
       const cells = j.steps.filter((x) => x.name.startsWith("cell:"));
       const name = j.args?.name ?? null;
       const free = name ? await lockFree(lockName(this.udir, name)) : true;
+      const here = !!(name && this.wpBuilding?.has(name));
+      const num = (v) => (Number.isFinite(Number(v)) && v !== null ? Number(v) : null);
       out.push({ id: j.id, status: j.status, name, created: j.created, updated: j.updated, cells: [cells.filter((x) => x.done).length, cells.length],
-        error: j.error ? { name: j.error.name } : null, busy: !free || this.jobsRunning.has(j.id) });
+        window: num(j.args?.earliest) !== null && num(j.args?.latest) !== null ? [num(j.args.earliest), num(j.args.latest)] : null,
+        error: j.error ? { name: j.error.name } : null, here, busy: !here && (!free || this.jobsRunning.has(j.id)) });
     }
     return out;
   }

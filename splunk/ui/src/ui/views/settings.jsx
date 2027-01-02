@@ -12,7 +12,8 @@ import { CisaRulesCard } from "../components/CisaRules.jsx";
 import { ContextSettingsCard } from "../components/ContextSettings.jsx";
 import { AllowlistCard } from "../components/Allowlist.jsx";
 import { kqlDefaults, setKqlDefaults } from "../components/KqlExport.jsx";
-import { marksSourcesOn, setMarksSourcesOn, sampleMinPct, setSampleMinPct, checkSampleMin, SAMPLE_MIN_RANGE } from "../prefs.js";
+import { marksSourcesOn, setMarksSourcesOn, sampleMinPct, setSampleMinPct, checkSampleMin, SAMPLE_MIN_RANGE, blCacheTtlH, setBlCacheTtlH, BL_TTL_RANGE } from "../prefs.js";
+import { cacheStorageLine, checkTtlH } from "../model/sliced.js";
 import { KQL_TABLES, KQL_LOOKBACKS, KQL_NOTE, ARTEX_NOTE, TRAFFIC_NOTE, SOURCE_NOTE } from "../labels.js";
 
 /** The read-only threshold groups of 0.1.7 (traffic features, payload structure, ARTEX marks) */
@@ -223,6 +224,45 @@ export function SampleMin() {
   </div>;
 }
 
+/**
+ * 0.1.9 (design 11, 14): the stored baseline slices. Their lifetime after their last use (0 keeps
+ * them only to resume a build; webprint:blCacheTtlH, a number), Clear all, and the storage line.
+ * The slices hold the window's addresses: they live in OPFS only and expire on their own.
+ */
+export function SliceCacheSettings() {
+  const { api, toast } = useContext(Ctx);
+  const [v, setV] = useState(() => String(blCacheTtlH()));
+  const [bad, setBad] = useState(false);
+  const [tick, setTick] = useState(0);
+  const bc = useAsync(() => (api.has("baselineCache") ? api.call("baselineCache") : null), [tick]);
+  if (!api.has("baselineCache")) return <p class="wp-small wp-muted">Needs the browser engine.</p>;
+  const apply = async (x) => {
+    const n = checkTtlH(x);
+    setBad(n === null);
+    if (n === null) return;
+    const now = setBlCacheTtlH(n);
+    setV(String(now));
+    try {
+      if (api.has("setCacheTtl")) await api.call("setCacheTtl", { hours: now });
+      toast(now > 0 ? `Stored baseline slices are kept ${now} h after their last use` : "Stored baseline slices are kept only to resume a build", "info");
+    } catch (e) { toast(e.message, "error"); }
+    setTick((t) => t + 1);
+  };
+  const clearAll = () => api.call("clear", { scope: "blcache" }).then(() => { toast("Cleared all stored baseline slices", "info"); setTick((t) => t + 1); }, (e) => toast(e.message, "error"));
+  const line = cacheStorageLine(bc.data);
+  return <div data-testid="slice-cache">
+    <ErrorNote error={bc.error} />
+    <p class="wp-small" id="wp-bl-ttl-help">A baseline is built in 6-hour slices. Finished slices are kept in this browser's storage (OPFS), so a build stopped by a reload, a time-out or a network failure resumes, and the next day's build fetches only the new slices.
+      They hold the window's addresses: they are deleted on their own after this many hours without use, with the baseline, and by Clear.</p>
+    <div class="wp-row"><label class="wp-field">Stored baseline slices: keep for N hours after their last use (0 keeps them only to resume a build)
+      <input type="number" min={BL_TTL_RANGE[0]} max={BL_TTL_RANGE[1]} step="1" value={v} data-testid="bl-cache-ttl" aria-describedby="wp-bl-ttl-help"
+        aria-invalid={bad ? "true" : undefined} onInput={(e) => setV(e.currentTarget.value)} onChange={(e) => apply(e.currentTarget.value)} /></label></div>
+    {bad && <p class="wp-small wp-err" role="alert" data-testid="bl-cache-ttl-error">Enter whole hours from {BL_TTL_RANGE[0]} to {BL_TTL_RANGE[1]}.</p>}
+    {line && <p class="wp-small" data-testid="bl-cache-storage">{line}</p>}
+    <button class="wp-btn" type="button" data-testid="bl-cache-clear-all" disabled={!api.has("clear") || !(bc.data?.caches?.length > 0)} onClick={clearAll}>Clear all stored slices</button>
+  </div>;
+}
+
 function Config() {
   const { api, toast } = useContext(Ctx);
   const cfg = useAsync(() => (api.has("getConfig") ? api.call("getConfig") : null), []);
@@ -277,6 +317,9 @@ export function SettingsView() {
       <div style={{ gridColumn: "1 / -1", minWidth: 0 }}><AllowlistCard /></div>
       <Card title="Privacy" sub="Data stays in this browser profile, under your Splunk user. Browser storage is shared by everyone who uses this profile on this Splunk site.">
         <button class="wp-btn danger" type="button" disabled={!api.has("clear")} onClick={() => api.call("clear", { scope: "all" }).then(() => toast("Cleared this user's webprint data"), (e) => toast(e.message, "error"))}>Clear my data</button>
+      </Card>
+      <Card title="Stored baseline slices" sub="What this browser keeps of a baseline build, and for how long.">
+        <SliceCacheSettings />
       </Card>
       <Card title="Classification thresholds" sub="Execution-label thresholds of the open run (read-only; DESIGN.md 13.14 L).">
         <ClassifyConfig />

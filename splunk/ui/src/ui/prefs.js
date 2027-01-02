@@ -40,3 +40,19 @@ export function setSampleMinPct(v) {
   try { if (n === null || n === SAMPLE_MIN_DEFAULT) localStorage.removeItem(SAMPLE_MIN_KEY); else localStorage.setItem(SAMPLE_MIN_KEY, String(n)); } catch { /* storage blocked */ }
   return n ?? SAMPLE_MIN_DEFAULT;
 }
+
+// 0.1.9 (design 11, 12, 14): the lifetime of stored baseline slices in hours (0 .. 336), a number
+// only (webprint:blCacheTtlH); the slices themselves (which hold addresses) are only in OPFS
+const BL_TTL_KEY = "webprint:blCacheTtlH";
+export const BL_TTL_DEFAULT = 48;
+export const BL_TTL_RANGE = [0, 336];
+const okTtl = (v) => { if (v === null || v === undefined || v === "") return null; const n = Number(v); return Number.isInteger(n) && n >= BL_TTL_RANGE[0] && n <= BL_TTL_RANGE[1] ? n : null; };
+export function blCacheTtlH() {
+  try { return okTtl(localStorage.getItem(BL_TTL_KEY)) ?? BL_TTL_DEFAULT; } catch { return BL_TTL_DEFAULT; }
+}
+/** Store a lifetime (the default is not stored); → the value in force */
+export function setBlCacheTtlH(v) {
+  const n = okTtl(v);
+  try { if (n === null || n === BL_TTL_DEFAULT) localStorage.removeItem(BL_TTL_KEY); else localStorage.setItem(BL_TTL_KEY, String(n)); } catch { /* storage blocked */ }
+  return n ?? BL_TTL_DEFAULT;
+}

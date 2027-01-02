@@ -5,12 +5,14 @@ import { fmtNum, fmtBytes } from "./format.js";
 import { stageLabel } from "../engine/progress.js";
 import { buildSummaryExtra } from "./model/sampled.js";
 import { fmtBp } from "../engine/sampling.js";
+import { sinceText } from "./model/sliced.js";
+export { buildLine, buildDetail } from "./model/sliced.js";
 
 export const OP_LABEL = {
   buildBaseline: "Building baseline", detect: "Analysing", tune: "Tuning thresholds", embeddingMap: "Projecting sessions",
   graph: "Laying out graph", importFiles: "Importing files", importState: "Importing state", exportState: "Exporting state",
   exportRun: "Exporting run", bench: "Benchmarking the compute rungs", importReport: "Opening report", demo: "Running the demo",
-  ctxFetch: "Fetching Splunk context", ctxApply: "Applying Splunk context", planIr: "Estimating the window",
+  ctxFetch: "Fetching Splunk context", ctxApply: "Applying Splunk context", planIr: "Estimating the window", resume: "Resuming a build",
 };
 
 /** Page phases of a composite job (the demo flows). */
@@ -42,6 +44,8 @@ const DAY = 86400;
 export function windowText(w, nowS = Date.now() / 1000) {
   if (!Array.isArray(w) || w.length !== 2 || !w.every(Number.isFinite)) return "";
   const [a, b] = w, span = b - a;
+  // 0.1.9 (D8, R27): the default Build window starts at 00:00 UTC and ends within two hours of now
+  if (span > DAY && a % DAY === 0 && b % DAY !== 0 && nowS >= b && nowS - b < 7200) return sinceText(a);
   if (span > 0 && Math.abs(nowS - b) < 3600) {
     return span % DAY === 0 && span >= DAY ? `last ${span / DAY === 1 ? "24 h" : `${span / DAY} days`}` : `last ${Math.round(span / 3600)} h`;
   }
@@ -59,6 +63,7 @@ export function jobTitle(name, p = {}, { demo = false } = {}) {
   const tgt = Array.isArray(p.target) && p.target.length ? `${p.target[0]}${p.target.length > 1 ? `, +${p.target.length - 1}` : ""}` : null;
   if (demo && tgt) return `Demo: analysing ${tgt}${p.baseline === "none" ? " (no baseline)" : ""}`;
   if (name === "buildBaseline") return `${p.mode === "append" ? "Adding to" : "Building"} baseline "${p.baselineName || "baseline"}"`;
+  if (name === "resume" && p.baselineName) return `${p.load ? "Loading" : "Resuming"} baseline "${p.baselineName}"`;
   if (name === "detect") {
     if (tgt) return p.baseline === "none" ? `Analysing ${tgt} (no baseline)` : `Analysing ${tgt} against the baseline`;
     const w = windowText(p.window);
@@ -144,10 +149,11 @@ export const etaWords = (s) => (s < 60 ? `about ${Math.max(1, Math.round(s))} s 
  * The job panel's fetch line (0.1.8 design 7), from progress sub.fetch (numbers only):
  * "Slice 7 of 18 · 412,000 of about 1,046,000 rows · 236 MB · about 3 min left"
  */
-export function fetchLine(f) {
+export function fetchLine(f, { word = "Slice" } = {}) {
   if (!f || !Array.isArray(f.slice)) return "";
   const [i, n] = f.slice;
-  const parts = [`Slice ${fmtNum(i)} of ${fmtNum(n)}`];
+  // a baseline built in 6-hour slices (0.1.9) calls its searches "Search i of n": "Slice" is the cell
+  const parts = [`${word} ${fmtNum(i)} of ${fmtNum(n)}`];
   const rows = Number(f.rows) || 0;
   parts.push(Number(f.rowsEst) > 0 ? `${fmtNum(rows)} of about ${fmtNum(f.rowsEst)} rows` : `${fmtNum(rows)} rows`);
   parts.push(mb(f.bytes));
@@ -213,13 +219,15 @@ export function summaryText(job) {
     const code = job.error.detail?.code;
     const msg = String(job.error.message || "").replace(/\.\s*$/, "");
     if (code === "k_underestimated") return `Stopped${at ? ` during ${at}` : ""}: ${msg}. Nothing was saved.`;
+    // 0.1.9 (R29): after the fetch, before the merge: the slices stay stored
+    if (code === "mem_finalize") return `Stopped before merging the slices: ${msg}. The fetched slices stay stored; see the Baseline card.`;
     return code === "mem_watchdog" ? `Stopped before running out of memory${at ? ` during ${at}` : ""}: ${msg}. Nothing was saved.`
       : `Not started: ${msg}. Nothing was fetched.`;
   }
   if (st === "failed") return `Failed${at ? ` during ${at}` : ""}: ${job.error?.message || "error"}`;
   const o = job.outcome || {};
   const c = job.counts || {};
-  if (job.name === "buildBaseline" && o.version !== undefined && o.version !== null) {
+  if ((job.name === "buildBaseline" || job.name === "resume") && o.version !== undefined && o.version !== null) {
     return `Done in ${secsText(secs)} \u00b7 baseline "${o.name || "baseline"}" v${o.version} \u00b7 ${plural(o.sessions ?? 0, "session")}${o.added !== null && o.added !== undefined && job.params?.mode === "append" ? ` (+${fmtNum(o.added)})` : ""}${buildSummaryExtra(o, job.fetch)}`;
   }
   if (job.name === "detect" || o.runId) {

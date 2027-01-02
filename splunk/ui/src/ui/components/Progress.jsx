@@ -7,7 +7,7 @@
 import { useState } from "preact/hooks";
 import { fmtNum, fmtBytes, gbPair } from "../format.js";
 import { stageLabel } from "../../engine/progress.js";
-import { COUNT_LABEL, COMPUTE_STAGES, PHASE_LABEL, UNIT_LABEL, computeLine, countsLine, etaWords, fetchDetail, fetchLine, jobTitle, paramsLine, rateLine, splunkLine, stepOf } from "../jobs.js";
+import { COUNT_LABEL, COMPUTE_STAGES, PHASE_LABEL, UNIT_LABEL, buildDetail, buildLine, computeLine, countsLine, etaWords, fetchDetail, fetchLine, jobTitle, paramsLine, rateLine, splunkLine, stepOf } from "../jobs.js";
 
 export { OP_LABEL } from "../jobs.js";
 
@@ -71,8 +71,15 @@ export function Progress({ job, others = [], now = Date.now(), onCancel, onDismi
   const lastWarn = warns[warns.length - 1];
   const sub = cur?.sub || null;
   // 0.1.8 (design 7): a Splunk fetch shows slice i/n, rows, MB and the ETA (numbers only)
-  const fl = !terminal && cur?.id === "fetch" ? fetchLine(sub?.fetch) : "";
-  const flShort = fl ? fetchLine({ ...sub.fetch, etaS: null }) : "";
+  // 0.1.9 (design 13): a baseline built in slices adds its slice line (numbers only); the fetch
+  // line then counts searches
+  const bl = !terminal && sub?.build ? buildLine(sub.build) : "";
+  const bd = bl ? buildDetail(sub.build) : "";
+  const word = bl ? "Search" : "Slice";
+  // the line's place is kept for the whole of a Splunk baseline build (no layout shift)
+  const slicedJob = !terminal && (job.name === "buildBaseline" || job.name === "resume") && params?.source === "splunk" && params?.mode !== "append";
+  const fl = !terminal && cur?.id === "fetch" ? fetchLine(sub?.fetch, { word }) : "";
+  const flShort = fl ? fetchLine({ ...sub.fetch, etaS: null }, { word }) : "";
   const fd = fl ? fetchDetail(sub.fetch, sub.plan) : "";
   const rate = terminal ? "" : fl ? fetchRate(sub.fetch) : rateLine(cur);
   const showCompute = !!v?.compute && (cur ? COMPUTE_STAGES.has(cur.id) : false);
@@ -103,6 +110,7 @@ export function Progress({ job, others = [], now = Date.now(), onCancel, onDismi
         : <>
           <div class="ln tnum" data-testid="job-counts" title={fl || cur?.detail || undefined}>{flShort || countsLine(cur, counts)}</div>
           <div class="ln tnum wp-muted" data-testid="job-rate" style={{ visibility: rate ? "visible" : "hidden" }}>{rate || "\u00a0"}</div>
+          {(bl || slicedJob) && <div class="ln tnum" data-testid="build-cells" title={bl || undefined} style={{ visibility: bl ? "visible" : "hidden" }}>{bl || "\u00a0"}</div>}
         </>}
       <div class="ln wn" data-testid="job-warn" style={{ visibility: lastWarn ? "visible" : "hidden" }} title={lastWarn?.text || undefined}>
         {lastWarn ? `\u26a0 ${lastWarn.text || lastWarn.code}${warns.length > 1 ? ` (+${warns.length - 1})` : ""}` : "\u00a0"}</div>
@@ -119,6 +127,7 @@ export function Progress({ job, others = [], now = Date.now(), onCancel, onDismi
             </li>)) : <StageRows stages={stages} />}
         </ol>
         {fd && <div class="ln wp-small wrap" data-testid="job-fetch">{fd}</div>}
+        {bd && <div class="ln wp-small wrap" data-testid="build-cache">{bd}</div>}
         {sub && splunkLine(sub) && <div class="ln wp-small" data-testid="job-splunk" title={splunkLine(sub)}>{splunkLine(sub)}</div>}
         {sub?.mem && Number.isFinite(sub.mem.est) && Number.isFinite(sub.mem.budget) && <div class="ln wp-small" data-testid="job-mem">
           Memory (estimated) {gbPair(sub.mem.est, sub.mem.budget).join(" of ")}</div>}

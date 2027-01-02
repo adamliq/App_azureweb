@@ -10,8 +10,8 @@ import { Config, FIELD_TYPES } from "./config.js";
 import { RecordReader, Interner } from "./records.js";
 import { SLICE_CATEGORY, KEY as CISA_KEY, tables as cisaTables, matcherOfIds as cisaMatcherOfIds } from "./cisa.js";
 import { PlanBuilder } from "./plan.js";
-import { BaselineSink, cacheInputs, memoryStore, joinCarryS } from "./sliced.js";
-import { openStore, quotaGuard, CACHE_IDLE_TTL_H } from "./partials.js";
+import { BaselineSink, SlicedBuild, cacheInputs, memoryStore, joinCarryS } from "./sliced.js";
+import { openStore, quotaGuard, cacheNames, CACHE_IDLE_TTL_H } from "./partials.js";
 import { scrubText } from "../ingest/scrub.js";
 import { State, buildBaseline, detect, extendBaseline, tune } from "./pipeline.js";
 import { analyseAll } from "./analyst.js";
@@ -59,6 +59,16 @@ export { Watchdog, MemoryGuardError } from "./watchdog.js";
 /** The cache directory name of a baseline name (vdb/statefs.js checkName rules; anything else: "baseline") */
 function checkCacheName(n) {
   try { return checkName(String(n || "baseline")); } catch { return "baseline"; }
+}
+
+/** The cache inputs of a planned baseline window (design 8.1, 10): the partial keys, census
+ * signatures and seal of each cell. Shared by the build and the Data card's preview. */
+function planCacheInputs(cfg, p, { source = null, macros = null, now = () => Date.now(), ttlH = CACHE_IDLE_TTL_H, reuse = true } = {}) {
+  const pi = p.planInputs || {};
+  return cacheInputs(cfg, p.cells, { J: joinCarryS(cfg), pad: p.pad, census: { census: p.census || [], xcensus: pi.ctx?.xcensus || [], fine: pi.ctx?.fine || null },
+    src: { kind: "splunk", extras: (p.slices || []).some((x) => x.kind === "extras"), cisa: !!source?.cisa, marks: !!source?.marks, macros },
+    planTimeS: Number.isFinite(Number(pi.at)) ? Number(pi.at) / 1000 : now() / 1000, reuse,
+    ttlS: Math.round((Number(ttlH) >= 0 ? Number(ttlH) : CACHE_IDLE_TTL_H) * 3600) });
 }
 
 /** Free storage a run spill needs before it is tried (O8); below it the run is released as a stub */
@@ -611,11 +621,7 @@ export class EngineSession {
       if (macros === null) store.crossJob = false;
       if (persistent) await store.sweep().catch(() => 0);
       ctx.store = store;
-      const pi = p.planInputs || {};
-      const cache = cacheInputs(cfg, p.cells, { J: joinCarryS(cfg), pad: p.pad, census: { census: p.census || [], xcensus: pi.ctx?.xcensus || [], fine: pi.ctx?.fine || null },
-        src: { kind: "splunk", extras: p.slices.some((x) => x.kind === "extras"), cisa: !!source?.cisa, marks: !!source?.marks, macros },
-        planTimeS: Number.isFinite(Number(pi.at)) ? Number(pi.at) / 1000 : now() / 1000, reuse: persistent,
-        ttlS: Math.round((Number(ttlH) >= 0 ? Number(ttlH) : CACHE_IDLE_TTL_H) * 3600) });
+      const cache = planCacheInputs(cfg, p, { source, macros, now, ttlH, reuse: persistent });
       return { store, cache };
     };
     let saving = Promise.resolve();
@@ -811,6 +817,9 @@ export class EngineSession {
     }
     // the execution facts of the build (numbers only; never in the State or a report)
     if (pb.build) this.lastSliced = { fallback: null, ...pb.build.stats, storeBytes: pb.build.store.bytesWritten, store: pb.build.store.kind === "opfs" ? 1 : 0 };
+    // the Baseline card's "Built exactly from 28 slices (20 reused)" (design 14): numbers only
+    const builtFacts = pb.build ? { mode: "sliced", cells: pb.build.stats.cells, reused: pb.build.stats.reused + pb.build.stats.rebased, fetched: pb.build.stats.built,
+      store: pb.build.store.kind === "opfs" ? "opfs" : "memory" } : files ? null : { mode: "oneshot", fallback: this.lastSliced?.fallback ? 1 : 0 };
     tr?.put("sessions", run.sessions);
     try {
       if (append) {
@@ -824,6 +833,7 @@ export class EngineSession {
       st.sampling = sampling;
       st.settle();
       this.state = st;
+      this.builtFacts = builtFacts ? { st, facts: builtFacts } : null;
       this.baselineName = name;
       this.tuned = null;
       return this.summary({ added: run.sessions, ...(fetched?.replanned ? { replanned: fetched.replanned } : {}) });
@@ -832,8 +842,42 @@ export class EngineSession {
 
   summary(extra = {}) {
     const st = this.state;
+    // 0.1.9 (design 14): how the baseline in use was built in this tab (numbers and fixed words)
+    const built = st && this.builtFacts?.st === st ? this.builtFacts.facts : null;
     return { name: this.baselineName, version: st ? st.version : 0, rows: st ? st.store.size : 0,
-      outlier_threshold: st ? st.cfg.outlier_threshold : null, tuned: this.tuned, sampling: st?.sampling ?? null, ...extra };
+      outlier_threshold: st ? st.cfg.outlier_threshold : null, tuned: this.tuned, sampling: st?.sampling ?? null, ...(built ? { built } : {}), ...extra };
+  }
+
+  /**
+   * The Data card's preview of a planned baseline window (design 14): how many of its cells this
+   * browser holds from an earlier build and would reuse, and how many would be fetched. Numbers
+   * and fixed words only; nothing is written and no lock is taken. store: "opfs" (cells kept),
+   * "memory" (no OPFS: no resume or reuse, D3), "off" (built in one piece).
+   */
+  async cachePreview({ plan = null, name = "baseline" } = {}, { source = null, signal = null } = {}) {
+    const cells = Array.isArray(plan?.cells) ? plan.cells : [];
+    const env = this.cacheEnv || null;
+    const persistent = !!(env?.ufs && env.persistent !== false);
+    const rowsOf = (ks) => ks.reduce((a, k) => a + (Number(cells[k]?.estRows) || 0), 0);
+    const all = cells.map((_, k) => k);
+    const out = { store: this.sliced === false || !cells.length ? "off" : persistent ? "opfs" : "memory", cells: cells.length, cellS: Number(plan?.cellS) || BB.sliced.cell_s,
+      stored: 0, fetch: cells.length, fetchRows: rowsOf(all), usedAt: null, crossBuild: true, ttlH: env?.ttlH ?? CACHE_IDLE_TTL_H };
+    if (out.store !== "opfs" || plan?.refused) return out;
+    const nm = checkCacheName(name);
+    if (!(await cacheNames(env.ufs).catch(() => [])).includes(nm)) return out;
+    const now = env.now || (() => Date.now());
+    let macros = null;
+    if (typeof source?.macroDigest === "function") macros = await source.macroDigest({ signal }).catch((e) => { if (e?.name === "AbortError") throw e; return null; });
+    if (macros === null) { out.crossBuild = false; return out; }
+    const store = await openStore(env.ufs, nm, { now, ttlH: out.ttlH });
+    const cfg = Config.fromDict(this.cfg.toDict());
+    const bd = new SlicedBuild(cfg, cells, { store, cache: planCacheInputs(cfg, plan, { source, macros, now, ttlH: out.ttlH }) });
+    const need = [...bd.predictFetch(0)].sort((a, b) => a - b);
+    out.stored = cells.length - need.length;
+    out.fetch = need.length;
+    out.fetchRows = rowsOf(need);
+    out.usedAt = out.stored ? store.stats().usedAt : null;
+    return out;
   }
 
   /** The Row budget maximum of a baseline in this tab (design 3.3): 90 % of the rows the
@@ -1335,7 +1379,7 @@ export function engineMethods() {
     runId: out.runId ?? null, baseline: out.target ? out.target.baseline || "used" : null } : null);
   // 0.1.8: a sampled build's fraction (basis points) and a k re-plan, for the job panel's done line
   const baseOutcome = (out) => (out ? { version: out.version ?? null, sessions: out.rows ?? null, added: out.added ?? null, name: out.name ?? null,
-    ...(out.sampling?.fraction_bp ? { sampledBp: out.sampling.fraction_bp } : {}), ...(out.replanned ? { replanned: out.replanned.oneshot ? { oneshot: true } : Number.isFinite(out.replanned.rowsPerSession) ? { rowsPerSession: out.replanned.rowsPerSession } : true } : {}) } : null);
+    ...(out.sampling?.fraction_bp ? { sampledBp: out.sampling.fraction_bp } : {}), ...(out.built?.mode === "sliced" ? { cells: out.built.cells, reused: out.built.reused } : {}), ...(out.replanned ? { replanned: out.replanned.oneshot ? { oneshot: true } : Number.isFinite(out.replanned.rowsPerSession) ? { rowsPerSession: out.replanned.rowsPerSession } : true } : {}) } : null);
   // 0.1.9 (design 8-11): where a Splunk baseline keeps its cells: OPFS (persistent) or, on the
   // IndexedDB and memory storage rungs and without a secure context (R20), memory for the build
   const cacheEnv = (host) => {
@@ -1602,6 +1646,12 @@ export function engineMethods() {
     lastFetch: async (a, host) => sess(host).lastFetch || null,
     // the execution facts of the last sliced build (numbers only: cells built, reused, rebased)
     lastSliced: async (a, host) => sess(host).lastSliced || null,
+    // the Data card's plan text (design 14): the cells this browser holds for a planned window
+    cachePreview: async (a, host, x = {}) => {
+      const s = sess(host);
+      s.cacheEnv = cacheEnv(host);
+      return s.cachePreview(a || {}, { source: source(host), signal: x.signal || null });
+    },
     storeStats: async (a, host) => {
       const st = sess(host).state?.store;
       if (!st) return null;
@@ -1614,7 +1664,16 @@ export function engineMethods() {
       s.cacheEnv = cacheEnv(host);
       const o = { bare: !!args.plan && !isPlanned(args.plan), append: args.mode === "append" && !!s.state,
         patterns: !!(args.mode === "append" && s.state ? s.state.cfg : s.cfg).patterns };
-      return tracked(host, x, "buildBaseline", args, o, (tr) => s.buildBaseline(args, { runtime: host.rt || null, step: tr.step, source: source(host), signal: x.signal, tr }), baseOutcome);
+      // the baseline names this tab is building (host baselineJobs: not "another tab", R19)
+      const nm = String(args.name || "baseline");
+      host.wpBuilding = host.wpBuilding || new Map();
+      host.wpBuilding.set(nm, (host.wpBuilding.get(nm) || 0) + 1);
+      try {
+        return await tracked(host, x, "buildBaseline", args, o, (tr) => s.buildBaseline(args, { runtime: host.rt || null, step: tr.step, source: source(host), signal: x.signal, tr }), baseOutcome);
+      } finally {
+        const n = (host.wpBuilding.get(nm) || 1) - 1;
+        if (n > 0) host.wpBuilding.set(nm, n); else host.wpBuilding.delete(nm);
+      }
     },
     // 0.1.9 (design 9): the Jobs card's Resume of a baseline build (its stored plan and cells)
     resume: async (a, host, x = {}) => {

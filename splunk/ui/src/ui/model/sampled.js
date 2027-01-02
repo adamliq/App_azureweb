@@ -46,6 +46,8 @@ export function popoverText(s) {
 export function buildSummaryExtra(o = {}, fetch = null) {
   const parts = [];
   if (o?.sampledBp) parts.push(`sampled ${fmtBp(o.sampledBp)}`);
+  // 0.1.9 (design 14): built in slices, some from this browser
+  if (Number(o?.cells) > 0) parts.push(`${fmtNum(o.cells)} slice${o.cells === 1 ? "" : "s"}${Number(o.reused) > 0 ? ` (${fmtNum(o.reused)} from this browser)` : ""}`);
   const f = fetch || {};
   const cut = (Number(f.finalized) || 0) + (Number(f.truncated) || 0);
   if (cut) parts.push(`${fmtNum(cut)} slice${cut === 1 ? "" : "s"} split and fetched again`);
@@ -97,7 +99,7 @@ export function planText(plan, { searches = null } = {}) {
  *   days: newest whole days that build (facts.suggestDays), lowerTo: a minimum in % (>= 1) that
  *   the best sample reaches, memory: whether a larger memory budget helps, raise: a Row budget
  */
-export function refusalActions(refused) {
+export function refusalActions(refused, opts = {}) {
   const f = refused?.facts || {};
   const code = refused?.code || "";
   const out = { days: null, lowerTo: null, memory: false, raise: null };
@@ -107,6 +109,12 @@ export function refusalActions(refused) {
   if (code === "sample_disabled") out.lowerTo = 2;
   out.memory = code === "sample_below_min" || code === "no_tile_fits" || code === "over_budget" || code === "k_underestimated";
   if ((code === "sample_disabled" || code === "no_tile_fits") && f.budgetSource === "user" && Number(f.rowsMax) > Number(f.budgetRows)) out.raise = Number(f.rowsMax);
+  // 0.1.9 (R29): the merge did not fit: a sample sized by the budget over the estimate
+  if (code === "mem_finalize") {
+    out.memory = true;
+    const rows = Number(opts.rows) || 0, est = Number(f.estBytes) || 0, bud = Number(f.budget) || 0;
+    if (rows > 0 && est > bud && bud > 0) out.sample = Math.max(100000, Math.floor((0.9 * rows * bud) / est / 100000) * 100000);
+  }
   return out;
 }
 
@@ -118,6 +126,7 @@ export const REFUSAL_TITLE = {
   over_budget: "This baseline needs more memory than this tab can use",
   k_underestimated: "The records per event were higher than measured",
   append_sampled: "Append is not available for a sampled baseline",
+  mem_finalize: "Merging this window's slices needs more memory than this tab can use",
 };
 
 /** The Row budget input (design 3.3, 8.3): "" is the default; a typed value is clamped to
@@ -157,6 +166,8 @@ export function refusalOf(x) {
   const code = d?.code || x.code;
   if (!REFUSAL_CODES.has(code)) return null;
   if (code === "over_budget" && d?.kind !== "baseline") return null;
+  // 0.1.9 (R29): the merge's check after the fetch: the numbers the "sample instead" offer needs
+  if (code === "mem_finalize") return { code, facts: { estBytes: Number(d?.estBytes) || null, budget: Number(d?.budget) || null, sessions: Number(d?.sessions) || null }, text: String(x.message || "") };
   return { code, facts: d?.facts || x.facts || {}, text: String(x.message || "") };
 }
 

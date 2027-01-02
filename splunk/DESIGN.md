@@ -719,6 +719,20 @@ Target: >= 150 MB/s per worker on ASCII-heavy rows (section 18).
   (`sessions_replan`), and the merge is checked with the real session count (`mem_finalize`).
   A join-span fallback whose one-shot would not fit is planned again within the one-shot's
   maximum (`join_span_resampled`).
+* **The sliced build in the UI** (0.1.9 stage E, `ui/model/sliced.js`, `test/sliced_ui.test.mjs`,
+  `test/browser/sliced.spec.cjs`): Plan adds the slice sentence from the engine's
+  `cachePreview` (how many of the planned cells this browser holds, predicted as the build
+  would, and the rows still to fetch; "This browser cannot keep slices" without OPFS, naming
+  HTTPS on a plain-HTTP origin); the Row budget hint states the sliced maximum and the exact /
+  sampled rule; the default Build window starts at 00:00 UTC seven days ago. The job panel adds
+  `build-cells` ("Slice 12 of 28 (6 h, UTC) · 16 from this browser · 4 fetched"; its fetch line
+  then says "Search i of n") and, in Details, `build-cache` (the carry, the cache size and
+  lifetime). The Baseline card offers `baseline-resume` (Resume, Build again past 24 h, Load from
+  stored slices for a finished build whose State is not in the tab, or "being built in another
+  tab" when its lock is held, R19), the current baseline's "Built exactly from N slices (M
+  reused)", and the saved-baselines table's Slice cache column with Clear cache and Delete (a
+  confirmation dialog). Settings holds the lifetime (`webprint:blCacheTtlH`, a number), Clear all
+  and the OPFS line. Every line is built from numbers, fixed words and the checked baseline name.
 * **Budget**: `budgetRows` (default 1 000 000 for a baseline, unlimited for live; lowered from
   20 000 000 after the measurements in PERFORMANCE.md "Sizing"). When the
   window holds more, the planner chooses **blocks**: whole periods of `block_hours` (default 12),

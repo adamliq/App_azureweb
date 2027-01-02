@@ -12,11 +12,12 @@ import { runDemo, runDemoTarget, runDemoScenario, demoLiveWindow } from "../demo
 import { checkTarget, targetEstimateText } from "../model/lookup.js";
 import { targetParams } from "../../engine/target.js";
 import { MemoryGuard } from "../components/MemoryGuard.jsx";
-import { importSource } from "../components/Allowlist.jsx";
+import { importSource, Modal } from "../components/Allowlist.jsx";
 import { SampledBadge } from "../components/SampledBadge.jsx";
 import { planText, quotaLine, clampBudget, budgetHint, refusalOf, refusalActions, REFUSAL_TITLE, baselineCliText } from "../model/sampled.js";
 import { sampleMinPct, setSessionSampleMin } from "../prefs.js";
 import { fmtBp } from "../../engine/sampling.js";
+import { slicedPlanText, slicedBudgetHint, builtText, cacheCellText, cacheOf, resumeOffer, jobCellsText, defaultBaselineWindow, sinceText } from "../model/sliced.js";
 
 /**
  * The preflight of a Splunk window (splunk/PERFORMANCE.md "Memory guard"): the plan (k probe,
@@ -231,23 +232,76 @@ function TargetCard({ loaded, saved, NO_BASELINE, refresh, openSummary }) {
  * choices (the newest whole days that build, a lower minimum for this page load, the memory
  * budget, a larger Row budget). Non-modal: focus moves to its heading, Escape closes it.
  */
-export function RefusalCard({ r, onClose, onDays, onLower, onRaise, onMemory }) {
+export function RefusalCard({ r, onClose, onDays, onLower, onRaise, onMemory, onSample = null, rows = null }) {
   const head = useRef(null);
   useEffect(() => { head.current?.focus(); }, [r]);
-  const a = refusalActions(r);
+  const a = refusalActions(r, { rows });
   return (
     <div class="wp-memguard wp-refused" role="region" aria-labelledby="wp-refused-h" aria-describedby="wp-refused-why" data-testid="plan-refused" data-code={r.code}
       onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } }}>
       <h3 id="wp-refused-h" tabIndex={-1} ref={head}>{REFUSAL_TITLE[r.code] || "This baseline window cannot be built"}</h3>
-      <p id="wp-refused-why" class="wp-small" data-testid="plan-refused-why">{r.text} {r.code === "k_underestimated" ? "Nothing was kept." : "Nothing was fetched."}</p>
+      <p id="wp-refused-why" class="wp-small" data-testid="plan-refused-why">{r.text}{r.text && !/\.\s*$/.test(r.text) ? "." : ""} {r.code === "k_underestimated" ? "Nothing was kept."
+        : r.code === "mem_finalize" ? "The fetched slices stay stored for a build of the whole window with more memory; a sample cannot reuse them, because its pieces differ." : "Nothing was fetched."}</p>
       <div class="wp-row">
         {a.days && <button class="wp-btn sm primary" type="button" data-testid="refused-days" onClick={() => onDays(a.days)}>Use the newest {a.days} day{a.days === 1 ? "" : "s"}</button>}
         {a.lowerTo && <button class="wp-btn sm" type="button" data-testid="refused-lower" onClick={() => onLower(a.lowerTo)}>Lower the minimum to {String(a.lowerTo)} % (this page only)</button>}
         {a.raise && <button class="wp-btn sm" type="button" data-testid="refused-raise" onClick={() => onRaise(a.raise)}>Raise the Row budget to {fmtNum(a.raise)}</button>}
+        {a.sample && onSample && <button class="wp-btn sm primary" type="button" data-testid="refused-sample" onClick={() => onSample(a.sample)}>Build a sample of {fmtNum(a.sample)} rows instead</button>}
         {a.memory && <button class="wp-btn sm" type="button" data-testid="refused-memory" onClick={onMemory}>Memory settings</button>}
         <button class="wp-btn sm" type="button" data-testid="refused-close" onClick={onClose}>Close</button>
       </div>
     </div>
+  );
+}
+
+/**
+ * 0.1.9 (design 9, 14, R19): the offers of the baseline build jobs: Resume a stopped build, Build
+ * again one older than a day, Load a finished one whose State is not in this tab, or say that
+ * another tab is building it. Numbers, fixed words and the baseline name only.
+ */
+export function ResumeOffers({ jobs, caches, loadedName, onResume, onLoad, onAgain, onDiscard }) {
+  const list = (jobs || []).slice().sort((a, b) => (b.updated || 0) - (a.updated || 0));
+  const seen = new Set();
+  const offers = [];
+  for (const j of list) {
+    if (seen.has(j.name)) continue;           // the newest job of each baseline name
+    const o = resumeOffer(j, { loadedName, stored: (() => { const c = cacheOf(caches, j.name); return c ? Number(c.slices) || Number(c.cells) || 0 : 0; })() });
+    if (!o.action) continue;
+    seen.add(j.name);
+    offers.push([j, o]);
+  }
+  if (!offers.length) return null;
+  return offers.slice(0, 3).map(([j, o]) => (
+    <div key={j.id} class={`wp-banner ${o.action === "busy" || o.action === "load" ? "info" : "warn"}`} role="status" data-testid="baseline-resume" data-action={o.action} style={{ marginTop: "8px" }}>
+      <span data-testid="baseline-resume-text">{o.text}</span>
+      {o.action === "resume" && <button class="wp-btn sm primary" type="button" data-testid="baseline-resume-go" onClick={() => onResume(j)}>Resume</button>}
+      {o.action === "again" && <button class="wp-btn sm primary" type="button" data-testid="baseline-resume-again" onClick={() => onAgain(j)}>Build again</button>}
+      {o.action === "load" && <button class="wp-btn sm primary" type="button" data-testid="baseline-resume-load" onClick={() => onLoad(j)}>Load from stored slices</button>}
+      {o.action !== "busy" && o.action !== "load" && <button class="wp-btn sm" type="button" data-testid="baseline-resume-discard" onClick={() => onDiscard(j)}>Discard</button>}
+    </div>));
+}
+
+/**
+ * The saved baselines (imported states) and the slice caches (design 14): a "Slice cache" column
+ * ("28 slices · 38 MB · kept 41 h more"), Clear cache and Delete (with a confirmation). A cache
+ * whose baseline is not saved (a build lives in its tab) has a row of its own.
+ */
+export function SavedBaselines({ api, baselines, caches, onExport, onClear, onDelete }) {
+  const rows = baselines.map((b) => ({ name: b.name || b, saved: b, cache: cacheOf(caches, b.name || b) }));
+  for (const c of caches) if (!rows.some((r) => r.cache === c)) rows.push({ name: c.baseline, saved: null, cache: c });
+  if (!rows.length) return <p class="wp-small wp-muted">None yet. Build one, or import a state archive (a Python-built baseline works too).</p>;
+  return (
+    <table class="wp-table" data-testid="baselines-saved"><thead><tr><th>Name</th><th>Version</th><th class="num">Sessions</th><th>Slice cache</th><th><span class="wp-sr-only">Actions</span></th></tr></thead>
+      <tbody>{rows.map((r) => <tr key={`${r.name}-${r.saved ? "s" : "c"}`} data-baseline={r.name}>
+        <td>{r.name}{r.saved ? "" : <span class="wp-small wp-muted"> (slices only)</span>}</td>
+        <td>{r.saved ? r.saved.version || r.saved.current || "\u2013" : "\u2013"}</td><td class="num">{r.saved ? fmtNum(r.saved.sessions) : "\u2013"}</td>
+        <td class="wp-small tnum" data-testid="baseline-cache">{cacheCellText(r.cache)}</td>
+        <td><div class="wp-row" style={{ gap: "4px", flexWrap: "nowrap" }}>
+          {r.saved && <Btn api={api} method="exportState" onClick={() => onExport(r.name)}>Export</Btn>}
+          <button class="wp-btn sm" type="button" data-testid="baseline-cache-clear" disabled={!r.cache || !api.has("clear")} title={r.cache ? "Remove the stored slices; the next build fetches the window again" : "No slices are stored"}
+            aria-label={`Clear the slice cache of ${r.name}`} onClick={() => onClear(r.cache, r.name)}>Clear cache</button>
+          <button class="wp-btn sm danger" type="button" data-testid="baseline-delete" disabled={!api.has("deleteBaseline")} aria-label={`Delete ${r.name}`} onClick={() => onDelete(r.name)}>Delete</button>
+        </div></td></tr>)}</tbody></table>
   );
 }
 
@@ -257,7 +311,8 @@ export function DataView() {
   const [skipTi, setSkipTi] = useState(false);
   const now = Date.now();
   const hour = 3600e3;
-  const [bwin, setBwin] = useKept("bwin", { earliest: isoLocal(Math.floor(now / hour) * hour - 7 * 24 * hour), latest: isoLocal(Math.floor(now / hour) * hour - hour) });
+  // 0.1.9 (D8): whole UTC days, so the next day's build reuses the stored slices
+  const [bwin, setBwin] = useKept("bwin", (() => { const [a, b] = defaultBaselineWindow(now); return { earliest: isoLocal(a * 1000), latest: isoLocal(b * 1000) }; })());
   const [lwin, setLwin] = useKept("lwin", { earliest: isoLocal(Math.floor(now / hour) * hour - hour), latest: isoLocal(Math.floor(now / hour) * hour) });
   // the Row budget: "" is the default (1,000,000, raised to reach the minimum sample when the
   // window must be sampled; design 3.3); a typed value is clamped to [100 000, rowsMax]
@@ -279,6 +334,15 @@ export function DataView() {
   // the Row budget maximum: what the baseline model fits in this tab's memory budget
   const bmem = useAsync(() => (api.has("memEstimate") && env.source === "splunk" ? api.call("memEstimate", { kind: "baseline" }) : null), [tick]);
   const rowsMax = Number(bmem.data?.rowsMax) > 0 ? Number(bmem.data.rowsMax) : null;
+  // 0.1.9: a Splunk baseline is built in 6-hour slices (the exact threshold of the sliced model)
+  const slicedMode = bmem.data?.mode === "sliced";
+  const hint = slicedMode ? slicedBudgetHint(rowsMax, sampleMinPct()) : budgetHint(rowsMax, sampleMinPct());
+  const [preview, setPreview] = useKept("preview", null);    // cachePreview of the plan (numbers only)
+  // the stored slices and the baseline build jobs (numbers, fixed words and baseline names)
+  const bcache = useAsync(() => (api.has("baselineCache") ? api.call("baselineCache") : null), [tick]);
+  const bjobs = useAsync(() => (api.has("baselineJobs") ? api.call("baselineJobs") : null), [tick]);
+  const [gone, setGone] = useState(() => new Set());        // saved baselines deleted in this tab
+  const [confirmDel, setConfirmDel] = useState(null);
   const jobs = init.jobs || [];
   const baselines = init.baselines || [];
   const hasBaseline = cur.data?.version > 0 || baselines.length > 0;
@@ -325,6 +389,7 @@ export function DataView() {
           if (!api.has("importState")) throw new Error(`${f.name}: importing a state ${NEEDS_ENGINE.toLowerCase()}`);
           const data = await f.arrayBuffer();
           await job("importState", () => api.call("importState", { baseline: name, data }, { transfer: [data] }));
+          setGone((g) => (g.has(name) ? new Set([...g].filter((x) => x !== name)) : g));
           toast(`Imported ${f.name} as baseline ${name}`);
         } else if (kind === "config") {
           if (!api.has("setConfig")) throw new Error(`${f.name}: ${NEEDS_ENGINE}`);
@@ -362,8 +427,10 @@ export function DataView() {
   const showRefusal = (r, w = bw()) => setRefused(r ? { ...r, window: w } : null);
   const doPlan = () => { const key = reqKey(); setRefused(null); return job("planIr", async (signal) => {
     const p = await api.call("planIr", { purpose: "baseline", earliest: bw()[0], latest: bw()[1], ...budgetReq(), minPct: sampleMinPct(), extras: true }, { signal });
-    setPlan(p); setPlanKey(key);
+    setPlan(p); setPlanKey(key); setPreview(null);
     showRefusal(refusalOf(p));
+    // the slices this browser holds for the window (design 14); a failed preview shows nothing
+    if (!p.refused && p.cells?.length && api.has("cachePreview")) setPreview(await api.call("cachePreview", { plan: p, name }, { signal }).catch(() => null));
   }, { params: { source: "splunk", window: bw(), budgetRows: budgetReq().budgetRows } }); };
   const build = (mode) => {
     const same = plan && planKey === reqKey() && !plan.refused;
@@ -372,6 +439,26 @@ export function DataView() {
       { params: { source: "splunk", mode, baselineName: name, window: bw(), budgetRows: budgetReq().budgetRows } })
       .then((r) => { refresh(); return r; }, (e) => { showRefusal(refusalOf(e)); refresh(); return null; });
   };
+  // 0.1.9 (design 9, 14): Resume a stopped build, or Load a finished one from its stored slices
+  const resumeBuild = (j, { load = false } = {}) => runOp("resume", (signal) => api.call("resume", { jobId: j.id }, { signal }),
+    { params: { source: "splunk", baselineName: j.name, load, mode: "replace" } })
+    .then((r) => { refresh(); return r; }, (e) => { showRefusal(refusalOf(e)); refresh(); return null; });
+  const buildAgain = (j) => {
+    // past RESUME_MAX_S: a new plan over the job's window; the stored slices are reused
+    const a = j.window || null;
+    if (a) { setBwin({ earliest: isoLocal(a[0] * 1000), latest: isoLocal(a[1] * 1000) }); setPlan(null); }
+    setName(j.name || name);
+    return runOp("buildBaseline", (signal) => api.call("buildBaseline", { plan: { earliest: a ? a[0] : bw()[0], latest: a ? a[1] : bw()[1], budgetSource: "default" }, name: j.name || name, mode: "replace", minPct: sampleMinPct() }, { signal }),
+      { params: { source: "splunk", mode: "replace", baselineName: j.name || name, window: a || bw() } })
+      .then((r) => { job("discard", () => api.call("discard", { jobId: j.id })); return r; }, (e) => { showRefusal(refusalOf(e)); refresh(); return null; });
+  };
+  const discardJob = (j) => job("discard", () => api.call("discard", { jobId: j.id }));
+  const clearCache = (c, label) => job("clear", async () => { await api.call("clear", { scope: "blcache", baseline: c.baseline }); toast(`Cleared the stored slices of ${label}`, "info"); });
+  const deleteBaseline = (nm) => job("deleteBaseline", async () => {
+    const r = await api.call("deleteBaseline", { name: nm });
+    setGone((g) => new Set([...g, nm]));
+    toast(`Deleted the saved baseline ${nm}${r?.caches ? " and its stored slices" : ""}${cur.data?.name === nm && cur.data?.version > 0 ? "; the baseline in use in this tab is kept" : ""}`, "info");
+  });
   const lw = () => [toEpoch(lwin.earliest), toEpoch(lwin.latest)];
   const runDetect = (plan, { allow = null, keepRuns = null, detail = true } = {}) => job("detect", async (signal) => {
     // inside Splunk the engine adds the Splunk context when Settings turned it on (a learning run never does)
@@ -467,17 +554,22 @@ export function DataView() {
           <button class="wp-btn" type="button" data-testid="demo-agw" onClick={demoAgw} title="A synthetic Application Gateway estate (contoso, documentation addresses) with ARTEX worker IDs and self-naming tokens: the Workers view and the AGW labels. Your configuration and baseline are kept aside and put back.">Run the AGW + ARTEX demo</button></div>}
       </Card>
 
-      <Card title="Baseline" sub="Normal behaviour, learned from a long window. Large windows are sampled as whole time blocks within the row budget; a session running past a block's edge is cut there.">
+      <Card title="Baseline" sub={env.source === "splunk" ? "Normal behaviour, learned from a long window, built in 6-hour slices that give the same result as one piece. A window larger than this tab holds is sampled as whole time blocks within the row budget; a session running past a block's edge is cut there."
+        : "Normal behaviour, learned from a long window. Large windows are sampled as whole time blocks within the row budget; a session running past a block's edge is cut there."}>
         <div class="wp-row">
-          <label class="wp-field">Name<input value={name} onInput={(e) => setName(e.target.value.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64))} /></label>
+          <label class="wp-field">Name<input value={name} data-testid="base-name" onInput={(e) => setName(e.target.value.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64))} /></label>
           <label class="wp-field">From (UTC)<input type="datetime-local" data-testid="base-earliest" value={bwin.earliest} onInput={(e) => setBwin({ ...bwin, earliest: e.target.value })} /></label>
           <label class="wp-field">To (UTC)<input type="datetime-local" data-testid="base-latest" value={bwin.latest} onInput={(e) => setBwin({ ...bwin, latest: e.target.value })} /></label>
-          <label class="wp-field">Row budget<input type="number" min="100000" step="100000" max={rowsMax ?? undefined} value={budget} placeholder={budgetHint(rowsMax, sampleMinPct()).placeholder} style={{ minWidth: "12.5em" }}
+          <label class="wp-field">Row budget<input type="number" min="100000" step="100000" max={rowsMax ?? undefined} value={budget} placeholder={hint.placeholder} style={{ minWidth: "12.5em" }}
             data-testid="row-budget-input" aria-describedby="wp-row-budget-hint" onInput={(e) => setBudget(e.currentTarget.value)}
             onChange={(e) => { const n = clampBudget(e.currentTarget.value, rowsMax); setBudget(n === null ? "" : String(n)); }} /></label>
         </div>
         {env.source === "splunk" && <p class="wp-small wp-muted" id="wp-row-budget-hint" data-testid="row-budget">
-          {budgetHint(rowsMax, sampleMinPct()).text}</p>}
+          {hint.text}</p>}
+        {env.source === "splunk" && sinceText(toEpoch(bwin.earliest)) && <p class="wp-small wp-muted" data-testid="base-window-since" style={{ marginTop: 0 }}>
+          The window starts {sinceText(toEpoch(bwin.earliest)).replace(/^since /, "at ")}: whole UTC days, so the next day's build fetches only the new slices.</p>}
+        {env.source === "splunk" && <ResumeOffers jobs={bjobs.data} caches={bcache.data?.caches} loadedName={loaded ? cur.data?.name : null}
+          onResume={(j) => resumeBuild(j)} onLoad={(j) => resumeBuild(j, { load: true })} onAgain={buildAgain} onDiscard={discardJob} />}
         <div class="wp-row">
           <Btn api={api} method="planIr" onClick={doPlan} testid="base-plan">Plan</Btn>
           <Btn api={api} method="buildBaseline" primary onClick={() => build("replace")} testid="base-build">Build</Btn>
@@ -485,10 +577,12 @@ export function DataView() {
         </div>
         {refused && <RefusalCard r={refused} onClose={() => setRefused(null)} onDays={(n) => { const w = refused.window; setRefused(null); setBwin({ earliest: isoLocal((w[1] - n * 86400) * 1000), latest: isoLocal(w[1] * 1000) }); setPlan(null); }}
           onLower={(pct) => { setSessionSampleMin(pct); setRefused(null); toast(`The minimum sample is ${pct} % until the page is reloaded; Settings keeps its own value`, "info"); doPlan(); }}
-          onRaise={(n) => { setBudget(String(n)); setRefused(null); }} onMemory={() => setTab("settings")} />}
+          onRaise={(n) => { setBudget(String(n)); setRefused(null); }} onMemory={() => setTab("settings")}
+          rows={plan?.totalRows ?? null} onSample={(n) => { setBudget(String(n)); setRefused(null); setPlan(null); toast(`Row budget set to ${fmtNum(n)}: Plan or Build samples the window`, "info"); }} />}
         {plan && !plan.refused && <div class="wp-small" style={{ marginTop: "8px" }} data-testid="plan">
           {plan.totalRows !== undefined ? <span data-testid="plan-text">{planText(plan)} </span> : null}
-          About {fmtNum(plan.fetchEstRows ?? plan.estRows ?? plan.estimates?.rows)} rows{plan.estBytes ?? plan.estimates?.bytes ? ` and ${fmtBytes(plan.estBytes ?? plan.estimates?.bytes)}` : ""} to transfer in {fmtNum(plan.slices?.length ?? 0)} slice{plan.slices?.length === 1 ? "" : "s"}.
+          {plan.cells?.length > 0 && <span data-testid="plan-sliced">{slicedPlanText(plan, preview, { secure: init.caps?.secure !== false })} </span>}
+          About {fmtNum(plan.fetchEstRows ?? plan.estRows ?? plan.estimates?.rows)} rows{plan.estBytes ?? plan.estimates?.bytes ? ` and ${fmtBytes(plan.estBytes ?? plan.estimates?.bytes)}` : ""} to transfer in {fmtNum(plan.slices?.length ?? 0)} {plan.cells?.length ? "search" : "slice"}{plan.slices?.length === 1 ? "" : plan.cells?.length ? "es" : "s"}{plan.cells?.length && preview?.stored > 0 ? " at most" : ""}.
           {quotaLine(plan.quota) && <div class="wp-muted" data-testid="plan-quota">{quotaLine(plan.quota)}</div>}
           <div style={{ display: "flex", height: "14px", marginTop: "6px", background: "var(--surface-3)", borderRadius: "3px", position: "relative" }}>
             {(plan.blocks || []).map((b, i) => { const w0 = toEpoch(bwin.earliest), w1 = toEpoch(bwin.latest), s = (b.earliest ?? b[0]), e = (b.latest ?? b[1]);
@@ -496,14 +590,23 @@ export function DataView() {
           </div>
         </div>}
         {cur.data?.version > 0 && <p class="wp-small" data-testid="current-baseline">Baseline in use: <b>{cur.data.name}</b> (version {cur.data.version}, {fmtNum(cur.data.rows)} sessions{cur.data.outlier_threshold !== null ? `, OUTLIER threshold ${fmtScore(cur.data.outlier_threshold)}` : ""}). It lives in this tab until you export it.
-          {cur.data.sampling && <> <SampledBadge sampling={cur.data.sampling} where="card" testid="baseline-card-sampled" /> Built from a {fmtBp(cur.data.sampling.fraction_bp)} time-block sample of its window.</>}</p>}
+          {cur.data.sampling && <> <SampledBadge sampling={cur.data.sampling} where="card" testid="baseline-card-sampled" /></>}
+          {builtText(cur.data.built, cur.data.sampling) && <span data-testid="baseline-built"> {builtText(cur.data.built, cur.data.sampling)}</span>}
+          {gone.has(cur.data.name) && <span data-testid="baseline-slices-deleted"> Its stored slices were deleted.</span>}</p>}
         {cur.data?.sampling && <details class="wp-small" data-testid="baseline-cli"><summary>Python: the same sampled baseline with the CLI</summary>
           <pre class="wp-pre" style={{ whiteSpace: "pre-wrap", wordBreak: "break-all", maxHeight: "160px", overflow: "auto" }}>{baselineCliText(cur.data.sampling)}</pre></details>}
         <h3>Baselines saved in this browser</h3>
-        {baselines.length ? <table class="wp-table"><thead><tr><th>Name</th><th>Version</th><th class="num">Sessions</th><th></th></tr></thead>
-          <tbody>{baselines.map((b) => { const nm = b.name || b; return <tr key={nm}><td>{nm}</td><td>{b.version || b.current || "\u2013"}</td><td class="num">{fmtNum(b.sessions)}</td>
-            <td><Btn api={api} method="exportState" onClick={() => exportState(nm)}>Export</Btn></td></tr>; })}</tbody></table>
-          : <p class="wp-small wp-muted">None yet. Build one, or import a state archive (a Python-built baseline works too).</p>}
+        <SavedBaselines api={api} baselines={baselines.filter((b) => !gone.has(b.name || b))} caches={bcache.data?.caches || []}
+          onExport={exportState} onClear={clearCache} onDelete={(nm) => setConfirmDel(nm)} />
+        {confirmDel && <Modal title="Delete baseline" testid="baseline-delete-dialog" onClose={() => setConfirmDel(null)}
+          returnTo={() => [...document.querySelectorAll('[data-testid="baselines-saved"] tr')].find((r) => r.dataset.baseline === confirmDel)?.querySelector('[data-testid="baseline-delete"]') || null}>
+          <p class="wp-small">Delete the saved baseline <b>{confirmDel}</b> and its stored slices? The slices hold the window's addresses; they are removed from this browser now.
+            {cur.data?.name === confirmDel && cur.data?.version > 0 ? " The baseline in use in this tab is kept until the tab is closed." : ""}</p>
+          <div class="wp-row">
+            <button class="wp-btn danger" type="button" data-testid="baseline-delete-confirm" onClick={() => { const nm = confirmDel; setConfirmDel(null); deleteBaseline(nm); }}>Delete</button>
+            <button class="wp-btn" type="button" data-testid="baseline-delete-cancel" onClick={() => setConfirmDel(null)}>Cancel</button>
+          </div>
+        </Modal>}
       </Card>
 
       <Card title="Analyse" sub="Score a live window against the baseline. Learn adds the window to the baseline afterwards; re-score never learns.">
@@ -539,12 +642,19 @@ export function DataView() {
 
       <TargetCard loaded={loaded} saved={baselines.length > 0} NO_BASELINE={NO_BASELINE} refresh={refresh} openSummary={openSummary} />
 
-      <Card title="Jobs" sub="Runtime jobs checkpoint after every step and resume after a reload. A build or an analysis pauses while the tab sleeps and carries on when it wakes; after a reload, build again.">
-        {jobs.length ? jobs.map((j) => <div class="wp-row" key={j.id}>
-          <span class="wp-mono">{j.id}</span><span class="wp-small wp-muted">{j.kind} {"\u00b7"} {fmtNum((j.steps || []).filter((s) => s.done).length)} of {fmtNum((j.steps || []).length)} steps</span>
-          <Btn api={api} method="resume" onClick={() => job("resume", () => api.call("resume", { jobId: j.id }))}>Resume</Btn>
-          <button class="wp-btn" type="button" onClick={() => job("discard", () => api.call("discard", { jobId: j.id }))}>Discard</button>
-        </div>) : <p class="wp-small wp-muted">No unfinished jobs.</p>}
+      <Card title="Jobs" sub={`A baseline build resumes after a reload, a time-out or a network failure: finished slices are kept in this browser for ${Number(bcache.data?.ttlH ?? 48) > 0 ? `${fmtNum(bcache.data?.ttlH ?? 48)} h` : "the build only"} (Settings). Other jobs checkpoint after every step; a build or an analysis pauses while the tab sleeps and carries on when it wakes.`}>
+        {(() => {
+          // unfinished jobs: baseline builds with their slices (R19: not while another tab builds it)
+          const bj = new Map((bjobs.data || []).map((x) => [x.id, x]));
+          const rows = jobs.filter((j) => !gone.has(j.id) && (j.kind !== "baseline" || (bj.has(j.id) && bj.get(j.id).status !== "done")));
+          return rows.length ? rows.map((j) => { const b = bj.get(j.id);
+            return <div class="wp-row" key={j.id} data-testid="job-row">
+              <span class="wp-mono">{j.id}</span><span class="wp-small wp-muted">{j.kind === "baseline" ? `baseline "${b?.name || "baseline"}" \u00b7 ${jobCellsText(b)}` : `${j.kind} \u00b7 ${fmtNum((j.steps || []).filter((s) => s.done).length)} of ${fmtNum((j.steps || []).length)} steps`}</span>
+              {b?.busy ? <span class="wp-small wp-muted" data-testid="job-busy">Being built in another tab</span>
+                : <Btn api={api} method="resume" onClick={() => (j.kind === "baseline" ? resumeBuild(b) : job("resume", () => api.call("resume", { jobId: j.id })))}>Resume</Btn>}
+              <button class="wp-btn" type="button" disabled={!!b?.busy} onClick={() => { setGone((g) => new Set([...g, j.id])); discardJob(j); }}>Discard</button>
+            </div>; }) : <p class="wp-small wp-muted">No unfinished jobs.</p>;
+        })()}
         <details class="wp-details"><summary>Engine log ({fmtNum(logs.current.length)})</summary>
           <pre class="wp-pre">{logs.current.slice(-60).map((l) => `${new Date(l.at).toISOString().slice(11, 19)} ${l.level || "info"} ${l.message}`).join("\n") || "\u2013"}</pre></details>
       </Card>

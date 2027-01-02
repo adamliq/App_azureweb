@@ -21,7 +21,10 @@ export function bannerNotes({ caps, storage, ladder, jobs = [], wasDiscarded = f
     out.push({ id: "csp", level: "info", text: "The page's Content-Security-Policy blocks WebAssembly, so the JavaScript kernels are used (same results, slower)." });
   }
   if (jobs.length) {
-    out.push({ id: "resume", level: "info", text: `${wasDiscarded ? "The browser discarded this tab while it was sleeping. " : ""}${jobs.length} unfinished job${jobs.length === 1 ? "" : "s"} can be resumed on the Data tab.` });
+    // 0.1.9 (design 14): baseline builds are counted on their own (their stored slices are reused)
+    const nb = jobs.filter((j) => j?.kind === "baseline").length;
+    const what = nb === jobs.length ? `${nb} baseline build${nb === 1 ? "" : "s"}` : `${jobs.length} unfinished job${jobs.length === 1 ? "" : "s"}${nb ? ` (${nb} baseline build${nb === 1 ? "" : "s"})` : ""}`;
+    out.push({ id: "resume", level: "info", text: `${wasDiscarded ? "The browser discarded this tab while it was sleeping. " : ""}${what} can be resumed on the Data tab${nb ? ": finished slices are fetched again only if they changed" : ""}.` });
   }
   if (readOnlyRun) out.push({ id: "readonly", level: "info", text: "Imported report: read-only, answered from the report file, not a baseline in this browser." });
   return out;

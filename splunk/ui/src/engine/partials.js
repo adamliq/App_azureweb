@@ -484,14 +484,16 @@ export class PartialStore {
   /** Stored bytes and cells (numbers only) */
   stats() {
     let bytes = 0, cells = 0, last = 0, exp = Infinity;
+    const keys = new Set();            // the slices (a cell's variants share its key)
     const now = this.now();
     for (const [, e] of this.alive()) {
       if (e.mem) continue;
       bytes += (e.bytes || 0) + (e.kbytes || 0); cells++;
+      if (e.key) keys.add(e.key);
       last = Math.max(last, Number(e.used) || 0);
       exp = Math.min(exp, (Number(e.used) || 0) + this.ttlS * 1000, Number(e.maxAgeS) > 0 ? (Number(e.built) || 0) + e.maxAgeS * 1000 : Infinity);
     }
-    return { cells, bytes, usedAt: last || null, expiresH: cells ? Math.max(0, Math.round(hours((exp - now) / 1000))) : null };
+    return { cells, slices: keys.size, bytes, usedAt: last || null, expiresH: cells ? Math.max(0, Math.round(hours((exp - now) / 1000))) : null };
   }
 }
 
