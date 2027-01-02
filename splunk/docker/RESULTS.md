@@ -258,3 +258,30 @@ restart, no fallback. 5g-2..4 (macros, late data, time zones through the proxy) 
 |---|---|---|
 | 5g-1 the cell plan with the window clause keeps 0.1.8's edge-pad set | pass | `{"records":78838,"blockRecords":78838,"missing":0,"extra":0,"cells":28,"slices":56,"blockSlices":15,"rowsFetched":81053,"blockRowsFetched":79417,"cellsS":77,"blockS":42.3,"jobsLeft":0}` |
 | 5g-5 the sliced engine build = the one-shot over the same plan (state digest) | pass | `{"sessions":2936,"oneshotSessions":2936,"state":"57b74b3bb885705a","oneshotState":"57b74b3bb885705a","cells":28,"facts":{"fallback":null,"cells":28,"built":28,"restarts":0,"carriedJoinGroups":959,"maxJoinSpan":0.18000102043151855,"maxCarryRows":1526,"carryBytes":401251,"records":78894,"storeBytes":20829278},"slicedS":92.1,"oneshotS":87.9,"warns":[]}` |
+
+## Step 5g: stage C, the stored cells (`sliced_e2e.mjs`, Node; 2027-01-02)
+
+The same indexed synth week, the generated macros inlined for the IR searches (the installed app
+is older); 5g-2 reads the installed app's `webprint*` macros. 5g-2: `data/macros` as admin over
+port 8089 and through the Splunk Web proxy path (`/en-US/splunkd/__raw`, a Splunk Web session)
+give the same digest; `wp_plain` cannot read the app's macros (null: `cache_off_macros`, the cells
+then serve only that build); a probe macro created, edited and deleted changes the digest and
+restores it. 5g-3: 20 events of one 10-minute span copied with their `_time` (`| collect`,
+`source=wp_late_e2e`) after a stored build: the census of that cell changed, 2 cells were
+fetched and 26 reused, and the state equals the build without a store and the one-shot's (the
+copies are exact duplicates: 20 more records, the same sessions); the copies were deleted after
+(admin given `can_delete` for the delete, then not). 5g-4: the census, the 28 cells and the plan
+key are the same for a UTC user and for `wp_plain` set to Asia/Kolkata and to America/New_York,
+over the synth week and over the week across the US DST change of 2026-11-01. 5g-5: the stored
+build again reuses all 28 cells (7.5 s against 44 s) with the same state. 5g-2 and 5g-3 were
+corrected (the probe digest read through the app's own namespace; the late-data check compares
+with the build without a store) and run again with `--steps`.
+
+| step | result | facts |
+|---|---|---|
+| 5g-1 the cell plan with the window clause keeps 0.1.8's edge-pad set | pass | `{"records":78838,"blockRecords":78838,"missing":0,"extra":0,"cells":28,"slices":56,"blockSlices":15,"rowsFetched":81053,"blockRowsFetched":79417,"cellsS":36.8,"blockS":23,"jobsLeft":0}` |
+| 5g-4 census, cells and plan key are the same for UTC, Asia/Kolkata and America/New_York users (incl. across DST) | pass | `{"error":null,"rows":[{"window":"synth week","tz":"Asia/Kolkata","same":true,"cells":28,"censusBins":170},{"window":"synth week","tz":"America/New_York","same":true,"cells":28,"censusBins":170},{"window":"DST week","tz":"Asia/Kolkata","same":true,"cells":28,"censusBins":0},{"window":"DST week","tz":"America/New_York","same":true,"cells":28,"censusBins":0}]}` |
+| 5g-5 the stored build again reuses every cell (the same state) | pass | `{"first":{"s":44.2,"built":28,"storeMB":10.7},"again":{"s":7.5,"reused":28,"cells":28}}` |
+| 5g-5 the sliced engine build = the one-shot over the same plan (state digest) | pass | `{"sessions":2936,"oneshotSessions":2936,"state":"57b74b3bb885705a","oneshotState":"57b74b3bb885705a","cells":28,"facts":{"fallback":null,"cells":28,"built":28,"reused":0,"rebased":0,"fresh":0,"restarts":0,"corrupt":0,"carriedJoinGroups":959,"maxJoinSpan":0.18000102043151855,"maxCarryRows":1526,"carryBytes":409962,"records":78838,"lastCarryRows":605,"storeBytes":10468226,"store":0},"slicedS":40.9,"oneshotS":39.8,"warns":[]}` |
+| 5g-2 the macros digest (data/macros as admin and wp_plain, API and proxy path) changes after a macro edit | pass | `{"admin":{"api":"feee91f7fb8d69d8","proxy":"feee91f7fb8d69d8"},"wp_plain":{"api":"null","proxy":"null"},"sameUsers":false,"probeCreate":201,"probeDelete":200,"changed":true,"restored":true}` |
+| 5g-3 late data: the census changes, its cell is fetched again, the rest reused; the state = a build without a store | pass | `{"error":null,"first":{"built":28,"reused":0},"late":{"built":2,"reused":26,"rebased":0},"sameAsNoStore":true,"parts":[],"oneshotParts":[],"sessions":[2936,2936,2936,2936],"records":[78838,78858,78858],"deleted":true,"lateS":12.3,"noStoreS":44.6}` |

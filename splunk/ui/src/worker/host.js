@@ -11,7 +11,8 @@ import { gate } from "../compute/sched.js";
 import { ledger } from "../compute/memledger.js";
 import { openFs, SubFs, userDir, MemoryFs } from "../vdb/fs.js";
 import { listBaselines, exportState, importState, checkName } from "../vdb/statefs.js";
-import { listen, lockName } from "../vdb/locks.js";
+import { listen, lockName, lockFree } from "../vdb/locks.js";
+import { sweepCaches, deleteCaches, cacheSummary, CACHE_DIR, CACHE_IDLE_TTL_H, ttlSeconds } from "../engine/partials.js";
 import { selftest } from "../compute/selftest.js";
 import { deviceState, loseDevice } from "../gpu/device.js";
 import { Tracker } from "../engine/progress.js";
@@ -19,7 +20,7 @@ import { Tracker } from "../engine/progress.js";
 export const METHODS = ["init", "status", "caps", "bench", "getConfig", "setConfig", "resetConfig", "planIr", "buildBaseline",
   "tune", "detect", "cancel", "resume", "discard", "runs", "openRun", "deleteRun", "anomalies", "session", "neighbours",
   "queryByExample", "patterns", "explain", "campaigns", "embeddingMap", "graph", "storeStats", "irDiagnostics",
-  "exportState", "importState", "exportRun", "importFiles", "clear",
+  "exportState", "importState", "exportRun", "importFiles", "clear", "deleteBaseline", "baselineCache", "baselineJobs", "setCacheTtl", "fsList",
   "ctxStatus", "ctxProbe", "ctxSettings", "ctxSetSettings", "ctxFetch", "ctxApply", "ctxExportInput",
   "allowlistGet", "allowlistPreview", "allowlistSet", "allowlistExport", "allowlistApply"];
 
@@ -36,7 +37,7 @@ const BUILD = "0.1.0";
 // Methods that change the session, the store or the ladder run one at a time, in arrival
 // order: a build started after a cancelled one waits until the cancelled one has stopped, so
 // two runs never share the session state, the shards or the GPU uploads.
-export const EXCLUSIVE = new Set(["init", "bench", "buildBaseline", "tune", "detect", "resume", "discard", "deleteRun",
+export const EXCLUSIVE = new Set(["init", "bench", "buildBaseline", "tune", "detect", "resume", "discard", "deleteRun", "deleteBaseline",
   "importState", "importFiles", "clear", "setConfig", "resetConfig", "testJob", "ctxSetSettings"]);
 
 const aborted = () => Object.assign(new Error("cancelled"), { name: "AbortError" });
@@ -95,6 +96,13 @@ export class EngineHost {
     this.udir = userDir(a.user);
     this.ufs = new SubFs(this.fs, this.udir);
     this.jobs = new Jobs(this.ufs);
+    // 0.1.9 (design 11, R16): the stored baseline slices past their lifetime go first, before
+    // anything else reads the cache; then hourly while this worker lives
+    if (Number(a.cacheTtlH) >= 0 && Number(a.cacheTtlH) <= 336) this.wpCacheTtlH = Number(a.cacheTtlH);
+    await this.sweepCache();
+    clearInterval(this.sweepTimer);
+    this.sweepTimer = setInterval(() => { this.sweepCache().catch(() => {}); }, 3600 * 1000);
+    this.sweepTimer?.unref?.();
     const P = a.pool ?? null;
     let spawn = null;
     if (a.ports?.length) spawn = portSpawner(a.ports);
@@ -150,11 +158,77 @@ export class EngineHost {
 
   async m_storeStats() { return this.store ? this.store.stats() : null; }
 
+  /** The sweep of the stored baseline slices (design 11) and of the baseline build jobs older
+   * than RESUME_MAX_S + the TTL; a baseline another tab is building is skipped (R18) */
+  async sweepCache() {
+    if (!this.ufs) return { freed: 0, removed: [] };
+    const ttlH = this.wpCacheTtlH ?? CACHE_IDLE_TTL_H;
+    const out = await sweepCaches(this.ufs, { ttlH, udir: this.udir }).catch(() => ({ freed: 0, removed: [] }));
+    const maxAge = (86400 + ttlSeconds(ttlH)) * 1000;
+    for (const j of await this.jobs.list().catch(() => [])) {
+      if (j.kind === "baseline" && Date.now() - (j.updated || j.created || 0) > maxAge && !this.jobsRunning.has(j.id)) await this.jobs.discard(j.id).catch(() => {});
+    }
+    return out;
+  }
+
+  /** Settings: the lifetime of stored slices in hours (0 .. 336; 0 keeps them only to resume) */
+  async m_setCacheTtl(a) {
+    const h = Number(a.hours);
+    if (!(h >= 0 && h <= 336)) throw new Error("the slice lifetime is 0 to 336 hours");
+    this.wpCacheTtlH = h;
+    return { hours: h, ...(await this.sweepCache()) };
+  }
+
+  /** The stored slices of each baseline (numbers and names only) */
+  async m_baselineCache() {
+    this._need();
+    return { storage: this.fs.kind, ttlH: this.wpCacheTtlH ?? CACHE_IDLE_TTL_H, caches: await cacheSummary(this.ufs, { ttlH: this.wpCacheTtlH ?? CACHE_IDLE_TTL_H }),
+      estimate: await this.ufs.estimate?.().catch(() => null) ?? null };
+  }
+
+  /** Baseline build jobs: resumable only when no tab holds the baseline's lock (R19) */
+  async m_baselineJobs() {
+    this._need();
+    const out = [];
+    for (const j of await this.jobs.list().catch(() => [])) {
+      if (j.kind !== "baseline") continue;
+      const cells = j.steps.filter((x) => x.name.startsWith("cell:"));
+      const name = j.args?.name ?? null;
+      const free = name ? await lockFree(lockName(this.udir, name)) : true;
+      out.push({ id: j.id, status: j.status, name, created: j.created, updated: j.updated, cells: [cells.filter((x) => x.done).length, cells.length],
+        error: j.error ? { name: j.error.name } : null, busy: !free || this.jobsRunning.has(j.id) });
+    }
+    return out;
+  }
+
+  /** Delete a saved baseline and its stored slices (design 11, R17): baselines/<name>, every
+   * slice cache of that name or saved as it, and its unfinished build jobs */
+  async m_deleteBaseline(a) {
+    this._need();
+    const name = checkName(a.name);
+    await this.ufs.remove(`baselines/${name}`);
+    const caches = await deleteCaches(this.ufs, name, { udir: this.udir });
+    let jobs = 0;
+    for (const j of await this.jobs.list().catch(() => [])) {
+      if (j.kind === "baseline" && j.args?.name === name && j.status !== "done") { await this.jobs.discard(j.id).catch(() => {}); jobs++; }
+    }
+    return { deleted: name, caches: caches.length, jobs };
+  }
+
+  /** Test hook (sliced.spec): the stored paths under a prefix of the user's directory (names
+   * are hashes and fixed words) */
+  async m_fsList(a) { this._need(); return (await this.ufs.list(a.prefix || "")).slice(0, 5000); }
+
   async m_clear(a) {
     this._need();
     const scope = a.scope || "all";
-    const what = { runs: "runs", jobs: "jobs", baseline: a.baseline ? `baselines/${checkName(a.baseline)}` : "baselines", all: "" }[scope];
+    const what = { runs: "runs", jobs: "jobs", baseline: a.baseline ? `baselines/${checkName(a.baseline)}` : "baselines",
+      blcache: a.baseline ? `${CACHE_DIR}/${checkName(a.baseline)}` : CACHE_DIR, all: "" }[scope];
     if (what === undefined) throw new Error(`unknown scope ${scope}`);
+    if (scope === "blcache") {
+      if (a.baseline) await deleteCaches(this.ufs, checkName(a.baseline), { udir: this.udir }); else await deleteCaches(this.ufs, null, { udir: this.udir, all: true });
+      return { cleared: scope };
+    }
     await this.ufs.remove(what);
     if (scope === "all") { this.wpCtxSettings = null; this.wpAllow = null; }    // the Splunk context settings and the allow-list went with it
     return { cleared: scope };

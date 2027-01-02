@@ -77,6 +77,21 @@ SEQ_STEP_S = 900
 SEQ_BITS = 30
 SLICED_ENGINE_V = 1
 WINDOW_PUSHDOWN_BASELINE_DEFAULT = "on"     # D2: every baseline cell sends only its own rows
+# 0.1.9 stage C (design 5.3, 8-11, 19): the stored cells (partials) of the browser, their
+# lifetime and the planner's exact threshold on the sliced memory model
+EXACT_ROWS_CAP = 6_000_000          # D7: the largest exact sliced baseline (measured in Chromium)
+SAMPLED_DEFAULT_ROWS = 3_000_000    # D6: a default budget's sample target is min(rowsMax, this)
+CACHE_IDLE_TTL_H = 48               # D4: a stored cell no build used for this long is deleted
+CACHE_TTL_RANGE_H = (0, 336)        # the Settings range (0: stored cells only resume their build)
+RESUME_MAX_S = 86400                # an unfinished build older than this is built again (cells reused)
+OPFS_FILL = 0.8                     # a write keeps the origin's usage below this share of the quota
+OPFS_RESERVE_MB = 64                # ... less this reserve
+PARTIAL_FORMAT = 1                  # the .wpp / .wpk file format (OPFS only)
+MANIFEST_V = 1
+FRESH_VARIANTS = True               # D8: a cell starting a UTC day also stores its window-start variant
+SESSIONS_REPLAN_AFTER = 0.10        # the session re-plan: after this share of the cells ...
+SESSIONS_REPLAN_BEFORE = 0.25       # ... and before this one
+ORPHAN_AGE_S = 3600                 # files the manifest does not list are removed after this
 
 
 def sliced_constants() -> dict:
@@ -86,7 +101,13 @@ def sliced_constants() -> dict:
             "sticky_max_items": STICKY_MAX_ITEMS, "sticky_j_s": STICKY_J_S, "pin_max_s": PIN_MAX_S,
             "seq_epoch": SEQ_EPOCH, "seq_step_s": SEQ_STEP_S, "seq_bits": SEQ_BITS,
             "sliced_engine_v": SLICED_ENGINE_V,
-            "window_pushdown_baseline_default": WINDOW_PUSHDOWN_BASELINE_DEFAULT}
+            "window_pushdown_baseline_default": WINDOW_PUSHDOWN_BASELINE_DEFAULT,
+            "exact_rows_cap": EXACT_ROWS_CAP, "sampled_default_rows": SAMPLED_DEFAULT_ROWS,
+            "cache_idle_ttl_h": CACHE_IDLE_TTL_H, "cache_ttl_range_h": list(CACHE_TTL_RANGE_H),
+            "resume_max_s": RESUME_MAX_S, "opfs_fill": OPFS_FILL, "opfs_reserve_mb": OPFS_RESERVE_MB,
+            "partial_format": PARTIAL_FORMAT, "manifest_v": MANIFEST_V, "fresh_variants": FRESH_VARIANTS,
+            "sessions_replan_after": SESSIONS_REPLAN_AFTER, "sessions_replan_before": SESSIONS_REPLAN_BEFORE,
+            "orphan_age_s": ORPHAN_AGE_S}
 
 
 def join_carry_s(join_ttl) -> int:

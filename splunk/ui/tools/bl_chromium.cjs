@@ -5,6 +5,8 @@
 // sample, the refusal or the stop, and greps the progress events and the page's storage for
 // IPv4 literals. Build the harness first (node build.mjs --harness).
 //   node tools/bl_chromium.cjs [--events 5000000] [--k 10] [--kprobe 1] [--mem-gb 2] [--min-pct 2] [--json out]
+//     0.1.9: [--storage memory|opfs|opfs-sync] (opfs: the stored cells; default memory) [--twice]
+//     (a second build of the same window: the reuse) [--unique] (unique references) [--days 7]
 const fs = require("node:fs");
 const path = require("node:path");
 const http = require("node:http");
@@ -57,7 +59,7 @@ async function workerHeaps(browser) {
 (async () => {
   const { startMock } = await import(path.join(UI, "test", "mock", "mocksplunk.mjs"));
   const events = Number(arg("events", 5e6)), k = Number(arg("k", 10));
-  const mock = await startMock({ events, k, user: { name: "admin", roles: ["admin"] }, jobRate: 1_500_000,
+  const mock = await startMock({ events, k, ...(argv.includes("--unique") ? { uniqueRefs: true } : {}), ...(arg("days") ? { days: Number(arg("days")) } : {}), user: { name: "admin", roles: ["admin"] }, jobRate: 1_500_000,
     ...(arg("kprobe") ? { kprobeK: Number(arg("kprobe")) } : {}) });
   // the page's origin forwards splunkd to the mock
   const routes = (req, res, url, body) => {
@@ -80,22 +82,31 @@ async function workerHeaps(browser) {
     const ctx = await browser.newContext();
     const page = await ctx.newPage();
     page.on("crash", () => { crashed = true; });
-    await page.goto(`${srv.url}/test/browser/harness.html?wp_rung=js&wp_storage=memory&wp_source=splunk`);
+    await page.goto(`${srv.url}/test/browser/harness.html?wp_rung=js&wp_storage=${arg("storage", "memory")}&wp_source=splunk${arg("base") ? `&wp_base=${arg("base")}` : ""}`);
     await page.waitForFunction(() => window.__webprintReady || window.__webprintError, null, { timeout: 180000 });
     const err = await page.evaluate(() => window.__webprintError || null);
     if (err) throw new Error("harness: " + err);
-    const out = await page.evaluate(async ({ a, b, minPct, memGB }) => {
+    const one = () => page.evaluate(async ({ a, b, minPct, memGB }) => {
       const { client } = window.__webprint;
       if (memGB) await client.call("setMemBudget", { budgetGB: memGB }).catch(() => null);
       const t = performance.now();
       try {
         const r = await client.call("buildBaseline", { plan: { earliest: a, latest: b }, name: "scale", ...(minPct ? { minPct } : {}) });
-        return { ok: true, ms: Math.round(performance.now() - t), summary: r };
+        const digest = await client.call("stateDigest").catch(() => null);
+        return { ok: true, ms: Math.round(performance.now() - t), summary: r, sliced: await client.call("lastSliced").catch(() => null), digest };
       } catch (e) {
         return { ok: false, ms: Math.round(performance.now() - t), error: { name: e?.name, message: String(e?.message || e).slice(0, 400), code: e?.detail?.code ?? e?.code ?? null, stage: e?.detail?.stage ?? null } };
       }
-    }, { a: mock.week.t0, b: mock.week.t0 + 7 * 86400, minPct: res.minPct, memGB: res.memGB });
-    Object.assign(res, out);
+    }, { a: mock.week.t0, b: mock.week.t0 + Number(arg("days", 7)) * 86400, minPct: res.minPct, memGB: res.memGB });
+    Object.assign(res, await one());
+    if (argv.includes("--twice")) {
+      const p0 = peakHeap;
+      peakHeap = 0;
+      const again = await one();
+      res.second = { ok: again.ok, ms: again.ms, sliced: again.sliced, summary: again.summary, sameDigest: JSON.stringify(again.digest) === JSON.stringify(res.digest), digestDiff: Object.keys(res.digest || {}).filter((k) => again.digest?.[k] !== res.digest[k]), peakWorkerHeapMB: null, error: again.error };
+      res.second.peakWorkerHeapMB = Math.round(peakHeap);
+      peakHeap = Math.max(p0, peakHeap);
+    }
     const dump = await page.evaluate(() => JSON.stringify({ ev: window.__webprintEvents, ls: { ...localStorage }, ss: { ...sessionStorage } }));
     const ips = (dump.match(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g) || []).filter((x) => x.split(".").every((p) => +p <= 255));
     res.ipHits = ips.length;

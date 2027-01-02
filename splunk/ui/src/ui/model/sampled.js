@@ -50,7 +50,9 @@ export function buildSummaryExtra(o = {}, fetch = null) {
   const cut = (Number(f.finalized) || 0) + (Number(f.truncated) || 0);
   if (cut) parts.push(`${fmtNum(cut)} slice${cut === 1 ? "" : "s"} split and fetched again`);
   if (Number(f.requeued) > 0) parts.push(`${fmtNum(f.requeued)} slice${f.requeued === 1 ? "" : "s"} retried`);
-  if (o?.replanned) parts.push("re-planned once (records per event)");
+  // 0.1.9: why (design 5.4, D7): a join-span fallback that does not fit in one piece, sessions
+  // shorter than the model assumed, or more records per event than the census
+  if (o?.replanned) parts.push(`re-planned once (${o.replanned.oneshot ? "to build in one piece" : Number.isFinite(o.replanned.rowsPerSession) ? "session length" : "records per event"})`);
   return parts.length ? ` \u00b7 ${parts.join(" \u00b7 ")}` : "";
 }
 

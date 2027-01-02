@@ -59,11 +59,17 @@ function rethrow(e, path) {
 
 // --------------------------------------------------------------------------- memory
 export class MemoryFs {
-  constructor() { this.kind = "memory"; this.files = new Map(); this.failWrites = null; }
+  /** quota (bytes, tests): a write past it fails as a full browser storage does; estimate() reports it */
+  constructor({ quota = null } = {}) { this.kind = "memory"; this.files = new Map(); this.failWrites = null; this.quota = quota; }
   async read(p) { const b = this.files.get(norm(p)); return b ? b.slice() : null; }
   readSync(p) { return this.files.get(norm(p)) ?? null; }
   async write(p, bytes) {
     if (this.failWrites) rethrow(this.failWrites, p);
+    if (this.quota !== null) {
+      let usage = 0;
+      for (const [k, b] of this.files) if (k !== norm(p)) usage += b.length;
+      if (usage + bytes.length > this.quota) rethrow(Object.assign(new Error("quota exceeded"), { name: "QuotaExceededError" }), p);
+    }
     this.files.set(norm(p), new Uint8Array(bytes));
   }
   async readRange(p, off, len) { const b = this.files.get(norm(p)); return b ? b.slice(off, off + len) : null; }
@@ -88,7 +94,7 @@ export class MemoryFs {
     const b = this.files.get(norm(p));
     return b ? { size: b.length, readAt: (o, l) => b.subarray(o, o + l), close() {} } : null;
   }
-  async estimate() { let usage = 0; for (const b of this.files.values()) usage += b.length; return { usage, quota: null }; }
+  async estimate() { let usage = 0; for (const b of this.files.values()) usage += b.length; return { usage, quota: this.quota }; }
 }
 
 // --------------------------------------------------------------------------- IndexedDB

@@ -349,6 +349,20 @@ export function startMock(o = {}) {
         if (cfg.contextFail) return refuse(res, 500, "internal error");
         return json(res, 200, { entry: [{ content: { username: cfg.user.name, roles: cfg.user.roles, realname: "Secret Name", email: "secret@example.com" } }] });
       }
+      // 0.1.9 (R15): the app's macros (cfg.macros: {name: definition}; macrosRead: false → 403)
+      if (req.method === "GET" && (path === "data/macros" || path === "configs/conf-macros")) {
+        stats.macroReads = (stats.macroReads || 0) + 1;
+        if (cfg.macrosRead === false || (path === "data/macros" && cfg.macrosRead === "conf")) return refuse(res, 403, "You (user=[user]) do not have permission to perform this operation.");
+        const ms = cfg.macros || { webprint_index: "index=main", webprint_ir_web: "`webprint_index` sourcetype=azure" };
+        return json(res, 200, { entry: Object.entries(ms).map(([name, definition]) => ({ name, content: { definition, args: "" } })) });
+      }
+      const mdef = /^data\/macros\/([^/]+)$/.exec(path);
+      if (req.method === "GET" && mdef) {
+        const n = decodeURIComponent(mdef[1]), all = { ...(cfg.macros || {}), ...(cfg.otherMacros || {}) };
+        if (cfg.macrosRead === false) return refuse(res, 403, "You (user=[user]) do not have permission to perform this operation.");
+        if (!(n in all)) return refuse(res, 404, "Could not find object");
+        return json(res, 200, { entry: [{ name: n, content: { definition: all[n], args: "" } }] });
+      }
       let mm = /^authorization\/roles\/([^/]+)$/.exec(path);
       if (mm) {
         if (!cfg.roleRead) return refuse(res, 403, "You (user=[user]) do not have permission to perform this operation (requires capability: list_roles).");

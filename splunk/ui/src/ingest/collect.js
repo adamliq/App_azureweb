@@ -91,7 +91,7 @@ export function planSub(plan) {
 }
 
 export async function collect(source, plan, { purpose, signal, progress = () => {}, concurrency = 2, preflight = null, watchdog = null,
-  onText = null, holdBytes = HOLD_BYTES, rollback = null, ...opts } = {}) {
+  onText = null, holdBytes = HOLD_BYTES, rollback = null, select = null, onSliceEnd = null, ...opts } = {}) {
   const { replan: _replan, ...runOpts } = opts;
   const streaming = typeof onText === "function";
   const headStream = streaming && !!rollback && typeof rollback.mark === "function" && typeof rollback.undo === "function";
@@ -116,6 +116,9 @@ export async function collect(source, plan, { purpose, signal, progress = () => 
     const text = typeof plan.refused === "object" && plan.refused.text ? plan.refused.text : "no time block of the window fits the row budget";
     throw Object.assign(new Error(text), { code: plan.refused.code || "refused", detail: { code: plan.refused.code || "refused", facts: plan.refused.facts || null } });
   }
+  // 0.1.9 (design 9, 10): a sliced baseline fetches only the cells its stored slices cannot give
+  const full = plan;
+  if (typeof select === "function") plan = { ...plan, slices: select(plan) };
   source.beginBuild?.();
   // a tripped watchdog aborts every slice of the plan, not only the one that tripped it
   const ctl = new AbortController();
@@ -256,7 +259,7 @@ export async function collect(source, plan, { purpose, signal, progress = () => 
         live.set(slice.id, l);
         liveRows += c.rows || 0; liveBytes += c.bytes.length;
         // the bytes held before parse count for a baseline (R22, R24; outside the JS heap)
-        if (watchdog?.kind === "baseline") watchdog.c.held = held;
+        if (watchdog?.kind === "baseline" || watchdog?.kind === "sliced") watchdog.c.held = held;
         guard(() => watchdog.rows(liveRows, liveBytes, "fetch"));
         progress({ stage: "fetch", done: liveRows, sub: sub(), count: null });
       },
@@ -346,6 +349,8 @@ export async function collect(source, plan, { purpose, signal, progress = () => 
             held -= b.length;
             await handOn(b, r.slice);
           }
+          // the slice is complete in the consumer: its end tag (a sliced baseline's cell keeps it)
+          if (onSliceEnd) await onSliceEnd(r.slice, { complete: r.complete !== false, endTag: r.endTag || "" });
         },
         wait: () => held > holdBytes,
       } : {}) });
@@ -367,6 +372,6 @@ export async function collect(source, plan, { purpose, signal, progress = () => 
     texts = [];
     for (const r of res) texts.push(...(bySlice.get(r.slice.id) || []));
   }
-  return { plan, texts, stream, slices: res.map((r) => ({ id: r.slice.id, rows: r.rows, bytes: r.bytes, complete: r.complete !== false,
+  return { plan: full, texts, stream, slices: res.map((r) => ({ id: r.slice.id, rows: r.rows, bytes: r.bytes, complete: r.complete !== false,
     endTag: r.endTag || "" })), rows, bytes };
 }

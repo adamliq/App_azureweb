@@ -42,6 +42,9 @@ import { IrReader, rowTime, makeRowFilter, CISA_KEY } from "./ir.js";
 import { SLICE_CATEGORY } from "./cisa.js";
 import { recordOf, Interner } from "./records.js";
 import { MemoryGuardError } from "./watchdog.js";
+import { utf8 } from "./hash.js";
+import { PartialStore, partialKeyBase, partialKey, censusSig, isSealed, cellBlocks, CELL_BLOCKS, CorruptError } from "./partials.js";
+import { MemoryFs } from "../vdb/fs.js";
 
 /** webprint/budget.py sliced constants (generated/tables.json baseline_budget.sliced) */
 export const SL = Object.freeze(GEN_TABLES.baseline_budget.sliced);
@@ -127,6 +130,33 @@ export class H64Set {
     }
   }
   bytes() { return this.w.byteLength; }
+  hasWords(hi, lo) { if (hi === 0 && lo === 0) lo = 1; return this._find(hi, lo) >= 0; }
+  addWords(hi, lo) {
+    if (hi === 0 && lo === 0) lo = 1;
+    const k = this._find(hi, lo);
+    if (k >= 0) return false;
+    const i = -1 - k;
+    this.w[2 * i] = hi; this.w[2 * i + 1] = lo;
+    if (++this.size * 2 > this.cap) this._grow();
+    return true;
+  }
+  /** add every key of a words array (hi, lo pairs) */
+  addAll(words) { for (let i = 0; i < words.length; i += 2) this.addWords(words[i], words[i + 1]); return this; }
+  /** whether any key of a words array is in the set */
+  anyOf(words) { for (let i = 0; i < words.length; i += 2) if (this.hasWords(words[i], words[i + 1])) return true; return false; }
+}
+
+/** h64 hex keys as one Uint32Array of (hi, lo) pairs (the closed and seen sets of a partial) */
+export function h64Words(list) {
+  const w = new Uint32Array(2 * list.length);
+  for (let i = 0; i < list.length; i++) { const [hi, lo] = H64Set.words(list[i]); w[2 * i] = hi; w[2 * i + 1] = lo; }
+  return w;
+}
+/** whether a words array holds the key h */
+export function wordsHave(words, h) {
+  const [hi, lo] = H64Set.words(h);
+  for (let i = 0; i < words.length; i += 2) if (words[i] === hi && words[i + 1] === lo) return true;
+  return false;
 }
 
 /** The join-span guard's trip (6.6): a join reference recurred after its group was joined.
@@ -259,6 +289,9 @@ function reduceTuples(cfg, recs, carried, ctx) {
       const head = newBucket();
       feedRange(cfg, recs, i, hEnd, head);
       head.whole = headEnd === j;
+      // a carried tail that starts before the first resync depends on the carry in: such a
+      // head cannot be rebased (the cell is fetched again, 10.3)
+      if (headEnd < j && carryFrom < headEnd) head.noRebase = true;
       const stop = headEnd < j ? headEnd : j;
       const tuples = [];
       for (let k = i; k < stop; k++) if (carried[k] !== 1) tuples.push(recs[k]);
@@ -345,7 +378,7 @@ export class CellBuilder {
     const mapStats = { ...this.stats };
     const joinStats = {}, prevJoinStats = {};
     const carryOut = { t: new Map(), bState: new Map(), p: new Map(), sticky: [...this.sticky] };
-    const closedHere = [];
+    const closedHere = [], carriedHere = [];
     let Bt = Infinity, carriedGroups = 0, carriedItems = 0, stickyItems = 0, maxSpan = 0, mixed = 0;
     // T-JOIN (plan.js tJoin, one group at a time)
     for (let s = 0; s < cfg.join_shards; s++) {
@@ -365,6 +398,7 @@ export class CellBuilder {
           for (const x of grp) l.push(x);
           if (mn < Bt) Bt = mn;
           carriedGroups++; carriedItems += grp.length;
+          carriedHere.push(h);
           if (sticky) stickyItems += grp.length;
           continue;
         }
@@ -493,58 +527,386 @@ export class CellBuilder {
     const partial = { cell: { i: this.cell.i, s0: this.cell.s0, s1: this.cell.s1, pieces: this.cell.pieces || null },
       D0, D1, B, flush, records: this.records, sessions, carryRows, mapStats, joinStats, prevJoinStats,
       mixedJoinGroups: mixed, carriedJoinGroups: carriedGroups, maxJoinSpan: maxSpan, x, parts, headTuples };
-    return { partial, carryOut, closed: closedHere };
+    // review R5: every t-key of the cell, joined or carried (a reused cell must not hold a key
+    // this build closed before it)
+    return { partial, carryOut, closed: closedHere, seen: carriedHere };
   }
 }
 
-/** The window end: the last carry joined and sessionized with nothing held back */
-export function flushCarry(cfg, carry, { end, i, J = null, sticky = null, closed = null, shuffle = {} } = {}) {
+/** The window end: the last carry joined and sessionized with nothing held back; the slice-end
+ * records of the whole build (cisa_slices_* counters only) are fed here, after every record, as
+ * the one-shot feeds them after the fetch */
+export function flushCarry(cfg, carry, { end, i, J = null, sticky = null, closed = null, shuffle = {}, sentinels = [] } = {}) {
   const b = new CellBuilder(cfg, { cell: { i, s0: end, s1: end }, carry, J, sticky, closed, flush: true, shuffle });
+  for (const rec of sentinels) b.add({ ...rec });
   return b.finish();
 }
 
-// ----------------------------------------------------------------------------- storage
+// ----------------------------------------------------------------------------- carries
 
 /**
- * The partials of a build, encoded (treecodec): one meta block and, per partition, its parts
- * (normal and heads, with its extras tuples) and its head tuples, so finalize decodes one
- * partition of one cell at a time. The in-memory store of stage B (design D3); OPFS is stage C.
+ * A carry as bytes with its signatures (6.4): sigJ over the join part (t groups, B sweep states,
+ * the sticky keys: R14), sigS over the open sessions (p), sig = sha256(sigJ + sigS). Equal carries
+ * give equal bytes. The bytes hold the two parts apart, so each is decoded alone.
  */
-export class MemStore {
-  constructor() { this.cells = []; this.bytesHeld = 0; }
-  put(k, partial, { closed = [] } = {}) {
-    const { x, parts, headTuples, ...meta } = partial;
-    const e = { meta: encodeTree(meta), parts: [], heads: [], closed: closed.slice() };
-    for (let p = 0; p < parts.length; p++) {
-      e.parts.push(encodeTree({ normal: parts[p].normal, heads: parts[p].heads, x: x[p] }));
-      e.heads.push(encodeTree(headTuples[p]));
-    }
-    this.truncate(k);
-    this.cells.push(e);
-    this.bytesHeld += e.meta.length + e.parts.reduce((s, b) => s + b.length, 0) + e.heads.reduce((s, b) => s + b.length, 0);
-  }
-  get n() { return this.cells.length; }
-  meta(k) { return decodeTree(this.cells[k].meta); }
-  part(k, p) { return decodeTree(this.cells[k].parts[p]); }
-  headTuples(k, p) { return decodeTree(this.cells[k].heads[p]); }
-  closedOf(k) { return this.cells[k].closed; }
-  /** drop the cells from k on (a restart) */
-  truncate(k) {
-    while (this.cells.length > k) {
-      const e = this.cells.pop();
-      this.bytesHeld -= e.meta.length + e.parts.reduce((s, b) => s + b.length, 0) + e.heads.reduce((s, b) => s + b.length, 0);
-    }
-  }
-  bytes() { return this.bytesHeld; }
+export function encodeCarry(carry) {
+  const bJ = encodeTree({ t: carry.t, bState: carry.bState, sticky: carry.sticky });
+  const bS = encodeTree(carry.p);
+  const sigJ = sha256Hex(bJ), sigS = sha256Hex(bS);
+  return { bytes: encodeTree([bJ, bS]), sig: sha256Hex(utf8(sigJ + sigS)), sigJ, sigS };
+}
+export function decodeCarry(bytes) {
+  const [bJ, bS] = decodeTree(bytes);
+  const j = decodeTree(bJ);
+  return { t: j.t, bState: j.bState, p: decodeTree(bS), sticky: j.sticky };
+}
+export const EMPTY_SIG = encodeCarry(EMPTY_CARRY);
+
+/** A store for a build without OPFS (D3) or for tests: the partials in memory for this build */
+export const memoryStore = () => new PartialStore(new MemoryFs(), { persistent: false });
+
+// ----------------------------------------------------------------------------- the build
+
+/** The grid cells of [a, b) (UTC multiples of cellS, clipped to the window) */
+export function gridCells(a, b, cellS = CELL_S) {
+  const out = [];
+  for (let t = Math.floor(a / cellS) * cellS; t < b; t += cellS) out.push({ i: out.length, s0: Math.max(a, t), s1: Math.min(b, t + cellS) });
+  return out;
 }
 
-/** A carry as bytes, and its signature (sha256 hex of the bytes: the carry-in of the next cell,
- * 6.4; equal carries give equal bytes) */
-export function encodeCarry(carry) {
-  const b = encodeTree(carry);
-  return { bytes: b, sig: sha256Hex(b) };
+/** The one-shot fallback was taken (or would be): code join_span (a reference recurs beyond the
+ * sticky bounds, or pins the carry) */
+export const FALLBACK_CODES = new Set(["join_span", "join_pinned"]);
+
+/**
+ * The cache inputs of a build (design 8.1, 10): the key base, each cell's key and census
+ * signature, whether it is sealed, the store's TTL and whether fresh variants are written.
+ *   {keys: [key per cell], csigs: [csig per cell], sealed: [bool per cell], maxAgeS, fresh, reuse}
+ * reuse false: nothing stored is used (the cells are still stored: a resume reads them)
+ */
+export function cacheInputs(cfg, cells, { J = null, pad = 0, src = {}, census = null, planTimeS = null, fresh = SL.fresh_variants, reuse = true, windowS = null, ttlS = null } = {}) {
+  const base = partialKeyBase(cfg, { J: J ?? joinCarryS(cfg), pad, src });
+  const keys = cells.map((c) => partialKey(base, c));
+  const csigs = cells.map((c) => (census ? censusSig(c, { ...census, pad }) : "none"));
+  const sealed = cells.map((c) => (planTimeS === null ? true : isSealed(c, planTimeS, pad)));
+  const win = windowS ?? (cells.length ? cells[cells.length - 1].s1 - cells[0].s0 : 0);
+  return { base, keys, csigs, sealed, maxAgeS: win + (ttlS ?? SL.cache_idle_ttl_h * 3600), fresh: !!fresh, reuse: !!reuse };
 }
-export const decodeCarry = (b) => decodeTree(b);
+
+/**
+ * A sliced build over its cells (design 6.5, 9, 10): for each cell in order, either
+ *   build:  builder(k) gives its CellBuilder(s) with the carry in; end(k, b) finishes it and
+ *           stores the partial and the carry out (the chain variant; on a cell that starts a UTC
+ *           day also the fresh one, D8); null, or {restartFrom: a} after a join-span trip (cells
+ *           a..k are built again with the key sticky);
+ *   decide: decide(k) reuses a stored variant whose carry in is this build's (10.2, R5), or
+ *           rebases one whose join part matches (10.3); null when the cell must be fetched.
+ * finalize(sentinels) runs the flush and finalizeCells over the chosen variants. Carries are kept
+ * in memory as bytes only while they may still be needed (the previous cell's, and with the
+ * memory store every one, R14); otherwise they are read back from the store (a restart).
+ * Throws a JoinSpanError with fallback = true beyond the sticky bounds (D5, R6): the caller runs
+ * the one-shot over the same records, or refuses.
+ */
+export class SlicedBuild {
+  constructor(cfg, cells, { store = null, J = null, shuffle = {}, lazy = true, cache = null, onWarn = null } = {}) {
+    if (!cells.length) throw new Error("a sliced build needs at least one cell");
+    this.cfg = cfg; this.cells = cells;
+    this.J = J ?? joinCarryS(cfg);
+    this.store = store || memoryStore();
+    this.shuffle = shuffle; this.lazy = lazy;
+    this.cache = cache;
+    this.onWarn = onWarn;
+    this.carries = [{ ...EMPTY_SIG }];
+    this.chain = [];                   // per cell: {name, how, closed: Uint32Array, sentinels}
+    this.closed = new H64Set();
+    this.sticky = new Set();
+    this.restarts = 0;
+    this.stats = { cells: cells.length, built: 0, reused: 0, rebased: 0, fresh: 0, restarts: 0, corrupt: 0, carriedJoinGroups: 0, maxJoinSpan: 0,
+      maxCarryRows: 0, carryBytes: 0, records: 0 };
+  }
+
+  _key(k) { return this.cache ? this.cache.keys[k] : `c1-nocache-${k}`; }
+  _csig(k) { return this.cache ? this.cache.csigs[k] : "none"; }
+
+  /** the carry in of cell k as bytes (read back from the store when no longer held) */
+  async carryBytes(k) {
+    const c = this.carries[k];
+    if (c.bytes) return c.bytes;
+    const b = c.from ? await this.store.readCarry(c.from) : null;
+    if (!b) throw new Error("sliced build: a stored carry is missing");
+    if (sha256Hex(utf8(sha256Hex(decodeTree(b)[0]) + sha256Hex(decodeTree(b)[1]))) !== c.sig) throw new Error("sliced build: a stored carry does not match its signature");
+    return b;
+  }
+
+  /** the CellBuilder of cell k ({b, fb}: fb the fresh variant's builder on a day-start cell, D8) */
+  async builder(k) {
+    const carry = decodeCarry(await this.carryBytes(k));
+    const b = new CellBuilder(this.cfg, { cell: this.cells[k], carry, J: this.J, sticky: this.sticky, closed: this.closed, shuffle: this.shuffle });
+    let fb = null;
+    const c = this.cells[k];
+    if (this.cache?.fresh && this.store.persistent && k > 0 && c.s0 % 86400 === 0 && this.carries[k].sig !== EMPTY_SIG.sig && !this.sticky.size) {
+      fb = new CellBuilder(this.cfg, { cell: c, carry: EMPTY_CARRY, J: this.J, shuffle: this.shuffle });
+    }
+    return { b, fb, k };
+  }
+
+  /** finish cell k's builder(s): null, or {restartFrom} after a join-span trip */
+  async end(k, bb, sentinels = []) {
+    const b = bb.b || bb;
+    let r;
+    try { r = b.finish(); } catch (e) {
+      if (!(e instanceof JoinSpanError)) throw e;
+      return await this._trip(e, k);
+    }
+    await this._keep(k, r, sentinels);
+    if (bb.fb) {
+      try {
+        const rf = bb.fb.finish();
+        await this._put(k, rf, sentinels, EMPTY_SIG, "fresh");
+        this.stats.fresh++;
+      } catch (e) { if (!(e instanceof JoinSpanError)) throw e; }
+    }
+    return null;
+  }
+
+  async _put(k, r, sentinels, cin, variant) {
+    const c = encodeCarry(r.carryOut);
+    const closedW = h64Words(r.closed), seenW = h64Words(r.seen);
+    const heads = r.partial.parts.reduce((n, p) => n + p.heads.size, 0);
+    const name = await this.store.putCell({ key: this._key(k), sigIn: cin.sig, sigInJ: cin.sigJ, sigOut: c.sig, sigOutJ: c.sigJ, variant,
+      cell: this.cells[k], census: this._csig(k), sealed: this.cache ? this.cache.sealed[k] : false, maxAgeS: this.cache?.maxAgeS ?? 0,
+      records: r.partial.records, sessions: r.partial.sessions, heads, mixedJoin: r.partial.mixedJoinGroups },
+    cellBlocks(r.partial, { closed: closedW, seen: seenW, sentinels }), c.bytes);
+    return { name, c, closedW };
+  }
+
+  async _keep(k, r, sentinels) {
+    const { name, c, closedW } = await this._put(k, r, sentinels, this.carries[k], "chain");
+    this._set(k, { name, how: "built", closed: closedW, sentinels, records: r.partial.records, sessions: r.partial.sessions }, { ...c, from: name });
+    const s = this.stats;
+    s.built++;
+    s.carriedJoinGroups += r.partial.carriedJoinGroups;
+    if (r.partial.maxJoinSpan > s.maxJoinSpan) s.maxJoinSpan = r.partial.maxJoinSpan;
+    if (r.partial.carryRows > s.maxCarryRows) s.maxCarryRows = r.partial.carryRows;
+    s.lastCarryRows = r.partial.carryRows;
+    if (c.bytes.length > s.carryBytes) s.carryBytes = c.bytes.length;
+  }
+
+  /** cell k decided: its chain entry and its carry out; the carries before the previous one drop
+   * their bytes (read back from the store on a restart) unless the store is memory (R14) */
+  _set(k, entry, carryOut) {
+    this.chain.length = k;
+    this.chain.push(entry);
+    this.carries.length = k + 1;
+    this.carries.push(carryOut);
+    this.stats.records += entry.records || 0;
+    if (this.store.persistent && k >= 1 && this.carries[k].from) this.carries[k].bytes = null;
+  }
+
+  /**
+   * A cell that is not fetched (10.2): reuse a stored variant whose carry in is this build's
+   * carry in and that holds no key this build closed earlier (R5), else rebase one whose join
+   * part is equal (10.3). → "reuse" | "rebase" | null (fetch it)
+   */
+  async decide(k) {
+    if (!this.cache?.reuse) return null;
+    const cin = this.carries[k];
+    const cands = this.store.candidates(this._key(k), this._csig(k));
+    for (const e of cands) {
+      if (e.carryIn !== cin.sig) continue;
+      const bl = await this.store.readBlocks(e.name, [CELL_BLOCKS.meta, CELL_BLOCKS.closed, CELL_BLOCKS.seen, CELL_BLOCKS.sentinels]);
+      if (!bl) { this.stats.corrupt++; continue; }
+      const [meta, closedW, seenW, sentinels] = bl;
+      if (this.closed.anyOf(closedW) || this.closed.anyOf(seenW)) continue;
+      this.closed.addAll(closedW);
+      this.store.touch([e.name]);
+      this._set(k, { name: e.name, how: "reused", closed: closedW, sentinels, records: meta.records, sessions: meta.sessions }, { sig: e.carryOut, sigJ: e.carryOutJ, bytes: null, from: e.name });
+      this.stats.reused++;
+      return "reuse";
+    }
+    for (const e of cands) {
+      if (e.carryInJ !== cin.sigJ || !(e.heads >= 0)) continue;
+      const r = await this._rebase(k, e);
+      if (r) { this.stats.rebased++; return "rebase"; }
+    }
+    return null;
+  }
+
+  /** The heads rebase of a stored variant with this build's carry in (design 10.3): the
+   * sessions of the entities carried in are made again from the new carried tuples and the
+   * stored head tuples; the rest of the cell is the stored one. null when it cannot be done
+   * (a new carried entity, or a head whose carried tail depends on the carry in). */
+  async _rebase(k, e) {
+    const P = this.cfg.partitions;
+    const idx = [CELL_BLOCKS.meta, CELL_BLOCKS.closed, CELL_BLOCKS.seen, CELL_BLOCKS.sentinels];
+    for (let p = 0; p < 2 * P; p++) idx.push(CELL_BLOCKS.parts + p);
+    const bl = await this.store.readBlocks(e.name, idx);
+    if (!bl) { this.stats.corrupt++; return null; }
+    const [meta, closedW, seenW, sentinels] = bl;
+    if (this.closed.anyOf(closedW) || this.closed.anyOf(seenW)) return null;
+    const kb = await this.store.readCarry(e.name);
+    if (!kb) { this.stats.corrupt++; return null; }
+    const out = decodeCarry(kb);
+    const cin = decodeCarry(await this.carryBytes(k));
+    const parts = [], headTuples = [];
+    let sessions = 0;
+    const ctx = { B: meta.B, D0: meta.D0, flush: false };
+    for (let p = 0; p < P; p++) {
+      const dp = bl[4 + p], ht = bl[4 + P + p];
+      const U = cin.p.get(p) || new Map();
+      for (const key of U.keys()) if (!dp.heads.has(key)) return null;
+      const heads = new Map();
+      const carryP = new Map(out.p.get(p) || []);
+      for (const [key, head] of dp.heads) {
+        if (head.noRebase) return null;
+        const own = ht.get(key) || [];
+        const [recs] = mergeP(own, U.get(key) || []);
+        const nh = newBucket();
+        if (head.whole) {
+          const { carryFrom, headEnd } = scanRun(this.cfg, recs, 0, recs.length, ctx);
+          const hEnd = Math.min(headEnd, carryFrom);
+          feedRange(this.cfg, recs, 0, hEnd, nh);
+          feedRange(this.cfg, recs, hEnd, carryFrom, nh);
+          nh.whole = headEnd === recs.length;
+          if (carryFrom < recs.length) carryP.set(key, recs.slice(carryFrom)); else carryP.delete(key);
+        } else {
+          feedRange(this.cfg, recs, 0, recs.length, nh);
+          nh.whole = false;
+        }
+        heads.set(key, nh);
+        sessions += nh.aggs.length;
+      }
+      sessions += dp.normal.aggs.length;
+      parts.push({ normal: dp.normal, heads });
+      headTuples.push(ht);
+      if (carryP.size) {
+        // a fresh build's order: the runs in cmpP order
+        out.p.set(p, new Map([...carryP].sort((a, b) => cmpP(a[1][0], b[1][0]))));
+      } else out.p.delete(p);
+    }
+    // the extras items and the rest of the partial are the stored ones
+    const x = [];
+    for (let p = 0; p < P; p++) x.push(bl[4 + p].x);
+    const partial = { ...meta, sessions, x, parts, headTuples };
+    const r = { partial, carryOut: { t: out.t, bState: out.bState, p: new Map([...out.p].sort((a, b) => a[0] - b[0])), sticky: out.sticky },
+      closed: [], seen: [] };
+    const c = encodeCarry(r.carryOut);
+    if (c.sigJ !== e.carryOutJ) return null;          // the join part is the stored one by construction
+    const name = await this.store.putCell({ key: this._key(k), sigIn: this.carries[k].sig, sigInJ: this.carries[k].sigJ, sigOut: c.sig, sigOutJ: c.sigJ,
+      variant: "chain", cell: this.cells[k], census: this._csig(k), sealed: this.cache ? this.cache.sealed[k] : false, maxAgeS: this.cache?.maxAgeS ?? 0,
+      records: meta.records, sessions, heads: parts.reduce((n, q) => n + q.heads.size, 0), mixedJoin: meta.mixedJoinGroups },
+    cellBlocksWith(partial, closedW, seenW, sentinels), c.bytes);
+    this.closed.addAll(closedW);
+    this.store.touch([e.name]);
+    this._set(k, { name, how: "rebased", closed: closedW, sentinels, records: meta.records, sessions }, { ...c, from: name });
+    return true;
+  }
+
+  async _trip(e, k) {
+    if (e.code !== "join_span" || !e.h) throw this._fallback(e, k);
+    let a = -1;
+    for (let j = Math.min(k, this.chain.length) - 1; j >= 0 && a < 0; j--) if (wordsHave(this.chain[j].closed, e.h)) a = j;
+    if (a < 0 || this.restarts >= SL.sticky_max_restarts || this.sticky.size >= SL.sticky_max_keys) throw this._fallback(e, k, a < 0 ? null : a);
+    // D5: the key becomes sticky and the build goes back to the cell that closed it
+    this.sticky.add(e.h);
+    this.restarts++;
+    this.stats.restarts = this.restarts;
+    this.rewind(a);
+    // the sticky keys are part of the join carry (R14): the carry in of cell a is signed again
+    await this.restick(a);
+    return { restartFrom: a, hitCell: k };
+  }
+
+  /** back to the start of cell a: the chain before it, its carry in, the groups closed before it */
+  rewind(a) {
+    this.chain.length = a;
+    this.carries.length = a + 1;
+    this.closed = new H64Set();
+    for (let j = 0; j < a; j++) this.closed.addAll(this.chain[j].closed);
+  }
+
+  /** the carry in of cell a with the sticky set of now (after a restart) */
+  async restick(a) {
+    const carry = decodeCarry(await this.carryBytes(a));
+    carry.sticky = [...this.sticky];
+    const c = encodeCarry(carry);
+    this.carries[a] = { ...c, from: null };
+  }
+
+  _fallback(e, k, closedCell = null) {
+    const err = new JoinSpanError(e.code === "join_pinned"
+      ? "A join reference keeps recurring across the build's 6-hour slices, so they cannot be merged"
+      : "A join reference recurs more than 10 minutes apart across the build's 6-hour slices", { code: e.code, hitCell: k, closedCell });
+    err.fallback = true;
+    return err;
+  }
+
+  /** the sentinels of the build's cells, in cell order */
+  sentinels() { const out = []; for (const c of this.chain) for (const s of c.sentinels || []) out.push(s); return out; }
+
+  /** the flush and the merge: the AggRun, or {restartFrom} (a trip at the flush) */
+  async finalize() {
+    const n = this.cells.length;
+    let r;
+    try {
+      r = flushCarry(this.cfg, decodeCarry(await this.carryBytes(n)), { end: this.cells[n - 1].s1, i: n, J: this.J, sticky: this.sticky,
+        closed: this.closed, shuffle: this.shuffle, sentinels: this.sentinels() });
+    } catch (e) {
+      if (!(e instanceof JoinSpanError)) throw e;
+      return await this._trip(e, n);
+    }
+    const { x, parts, headTuples, ...fmeta } = r.partial;
+    const enc = parts.map((q, p) => encodeTree({ normal: q.normal, heads: q.heads, x: x[p] }));
+    const flush = { meta: fmeta, part: (p) => decodeTree(enc[p]), headTuples: () => new Map() };
+    let view;
+    try {
+      view = await this.store.view(this.chain.map((c) => c.name), flush, this.cfg.partitions);
+      this.view = view;
+      const run = finalizeCells(this.cfg, view, { lazy: this.lazy });
+      this.stats.corrupt += this.store.corrupt;
+      this.store.corrupt = 0;
+      await this.store.save().catch(() => {});
+      return run;
+    } catch (e) {
+      // a stored block failed its check while merging (8.4): that entry is dropped and its cell
+      // fetched (the cells after it are decided again: their carry in is the same)
+      if (!(e instanceof CorruptError) || !Number.isInteger(e.cell)) throw e;
+      view?.close(); this.view = null;
+      await this.store._corrupt(this.chain[e.cell].name);
+      this.rewind(e.cell);
+      this.stats.corrupt += this.store.corrupt;
+      this.store.corrupt = 0;
+      return { restartFrom: e.cell, need: true };
+    }
+  }
+
+  /** release the finalize view's file handles (after buildBaseline has walked the run) */
+  close() { this.view?.close(); this.view = null; }
+
+  /** the cells from k on that a build must fetch, predicted from the stored variants (10.2): a
+   * cell with a variant whose carry in is the predicted one is not fetched, nor one that can be
+   * rebased or that has any variant once the chain is no longer known (checked when reached:
+   * a miss then fetches it) */
+  predictFetch(from = 0) {
+    const need = new Set();
+    if (!this.cache?.reuse) { for (let k = from; k < this.cells.length; k++) need.add(k); return need; }
+    let sig = this.carries[from]?.sig ?? null, sigJ = this.carries[from]?.sigJ ?? null;
+    for (let k = from; k < this.cells.length; k++) {
+      const cands = this.store.candidates(this._key(k), this._csig(k));
+      const hit = sig !== null ? cands.find((e) => e.carryIn === sig) : null;
+      if (hit) { sig = hit.carryOut; sigJ = hit.carryOutJ; this.store.inUse.add(hit.name); continue; }
+      const rb = sigJ !== null ? cands.find((e) => e.carryInJ === sigJ) : null;
+      if (rb) { sig = null; sigJ = rb.carryOutJ; this.store.inUse.add(rb.name); continue; }
+      if (sig === null && cands.length) { sig = cands.length === 1 ? cands[0].carryOut : null; sigJ = cands.length === 1 ? cands[0].carryOutJ : null; continue; }
+      need.add(k);
+      sig = null; sigJ = null;
+    }
+    return need;
+  }
+}
+
+/** cellBlocks with the closed and seen sets as words already */
+function cellBlocksWith(partial, closedW, seenW, sentinels) { return cellBlocks(partial, { closed: closedW, seen: seenW, sentinels }); }
 
 // ----------------------------------------------------------------------------- finalize
 
@@ -661,104 +1023,6 @@ export function finalizeCells(cfg, store, { lazy = true } = {}) {
   return new AggRun(cfg, res);
 }
 
-// ----------------------------------------------------------------------------- the build
-
-/** The grid cells of [a, b) (UTC multiples of cellS, clipped to the window) */
-export function gridCells(a, b, cellS = CELL_S) {
-  const out = [];
-  for (let t = Math.floor(a / cellS) * cellS; t < b; t += cellS) out.push({ i: out.length, s0: Math.max(a, t), s1: Math.min(b, t + cellS) });
-  return out;
-}
-
-/** The one-shot fallback was taken (or would be): code join_span (a reference recurs beyond the
- * sticky bounds, or pins the carry) */
-export const FALLBACK_CODES = new Set(["join_span", "join_pinned"]);
-
-/**
- * A sliced build over its cells (design 6.5): builder(k) gives cell k's CellBuilder with its
- * carry-in, end(k, b) finishes it (null, or {restartFrom: a} after a join-span trip: cells a..k
- * are built again with the key sticky), finalize() runs the flush and finalizeCells. The carry
- * of every cell is kept (encoded) until finalize, so a restart can start from any cell (R14).
- * Throws a JoinSpanError with fallback = true beyond the sticky bounds (D5, R6): the caller runs
- * the one-shot over the same records, or refuses.
- */
-export class SlicedBuild {
-  constructor(cfg, cells, { store = null, J = null, shuffle = {}, lazy = true } = {}) {
-    if (!cells.length) throw new Error("a sliced build needs at least one cell");
-    this.cfg = cfg; this.cells = cells;
-    this.J = J ?? joinCarryS(cfg);
-    this.store = store || new MemStore();
-    this.shuffle = shuffle; this.lazy = lazy;
-    this.carries = [encodeCarry(EMPTY_CARRY)];
-    this.closed = new H64Set();
-    this.sticky = new Set();
-    this.restarts = 0;
-    this.stats = { cells: cells.length, built: 0, restarts: 0, carriedJoinGroups: 0, maxJoinSpan: 0, maxCarryRows: 0, carryBytes: 0, records: 0 };
-  }
-  carryIn(k) { return this.carries[k]; }
-  builder(k) {
-    return new CellBuilder(this.cfg, { cell: this.cells[k], carry: decodeCarry(this.carries[k].bytes), J: this.J,
-      sticky: this.sticky, closed: this.closed, shuffle: this.shuffle });
-  }
-  end(k, b) {
-    let r;
-    try { r = b.finish(); } catch (e) {
-      if (!(e instanceof JoinSpanError)) throw e;
-      return this._trip(e, k);
-    }
-    this._keep(k, r);
-    return null;
-  }
-  _keep(k, r) {
-    this.store.put(k, r.partial, { closed: r.closed });
-    const c = encodeCarry(r.carryOut);
-    this.carries.length = k + 1;
-    this.carries.push(c);
-    const s = this.stats;
-    s.built++;
-    s.records += r.partial.records;
-    s.carriedJoinGroups += r.partial.carriedJoinGroups;
-    if (r.partial.maxJoinSpan > s.maxJoinSpan) s.maxJoinSpan = r.partial.maxJoinSpan;
-    if (r.partial.carryRows > s.maxCarryRows) s.maxCarryRows = r.partial.carryRows;
-    if (c.bytes.length > s.carryBytes) s.carryBytes = c.bytes.length;
-  }
-  _fallback(e, k, closedCell = null) {
-    const err = new JoinSpanError(e.code === "join_pinned"
-      ? "A join reference keeps recurring across the build's 6-hour slices, so they cannot be merged"
-      : "A join reference recurs more than 10 minutes apart across the build's 6-hour slices", { code: e.code, hitCell: k, closedCell });
-    err.fallback = true;
-    return err;
-  }
-  _trip(e, k) {
-    if (e.code !== "join_span" || !e.h) throw this._fallback(e, k);
-    let a = -1;
-    for (let j = Math.min(k, this.store.n) - 1; j >= 0 && a < 0; j--) if (this.store.closedOf(j).includes(e.h)) a = j;
-    if (a < 0 || this.restarts >= SL.sticky_max_restarts || this.sticky.size >= SL.sticky_max_keys) throw this._fallback(e, k, a < 0 ? null : a);
-    // D5: the key becomes sticky and the build goes back to the cell that closed it
-    this.sticky.add(e.h);
-    this.restarts++;
-    this.stats.restarts = this.restarts;
-    this.store.truncate(a);
-    this.carries.length = a + 1;
-    this.closed = new H64Set();
-    for (let j = 0; j < a; j++) for (const h of this.store.closedOf(j)) this.closed.add(h);
-    return { restartFrom: a, hitCell: k };
-  }
-  /** the flush and the merge: the AggRun, or {restartFrom} (a trip at the flush) */
-  finalize() {
-    const n = this.cells.length;
-    let r;
-    try {
-      r = flushCarry(this.cfg, decodeCarry(this.carries[n].bytes), { end: this.cells[n - 1].s1, i: n, J: this.J, sticky: this.sticky,
-        closed: this.closed, shuffle: this.shuffle });
-    } catch (e) {
-      if (!(e instanceof JoinSpanError)) throw e;
-      return this._trip(e, n);
-    }
-    this.store.put(n, r.partial, { closed: r.closed });
-    return finalizeCells(this.cfg, this.store, { lazy: this.lazy });
-  }
-}
 
 /**
  * File inputs in slices (design 6.10): the records of IR texts partitioned by the record time
@@ -832,135 +1096,180 @@ class RecordReader2 {
 /**
  * A sliced build of records already partitioned by cell (tests, tools/sliced_dump.mjs, the
  * Data view never): the restarts handled, the one-shot over the same records in cell order when
- * the guard falls back (unless oneshot: false). → {run, build, fallback: null | code}
+ * the guard falls back (unless oneshot: false). With a cache (cacheInputs) and a store, cells
+ * are reused or rebased where the store allows (`fetch` counts the cells whose records were fed).
+ * → {run, build, fallback: null | code, fed: [cell indices]}
  */
-export function buildSlicedRecords(cfg, cells, recs, { store = null, J = null, shuffle = {}, lazy = true, oneshot = true, progress = null } = {}) {
-  const build = new SlicedBuild(cfg, cells, { store, J, shuffle, lazy });
+export async function buildSlicedRecords(cfg, cells, recs, { store = null, J = null, shuffle = {}, lazy = true, oneshot = true, progress = null, cache = null,
+  sentinels = null } = {}) {
+  const build = new SlicedBuild(cfg, cells, { store, J, shuffle, lazy, cache });
+  const fed = [];
+  // the slice-end records of file inputs (partitionIr puts them in the last cell) are fed at
+  // the flush, as a Splunk build feeds them
+  const sent = cells.map(() => []);
+  const rs = recs.map((l, k) => {
+    if (sentinels) return l;
+    const keep = [];
+    for (const r of l) { if (r && r.category === SLICE_CATEGORY) sent[k].push(r); else keep.push(r); }
+    return keep;
+  });
+  if (sentinels) for (let k = 0; k < cells.length; k++) sent[k] = sentinels[k] || [];
   try {
     let k = 0;
     for (;;) {
       while (k < cells.length) {
-        const b = build.builder(k);
-        for (const rec of recs[k]) b.add(rec);
-        const r = build.end(k, b);
+        if (cache && (await build.decide(k))) { progress?.({ cell: k, how: build.chain[k].how }); k++; continue; }
+        const bb = await build.builder(k);
+        for (const rec of rs[k]) { bb.b.add(rec); bb.fb?.add(rec); }
+        fed.push(k);
+        const r = await build.end(k, bb, sent[k]);
         if (progress) progress({ cell: k, restart: r ? r.restartFrom : null });
         k = r ? r.restartFrom : k + 1;
       }
-      const fin = build.finalize();
-      if (fin instanceof AggRun) return { run: fin, build, fallback: null };
+      const fin = await build.finalize();
+      if (fin instanceof AggRun) return { run: fin, build, fallback: null, fed };
       k = fin.restartFrom;
     }
   } catch (e) {
     if (!(e instanceof JoinSpanError && e.fallback) || !oneshot) throw e;
     const pb = new PlanBuilder(cfg, { purpose: "baseline" });
-    for (const l of recs) for (const rec of l) pb.add(rec);
-    return { run: pb.finish(), build, fallback: e.code };
+    for (const l of rs) for (const rec of l) pb.add(rec);
+    for (const l of sent) for (const rec of l) pb.add({ ...rec });
+    return { run: pb.finish(), build, fallback: e.code, fed };
   }
 }
 
-/** A restart of a sliced Splunk build after a join-span trip: the fetch of the cells from
- * `from` on runs again (engine/index.js buildBaseline catches it) */
+/** A restart of a sliced Splunk build (engine/index.js buildBaseline catches it): after a
+ * join-span trip (`from`: the cell that closed the key), or when a cell that was to be reused
+ * must be fetched after all (need: true). The sink's fetchSet then says which cells to fetch. */
 export class CellRestart extends Error {
-  constructor(from) { super("sliced build: restart"); this.name = "CellRestart"; this.from = from; }
+  constructor(from, { need = false } = {}) { super("sliced build: restart"); this.name = "CellRestart"; this.from = from; this.need = need; }
 }
 
 /**
- * The consumer of a baseline fetch (engine/index.js ingest; design 6.5): setPlan(plan) picks the
- * sliced build when the plan has cells (every Splunk baseline, D10), else the one-shot
- * PlanBuilder. slice(s) before each text routes its records to the builder of s.cell, finishing
- * the cells before it (in plan order every slice of an earlier cell is done by then);
- * checkpoint/restore act on the head slice's cell. finish() -> the AggRun; a join-span trip
- * throws CellRestart (the caller fetches the cells from its `from` again), a trip beyond the
- * sticky bounds a JoinSpanError with fallback = true (the caller runs the one-shot).
+ * The consumer of a baseline fetch (engine/index.js ingest; design 6.5, 9, 10): setPlan(plan)
+ * picks the sliced build when the plan has cells (every Splunk baseline, D10), else the one-shot
+ * PlanBuilder. With a cache (options.cacheFor(plan) -> {store, cache}) the stored cells decide
+ * which cells are fetched (fetchSet; the fetch plan's slices of the other cells are left out).
+ * slice(s) before each text routes its records to the builder of s.cell, finishing (or reusing)
+ * the cells before it; sliceEnd(s, r) records a complete slice's end tag for the flush;
+ * checkpoint/restore act on the head slice's cell. finish() -> the AggRun; a join-span trip or
+ * a cell that has to be fetched after all throws CellRestart (the caller fetches the cells of
+ * fetchSet from its `from` again); a trip beyond the sticky bounds throws a JoinSpanError with
+ * fallback = true (the caller runs the one-shot).
+ *   onCell(k, {how, name, records}) after each cell is decided (the job step, progress)
  */
 export class BaselineSink {
-  constructor(cfg, { purpose = "baseline", progress = null, oneshot = false, shuffle = {}, lazy = true } = {}) {
+  constructor(cfg, { purpose = "baseline", progress = null, oneshot = false, shuffle = {}, lazy = true, cacheFor = null, onCell = null, onWarn = null, beforeFinalize = null } = {}) {
     this.cfg = cfg; this.purpose = purpose; this.progress = progress; this.forceOneshot = oneshot || purpose !== "baseline";
-    this.shuffle = shuffle; this.lazy = lazy;
-    this.pb = null; this.build = null; this.cur = -1; this.b = null; this.sentinels = new Map();
-    this.n = 0; this.plan = null; this.fetchedPlan = null;
+    this.shuffle = shuffle; this.lazy = lazy; this.cacheFor = cacheFor; this.onCell = onCell; this.onWarn = onWarn; this.beforeFinalize = beforeFinalize;
+    this.pb = null; this.build = null; this.cur = -1; this.bb = null; this.sent = [];
+    this.n = 0; this.plan = null; this.fetchedPlan = null; this.fetchSet = null;
   }
   get sliced() { return this.build !== null; }
-  setPlan(plan) {
+  async setPlan(plan) {
     if (this.plan !== null) return;
     this.plan = plan;
     if (!this.forceOneshot && Array.isArray(plan?.cells) && plan.cells.length) {
-      this.build = new SlicedBuild(this.cfg, plan.cells, { shuffle: this.shuffle, lazy: this.lazy });
+      const c = this.cacheFor ? await this.cacheFor(plan) : null;
+      this.build = new SlicedBuild(this.cfg, plan.cells, { shuffle: this.shuffle, lazy: this.lazy, store: c?.store || null, cache: c?.cache || null, onWarn: this.onWarn });
+      this.fetchSet = this.build.predictFetch(0);
     } else this.pb = new PlanBuilder(this.cfg, { purpose: this.purpose, progress: this.progress });
   }
-  _one() { if (this.plan === null) this.setPlan(null); }
-  /** the cells from `k` on are fetched again (a restart) */
-  resumeFrom(k) {
-    this.cur = k - 1; this.b = null;
+  /** the fetch plan's slices: those of the cells to fetch */
+  slicesToFetch(plan) { return this.build === null ? plan.slices : plan.slices.filter((s) => this.fetchSet.has(s.cell)); }
+  _one() { if (this.plan === null) { this.plan = false; this.pb = new PlanBuilder(this.cfg, { purpose: this.purpose, progress: this.progress }); } }
+  /** the cells from `k` on are decided again: after a join-span trip every cell from k that the
+   * store cannot give (predicted again: the sticky key changed the carry), or, when cell k has to
+   * be fetched after all (need), k and the cells that were to be fetched after it */
+  resumeFrom(k, { need = false } = {}) {
+    this.cur = k - 1; this.bb = null; this.sent = [];
     this.n = 0;
-    for (let j = 0; j < Math.min(k, this.build.store.n); j++) this.n += this.build.store.meta(j).records;
+    for (let j = 0; j < Math.min(k, this.build.chain.length); j++) this.n += this.build.chain[j].records || 0;
+    this.fetchSet = need ? new Set([k, ...[...this.fetchSet].filter((j) => j > k)]) : this.build.predictFetch(k);
   }
-  _to(k) {
-    const bd = this.build;
-    while (this.cur < k) {
-      if (this.b !== null) {
-        const r = bd.end(this.cur, this.b);
-        this.b = null;
-        this._cellStep(this.cur);
+  /** decide every cell up to k (k = cells: all of them): a cell of fetchSet gets its builder
+   * (finished when the next cell starts), any other is reused or rebased, or restarts the fetch */
+  async _to(k) {
+    const bd = this.build, n = bd.cells.length;
+    for (;;) {
+      if (this.bb !== null && this.cur < k) {
+        const r = await bd.end(this.cur, this.bb, this.sent);
+        const done = this.cur;
+        this.bb = null; this.sent = [];
         if (r) throw new CellRestart(r.restartFrom);
+        await this._cellStep(done);
       }
-      if (this.cur + 1 > k) break;
+      if (this.cur >= k || this.cur + 1 >= n) break;
       this.cur++;
-      this.b = bd.builder(this.cur);
+      if (this.fetchSet.has(this.cur)) { this.bb = await bd.builder(this.cur); continue; }
+      const how = await bd.decide(this.cur);
+      if (how === null) { const at = this.cur; this.cur--; throw new CellRestart(at, { need: true }); }
+      await this._cellStep(this.cur);
     }
   }
-  _cellStep(k) {
-    this.progress?.({ stage: "reduce", detail: `slice ${k + 1} of ${this.build.cells.length} merged`, quiet: true });
+  async _cellStep(k) {
+    const bd = this.build, e = bd.chain[k];
+    if (this.onCell) await this.onCell(k, { how: e?.how || "built", records: e?.records || 0, sessions: e?.sessions || 0,
+      closedKeys: bd.closed.size ?? null, carryRows: bd.stats.lastCarryRows ?? null });
+    // progress sub.build (design 13): numbers and fixed words only; no stage switch (the fetch runs on)
+    const st = bd.stats;
+    this.progress?.({ quiet: true, sub: { build: { mode: "sliced", store: bd.store.kind, cells: [k + 1, bd.cells.length],
+      cell: { i: k, s0: bd.cells[k].s0, s1: bd.cells[k].s1, sub: bd.cells[k].sub || null }, reused: st.reused, rebased: st.rebased,
+      fetched: st.built, redone: st.corrupt, variants: st.fresh, sticky: bd.sticky.size, restarts: st.restarts,
+      cacheMB: Math.round(bd.store.bytesWritten / 2 ** 20), phase: "cells" } } });
   }
-  slice(s) {
+  async slice(s) {
     this._one();
     if (this.build === null) return;
     const k = Number.isInteger(s?.cell) ? s.cell : this.cur < 0 ? 0 : this.cur;
     if (k < this.cur) throw new Error("sliced build: a slice of an earlier cell after a later one");
-    this._to(k);
+    await this._to(k);
+  }
+  /** a slice was handed on completely: its end tag (cisa_slices_* at the flush) */
+  async sliceEnd(s, { complete = true, endTag = "" } = {}) {
+    if (this.build === null || !complete) return;
+    if (Number.isInteger(s?.cell) && s.cell > this.cur) await this._to(s.cell);
+    this.sent.push({ category: SLICE_CATEGORY, [CISA_KEY]: endTag || "" });
   }
   add(rec) {
     this._one();
     this.n++;
     if (this.build === null) { this.pb.add(rec); return; }
-    if (this.b === null) this._to(Math.max(0, this.cur));
-    this.b.add(rec);
+    if (this.bb === null) throw new Error("sliced build: a record outside a fetched cell");
+    this.bb.b.add(rec);
+    this.bb.fb?.add(rec);
   }
-  /** a slice-end record (cisa_slices_*): counted in the last cell, once per slice id (a slice
-   * fetched again after a restart counts once) */
-  sentinel(rec, id = null) {
+  /** a slice-end record of the one-shot (the sliced build has sliceEnd) */
+  sentinel(rec) {
     this._one();
-    if (this.build === null) { this.pb.add(rec); return; }
-    this.sentinels.set(id ?? `#${this.sentinels.size}`, rec);
+    if (this.build === null) this.pb.add(rec);
   }
   get records() { return this.build === null ? (this.pb ? this.pb.records : 0) : this.n; }
-  checkpoint(s = null) {
+  async checkpoint(s = null) {
     this._one();
     if (this.build === null) return { pb: this.pb.checkpoint() };
-    if (s) this.slice(s);
-    if (this.b === null) this._to(Math.max(0, this.cur));
-    return { cell: this.cur, cp: this.b.checkpoint(), n: this.n };
+    if (s) await this.slice(s);
+    return { cell: this.cur, cp: this.bb.b.checkpoint(), fcp: this.bb.fb ? this.bb.fb.checkpoint() : null, n: this.n, sent: this.sent.length };
   }
   restore(m) {
     if (this.build === null) { this.pb.restore(m.pb); return; }
-    if (m.cell !== this.cur || this.b === null) throw new Error("sliced build: restore of another cell");
-    this.b.restore(m.cp);
+    if (m.cell !== this.cur || this.bb === null) throw new Error("sliced build: restore of another cell");
+    this.bb.b.restore(m.cp);
+    if (m.fcp && this.bb.fb) this.bb.fb.restore(m.fcp);
     this.n = m.n;
+    this.sent.length = m.sent;
   }
-  _finishCells() {
-    const last = this.build.cells.length - 1;
-    this._to(last);
-    if (this.b === null) this._to(last);
-    for (const rec of this.sentinels.values()) this.b.add({ ...rec });
-    const r = this.build.end(this.cur, this.b);
-    this.b = null;
-    this._cellStep(this.cur);
-    if (r) throw new CellRestart(r.restartFrom);
-    this.cur = last + 1;
-    const fin = this.build.finalize();
-    if (!(fin instanceof AggRun)) throw new CellRestart(fin.restartFrom);
+  async _finishCells() {
+    const n = this.build.cells.length;
+    await this._to(n);
+    this.cur = n;
+    // the merge's memory check with the real session count (design 5.4: mem_finalize)
+    if (this.beforeFinalize) await this.beforeFinalize(this.build.chain.reduce((a, e) => a + (e.sessions || 0), 0));
+    const fin = await this.build.finalize();
+    if (!(fin instanceof AggRun)) throw new CellRestart(fin.restartFrom, { need: !!fin.need });
     return fin;
   }
-  finish() { this._one(); return this.build === null ? this.pb.finish() : this._finishCells(); }
+  async finish() { this._one(); return this.build === null ? this.pb.finish() : this._finishCells(); }
   async finishAsync(tick) { this._one(); if (this.build === null) return this.pb.finishAsync(tick); await tick(); return this._finishCells(); }
 }

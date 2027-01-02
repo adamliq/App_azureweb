@@ -50,15 +50,13 @@ async function main() {
   let t = performance.now();
   const cfg1 = Config.fromDict(cfgD);
   const { cells, recs } = S.partitionIr(texts, o.cellS ? { cellS: o.cellS } : {});
-  const { run, build, fallback } = S.buildSlicedRecords(cfg1, cells, recs);
-  out.sliced = { ms: Math.round(performance.now() - t), fallback, facts: build?.stats || null, storeBytes: build?.store?.bytes?.() ?? null };
-  if (build?.store) {
+  const { run, build, fallback } = await S.buildSlicedRecords(cfg1, cells, recs);
+  out.sliced = { ms: Math.round(performance.now() - t), fallback, facts: build?.stats || null, storeBytes: build?.store?.bytesWritten ?? null };
+  if (build?.store && !fallback) {
     out.cells = cells.map((c, k) => {
-      const m = build.store.meta(k), e = build.store.cells[k];
-      const carry = build.carryIn(k + 1)?.bytes || null;     // the carry out of cell k
-      return { k, s0: new Date(c.s0 * 1000).toISOString(), s1: new Date(c.s1 * 1000).toISOString(), records: m.records,
-        sessions: m.sessions, carryRows: m.carryRows, partBytes: e.parts.reduce((s, b) => s + b.length, 0),
-        carryBytes: carry?.length ?? null, carrySha: carry ? createHash("sha256").update(carry).digest("hex").slice(0, 16) : null };
+      const e = build.store.manifest.entries[build.chain[k].name];
+      return { k, s0: new Date(c.s0 * 1000).toISOString(), s1: new Date(c.s1 * 1000).toISOString(), records: e.records,
+        sessions: e.sessions, partBytes: e.bytes, carryBytes: e.kbytes, carrySha: e.carryOut.slice(0, 16) };
     });
   }
   const sd = digest(run, cfg1);

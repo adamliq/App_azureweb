@@ -212,7 +212,10 @@ test("state format 3: a sampled state needs its block; format 2 stays", async ()
 const clientFor = (m) => new SplunkClient({ splunkdPath: "/x", fetchImpl: m.fetchImpl, backoffMs: 5, pollMs: 5, pollMaxMs: 20 });
 
 test("mock Splunk: a sampled baseline within the budget, the clause cuts the transfer, k re-plans once", async () => {
-  const m = await startMock({ events: 200_000, k: 10, kprobeK: 1, burstS: 1200, user: { name: "admin", roles: ["admin"] } });
+  // 0.1.9 stage C (R27): unique references, so the sliced build (whose Row budget maximum is
+  // the sliced model's) runs without the join-span fallback to the one-shot (that path re-plans
+  // within the one-shot maximum: test/cache.test.mjs and sliced_mock)
+  const m = await startMock({ events: 200_000, k: 10, kprobeK: 1, burstS: 1200, uniqueRefs: true, user: { name: "admin", roles: ["admin"] } });
   try {
     const eng = new EngineSession();
     eng.memEnv = { budgetGB: 0.5 };
@@ -222,6 +225,11 @@ test("mock Splunk: a sampled baseline within the budget, the clause cuts the tra
       { source: src, step: (e) => { if (e.warn) warns.push(e.warn.code); } });
     assert.ok(sum.replanned, "the probe's k = 1 was re-planned with the measured k");
     assert.ok(warns.includes("k_replanned"));
+    // 0.1.9 (design 5.4): the mock's sessions are short (about 20 rows each, the model assumes
+    // 30): after 10 % of the cells the finalize projection is over 0.5 GB, so the build re-plans
+    // once within the budget, from the cached census
+    assert.ok(warns.includes("sessions_replanned"), warns.join(","));
+    assert.ok(sum.replanned?.rowsPerSession > 0 && sum.replanned.rowsPerSession < 30, JSON.stringify(sum.replanned));
     const s = sum.sampling;
     assert.ok(s && s.fraction_bp >= s.min_bp, JSON.stringify(s));
     assert.ok(m.stats.pushdown > 0, "the window clause was sent");

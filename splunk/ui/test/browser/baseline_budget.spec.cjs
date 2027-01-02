@@ -159,7 +159,14 @@ test("sampled baseline in the UI: plan, progress, badge on every view, exports, 
     await page.waitForSelector('[data-testid="baseline-sampled"]', { timeout: 30000 });
     const pill = await page.locator('[data-testid="baseline-sampled"] button').textContent();
     const pct = /Sampled (\d+\.\d) %/.exec(pill)[1];
-    assert.ok(planTxt.includes(`sampled ${pct} %`), `${pill} / ${planTxt}`);
+    const warnTxt = await page.locator('[data-testid="job-panel"]').textContent().catch(() => "");
+    // 0.1.9 (R27): this mock week's join references recur across the window, so the sliced build
+    // falls back to one piece, which holds fewer rows than the sliced plan: it is planned again
+    // within that (join_span_resampled) and the badge names the rate built, below the plan's
+    const planPct = Number(/sampled (\d+\.\d) %/.exec(planTxt)[1]);
+    if (/join_span_resampled/.test(warnTxt)) {
+      assert.ok(Number(pct) < planPct && /re-planned once \(to build in one piece\)/.test(warnTxt), `${pill} / ${planTxt} / ${warnTxt}`);
+    } else assert.ok(planTxt.includes(`sampled ${pct} %`), `${pill} / ${planTxt} / ${warnTxt}`);
     assert.equal(await page.locator('[data-testid="baseline-card-sampled"]').count(), 1);
     assert.equal(await page.locator('[data-testid="plan-refused"]').count(), 0);
     res.pill = pill.trim();

@@ -41,7 +41,7 @@ function shuffled(a, r) {
 }
 const CUTS = [21600, 10800, 3600, 1800, 900];
 
-function check(name, texts, cfgFn, seeds, { state = true } = {}) {
+async function check(name, texts, cfgFn, seeds, { state = true } = {}) {
   const cfg0 = cfgFn();
   const pb = new PlanBuilder(cfg0, { purpose: "baseline" });
   for (const r of recordsOf(texts, { slices: true })) pb.add(r);
@@ -60,24 +60,24 @@ function check(name, texts, cfgFn, seeds, { state = true } = {}) {
     const oneRun = one.finish();
     assert.equal(runCanon(oneRun), want, `${name} seed ${seed}: the one-shot over the permuted cells`);
     const cfg2 = cfgFn();
-    const { run } = S.buildSlicedRecords(cfg2, cells, perm);
+    const { run } = await S.buildSlicedRecords(cfg2, cells, perm);
     assert.equal(runCanon(run), want, `${name} seed ${seed} (${cellS} s cells): sliced`);
     if (state && seed === seeds[0]) assert.equal(stateOf(run, cfg2), wantState, `${name} seed ${seed}: the state digest`);
   }
 }
 
-test("order independence: the agw demo, 14 cuttings and permutations", { skip: !existsSync(join(AGW, "manifest.json")) }, () => {
-  check("agw", textsOf(AGW), () => cfgOf(AGW), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
+test("order independence: the agw demo, 14 cuttings and permutations", { skip: !existsSync(join(AGW, "manifest.json")) }, async () => {
+  await check("agw", textsOf(AGW), () => cfgOf(AGW), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
 });
 
-test("order independence: the demo, 3 cuttings and permutations", { skip: !existsSync(join(DEMO, "manifest.json")), timeout: 900_000 }, () => {
-  check("demo", textsOf(DEMO), () => cfgOf(DEMO), [15, 16, 17]);
+test("order independence: the demo, 3 cuttings and permutations", { skip: !existsSync(join(DEMO, "manifest.json")), timeout: 900_000 }, async () => {
+  await check("demo", textsOf(DEMO), () => cfgOf(DEMO), [15, 16, 17]);
 });
 
-test("order independence: a synthetic 2-day week whose template rows repeat ids and references, 3 cuttings", { timeout: 900_000 }, () => {
+test("order independence: a synthetic 2-day week whose template rows repeat ids and references, 3 cuttings", { timeout: 900_000 }, async () => {
   const w = new Week({ events: Number(process.env.WP_ORDER_EVENTS || 60000), days: 2, skewMax: 900 });
   const { segs, rows } = w.segments(w.t0, w.t0 + 2 * 86400);
   const lines = [`#wp ${JSON.stringify({ ir: 4, kind: "web", window: [w.t0, w.t0 + 2 * 86400] })}`, IR_HEADER];
   for (const r of w.rows(segs, 0, rows)) lines.push(r.text);
-  check("week", [lines.join("\n") + "\n"], () => cfgOf(DEMO), [18, 19, 20], { state: false });
+  await check("week", [lines.join("\n") + "\n"], () => cfgOf(DEMO), [18, 19, 20], { state: false });
 });

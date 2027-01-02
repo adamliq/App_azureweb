@@ -4,6 +4,7 @@
 // discarded tab restarts at its first unfinished step and ends with the same result.
 
 import { gate, AbortedError } from "./sched.js";
+import { scrubText } from "../ingest/scrub.js";
 
 const te = new TextEncoder(), td = new TextDecoder();
 let seq = 0;
@@ -52,7 +53,8 @@ export class Job {
       this.status = "done";
     } catch (e) {
       this.status = e?.name === "AbortError" ? "cancelled" : "failed";
-      this.error = { name: e?.name || "Error", message: e?.message || String(e) };
+      // the message may carry Splunk's text (0.1.9 design 9): scrubbed as every shown text is
+      this.error = { name: e?.name || "Error", message: scrubText(e?.message || String(e)) };
       await this.save().catch(() => {});
       throw e;
     }

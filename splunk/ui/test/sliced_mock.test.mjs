@@ -65,15 +65,19 @@ test("makePlan: every edge-padded baseline plan has cells; the same cells and sl
 
 async function twoBuilds(m, window, { pageSize = 5000, budgetGB = null } = {}) {
   const src = () => new SplunkSource({ client: clientFor(m, { pageSize }) });
-  const one = async (sliced) => {
+  const one = async (sliced, planned = null) => {
     const eng = new EngineSession();
     eng.sliced = sliced;
     if (budgetGB) eng.memEnv = { budgetGB };
+    // 0.1.9 stage C (R27): the one-shot reference builds the sliced build's own plan (the two
+    // modes have different Row budget maxima), without the memory guard
+    if (planned) eng.memGuard = false;
     const warns = [];
-    const sum = await eng.buildBaseline({ plan: { earliest: window[0], latest: window[1] }, name: "b" }, { source: src(), step: (e) => { if (e.warn) warns.push(e.warn.code); } });
+    const sum = await eng.buildBaseline({ plan: planned || { earliest: window[0], latest: window[1] }, name: "b" }, { source: src(), step: (e) => { if (e.warn) warns.push(e.warn.code); } });
     return { eng, sum, warns, digest: JSON.stringify(stateDigests(eng.state)), plan: eng.lastFetch.plan, facts: eng.lastSliced };
   };
-  return [await one(true), await one(false)];
+  const a = await one(true);
+  return [a, await one(false, a.plan)];
 }
 
 test("mock Splunk: the sliced build = the one-shot over the same plan, with lost jobs and connection resets", { timeout: 600_000 }, async () => {

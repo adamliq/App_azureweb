@@ -1299,6 +1299,86 @@ the one-shot's is the whole window's. The time is the one-shot's plus about a th
 `tools/sliced_dump.mjs` prints the cells, their partial and carry sizes and the digests of both
 builds for any IR files.
 
+## Stored cells, resume and reuse (0.1.9 stage C)
+
+**What changed.** The cells of a sliced build are written to OPFS where the storage rung has it
+(`engine/partials.js`; DESIGN.md "Stored cells, resume and reuse"): per cell a `.wpp` (the
+partial: meta, the closed and carried group hashes, the slice sentinels, then one block per
+partition and one per partition's head tuples) and a `.wpk` (the carry out), each block gzip
+level 1 (fflate, sync: the finalize reads one partition of one cell at a time) with its own
+sha256, then the manifest. The finalize merges from the files (a sync access handle per file in
+the worker), so the heap holds one partition of every cell, not the partials. The slice
+sentinels (end tags, the cisa slice counters) are kept per cell and fed at the flush, so a cell
+is a pure function of its key, its census and its carry in. A build is a job; a stopped or
+killed build resumes from its stored plan and cells; the same window again, or the next day's,
+reuses the cells whose key, census and carry in match. Without OPFS the cells stay in memory for
+the build (the memory store, D3: the model's `memStore` term). The Row budget maximum of a sliced
+build is min(6 000 000, 90 % of the sliced model's rows); the default sample target of a sampled
+window is min(that, 3 000 000) (D6, D7).
+
+**Chromium** (`tools/bl_chromium.cjs`, the shipped bundle `--base ./dist/`, js rung, OPFS sync
+handles, the mock splunkd with unique references, 7 days, k = 10, the default budget; the peak
+worker heap from CDP `Runtime.getHeapUsage` every 250 ms, the renderer RSS of the run's
+processes; 4 vCPU; one run each):
+
+| Rows in the window | Plan | Build | Peak worker heap | Renderer RSS | Stored | Again (reuse) |
+|---|---|---|---|---|---|---|
+| 1 000 000 | exact, 28 cells | 110 s | 305 MB | 1.1 GB | 117 MB | 15.8 s, 28 of 28 cells, the same state digest |
+| 3 000 000 | exact, 28 cells | 281 s | 786 MB | 2.2 GB | 313 MB | |
+| 5 000 000 | exact, 28 cells | 457 s | 1 072 MB | 3.4 GB | 510 MB | |
+| 6 000 000 (the D7 cap) | exact, 28 cells | 553 s | 1 337 MB | 3.7 GB | 607 MB | |
+| 50 000 000, default budget | sampled 5.99 % (D6: 3 000 000 rows), 15 cells of 30 min tiles | 302 s | 966 MB | 2.8 GB | 329 MB | 9.6 s, 15 of 15 cells, the same state digest |
+
+The peak is the open cell's fetch and JOIN plus the carry (this mock's unique references keep
+up to 240 000 carried records at 6M: far more than real estates, whose references close within
+the join TTL) plus the finalize's partitions; it stays within 1.4 GB at the 6M cap (the design's
+estimate was 1.1-1.3 GB). The stored bytes are about 100 bytes a row gzipped (the design assumed
+about 50: the mock's carries are large). The renderer RSS includes the page, the pool and the
+OPFS handles.
+
+**Node** (`tools/bl_sliced.mjs`, the engine in-process against the mock, a MemoryFs in the place of
+OPFS, heapUsed + arrayBuffers every 100 ms):
+
+| 1 000 000 rows (28 cells) | Time | Peak heap | Rows fetched | State digest |
+|---|---|---|---|---|
+| one-shot over the same plan | 68 s | 1 494 MB | 1 005 520 | `366ae6cb7828b944` |
+| sliced, the memory store (D3) | 121 s | 816 MB | 1 005 520 | the same |
+| sliced, stored | 118 s | 620 MB | 1 005 520 | the same (and the Chromium run's) |
+| the same window again (28 of 28 cells reused) | 13 s | 696 MB | 0 | the same |
+| stopped after 10 cells, then resumed (10 reused, 18 fetched) | 39 s + 83 s | 636 MB | 414 464 + 648 690 | the same |
+
+**Resume.** `test/cache.test.mjs` stops a build after 5 of 12 cells (Stop: an AbortError, the
+job `stopped`) and resumes it: the stored cells are reused and only the rest is fetched; the
+state equals the build without a store. On the 1M mock week the resume fetched 648 690 rows: the 18 cells not stored, about 58 000 rows (the cell open at the stop and the pad overlap) more than a build that was never stopped.
+
+**Next day** (`test/cache.test.mjs`, a 3-day window of 12 cells on the mock, unique references).
+The window moved by one day (aligned to 00:00 UTC): 7 of the 8 overlapping cells come from the
+store (1 reused through its fresh variant, 6 rebased: their carry differs only in what the heads
+need), 5 are fetched, 19 searches against 29 without a store. A window that starts 3 h into the
+day: 9 rebased, 3 fetched. A late insert of 3 events into one hour of the second day: its cell's
+census signature changes; the 2 cells before it are reused, it and the 9 after it are fetched
+(the insert changed the carry every later cell starts from). Each state equals the build without
+a store.
+
+**Expectations changed (R27).** `test/sampled_ui.test.mjs`: a default-budget plan with cells
+states its D6 target (1 500 000, at most 1 500 000) instead of the 0.1.8 raise to the minimum
+(kept for `cells: false`). `test/budget.test.mjs`: the mock week of the sampled build has
+unique references (otherwise the join-span fallback re-plans it within the one-shot's maximum)
+and now also re-plans once for its short sessions (`sessions_replanned`, about 20 rows per
+session). `test/sliced_mock.test.mjs`: the one-shot reference builds the sliced build's own plan
+(the two modes have different Row budget maxima). `test/browser/baseline_budget.spec.cjs`: its mock
+week's references recur, so the sliced plan falls back to one piece and is planned again within
+the one-shot's maximum (`join_span_resampled`): the badge names that lower rate, and the done
+line says why ("re-planned once (to build in one piece)"; before 0.1.9 the reason was always
+records per event). No other expectation changed.
+
+**Costs and limits.** A stored build pays the gzip and the sha256 of every block (on the 1M mock week the stored build takes as long as the memory store: 118 s against 121 s; the sliced build is 1.75x the one-shot, 68 s) and
+reads every block back at finalize (twice: the lazy second pass over the sessions). The seq that
+orders exact duplicate rows follows their arrival, so a cell with duplicates re-fetched in
+another order (a distributed Splunk) has another carry out: the cells after it no longer match
+and are fetched again (still exact). The TTL is enforced only while the app runs (R16): a user who never reopens the app
+keeps the partials until the browser evicts the origin; Clear my data removes them at once.
+
 ## Other checks
 
 * **JIT probe** (16 passes over 64K):

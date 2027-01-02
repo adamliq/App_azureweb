@@ -688,6 +688,37 @@ Target: >= 150 MB/s per worker on ASCII-heavy rows (section 18).
   restarts and 64 keys); beyond that, or when an open key would pin the carry (R6), the one-shot
   builds the same plan (warning `join_span_oneshot`). The result is the one-shot's, byte for
   byte. Live windows, appends and IR files build in one piece.
+* **Stored cells, resume and reuse** (0.1.9 stage C, `engine/partials.js`): where the storage
+  rung is OPFS, each cell's partial and carry are written to
+  `webprint/1/u-<hash>/blcache/<baseline>/` (`c/<key>.<carry-in sig>.wpp`, `k/...wpk`: magic,
+  format, a JSON header of numbers and hex with a sha256 per block, then the treecodec blocks;
+  `<file>.tmp` renamed, then `manifest.json` through `manifest.json.tmp`). The key is a function of
+  the versions, the result settings (`toPyDict`), the partitions and shards, J, the grid, the pad,
+  the source (extras, cisa, marks and the digest of the app's `webprint*` macros, read from
+  `data/macros` or `configs/conf-macros`) and the cell's own bounds and pieces, never the window.
+  A cell is reused when an entry with its key and census signature (the hourly web and extras
+  counts and the 900 s counts of the hours meeting the pad-widened cell) has the carry in the
+  build has, is sealed (fetched at least pad + 2 h after the cell's end) or was written by this
+  build's job, and none of its carried groups was closed before it; a day-start cell also stores
+  a "fresh" variant (an empty carry in) so the next day's window reuses it; a carry that differs
+  only in what the heads need is rebased without a fetch. Any failed check is a miss: the cell is
+  fetched (counted). A build is a job (`compute/jobs.js`: `plan`, `cell:i`, `flush`, `finalize`,
+  its plan in `plan.json`); a stopped or killed build resumes from its stored plan and cells
+  (`buildBaseline {resumeJob}`; the census is not run again). Entries live 48 h from their last
+  use (Settings 0-336 h; 0 keeps them only to resume, at most 24 h) and at most the window plus
+  that from when they were built; the sweep runs at init, hourly and on a Settings change, skips
+  a baseline another tab holds (Web Locks), and removes orphans. Before a write the origin's usage
+  is kept within 0.8 of the quota less 64 MiB (expired entries, then other baselines' caches least
+  recently used first, then this cache's unused entries); still short, the rest of the build is
+  kept in memory (`cache_full`). Without OPFS (IndexedDB or memory rung, plain HTTP) the cells
+  are kept in memory for the one build (D3). Delete baseline, `clear {scope: "blcache"}` and Clear
+  my data remove them. The macros unreadable (`cache_off_macros`): the cells serve only this
+  build. The Row budget maximum of a sliced build is min(6 000 000, 90 % of the sliced model's
+  rows) and its default sample target min(that, 3 000 000) (D6, D7); a build whose cells show
+  fewer rows per session than the model re-plans once between 10 % and 25 % of the cells
+  (`sessions_replan`), and the merge is checked with the real session count (`mem_finalize`).
+  A join-span fallback whose one-shot would not fit is planned again within the one-shot's
+  maximum (`join_span_resampled`).
 * **Budget**: `budgetRows` (default 1 000 000 for a baseline, unlimited for live; lowered from
   20 000 000 after the measurements in PERFORMANCE.md "Sizing"). When the
   window holds more, the planner chooses **blocks**: whole periods of `block_hours` (default 12),

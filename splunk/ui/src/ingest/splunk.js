@@ -11,6 +11,8 @@ import { irSearch, censusSearch, extrasCensusSearch, skewSearch, parseCensus, pa
   kProbeSearch, parseKProbe, kOf, fineCensusSearch, parseFineCensus } from "./spl.js";
 import { makePlan, applyLimit, DEFAULTS, BB } from "./plan.js";
 import { readAll } from "./gunzip.js";
+import { sha256Str } from "../engine/hash.js";
+import { canonical } from "../engine/pyjson.js";
 import { sleep } from "./rest.js";
 
 /** The most a small search (census, skew, k probe) may return (O13): a census is a few KB a day */
@@ -95,6 +97,46 @@ export class SplunkSource {
   }
 
   /** The role quota (cached; refresh: read again). Never throws except for an abort. */
+  /**
+   * 0.1.9 (design 10, R15): the digest of the app's webprint* search macros (a stored slice was
+   * made by the searches as they were). data/macros of the app (definitions and args), else the
+   * conf-macros listing; one level of `macro` references inside a definition is expanded. null
+   * when neither can be read (cache_off_macros: stored slices then only resume this build).
+   */
+  async macroDigest({ signal = null } = {}) {
+    if (this.macros) return sha256Str(canonical(Object.keys(this.macros).sort().map((k) => [k, String(this.macros[k])])));
+    if (this._macroDigest !== undefined) return this._macroDigest;
+    const c = this.client;
+    const url = `${c.base}/servicesNS/-/${encodeURIComponent(c.app)}/`;
+    const params = { output_mode: "json", count: "0", search: "name=webprint*" };
+    const rows = (j) => (Array.isArray(j?.entry) ? j.entry : []).map((e) => [String(e.name || ""), String(e.content?.definition ?? ""), String(e.content?.args ?? "")])
+      .filter(([n]) => n.startsWith("webprint"));
+    let got = null;
+    for (const path of ["data/macros", "configs/conf-macros"]) {
+      try { got = rows(await c.request(url + path, { params, signal })); break; } catch (e) { if (e?.name === "AbortError") throw e; }
+    }
+    if (got === null || !got.length) { this._macroDigest = null; return null; }
+    const def = new Map(got.map(([n, d]) => [n.replace(/\(\d+\)$/, ""), d]));
+    // R15: one level of the other macros a webprint definition names (a user's filter macro
+    // changes the data as much as our own); each read by name, "?" when it cannot be read
+    const REF = /`([A-Za-z0-9_]+)(\(([^`]*)\))?`/g;
+    const want = new Set();
+    for (const [, d] of got) for (const mm of d.matchAll(REF)) if (!def.has(mm[1])) want.add(mm[3] === undefined ? mm[1] : `${mm[1]}(${mm[3].split(",").length})`);
+    for (const n of [...want].sort()) {
+      let d = "?";
+      try {
+        const j = await c.request(url + `data/macros/${encodeURIComponent(n)}`, { params: { output_mode: "json" }, signal });
+        const e = Array.isArray(j?.entry) ? j.entry[0] : null;
+        if (e) d = String(e.content?.definition ?? "");
+      } catch (e) { if (e?.name === "AbortError") throw e; }
+      def.set(n.replace(/\(\d+\)$/, ""), d);
+    }
+    const expand = (d) => d.replace(REF, (m, n) => (def.has(n) ? `\u0060${n}=${def.get(n)}\u0060` : m));
+    got.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+    this._macroDigest = sha256Str(canonical(got.map(([n, d, a]) => [n, expand(d), a])));
+    return this._macroDigest;
+  }
+
   async readQuota({ signal = null, refresh = false } = {}) {
     if (this.quotaOpt && typeof this.quotaOpt === "object") return (this.quota = { ...this.quotaOpt });
     if (this.quotaOpt === false) return (this.quota = { source: "user_default", diskMB: JOBS.QUOTA_USER.disk_mb, jobs: JOBS.QUOTA_USER.jobs, cumJobs: null, srchMaxTime: null, running: 0, usedMB: 0, readAt: Date.now() });
@@ -331,18 +373,20 @@ export class SplunkSource {
    * records per event (web k', extras kx'), from the plan's cached census (no new searches)
    * while it is fresher than CENSUS_REUSE_S; else planned again from Splunk. → a new plan
    */
-  async replan(plan, { k, kx = null, signal = null, onSearch = null } = {}) {
+  async replan(plan, { k, kx = null, rowsMax = null, signal = null, onSearch = null } = {}) {
     const pi = plan?.planInputs;
     if (!pi) throw new Error("replan: the plan has no inputs");
+    // 0.1.9 (design 5.4): the session re-plan lowers the Row budget maximum
+    const req = Number(rowsMax) > 0 ? { ...pi.req, rowsMax: Math.floor(Number(rowsMax)) } : pi.req;
     if (this.now() - pi.at > BB.census_reuse_s * 1000) {
       this.rowsPerEvent = k;
-      const p = await this.plan({ ...pi.req }, { signal, onSearch });
+      const p = await this.plan({ ...req }, { signal, onSearch });
       return p;
     }
     const ctx = { ...pi.ctx, rowsPerEvent: k, ...(kx ? { extrasPerEvent: kx } : {}) };
-    const next = makePlan(pi.req, ctx);
+    const next = makePlan(req, ctx);
     for (const f of ["census", "quota", "concurrency", "maxCount", "kProbe", "kxProbe", "skew", "suggestedPad", "padWarning", "mode"]) if (plan[f] !== undefined) next[f] = plan[f];
-    next.planInputs = { ...pi, ctx };
+    next.planInputs = { ...pi, req, ctx };
     next.replanned = { from: plan.rowsPerEvent, to: k, fromX: plan.extrasPerEvent ?? 1, toX: ctx.extrasPerEvent ?? 1 };
     return next;
   }

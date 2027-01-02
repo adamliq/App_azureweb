@@ -77,7 +77,11 @@ test("a real sampled plan (makePlan) gives the plan text and a sub.plan of numbe
     { census, pad: 3600, rowsPerEvent: 1, edgePad: true, now: T0 + 30 * 86400 });
   assert.ok(plan.sampling, "sampled");
   const txt = planText(plan);
-  assert.match(txt, /^The window holds about 50,400,000 records\. A Row budget of [\d,]+ \(raised to reach the 2 % minimum; at most 1,500,000\) gives \d+ blocks? of (15 min|\d+ h)/);
+  // 0.1.9 (D6, R27): the default sample target of a plan with cells is min(rowsMax, 3 000 000)
+  assert.match(txt, /^The window holds about 50,400,000 records\. A Row budget of 1,500,000 \(at most 1,500,000\) gives \d+ blocks? of (15 min|\d+ h)/);
+  const legacy = planText(makePlan({ purpose: "baseline", earliest: T0, latest: T0 + 7 * 86400, extras: false, budgetSource: "default", rowsMax: 1500000 },
+    { census, pad: 3600, rowsPerEvent: 1, edgePad: true, now: T0 + 30 * 86400, cells: false }));
+  assert.match(legacy, /^The window holds about 50,400,000 records\. A Row budget of [\d,]+ \(raised to reach the 2 % minimum; at most 1,500,000\) gives \d+ blocks? of (15 min|\d+ h)/);
   assert.match(txt, /sampled \d+\.\d %, \d+ of 14 weekday\/half-day periods/);
   plan.quota = { source: "roles", diskMB: 10000, jobs: 50, running: 0, usedMB: 0, concurrency: 4, sliceRows: 200000, user: "analyst", role: "wp_admin" };
   plan.target = ["203.0.113.7/32"];
@@ -204,6 +208,8 @@ test("done line of a sampled build; a refusal reads 'Not started' once, without 
   assert.equal(summaryText({ name: "planIr", status: "done", secs: 1, outcome: { slices: 0, estRows: 0, sampled: true, refused: true } }), "Done in 1 s \u00b7 the window cannot be built within the limits (see the Baseline card)");
   assert.equal(summaryText({ name: "planIr", status: "done", secs: 1, outcome: { slices: 47, estRows: 299785, sampled: true, sampledBp: 599 } }), "Done in 1 s \u00b7 47 slices \u00b7 about 299,785 rows (sampled 5.9 %)");
   assert.equal(buildSummaryExtra({ replanned: true }), " \u00b7 re-planned once (records per event)");
+  assert.equal(buildSummaryExtra({ replanned: { oneshot: true, from: 10, to: 10 } }), " \u00b7 re-planned once (to build in one piece)");
+  assert.equal(buildSummaryExtra({ replanned: { rowsPerSession: 18 } }), " \u00b7 re-planned once (session length)");
   const err = { name: "MemoryGuardError", message: "This window holds about 64,000,000 records (10 per event). The best sample is 1.9 %, below the 2 % minimum.", detail: { code: "sample_below_min" } };
   assert.equal(summaryText({ name: "buildBaseline", status: "failed", secs: 2, error: err }),
     "Not started: This window holds about 64,000,000 records (10 per event). The best sample is 1.9 %, below the 2 % minimum. Nothing was fetched.");

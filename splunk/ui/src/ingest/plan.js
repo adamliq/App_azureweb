@@ -280,6 +280,9 @@ export function planBaseline(earliest, latest, o = {}) {
   const src0 = o.budgetSource === "user" && Number(o.budgetRows) > 0 ? "user" : "default";
   let B = Number(o.budgetRows) > 0 ? Math.floor(Number(o.budgetRows)) : BB.budget_default_rows;
   if (src0 === "default") B = Math.min(B, rowsMax);
+  // 0.1.9 (D6): a sliced build's default sample target is min(rowsMax, SAMPLED_DEFAULT_ROWS); an
+  // explicit Row budget is never changed
+  if (src0 === "default" && o.cells !== false && totalRows > rowsMax) B = Math.min(rowsMax, Math.max(B, BB.sliced.sampled_default_rows));
   let source = src0;
   // 0.1.9 (D2): a baseline's default is the window clause on every cell
   const mode = BB.window_pushdown.includes(o.pushdown) ? o.pushdown : BB.sliced.window_pushdown_baseline_default;
