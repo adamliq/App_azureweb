@@ -1,0 +1,58 @@
+{
+ "baseline": [
+  "baseline.wpir.csv.gz",
+  "baseline_extras.wpir.csv.gz"
+ ],
+ "config": "config.json",
+ "files": {
+  "baseline.wpir.csv.gz": {
+   "rows": {
+    "agw": 1616,
+    "agwf": 6
+   },
+   "sha256": "bc193d22470d0e7bb5ba3e0259472991c24ec244a94f6a6170931089439e0c38"
+  },
+  "baseline_extras.wpir.csv.gz": {
+   "rows": {},
+   "sha256": "46818baf6e0e39a855c2b8540c92229ce41e2e9170c18652dc6ee72dd33448e9"
+  },
+  "live.wpir.csv.gz": {
+   "rows": {
+    "agw": 1437,
+    "agwf": 515
+   },
+   "sha256": "aba5a3d35d658192382d1a4a5a91ae29c993802d1e4c572556486423edf8fce1"
+  },
+  "live_extras.wpir.csv.gz": {
+   "rows": {
+    "aad_audit": 1,
+    "aks_audit": 2,
+    "dns": 2,
+    "kv": 2,
+    "mde_proc": 5,
+    "~skipped": 1
+   },
+   "sha256": "320a09b7aef136e1201350d24b9971366e7ba5f0120d6b7b59a60bdca45dfd29"
+  }
+ },
+ "flow": {
+  "detail": true,
+  "learn": false,
+  "tune_apply": true
+ },
+ "ir": 4,
+ "live": [
+  "live.wpir.csv.gz",
+  "live_extras.wpir.csv.gz"
+ ],
+ "report": {
+  "anomalies": 10,
+  "canonical_sha256": "27c8077eda278a79586e39eefbbe77d8e96d3e12c257112d61d38f16d69fec41",
+  "file": "report.py.json.gz",
+  "sessions": 34
+ },
+ "scenario": "agw-artex",
+ "seed": 17,
+ "tune": "{\"loo_p0_5\":0.8632,\"loo_p1\":0.8848,\"loo_p5\":0.924,\"loo_p50\":0.9723,\"note\":\"cluster threshold is not tuned: benign cross-client similarity sits near 1.0; the signal requirement and cluster_max_nn gate clusters instead\",\"queries\":71,\"sampled\":false,\"sessions\":71,\"suggested_cluster_threshold\":null,\"suggested_outlier_threshold\":0.8432}",
+ "webprint": "0.1.0"
+}
