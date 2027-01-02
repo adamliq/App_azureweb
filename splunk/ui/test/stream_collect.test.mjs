@@ -125,3 +125,49 @@ test("live plans slice by liveSliceRows (100 000 rows); a baseline keeps sliceRo
   assert.equal(base.slices.length, 2);                                // 24 h at most
   assert.equal(makePlan({ purpose: "live", earliest: t0, latest: t1 }, { census, pad: 0, sliceRows: 1e6 }).slices.length, 2);
 });
+
+// 0.1.9 stage A (design 4): the head-of-line slice streams to a consumer that can roll back; a
+// retried or split slice is undone to its mark first, so the records are the buffered path's
+function rollbackSink() {
+  const texts = [], order = [];
+  let marks = 0, undos = 0;
+  return {
+    texts, order, get marks() { return marks; }, get undos() { return undos; },
+    onText: async (t, slice) => { texts.push(t); if (order.at(-1) !== slice.id) order.push(slice.id); await sleep(0); },
+    rollback: {
+      mark: async () => { marks++; return { n: texts.length, o: order.length }; },
+      undo: async (m) => { undos++; texts.length = m.n; order.length = m.o; },
+    },
+  };
+}
+
+test("head slice streaming: retried and split head slices are undone, the records equal the buffered path's", { skip: !existsSync(join(DEMO, "live.wpir.csv.gz")) }, async () => {
+  const fx = fixture(5);
+  const ref = await collect(new FakeSource(fx), fx.plan, { purpose: "live", concurrency: 1, chunkBytes: 4096, backoffMs: 1 });
+  const want = canonical(recordsOf(ref.texts));
+  for (const [faults, conc] of [[{ retry: new Set(["web-00000"]), finalize: new Set(["web-00002"]) }, 2],
+    [{ retry: new Set(["web-00000", "web-00003"]), finalize: new Set(["web-00000"]), delays: [5, 40, 0, 20, 1] }, 2],
+    [{ retry: new Set(["web-00001"]) }, 1], [{ delays: [60, 5, 30, 1, 10] }, 3]]) {
+    const k = rollbackSink();
+    const got = await collect(new FakeSource(fx, faults), fx.plan, { purpose: "live", concurrency: conc, chunkBytes: 4096, backoffMs: 1,
+      onText: k.onText, rollback: k.rollback });
+    assert.equal(canonical(recordsOf(k.texts)), want, JSON.stringify([...(faults.retry || [])]));
+    assert.ok(got.stream.streamedChunks > 0, "the head slice streamed");
+    assert.equal(k.undos, got.stream.undone);
+    if (faults.retry?.has("web-00000")) assert.ok(got.stream.undone >= 1, "the streamed head slice was undone");
+    // plan order, each slice once
+    assert.deepEqual(k.order.filter((x, i, a) => a.indexOf(x) === i), k.order);
+  }
+});
+
+test("head slice streaming holds fewer bytes than the buffered path (slow head, fast others)", { skip: !existsSync(join(DEMO, "live.wpir.csv.gz")) }, async () => {
+  const fx = fixture(6);
+  const k = rollbackSink();
+  const got = await collect(new FakeSource(fx, { delays: [0, 30, 30, 30, 30, 30] }), fx.plan, { purpose: "live", concurrency: 2, chunkBytes: 4096,
+    onText: k.onText, rollback: k.rollback });
+  const plain = await collect(new FakeSource(fx, { delays: [0, 30, 30, 30, 30, 30] }), fx.plan, { purpose: "live", concurrency: 2, chunkBytes: 4096,
+    onText: async () => {} });
+  assert.ok(got.stream.streamedChunks > plain.stream.streamedChunks);
+  assert.equal(plain.stream.streamedChunks, 0, "without rollback nothing streams");
+  assert.ok(got.stream.heldChunks < plain.stream.heldChunks);
+});

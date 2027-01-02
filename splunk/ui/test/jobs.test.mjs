@@ -27,6 +27,7 @@ function keptSet() {
     kept,
     get total() { return total; },
     get dups() { let n = 0; for (const v of kept.values()) if (v > 1) n += v - 1; return n; },
+    reset(n) { total = n; },
     onText: async (t) => {
       const nl = t.indexOf("\n");
       const w = JSON.parse(t.slice(4, nl)).window;
@@ -40,12 +41,11 @@ function keptSet() {
   };
 }
 
-async function build(m, { days = 1, src = null, ...o } = {}) {
-  const k = keptSet();
+async function build(m, { days = 1, src = null, k = keptSet(), onText = null, ...o } = {}) {
   const events = [];
   const source = src || sourceFor(m);
   const a = m.week.t0, b = m.week.t0 + days * DAY;
-  const got = await collect(source, { earliest: a, latest: b, budgetRows: 1e12 }, { purpose: "baseline", onText: k.onText,
+  const got = await collect(source, { earliest: a, latest: b, budgetRows: 1e12 }, { purpose: "baseline", onText: onText || k.onText,
     progress: (e) => events.push(e), ...o });
   const pad = got.plan.pad;
   return { got, k, events, expected: m.week.expected(a - pad, b + pad, a, b), source };
@@ -284,6 +284,29 @@ test("a job lost after 60 % of its pages is run again: 0 duplicates reach the en
     assert.equal(m.stats.killed, 2);
     assert.equal(k.total, expected);
     assert.equal(k.dups, 0);
+    assert.deepEqual(m.leftJobs(), []);
+  } finally { await m.close(); }
+});
+
+test("0.1.9: the same lost jobs with the head slice streaming to a consumer that rolls back: 0 duplicates, exact (R14 amended)", async () => {
+  const m = await startMock({ events: 100000, faults: { kill: 2, reset: 0.03 } });
+  try {
+    const src = sourceFor(m, {}, { pageSize: 3000 });
+    const k = keptSet();
+    let kept = k.kept, total = 0;
+    const onText = async (t) => { await k.onText(t); total = k.total; };
+    const rollback = {
+      mark: () => ({ kept: new Map(k.kept), total: k.total }),
+      undo: (mk) => { k.kept.clear(); for (const [l, n] of mk.kept) k.kept.set(l, n); k.reset(mk.total); },
+    };
+    const { got, expected } = await build(m, { src, onText, rollback, k });
+    assert.equal(m.stats.killed, 2);
+    assert.ok(got.stream.streamedChunks > 0, "the head slice streamed");
+    assert.ok(got.stream.undone >= 1, "a streamed slice was taken back");
+    assert.equal(k.total, expected);
+    assert.equal(kept.size, expected);
+    assert.equal(k.dups, 0);
+    assert.ok(total > 0);
     assert.deepEqual(m.leftJobs(), []);
   } finally { await m.close(); }
 });

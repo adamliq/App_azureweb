@@ -19,18 +19,19 @@ import { episodeKey, reduceEvents } from "./extras.js";
 import { XMarks } from "./artex.js";
 import { cmpStr } from "./pystr.js";
 import { thinAdd, thinSorted, signinsCapped } from "./ipstats.js";
+import { CShuffle } from "./compact.js";
 
 const num = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 /** (key, ts, id, seq, rank) order of the t and b shuffles */
-function cmpJoin(a, b) {
+export function cmpJoin(a, b) {
   return cmpStr(a[0], b[0]) || num(a[1], b[1]) || cmpStr(a[2], b[2]) || num(a[3], b[3]) || num(a[4], b[4]);
 }
 
 /** seq of the p shuffle: a record's global index; a patch's -1 (Python's ()), an origin_rid2
  * patch's [1, APIM ts, APIM id] (Python's (1, ts, id): after the row's own patch, APIM rows of
  * one reference in (ts, id) order) */
-function cmpSeq(a, b) {
+export function cmpSeq(a, b) {
   const x = typeof a === "number", y = typeof b === "number";
   if (x && y) return num(a, b);
   if (x) return -1;
@@ -39,17 +40,19 @@ function cmpSeq(a, b) {
 }
 
 /** (group, entity, ts, id, rank, seq, kind) order of the p shuffle */
-function cmpP(a, b) {
+export function cmpP(a, b) {
   return cmpStr(a[0], b[0]) || cmpStr(a[1], b[1]) || num(a[2], b[2]) || cmpStr(a[3], b[3]) ||
     num(a[4], b[4]) || cmpSeq(a[5], b[5]) || cmpStr(a[6] ? a[6][1] : "", b[6] ? b[6][1] : "");
 }
 
 /** (episode key, ts, id, seq) order of the x shuffle */
-function cmpX(a, b) {
+export function cmpX(a, b) {
   return cmpStr(a[0], b[0]) || num(a[1], b[1]) || cmpStr(a[2], b[2]) || num(a[3], b[3]);
 }
 
-class Shuffle {
+/** The plain shuffle: whole tuples (WP_COMPACT = 0, tests only; engine/compact.js CShuffle is
+ * the one every PlanBuilder uses) */
+export class Shuffle {
   constructor() { this.dest = { t: new Map(), b: new Map(), p: new Map(), x: new Map() }; }
   add(stage, dest, rec) {
     const m = this.dest[stage];
@@ -64,6 +67,27 @@ class Shuffle {
     m.delete(dest);
     return l ? l.sort(cmp) : null;
   }
+  releaseJoin() { return false; }
+  /** the length of every list (see CShuffle.mark) */
+  mark() {
+    const out = {};
+    for (const [st, m] of Object.entries(this.dest)) out[st] = new Map([...m].map(([d, l]) => [d, l.length]));
+    return out;
+  }
+  undo(mk) {
+    for (const [st, m] of Object.entries(this.dest)) {
+      for (const [d, l] of [...m]) {
+        const n = mk[st].get(d);
+        if (n === undefined) m.delete(d); else l.length = n;
+      }
+    }
+  }
+}
+
+/** The shuffle of a PlanBuilder: compact unless globalThis.WP_COMPACT === 0 (tests). `opts` go
+ * to CShuffle (tests: small pages and chunks) */
+export function newShuffle(opts = {}) {
+  return globalThis.WP_COMPACT === 0 ? new Shuffle() : new CShuffle({ cmpP, cmpJoin, ...opts });
 }
 
 /**
@@ -71,7 +95,7 @@ class Shuffle {
  * the target keeps are emitted; the primary flag and peers stay those of the full view list, and
  * the counters go to `stats`. Join facts (emitFact) always see every view.
  */
-function emitViews(sp, r, seq, cfg, vs = null, target = null, stats = null) {
+export function emitViews(sp, r, seq, cfg, vs = null, target = null, stats = null) {
   if (vs === null) vs = views(r, cfg);
   if (!vs.length) return;
   let keep = null;
@@ -95,7 +119,7 @@ function emitViews(sp, r, seq, cfg, vs = null, target = null, stats = null) {
   }
 }
 
-function emitFact(sp, r, cfg, seq, vs, front = null) {
+export function emitFact(sp, r, cfg, seq, vs, front = null) {
   const v = vs.length ? vs[0] : null;
   const f = bFact(r, cfg, v ? v.group : "", v ? v.entity : "");
   if (f !== null) {
@@ -104,22 +128,22 @@ function emitFact(sp, r, cfg, seq, vs, front = null) {
   }
 }
 
-function groupsOf(recs) {
-  const out = [];
+/** the runs of equal keys (rec[0]) of sorted tuples, one group at a time (a generator: the
+ * compact shuffle decodes its tuples lazily, so only the group being joined is held) */
+export function* groupsOf(recs) {
   let key = null, cur = [];
   for (const rec of recs) {
     if (rec[0] !== key) {
-      if (cur.length) out.push(cur);
+      if (cur.length) yield cur;
       key = rec[0]; cur = [];
     }
     cur.push(rec);
   }
-  if (cur.length) out.push(cur);
-  return out;
+  if (cur.length) yield cur;
 }
 
 /** MAP, one record at a time: `seq` is the record's global index in input order */
-class Mapper {
+export class Mapper {
   constructor(cfg, sp, stats, target = null) {
     this.cfg = cfg; this.sp = sp; this.stats = stats; this.target = target;
     this.enr = new Enricher(cfg);
@@ -154,7 +178,7 @@ class Mapper {
   }
 }
 
-function tJoin(sp, cfg, shard, stats, target = null) {
+export function tJoin(sp, cfg, shard, stats, target = null) {
   const recs = sp.take("t", shard, cmpJoin);
   if (!recs) return;
   for (const grp of groupsOf(recs)) {
@@ -184,7 +208,7 @@ function tJoin(sp, cfg, shard, stats, target = null) {
   }
 }
 
-function bJoin(sp, cfg, shard, stats, target = null) {
+export function bJoin(sp, cfg, shard, stats, target = null) {
   const recs = sp.take("b", shard, cmpJoin);
   if (!recs) return;
   const n = cfg.partitions;
@@ -215,7 +239,7 @@ function bJoin(sp, cfg, shard, stats, target = null) {
   }
 }
 
-function reduceExtras(sp, cfg, stats, xm = null) {
+export function reduceExtras(sp, cfg, stats, xm = null) {
   let eps = [];
   // the sign-in tally of every aad_signin episode (splunk/DESIGN.md 23.3), summed over the
   // partitions
@@ -245,7 +269,7 @@ function reduceExtras(sp, cfg, stats, xm = null) {
   return [eps, kept];
 }
 
-function reducePart(sp, cfg, part, purpose) {
+export function reducePart(sp, cfg, part, purpose) {
   const stats = {};
   const out = { part, aggs: [], sessions: 0, requests: 0, first: null, last: null, stats,
     thins: [], blocks: [], batch: null, first_use: null, site_via: new Map(), sources: new Map() };
@@ -395,12 +419,13 @@ export function mergeOutputs(outs, cfg, purpose) {
  *   const pb = new PlanBuilder(cfg, { purpose });  for (const rec of ...) pb.add(rec);  pb.finish()
  */
 export class PlanBuilder {
-  constructor(cfg, { purpose = "detect", progress = null, target = null } = {}) {
+  constructor(cfg, { purpose = "detect", progress = null, target = null, shuffle = null } = {}) {
     if (target !== null && purpose === "baseline") throw new Error("a baseline run takes no target");
     this.cfg = cfg; this.purpose = purpose;
     this.target = target;
     this.step = progress || (() => {});
-    this.sp = new Shuffle();
+    // `shuffle`: CShuffle options, or a shuffle itself (tests: a tee of both)
+    this.sp = shuffle && typeof shuffle.add === "function" ? shuffle : newShuffle(shuffle || {});
     this.stats = {};
     this.mapper = new Mapper(cfg, this.sp, this.stats, target);
     this.done = false;
@@ -411,6 +436,20 @@ export class PlanBuilder {
 
   /** how many records were added */
   get records() { return this.mapper.seq + 1; }
+
+  /** a checkpoint of MAP (0.1.9 design 4): the shuffle's list lengths, the record count and the
+   * counters, so the records of a streamed slice that is retried can be taken back (restore) */
+  checkpoint() {
+    if (this.done) throw new Error("PlanBuilder: checkpoint after finish");
+    return { sp: this.sp.mark(), seq: this.mapper.seq, stats: structuredClone(this.stats) };
+  }
+  restore(cp) {
+    if (this.done) throw new Error("PlanBuilder: restore after finish");
+    this.sp.undo(cp.sp);
+    this.mapper.seq = cp.seq;
+    for (const k of Object.keys(this.stats)) delete this.stats[k];
+    Object.assign(this.stats, structuredClone(cp.stats));
+  }
 
   /** JOIN, REDUCE and the parent merge: the AggRun */
   finish() {
@@ -433,12 +472,15 @@ export class PlanBuilder {
   *_steps() {
     if (this.done) throw new Error("PlanBuilder.finish called twice");
     this.done = true;
-    const { cfg, sp, stats, step, purpose, target } = this;
+    const { cfg, stats, step, purpose, target } = this;
+    let sp = this.sp;
     // progress (DESIGN.md 8.4): MAP ran while the records arrived; its count closes the stage
     step({ stage: "map", unit: "records", done: this.records });
     step({ stage: "join", total: 2 * cfg.join_shards, unit: "shards", done: 0 });
     for (let s = 0; s < cfg.join_shards; s++) { tJoin(sp, cfg, s, stats, target); step({ stage: "join", inc: 1 }); yield; }
     for (let s = 0; s < cfg.join_shards; s++) { bJoin(sp, cfg, s, stats, target); step({ stage: "join", inc: 1 }); yield; }
+    // 0.1.9 (design 3.4): every t and b list is taken: their record store goes
+    sp.releaseJoin();
     let episodes = [], signins = new Map(), artexX = null;
     if (sp.dest.x.size) {
       step("extras");
@@ -455,6 +497,9 @@ export class PlanBuilder {
       step({ stage: "reduce", inc: 1, ...(typeof n === "number" ? { count: { sessions: n } } : {}) });
       yield;
     }
+    // the shuffle is empty now: drop it (its record pages and string table) before the merge,
+    // while this PlanBuilder is still referenced
+    sp = null; this.sp = null; this.mapper.sp = null;
     step("cross");
     const res = mergeOutputs(outs, cfg, purpose);
     for (const [k, v] of Object.entries(stats)) inc(res.parse_stats, k, v);

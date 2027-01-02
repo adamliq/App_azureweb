@@ -661,7 +661,20 @@ Target: >= 150 MB/s per worker on ASCII-heavy rows (section 18).
   until its slice and every slice before it are complete, then decoded and parsed, in plan order
   (the order of the buffered path). A retried slice drops its chunks before any is parsed. A
   worker whose finished slice waits for an earlier one stops fetching while more than 256 MB is
-  held.
+  held. 0.1.9: the **head-of-line slice** (the earliest in plan order not yet handed on) streams
+  instead: its chunks are parsed as they arrive, after those it got while an earlier slice was
+  open. Its first streamed chunk takes a checkpoint of MAP (`PlanBuilder.checkpoint`: the
+  shuffle's list lengths, the record count, the counters; and the IR diagnostics); a retry,
+  re-queue, split or expiry of the slice restores it before the slice runs again, so no record is
+  parsed twice (`collect({rollback})`, `runPlan`'s head key, tests in `stream_collect.test.mjs`
+  and `jobs.test.mjs`).
+* **Compact records** (0.1.9, `engine/compact.js`, PERFORMANCE.md "Compact records"): between
+  MAP and REDUCE the records live in typed arrays (a `RecStore` of tagged u32 words: a presence
+  mask and the non-default values of a WebRequest, strings interned in a sharded `StrTab` or
+  kept by reference) and the shuffle (`CShuffle`) keeps columns per destination. JOIN and REDUCE
+  get the same tuples in the same order (decoded records are fresh objects with the same keys
+  and values); intern ids never order anything (the strings are compared). The join store is
+  dropped after JOIN and the shuffle after REDUCE. No output changes.
 * **Budget**: `budgetRows` (default 1 000 000 for a baseline, unlimited for live; lowered from
   20 000 000 after the measurements in PERFORMANCE.md "Sizing"). When the
   window holds more, the planner chooses **blocks**: whole periods of `block_hours` (default 12),
@@ -4038,7 +4051,11 @@ searches; free it or ask an admin".
   deletes its jobs and re-plans once (census reused for 10 min).
 * **Memory**: MEM version 5, `estimateBaseline` = fixed + state + runs + pool + max(held + map,
   join + state, post), counting every typed array; the baseline watchdog stops at 1.00 of the
-  budget (detect keeps 1.15) and projects from the counters and the held bytes.
+  budget (detect keeps 1.15) and projects from the counters and the held bytes. 0.1.9: MEM
+  version 6 (compact records): `liveRow` 615, `mapRow` 490, `reduceSession` 11 500 in the join
+  term (join + max(state, reduce)); the held term charges one slice fewer (the head slice streams);
+  `estimateSliced` and `rowsThatFitSliced` are in the model for the sliced build (PERFORMANCE.md
+  "Compact records and the streamed head slice").
 
 ### 30.4 The sampling block, state and report
 

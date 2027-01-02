@@ -170,8 +170,8 @@ test("makePlan baseline (review F1): a sampled plan's extras are edge-padded and
   assert.ok(p.sampling.fraction_bp >= p.minBp, "still at or above the minimum fraction");
 });
 
-test("memmodel v5: the baseline model, its inverse and the Row budget maximum", () => {
-  assert.equal(MEM.version, 5);
+test("memmodel v5 and v6: the baseline model, its inverse and the Row budget maximum", () => {
+  assert.equal(MEM.version, 6);
   let last = 0;
   for (const rows of [0, 1e5, 5e5, 1e6, 2e6]) { const e = estimateBaseline({ rows }).peak; assert.ok(e >= last); last = e; }
   const held = estimateBaseline({ rows: 1e6, fetchRows: 1e8 }).parts.held;

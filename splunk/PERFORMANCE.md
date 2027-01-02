@@ -1114,6 +1114,150 @@ records, build 42 s, peak worker heap **924 MB**, renderer 2.56 GB, no address i
 events or the page's storage, no job left. With a minimum of 90 % the Plan shows the refusal
 card and a Build is refused before any IR search.
 
+## Compact records and the streamed head slice (0.1.9 stage A)
+
+**What changed.** Between MAP and REDUCE the records no longer live as JS objects
+(`engine/compact.js`). A `RecStore` keeps each record as tagged u32 words in paged typed
+arrays: a presence mask over the 62 WebRequest fields, then only the values that differ from
+the defaults (strings interned in a 64-shard `StrTab`, or kept by reference in a chunked array
+when a field is mostly distinct; numbers as u32 or f64 words). The shuffle (`CShuffle`) keeps
+columns per destination (p: group, entity, ts, id, rank, seq, kind, display, target, peers,
+primary, record handle; t/b: key, ts, id, seq, rank, record handle). `take` sorts an index in
+the order the comparator defines (strings compared as strings, never by intern id: review R11)
+and rebuilds one tuple at a time, so a join group or a REDUCE partition is the only part decoded.
+Tuples of any other shape (patches) are kept whole. The join records have their own store,
+dropped after the b-join; the whole shuffle is dropped after REDUCE, before cross. The slice
+at the head of the plan order streams into MAP (below). `globalThis.WP_COMPACT = 0` restores the
+0.1.8 object shuffle (the tests compare both).
+
+**Outputs.** Unchanged. `test/compact.test.mjs` runs the demo (baseline, live detect and
+baseline), the AGW fixture and a 200k-record mock week through both shuffles and checks that
+every `take` yields the same tuples, with the same key order in every record, and the same
+canonical state and report; with tiny pages, chunks and 2 shards (every boundary crossed); with
+the strings interned in reverse order; and with a head slice undone mid-way. `docs/demo/data`
+regenerates byte-identical; the r1m digest (Node, below) is the same before and after.
+
+**Bytes a record** (Node, the typed arrays only, `CShuffle.bytes()`): 183-193 B at the end of
+MAP, 330-346 B at the JOIN peak (the join store and the p columns together), 198-201 B when
+REDUCE starts (bench 300k to 2M, r1m).
+
+### Chromium (bench/pipeline_bench.cjs, js rung, `--no-export --no-gpu`, baseline then tune then one detect)
+
+Peak worker heap (CDP, used JS heap; the typed arrays are outside it: add about 0.33 KB a
+record at JOIN, 0.2 KB at REDUCE):
+
+| Records | Build before | after | Build JOIN / REDUCE before | after | Detect before | after | Build time before / after |
+|---|---|---|---|---|---|---|---|
+| bench 300k | 284 MB | 141 MB | 190 / 238 | 107 / 117 | 406 MB | 305 MB | 9.3 / 9.3 s |
+| bench 1M | 648 MB | 425 MB | 577 / 648 | 230 / 343 | 1 221 MB | 684 MB | 31.1 / 27.5 s |
+| bench 2M | 1 561 MB | 713 MB | 1 129 / 1 406 | 480 / 580 | 1 587 MB | 1 073 MB | 54.6 / 52.4 s |
+| bench 1M, non-ASCII (UA, URL) | 714 MB | 412 MB | 501 / 643 | 225 / 347 | 1 044 MB | 599 MB | 29.7 / 29.9 s |
+| r1m (881k baseline records) | 1 386 MB | 647 MB | 940 / 1 243 | 409 / 647 | 1 773 MB | 869 MB | 59.4 / 47.4 s |
+| r3m (3.0M) | 3 125 MB | 1 984 MB | 2 803 / 3 125 | 1 411 / 1 984 | 1 099 MB | 2 518 MB * | 166.8 / 158.1 s |
+| r5m (5.0M) | renderer crash in JOIN at 3.8 GB | 2 626 MB | 3 797 / - | 2 385 / 2 570 | - | 2 795 MB * | - / 279.2 s |
+
+Non-ASCII: every "Mozilla", "Windows" and "/api/" of the four bench 1M files rewritten with an
+accented letter (two-byte strings in V8).
+
+The fetch-and-MAP (ingest) peak falls with the compact MAP output: 405 → 167 MB at bench 1M,
+663 → 264 MB at r1m, 2 061 → 767 MB at r3m (1 171 MB at r5m). The bench reads files, so the
+streamed head slice (below) plays no part here.
+
+\* At r3m and r5m the detect numbers after are the build's garbage, not live data: with the
+build's peak lower, V8 ran no major collection between the build and detect (the used heap
+rises from 1 753 MB at the end of the build, monotonically, through detect; at r5m it falls to
+696 MB at the first collection, in neighbours). Before, the collection came at detect's JOIN
+(2 985 → 549 MB). The Node runs below force collections and show the live heap.
+
+### Node (tools/meas.mjs, the engine in-process, `--expose-gc`, baseline build with extras)
+
+`heapUsed + arrayBuffers` (the typed arrays included). "Live" forces a full collection at the
+progress events (at most every 300 ms) and keeps the largest value after it; "sampled" is every
+50 ms with V8's own collections (at a 6-7 GB heap limit V8 collects late, so it is mostly
+garbage).
+
+| Records | Live peak before | after | Sampled peak before | after | Build time (sampled) before / after |
+|---|---|---|---|---|---|
+| r1m (881k) | 1 185 MB (JOIN) | 834 MB (REDUCE) | 2 362 MB | 1 434 MB | 59.4 / 69.3 s |
+| r3m (3.0M) | 3 943 MB (JOIN) | 2 586 MB (REDUCE) | 5 619 MB | 3 826 MB | 235.1 / 220.5 s |
+| r5m (5.0M) | - | - | out of memory at the 7 GB heap limit (300 s) | 6 338 MB | - / 410.8 s |
+
+In Node the build is up to 15 % slower at 1M (the records are encoded once and decoded at each
+take; JOIN is about 2x the object shuffle's time); in Chromium it is as fast or faster (less
+collection work). The demo's build (102k records): MAP 1.4-2.0 s → 1.8 s, JOIN 0.6 → 1.2 s,
+REDUCE 1.2-1.5 → 1.2-1.3 s.
+
+r1m with detect, not forced: state `14fa9c92...c870a` and report `5738fb5a...2066b` before and
+after (31 055 baseline sessions, 5 314 live).
+
+### The streamed head slice (0.1.8 R14, amended)
+
+0.1.8 held every chunk of a slice until the slice and all earlier ones were done. Now the
+earliest slice not yet handed on (the head) is parsed chunk by chunk as it arrives. Before its
+first streamed chunk a checkpoint of MAP is taken (the shuffle's list lengths, the mapper's
+sequence, the counters, the IR diagnostics); if the slice is retried, re-queued, split or its
+job expires, MAP is restored to it, so the slice's records are parsed once and in order. Rows
+refetched on a resume are those of 0.1.8 (the slice that failed is fetched again from its
+start; nothing else): the 800k fault run (`bl_parity.mjs`, resets, 408s, lost jobs, splits)
+fetches 800 007 rows (0.1.8: 800 007; the mock re-sent 62 609-71 708 of them, its faults are
+random) and its canonical report is still `6c42001a...dc46f`. The same run (Node, heap sampled
+every 50 ms and at every progress event, the baseline build only):
+
+| Path | Chunks streamed / held | Head slice undone | Most text held | Peak heap before | after |
+|---|---|---|---|---|---|
+| job path, faults | 102 / 17 | 1 (a lost job) | 41 MB | 1 361 MB (warned `mem_high`) | 799 MB |
+| export path | 49 / 60 | 0 | 66 MB | 1 577 MB | 774 MB |
+
+Tests: `stream_collect.test.mjs` (undo on retry and on split; fewer chunks held),
+`jobs.test.mjs` (the lost-job case with streaming).
+
+### MEM version 6
+
+`liveRow` 1 200 → 615 B and `mapRow` 600 → 490 B (the largest per-row share measured with the
+typed arrays counted, x 1.15: review R22), plus `reduceSession` 11.5 KB (a baseline session's
+aggregate before the state: 10.1 KB measured at 3M, x 1.15; the model missed it before because
+the JOIN term, now smaller, covered it). Derivations, per run, heap = CDP peak of the stage +
+typed bytes of the stage:
+
+* `liveRow`: the detect peak less the model's other terms (fixed, baseline, pool, report, time
+  lapse), per live row: bench 300k 452 B, bench 1M 533 B, bench 2M 415 B. 533 x 1.15 = 615.
+  The R22 floor of 930 B applied "until calibrated"; this is the calibration.
+* `mapRow`: the build's fetch-and-MAP peak (CDP heap + 192 B a record of typed arrays) less
+  fixed, per record: bench 1M 338 B, bench 2M 381 B, r1m 391 B, r3m 425 B, r5m 419 B (the bench
+  reads files, so no fetched text is held). 425 x 1.15 = 490.
+* `reduceSession`: the build's REDUCE peak at 3M (1 984 MB + 0.2 KB x 3.0M = 2 572 MB) less fixed
+  and 535 B a row (the measured `liveRow`), per baseline session: 10.1 KB; x 1.15 = 11.5 KB.
+* detect's fetched text (`parts.fetch`) is bounded as the baseline's held text: at most
+  `holdBytes` plus a slice per other worker (`concurrency`, default 2). v5 charged the whole
+  window's text, conservative since O4; with the smaller v6 rows that term tied with JOIN, and
+  "Analyse without detail" (offered only when it lowers the estimate below the block) would no
+  longer have appeared.
+* `finSession` 6 200 → 7 200 (the P2 number x 1.15). The one-shot stages after REDUCE hold the
+  whole AggRun and peak at 16-18 KB a session in Chromium (r3m: 1 753 MB at 97k sessions); the
+  sliced finalize does not, and stage C calibrates it there.
+
+The model against the runs (`estimate`, `estimateBaseline`, MB):
+
+| Run | Model | Measured (heap + typed) | Ratio |
+|---|---|---|---|
+| detect bench 300k | 339 | 305 | 1.11 |
+| detect bench 1M | 732 | 684 | 1.07 |
+| detect bench 2M | 1 274 | 1 073 | 1.19 |
+| build bench 1M | 621 | 441 | 1.41 |
+| build r1m | 954 | 819 | 1.17 |
+| build bench 2M | 1 027 | 809 | 1.27 |
+| build r3m | 2 927 | 2 572 | 1.14 |
+
+Detect at r1m (172k live rows, 31k baseline sessions): the model says 374 MB; Chromium shows
+869 MB, the build's garbage again (no major collection in detect); Node, with collections
+forced, 433 MB live, and Node's heap runs about 1.25 x Chromium's (bench 1M detect: 853 MB live
+in Node, 684 MB in Chromium; Node has no pointer compression), so about 350 MB.
+
+So at the 2 GB default budget `rowsThatFit` (live, 16k baseline sessions, 3 workers) is 1.76M
+(v5: 1.16M), `rowsThatFitBaseline` 2.05M (v5: 1.59M), the Row budget maximum 1.8M (v5: 1.4M) and
+`rowsThatFitSliced` 8.5M (not used by the planner yet: stage B). Plans over the old limits now
+fetch whole windows where they sampled; outputs of a window that fitted before do not change.
+
 ## Other checks
 
 * **JIT probe** (16 passes over 64K):

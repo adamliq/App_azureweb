@@ -516,9 +516,15 @@ export class EngineSession {
         if (watchdog && (++nText & 15) === 0) watchdog.records(pb.records, "parse");
         await tk.maybe();
       };
+      // 0.1.9 (design 4): MAP can take a slice back (PlanBuilder checkpoint and restore, the IR
+      // diagnostics' counters), so collect streams the head-of-line slice as it arrives
+      const rollback = this.headStream !== false && typeof pb.checkpoint === "function" ? {
+        mark: () => ({ pb: pb.checkpoint(), diag: structuredClone(diag.cats) }),
+        undo: (m) => { pb.restore(m.pb); diag.cats = structuredClone(m.diag); },
+      } : null;
       const got = await collect(source, plan, { purpose: what === "buildBaseline" ? "baseline" : "live", signal, progress: step, preflight, watchdog, onText,
-        ...(replan ? { replan: true } : {}) });
-      this.lastFetch = { what, plan: got.plan, slices: got.slices, rows: got.rows, bytes: got.bytes,
+        rollback, ...(replan ? { replan: true } : {}) });
+      this.lastFetch = { what, plan: got.plan, slices: got.slices, rows: got.rows, bytes: got.bytes, stream: got.stream || null,
         target: got.plan?.target || null };
       pb.fetchedPlan = got.plan;
       step({ stage: "parse", total: pb.records, totalKind: "exact", unit: "records", done: pb.records, detail: "parsed while fetching" });

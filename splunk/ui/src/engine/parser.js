@@ -44,7 +44,7 @@ export const WEB_FIELDS = ["id", "category", "ts", "resource", "host", "method",
   "asn", "country", "threat", "resource_id", "origin_rid", "ioc", "origin_rid2", "pshape", "penc",
   "waf_mode", "qpol", "hset", "hpres", "pstat", "marks"];
 // Field defaults of the NamedTuple (WebRequest(...) with fewer positional values).
-const WEB_DEFAULTS = ["", "", 0, "", "", "", "", "", [], [], 0, "", "", "", null, 0, 0, 0.0, "",
+export const WEB_DEFAULTS = ["", "", 0, "", "", "", "", "", [], [], 0, "", "", "", null, 0, 0, 0.0, "",
   "none", "", "", "", "", "", "", false, null, "", "", "", "", "", "", "", "", "", "", "", "",
   "", "", "", "", null, 0, "", 0, "", "", "", "", "", "", 0, 0, "", 0, 0, 0, 0, ""];
 
@@ -89,6 +89,19 @@ export function webRequest(...v) {
     waf_mode: n > 56 ? v[56] : D[56], qpol: n > 57 ? v[57] : D[57], hset: n > 58 ? v[58] : D[58],
     hpres: n > 59 ? v[59] : D[59], pstat: n > 60 ? v[60] : D[60], marks: n > 61 ? v[61] : D[61],
   };
+}
+
+/** The values of a WebRequest in WEB_FIELDS order (engine/compact.js; named loads, no keyed ones) */
+export function webValues(r) {
+  return [
+    r.id, r.category, r.ts, r.resource, r.host, r.method, r.path, r.route, r.query_keys, r.ids,
+    r.status, r.sub_status, r.error, r.error_source, r.backend_status, r.bytes_in, r.bytes_out,
+    r.latency_ms, r.ua, r.ua_family, r.client_ip, r.socket_ip, r.xff, r.tracking_ref, r.ref,
+    r.corr, r.origin_forwarded, r.origin_status, r.cache, r.http_version, r.tls, r.ja4, r.sni,
+    r.result, r.pop, r.referer_host, r.api, r.operation, r.subscription, r.product, r.user,
+    r.backend_host, r.backend_path, r.computer, r.waf, r.flags, r.sensitive, r.asn, r.country,
+    r.threat, r.resource_id, r.origin_rid, r.ioc, r.origin_rid2, r.pshape, r.penc, r.waf_mode,
+    r.qpol, r.hset, r.hpres, r.pstat, r.marks];
 }
 
 /** A copy of a WebRequest with some fields replaced (NamedTuple._replace). */

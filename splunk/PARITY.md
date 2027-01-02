@@ -776,6 +776,17 @@ So the fix is the digest, not the engine: no engine output, state or report chan
   the sampling warning (tiles, as the plan text, not merged blocks): progress text only, no
   engine output. The demo data, goldens and parity outputs are unchanged.
 
+## Compact records (0.1.9 stage A)
+
+The JS shuffle keeps records in typed arrays between MAP and REDUCE (`engine/compact.js`,
+PERFORMANCE.md "Compact records and the streamed head slice"). Python is unchanged. JOIN and
+REDUCE get the same tuples in the same order as with the object shuffle (strings are compared as
+strings; intern ids order nothing), and decoded records have the same keys in the same order, so
+every output, the state digests and the vectors are unchanged. `test/compact.test.mjs` runs both
+shuffles side by side (`globalThis.WP_COMPACT = 0` is the object shuffle) and compares each take,
+the state and the report. The head-of-line slice now streams into MAP with a checkpoint that a
+retry undoes, so the records and their order are those of the buffered path.
+
 ## How to re-run
 
 ```

@@ -182,6 +182,17 @@ export async function runPlan(source, plan, { concurrency = 2, onSlice, onSplit,
     for (let i = 0; i < Math.min(x.length, y.length); i++) if (x[i] !== y[i]) return x[i] - y[i];
     return x.length - y.length;
   };
+  // 0.1.9 (design 4): the keys not yet handed to onOrdered (queued, fetched, done and waiting);
+  // the smallest is the head-of-line slice, whose chunks a consumer that can roll back may take
+  // as they arrive
+  const notOut = queue.map((q) => q.key);
+  const dropKey = (key) => { const i = notOut.findIndex((k) => cmp(k, key) === 0); if (i >= 0) notOut.splice(i, 1); };
+  const isHead = (key) => {
+    if (failed) return false;
+    let m = null;
+    for (const k of notOut) if (m === null || cmp(k, m) < 0) m = k;
+    return m !== null && cmp(m, key) === 0;
+  };
   const active = [];                    // keys of the slices being fetched
   const ready = [];                     // finished, not yet handed to onOrdered
   let chain = Promise.resolve();
@@ -206,7 +217,7 @@ export async function runPlan(source, plan, { concurrency = 2, onSlice, onSplit,
       if (m !== null && cmp(m, ready[0].key) < 0) break;
       const d = ready.shift();
       d.out = true;
-      await onOrdered(d.r);
+      try { await onOrdered(d.r); } finally { dropKey(d.key); }
       wake();
     }
   };
@@ -248,10 +259,13 @@ export async function runPlan(source, plan, { concurrency = 2, onSlice, onSplit,
         // the page's shared search-job slots (design ctx 2, UX23): context jobs take them too
         const rel = semaphore ? await semaphore.acquire(opts.signal) : null;
         let r;
-        try { r = await runSlice(source, s, opts); } finally { rel?.(); }
+        // the chunk hook learns whether its slice is the head of line (streaming only)
+        const so = onOrdered && opts.onChunk ? { ...opts, onChunk: (c, sl) => opts.onChunk(c, sl, () => isHead(key)) } : opts;
+        try { r = await runSlice(source, s, so); } finally { rel?.(); }
         if (r.split) {
           onSplit?.(s, r.split, r.why || "finalized");
-          r.split.forEach((p, k) => queue.push({ s: p, key: key.concat(k), requeued: 0, notBefore: 0 }));
+          r.split.forEach((p, k) => { queue.push({ s: p, key: key.concat(k), requeued: 0, notBefore: 0 }); notOut.push(key.concat(k)); });
+          dropKey(key);
           active.splice(active.indexOf(key), 1);
           wake();
           continue;

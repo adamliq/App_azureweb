@@ -55,6 +55,14 @@ const KREPLAN = BB.k_replan, KREPLAN_BEFORE = BB.k_replan_before, KREPLAN_MIN_ES
  * same texts in the same order as `texts`, but the window is never held as text at once.
  * Finished slices waiting for an earlier one hold at most about `holdBytes`.
  *
+ * rollback {mark(slice), undo(mark, slice)} (0.1.9 design 4, amending 0.1.8 R14): with a consumer
+ * that can take a slice back, the head-of-line slice (the earliest in plan order not yet handed
+ * on) streams: its chunks are decoded and handed to onText as they arrive, after the chunks it
+ * got while an earlier slice was still open. Its first streamed chunk takes a mark; a retry,
+ * re-queue, split or expiry of the slice undoes it (awaited) before the slice runs again. So a
+ * slice's rows reach the consumer when its last page arrived, or streamed as the head slice
+ * with a checkpoint that any retry rolls back first. Without rollback, as before.
+ *
  * The memory guard of collect (splunk/PERFORMANCE.md "Memory guard"):
  *   preflight(plan): after planning and before any fetch; throws to refuse (MemoryGuardError)
  *   watchdog: an engine/watchdog.js Watchdog, told the fetched rows and bytes at every chunk;
@@ -83,9 +91,12 @@ export function planSub(plan) {
 }
 
 export async function collect(source, plan, { purpose, signal, progress = () => {}, concurrency = 2, preflight = null, watchdog = null,
-  onText = null, holdBytes = HOLD_BYTES, ...opts } = {}) {
+  onText = null, holdBytes = HOLD_BYTES, rollback = null, ...opts } = {}) {
   const { replan: _replan, ...runOpts } = opts;
   const streaming = typeof onText === "function";
+  const headStream = streaming && !!rollback && typeof rollback.mark === "function" && typeof rollback.undo === "function";
+  const marks = new Map();             // slice id → the consumer's mark (the slice streamed)
+  const stream = { streamedChunks: 0, heldChunks: 0, undone: 0, peakHeld: 0 };
   // progress v2 (DESIGN.md 8.4): every call names its stage ("plan" or "fetch"); totals are
   // exact (searches, slices) or the plan's estimate (rows), never invented
   if (!isPlanned(plan)) {
@@ -213,14 +224,33 @@ export async function collect(source, plan, { purpose, signal, progress = () => 
   const sem = source.semaphore || null;
   const semN = sem ? sem.n : null;
   if (sem && C > sem.n) sem.n = C;
+  const handOn = async (b, slice) => {
+    try { await onText(dec.decode(b), slice); } catch (e) {
+      // a watchdog stop while parsing aborts the other slice's fetch too
+      if (e?.name === "MemoryGuardError" && !guardErr) { guardErr = e; ctl.abort(); }
+      throw e;
+    }
+  };
   let res;
   try {
     res = await runPlan(source, plan, { ...runOpts, concurrency: C, adaptive, signal: ctl.signal, semaphore: sem,
-      onChunk: (c, slice) => {
+      onChunk: async (c, slice, isHead) => {
         if (guardErr) throw guardErr;
-        if (!bySlice.has(slice.id)) bySlice.set(slice.id, []);
-        bySlice.get(slice.id).push(streaming ? c.bytes : dec.decode(c.bytes));
-        if (streaming) held += c.bytes.length;
+        if (headStream && isHead?.()) {
+          if (!marks.has(slice.id)) marks.set(slice.id, await rollback.mark(slice));
+          // the chunks that came while an earlier slice was open go first, in order
+          const parts = bySlice.get(slice.id);
+          if (parts && parts.length) {
+            bySlice.set(slice.id, []);
+            for (let i = 0; i < parts.length; i++) { const b = parts[i]; parts[i] = null; held -= b.length; await handOn(b, slice); }
+          }
+          stream.streamedChunks++;
+          await handOn(c.bytes, slice);
+        } else {
+          if (!bySlice.has(slice.id)) bySlice.set(slice.id, []);
+          bySlice.get(slice.id).push(streaming ? c.bytes : dec.decode(c.bytes));
+          if (streaming) { held += c.bytes.length; stream.heldChunks++; if (held > stream.peakHeld) stream.peakHeld = held; }
+        }
         const l = live.get(slice.id) || [0, 0];
         l[0] += c.rows || 0; l[1] += c.bytes.length;
         live.set(slice.id, l);
@@ -230,8 +260,14 @@ export async function collect(source, plan, { purpose, signal, progress = () => 
         guard(() => watchdog.rows(liveRows, liveBytes, "fetch"));
         progress({ stage: "fetch", done: liveRows, sub: sub(), count: null });
       },
-      onDiscard: (slice) => {
+      onDiscard: async (slice) => {
         jobState.delete(slice.id);
+        if (marks.has(slice.id)) {
+          const m = marks.get(slice.id);
+          marks.delete(slice.id);
+          stream.undone++;
+          await rollback.undo(m, slice);
+        }
         if (streaming) for (const b of bySlice.get(slice.id) || []) held -= b.length;
         bySlice.delete(slice.id);
         const l = live.get(slice.id);
@@ -303,15 +339,12 @@ export async function collect(source, plan, { purpose, signal, progress = () => 
         onOrdered: async (r) => {
           const parts = bySlice.get(r.slice.id) || [];
           bySlice.delete(r.slice.id);
+          marks.delete(r.slice.id);
           for (let i = 0; i < parts.length; i++) {
             const b = parts[i];
             parts[i] = null;
             held -= b.length;
-            try { await onText(dec.decode(b), r.slice); } catch (e) {
-              // a watchdog stop while parsing aborts the other slice's fetch too
-              if (e?.name === "MemoryGuardError" && !guardErr) { guardErr = e; ctl.abort(); }
-              throw e;
-            }
+            await handOn(b, r.slice);
           }
         },
         wait: () => held > holdBytes,
@@ -334,6 +367,6 @@ export async function collect(source, plan, { purpose, signal, progress = () => 
     texts = [];
     for (const r of res) texts.push(...(bySlice.get(r.slice.id) || []));
   }
-  return { plan, texts, slices: res.map((r) => ({ id: r.slice.id, rows: r.rows, bytes: r.bytes, complete: r.complete !== false,
+  return { plan, texts, stream, slices: res.map((r) => ({ id: r.slice.id, rows: r.rows, bytes: r.bytes, complete: r.complete !== false,
     endTag: r.endTag || "" })), rows, bytes };
 }

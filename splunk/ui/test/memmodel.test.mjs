@@ -11,7 +11,7 @@ import { join, dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
-import { MEM, estimate, deviceBudget, verdict, rowsThatFit } from "../src/engine/memmodel.js";
+import { MEM, estimate, deviceBudget, verdict, rowsThatFit, estimateSliced, rowsThatFitSliced, rowsThatFitBaseline } from "../src/engine/memmodel.js";
 import { Watchdog, MemoryGuardError, preflight, planRows } from "../src/engine/watchdog.js";
 import { kProbeSearch, parseKProbe, kOf, censusSearch, extrasCensusSearch } from "../src/ingest/spl.js";
 import { makePlan, applyLimit, planLiveRows, windowThatFits, splitWindows, DEFAULTS } from "../src/ingest/plan.js";
@@ -47,14 +47,16 @@ test("memmodel: estimate is monotone in rows, bytes, sessions, detail, learn, po
   const wide = estimate({ ...base, fetchRows: 3_000_000 });
   assert.ok(wide.peak > e0);
   assert.equal(wide.peak, Math.round(wide.parts.fixed + wide.parts.baseline + wide.parts.pool + wide.parts.fetch + wide.parts.map));
-  // calibration (MEM version 2, bench/pipeline_bench.cjs, Chromium): 1M records → 548k live rows
-  // peaked at 964 MB; the model stays a little above every measured peak (PERFORMANCE.md)
-  const cal = [[196_253, 6005, 5163, 430], [547_980, 16_801, 16_153, 964], [799_237, 24_654, 23_593, 1275], [1_050_487, 31_798, 31_040, 1683]];
+  // calibration (MEM version 6, compact records; bench/pipeline_bench.cjs, Chromium, js rung): 1M
+  // records → 549k live rows peaked at 684 MB (the CDP heap, or REDUCE's heap plus the compact
+  // typed arrays, whichever is larger); the model stays a little above every measured peak
+  // (PERFORMANCE.md "Compact records")
+  const cal = [[196_968, 6015, 5163, 305], [548_718, 16_811, 16_153, 684], [1_051_225, 31_808, 31_040, 1073]];
   for (const [liveRows, sessions, baseSessions, mb] of cal) {
     const r = estimate({ liveRows, sessions, baseSessions, poolWorkers: 3 }).peak / 2 ** 20 / mb;
-    assert.ok(r >= 1 && r < 1.2, `${liveRows} rows: model / measured ${r.toFixed(2)}`);
+    assert.ok(r >= 1 && r < 1.25, `${liveRows} rows: model / measured ${r.toFixed(2)}`);
   }
-  assert.equal(MEM.version, 5);
+  assert.equal(MEM.version, 6);
   assert.ok(estimate({ liveRows: 0 }).peak >= MEM.fixed);
 });
 
@@ -375,7 +377,8 @@ test("engine: a tiny budget stops detect (state, cfg, runs, threat_ips unchanged
   s.ctxRuns.get(keepId).pending = false;
   // memEstimate for the page: a plan's rows, the budget, the verdict, the rows that fit
   s.memEnv = { deviceMemory: 8 };
-  const me = s.memEstimate({ plan: { purpose: "live", estRows: 2_000_000, fetchEstRows: 2_100_000, limitRows: 750_000, overLimit: true, rowsPerEvent: 3 } });
+  // (MEM v6: compact records fit more rows, so 4M rows, not 2M, are over an 8 GB device's budget)
+  const me = s.memEstimate({ plan: { purpose: "live", estRows: 4_000_000, fetchEstRows: 4_200_000, limitRows: 750_000, overLimit: true, rowsPerEvent: 3 } });
   assert.equal(me.verdict, "block");
   assert.equal(me.budgetSource, "device");
   assert.ok(me.fits > 0 && me.fits <= 750_000);
@@ -502,4 +505,57 @@ test("memmodel: 0.1.7 traffic, payload-structure and marks state (MEM 4) are P x
   assert.equal(MEM.traffic, 2200);
   assert.equal(MEM.marks, 6000);
   assert.ok(MEM.ipTraffic > 0 && MEM.siteKmv === 128 * 4 * 400);
+});
+
+// ------------------------------------------------------------------------------ MEM v6 (0.1.9)
+
+test("memmodel v6: estimateSliced terms (dual cells, extras at finalize, the memory store) and the finalize term binding", () => {
+  const base = { rows: 5_000_000, cells: 28 };
+  const e = estimateSliced(base);
+  assert.equal(e.version, 6);
+  // at 5M over 28 cells the finalize term (O(sessions)) binds, not a cell
+  assert.ok(e.parts.final >= e.parts.cellWork && e.parts.final >= e.parts.cellFetch && e.parts.final >= e.parts.settle, JSON.stringify(e.parts));
+  assert.equal(e.peak, e.parts.fixed + e.parts.current + e.parts.final);
+  // a dual cell (D8) keeps the second builder's MAP store beside the first's JOIN (R23)
+  const one = estimateSliced({ ...base, cellRows: 2_000_000 }), two = estimateSliced({ ...base, cellRows: 2_000_000, dual: 2 });
+  assert.equal(two.parts.cellJoin - one.parts.cellJoin, Math.round(2_000_000 * MEM.mapRow));
+  assert.equal(two.parts.cellMap, 2 * one.parts.cellMap);
+  // extras at finalize: x items per partition and the episodes (capped)
+  const x = estimateSliced({ ...base, xRows: 640_000, episodes: 10_000, maxEpisodes: 5000 });
+  assert.equal(x.parts.finalizeX, Math.round(640_000 / MEM.partitions * MEM.xRow + 5000 * MEM.episodeBytes));
+  assert.ok(x.peak > e.peak);
+  // the memory store (D3): the partials so far in the cells and at finalize
+  const m = estimateSliced({ ...base, store: "memory" });
+  assert.ok(m.parts.memStore > 0 && m.parts.cellWork > e.parts.cellWork && m.parts.final > e.parts.final);
+  // carry, closed keys and the largest cell grow the peak when they bind
+  const small = { rows: 200_000, cells: 1 };
+  for (const [k, v] of [["carryRows", 100_000], ["tGroups", 5_000_000], ["cellRows", 400_000], ["bytesPerRow", 1200]]) {
+    assert.ok(estimateSliced({ ...small, [k]: v }).peak > estimateSliced(small).peak, k);
+  }
+  // rowsThatFitSliced inverts it
+  for (const gb of [1.4, 2, 2.8]) {
+    const b = gb * GiB, r = rowsThatFitSliced(b, { cells: 28 });
+    assert.ok(estimateSliced({ rows: r, cells: 28 }).peak <= b && estimateSliced({ rows: r + 1, cells: 28 }).peak > b);
+    // a sliced build holds several times the one-shot's rows
+    assert.ok(r > 3 * rowsThatFitBaseline(b), `${gb} GB: ${r}`);
+  }
+});
+
+test("watchdog v6: a sliced build projects the finalize term from the cells done and stops at 1.00", () => {
+  const budget = { bytes: 2 * GiB, source: "default" };
+  const plan = { estRows: 3_000_000, blockRows: 3_000_000, cellRows: 150_000, concurrency: 2 };
+  const wd = new Watchdog({ budget, plan, kind: "sliced" });
+  assert.equal(wd.projectedSessions(), null);
+  wd.cell(0, 150_000);
+  wd.records(150_000, "parse");
+  wd.cellDone({ rows: 150_000, sessions: 5000, carryRows: 3000, tGroups: 60_000 });
+  assert.equal(wd.projectedSessions(), 100_000);
+  assert.equal(wd.projectedFinalize(), 100_000 * MEM.finSession);
+  const est = wd.check("cell");
+  assert.ok(est.parts.finalize === 100_000 * MEM.finSession && est.peak < budget.bytes);
+  // a scanner-heavy estate: one row a session; the projection trips the stop
+  const wd2 = new Watchdog({ budget, plan, kind: "sliced" });
+  wd2.cell(0, 150_000);
+  assert.throws(() => wd2.cellDone({ rows: 150_000, sessions: 150_000 }), (e) => e.code === "mem_watchdog");
+  assert.equal(wd2.abortBytes, budget.bytes);
 });

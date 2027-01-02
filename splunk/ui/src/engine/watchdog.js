@@ -3,7 +3,7 @@
 // counted so far (rows, bytes, sessions) with engine/memmodel.js and the plan's estimate, and
 // stops the run before the tab would run out of memory. It never changes a value the run
 // computes: with or without it a run gives the same report bytes.
-import { estimate, estimateBaseline, verdict, fmtGB } from "./memmodel.js";
+import { estimate, estimateBaseline, estimateSliced, verdict, fmtGB, MEM } from "./memmodel.js";
 
 /**
  * Thrown by the preflight (code "over_limit" | "over_budget") and the watchdog ("mem_watchdog").
@@ -105,7 +105,8 @@ export function preflight(plan, ctx) {
  */
 export class Watchdog {
   constructor({ budget, base = {}, plan = null, allow = null, cage = null, warn = null, onAbort = null, sub = null, kind = null } = {}) {
-    this.kind = kind === "baseline" ? "baseline" : null;
+    // "baseline" (0.1.8, one-shot), "sliced" (0.1.9 design 5.4: per cell, MEM v6 estimateSliced), null (live)
+    this.kind = kind === "baseline" || kind === "sliced" ? kind : null;
     this.budget = budget;
     this.base = base;
     this.plan = plan;
@@ -117,19 +118,30 @@ export class Watchdog {
     this.warned = false;
     this.tripped = null;
     this.c = { rows: 0, bytes: 0, liveRows: null, sessions: null, flagged: null, detail: base.detail !== false };
+    // sliced: the counters of the cells done (rows, sessions, carry, closed keys) and of the open cell
+    this.s = { cells: 0, rowsDone: 0, sessionsDone: 0, carryRows: null, tGroups: null, cellRows: 0, cellPlanned: 0 };
     this.last = null;
   }
 
   /** the limit the projected peak is held to */
   get abortBytes() {
     if (this.allow === "override") return this.cage ?? this.budget.bytes * ABORT_AT;
-    return this.budget.bytes * (this.kind === "baseline" ? ABORT_AT_BASELINE : ABORT_AT);
+    return this.budget.bytes * (this.kind ? ABORT_AT_BASELINE : ABORT_AT);
   }
 
   /** the projection of the final peak from the counts so far */
   project() {
     const c = this.c, p = this.plan;
     const bpr = c.rows > 0 && c.bytes > 0 ? c.bytes / c.rows : null;
+    if (this.kind === "sliced") {
+      // the plan's rows; the open cell's rows so far (at least its plan); the measured carry and
+      // closed keys; the sessions projected from the cells done (design 5.4)
+      const s = this.s, ratio = this.ratio ?? 1;
+      const rows = Math.max(Number(p?.blockRows ?? p?.estRows) || 0, s.rowsDone + s.cellRows) * ratio;
+      return estimateSliced({ ...this.base, rows, cellRows: Math.max(s.cellRows, s.cellPlanned * ratio, Number(p?.cellRows) || 0),
+        sessions: this.projectedSessions(rows), carryRows: s.carryRows, tGroups: s.tGroups, bytesPerRow: bpr,
+        heldBytes: c.final ? 0 : c.held, concurrency: p?.concurrency ?? 2 });
+    }
     if (this.kind === "baseline") {
       // counters only (R24): rows fetched and parsed, the held bytes, the sessions after REDUCE
       const { rows: planRowsB, fetch: planFetchB } = baselinePlanRows(p);
@@ -149,6 +161,35 @@ export class Watchdog {
     const liveRows = c.final ? c.liveRows : Math.max(c.liveRows ?? 0, c.rows * liveShare, planLive * ratio);
     if (c.final) return estimate({ ...this.base, liveRows, fetchRows: 0, bytesPerRow: bpr, sessions: c.sessions });
     return estimate({ ...this.base, liveRows, fetchRows, bytesPerRow: bpr, sessions: c.sessions });
+  }
+
+  /** sliced: the sessions of the whole build, from the cells done (null before the first) */
+  projectedSessions(rows = null) {
+    const s = this.s;
+    if (!(s.rowsDone > 0)) return null;
+    const total = rows ?? Math.max(Number(this.plan?.blockRows ?? this.plan?.estRows) || 0, s.rowsDone);
+    return Math.ceil((s.sessionsDone * total) / s.rowsDone);
+  }
+  /** sliced: the finalize term projected from the cells done (design 5.4), bytes */
+  projectedFinalize() {
+    const n = this.projectedSessions();
+    return n === null ? null : n * (this.base.m?.finSession ?? MEM.finSession);
+  }
+  /** sliced: a cell starts (its planned rows); the per-cell fetch counters reset */
+  cell(i, plannedRows = 0) {
+    this.s.cellPlanned = Math.max(0, Number(plannedRows) || 0);
+    this.s.cellRows = 0;
+    this.c.rows = 0; this.c.bytes = 0; this.c.liveRows = null; this.c.held = 0;
+    return this.check("cell");
+  }
+  /** sliced: a cell is done: its rows and sessions, the carry and closed keys now */
+  cellDone({ rows = 0, sessions = 0, carryRows = null, tGroups = null } = {}) {
+    const s = this.s;
+    s.cells++; s.rowsDone += Math.max(0, rows); s.sessionsDone += Math.max(0, sessions);
+    if (carryRows !== null) s.carryRows = carryRows;
+    if (tGroups !== null) s.tGroups = tGroups;
+    s.cellRows = 0; s.cellPlanned = 0;
+    return this.check("cell");
   }
 
   /** the plan's estimate revised by the measured/estimated rows of the slices done (k re-check) */
@@ -185,7 +226,12 @@ export class Watchdog {
   /** fetched (or read) rows and bytes so far */
   rows(n, bytes, stage = "fetch") { this.c.rows = Math.max(0, n); if (bytes !== undefined) this.c.bytes = Math.max(0, bytes); return this.check(stage); }
   /** records parsed (the live rows, pad rows dropped) */
-  records(n, stage = "parse", { final = false } = {}) { this.c.liveRows = Math.max(0, n); if (final) this.c.final = true; return this.check(stage); }
+  records(n, stage = "parse", { final = false } = {}) {
+    this.c.liveRows = Math.max(0, n);
+    if (this.kind === "sliced") this.s.cellRows = Math.max(0, n);
+    if (final) this.c.final = true;
+    return this.check(stage);
+  }
   sessions(n, stage = "reduce") { this.c.sessions = Math.max(0, n); return this.check(stage); }
   flagged(n, stage = "classify") { this.c.flagged = n; return this.check(stage); }
   results(n, detail = true, stage = "results") { this.c.sessions = Math.max(this.c.sessions ?? 0, n); this.base = { ...this.base, detail }; return this.check(stage); }
