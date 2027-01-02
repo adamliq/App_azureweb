@@ -1258,6 +1258,47 @@ So at the 2 GB default budget `rowsThatFit` (live, 16k baseline sessions, 3 work
 `rowsThatFitSliced` 8.5M (not used by the planner yet: stage B). Plans over the old limits now
 fetch whole windows where they sampled; outputs of a window that fitted before do not change.
 
+## The sliced baseline build (0.1.9 stage B)
+
+**What changed.** A Splunk baseline is built in 6 h UTC cells (`engine/sliced.js`; DESIGN.md
+"Sliced baseline build"). The plan is cut on the grid (`ingest/plan.js` `cellPlan`), its slices
+come in cell order, and `BaselineSink` routes each slice's records to its cell's
+`CellBuilder`: MAP, JOIN (T by key with a carry of the groups that may still meet a record; the
+B sweep per key with its open facts, pending requests and unswept records carried) and REDUCE up
+to a cut B, below which nothing can change. What is final is kept as an encoded partial (the
+order-preserving `treecodec`), what may change is the carry (its sha256 is its signature). The
+finalize tail merges the partials partition by partition in the one-shot's order. Stage B keeps
+the partials in memory (`MemStore`); OPFS, resume across page loads and reuse are stage C. A
+cell's records may come in any order (seq orders only duplicates), so a re-fetched cell gives
+the same partial.
+
+**The join-span guard.** A join reference closed in one cell that recurs later throws
+`JoinSpanError`; the build restarts from the cell that closed it with the key kept open (6 h
+longer), re-fetching only those cells' slices. Beyond 3 restarts or 64 keys, or when an open key
+would hold the cut B back more than two cells or keep more than 100 000 records (R6), the
+one-shot builds the same plan. On the demo, the agw demo, the synth variants and a mock week with
+unique references, nothing restarts. The mock's template rows, which repeat their references all
+week, restart 3 times and fall back: 47 140 rows fetched instead of 9 428 (5 times, a one-day
+window of 4 cells).
+
+**Measurements** (Node 22, 4 vCPU; `--expose-gc`, heapUsed + arrayBuffers after a full
+collection at each cell end and every 20 000 records, the IR texts held in both; scratch script
+over the same per-cell texts):
+
+| Input | One-shot peak | Sliced peak | One-shot time | Sliced time |
+|---|---|---|---|---|
+| demo baseline with extras (103k records, 40 cells) | 213 MB | 77 MB | 5.9 s | 7.9 s |
+| synth 4 days, `--vary-days --long-sessions --boundary-joins --gap-days 2` (51k records, 17 cells) | 81 MB | 44 MB | 2.8 s | 5.5 s * |
+| mock splunkd, 2 days with unique references (62.5k records, 8 cells), through the engine | - | - | 6.2 s | 10.3 s |
+
+\* with the collections of the measurement. The encoded partials of the demo take 30 MB
+(`storeBytes`), the largest carry 1 698 records and 464 KB. The peak of a sliced build is one
+cell's MAP and JOIN plus the carry plus the partials (in memory in stage B; OPFS in stage C);
+the one-shot's is the whole window's. The time is the one-shot's plus about a third on the demo
+(the encode and decode of the partials and the per-cell sessionizer); the finalize runs once.
+`tools/sliced_dump.mjs` prints the cells, their partial and carry sizes and the digests of both
+builds for any IR files.
+
 ## Other checks
 
 * **JIT probe** (16 passes over 64K):

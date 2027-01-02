@@ -289,9 +289,12 @@ test("a job lost after 60 % of its pages is run again: 0 duplicates reach the en
 });
 
 test("0.1.9: the same lost jobs with the head slice streaming to a consumer that rolls back: 0 duplicates, exact (R14 amended)", async () => {
+  // one block (cells: false), as in 0.1.8: the kills then land on the head slice while it pages
+  // (with the 0.1.9 cell plan this window is four small cells, which finish before 60 % of a
+  // kill; the sliced engine build under kills is in test/sliced_mock.test.mjs)
   const m = await startMock({ events: 100000, faults: { kill: 2, reset: 0.03 } });
   try {
-    const src = sourceFor(m, {}, { pageSize: 3000 });
+    const src = sourceFor(m, { cells: false }, { pageSize: 3000 });
     const k = keptSet();
     let kept = k.kept, total = 0;
     const onText = async (t) => { await k.onText(t); total = k.total; };
@@ -509,9 +512,11 @@ test("cancel mid-fetch deletes every job of the build (jobs left: 0)", async () 
   } finally { await m.close(); }
 });
 
-test("edge pad: a record further than the pad from its event's _time at an internal slice boundary is kept once (R3)", async () => {
-  // skew up to 900 s, pad 300 s: padded slices lose such records at every internal boundary,
-  // edge-padded slices keep every record whose event is in [a - pad, b + pad)
+test("edge pad: a record further than the pad from its event's _time is kept by the cell set (0.1.9 D1; 0.1.8 R3 rewritten, review R8)", async () => {
+  // skew up to 900 s, pad 300 s. 0.1.9 (D1): every baseline plan keeps, per 6 h cell, the records
+  // whose time is in the cell and whose event is within the pad of it; 0.1.8's one-block plan
+  // kept every record whose event was in [a - pad, b + pad), a superset only for records more
+  // than the pad from their event, at an internal 6 h line
   const m = await startMock({ events: 200000, skewMax: 900 });
   try {
     const a = m.week.t0 + 2 * 3600, b = a + 12 * 3600;
@@ -521,20 +526,31 @@ test("edge pad: a record further than the pad from its event's _time at an inter
       const got = await collect(src, { earliest: a, latest: b, budgetRows: 1e12 }, { purpose: "baseline", onText: k.onText });
       return { k, got };
     };
-    const edge = await run({});
-    assert.ok(edge.got.plan.slices.filter((s) => s.kind === "web").length > 3);
-    assert.equal(edge.k.total, m.week.expected(a - 300, b + 300, a, b), "a single fetch of [a - pad, b + pad)");
-    assert.equal(edge.k.dups, 0);
+    const cell = await run({});
+    const cells = cell.got.plan.cells;
+    assert.ok(cells.length >= 3, "the window crosses 6 h lines");
+    assert.ok(cell.got.plan.slices.filter((s) => s.kind === "web").length > 3);
+    const want = cells.reduce((n, c) => n + c.pieces.reduce((q, [p0, p1]) => q + m.week.expected(p0 - 300, p1 + 300, p0, p1), 0), 0);
+    assert.equal(cell.k.total, want, "the union of each cell's [p0 - pad, p1 + pad) with its own window");
+    assert.equal(cell.k.dups, 0);
+    const block = await run({ cells: false });
+    assert.equal(block.got.plan.cells, undefined);
+    assert.equal(block.k.total, m.week.expected(a - 300, b + 300, a, b), "0.1.8: a single fetch of [a - pad, b + pad)");
+    assert.ok(cell.k.total < block.k.total, `${cell.k.total} < ${block.k.total}: the skew above the pad is dropped at 6 h lines`);
+    for (const l of cell.k.kept.keys()) assert.ok(block.k.kept.has(l), "the cell set is a subset of 0.1.8's");
     const padded = await run({ edgePad: false, irJobs: false });
-    assert.ok(padded.k.total < edge.k.total, `${padded.k.total} < ${edge.k.total}`);
-    for (const l of padded.k.kept.keys()) assert.ok(edge.k.kept.has(l), "a superset");
-    // the plan: disjoint, consecutive _time ranges covering [a - pad, b + pad)
+    assert.ok(padded.k.total < block.k.total, `${padded.k.total} < ${block.k.total}`);
+    // the plan: per cell piece, disjoint, consecutive _time ranges covering [p0 - pad, p1 + pad)
     const p = makePlan({ purpose: "baseline", earliest: a, latest: b, budgetRows: 1e12 }, { census: m.week.census(a - 3600, b + 3600), pad: 300, sliceRows: 5000, edgePad: true, minSlice: 10 });
-    const web = p.slices.filter((s) => s.kind === "web");
-    assert.equal(web[0].earliest, a - 300);
-    assert.equal(web.at(-1).latest, b + 300);
-    for (let i = 1; i < web.length; i++) assert.equal(web[i].earliest, web[i - 1].latest);
-    assert.equal(p.fetchEstRows, web.reduce((n, s) => n + s.estRows, 0));
+    for (const c of p.cells) {
+      const web = p.slices.filter((s) => s.kind === "web" && s.cell === c.i);
+      assert.equal(web[0].earliest, c.s0 - 300);
+      assert.equal(web.at(-1).latest, c.s1 + 300);
+      for (let i = 1; i < web.length; i++) assert.equal(web[i].earliest, web[i - 1].latest);
+      assert.ok(web.every((s) => s.window[0] === c.s0 && s.window[1] === c.s1 && s.pushdown), "the window clause on (D2)");
+    }
+    assert.equal(p.cells[0].s0, a);
+    assert.equal(p.cells.at(-1).s1, b);
   } finally { await m.close(); }
 });
 

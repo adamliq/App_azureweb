@@ -281,7 +281,8 @@ export function planBaseline(earliest, latest, o = {}) {
   let B = Number(o.budgetRows) > 0 ? Math.floor(Number(o.budgetRows)) : BB.budget_default_rows;
   if (src0 === "default") B = Math.min(B, rowsMax);
   let source = src0;
-  const mode = BB.window_pushdown.includes(o.pushdown) ? o.pushdown : BB.window_pushdown_default;
+  // 0.1.9 (D2): a baseline's default is the window clause on every cell
+  const mode = BB.window_pushdown.includes(o.pushdown) ? o.pushdown : BB.sliced.window_pushdown_baseline_default;
   const base = { totalRows, totalEvents, rowsMax, minBp };
   const exact = (rows, budget) => ({ ...base, exact: true, blocks: [[earliest, latest]], rows, budget, pushdown: mode === "on",
     sampling: null, refused: null, bestBp: 10000 });
@@ -360,6 +361,55 @@ export function suggestDays(earliest, latest, o = {}) {
 }
 
 /**
+ * 0.1.9 (design 6.2, 6.3, review R7, R28): the cells of a baseline's blocks. Every block is cut
+ * at the UTC grid of CELL_S; a grid cell holds the pieces of the blocks inside it (one piece for
+ * an exact plan, the tiles of a sampled one). A grid cell whose planned rows exceed CELL_ROWS_REF
+ * is split into equal sub-cells of the largest SUBCELL_LADDER length whose busiest sub-cell fits
+ * (sub-hour lengths only with the 900 s census): a function of the census alone, never of the
+ * memory budget, so the kept set and the cells are the same on every device. Cells without
+ * census are planned too (zero slices; they still run the carry step).
+ * → [{i, s0, s1, pieces: [[p0, p1]...], estRows, sub: [L, n] | null, dayStart}]
+ */
+export function cellPlan(blocks, model, o = {}) {
+  const S = BB.sliced.cell_s;
+  const ref = o.cellRowsRef ?? BB.sliced.cell_rows_ref;
+  const grid = new Map();
+  for (const [a, b] of blocks) {
+    for (let t = Math.floor(a / S) * S; t < b; t += S) {
+      let g = grid.get(t);
+      if (g === undefined) grid.set(t, g = []);
+      g.push([Math.max(a, t), Math.min(b, t + S)]);
+    }
+  }
+  const cells = [];
+  const rowsOf = (ps) => ps.reduce((n, [x, y]) => n + model.rows(x, y), 0);
+  const clip = (ps, x, y) => ps.map(([p, q]) => [Math.max(p, x), Math.min(q, y)]).filter(([p, q]) => q > p);
+  for (const t of [...grid.keys()].sort((x, y) => x - y)) {
+    const ps = grid.get(t);
+    const rows = rowsOf(ps);
+    let L = S;
+    if (rows > ref) {
+      const ladder = BB.sliced.subcell_ladder.filter((l) => l >= HOUR || model.fineOk);
+      L = ladder[ladder.length - 1];
+      for (const l of ladder) {
+        let worst = 0;
+        for (let x = t; x < t + S; x += l) worst = Math.max(worst, rowsOf(clip(ps, x, x + l)));
+        if (worst <= ref) { L = l; break; }
+      }
+    }
+    const n = S / L;
+    for (let m = 0; m < n; m++) {
+      const x = t + m * L, y = x + L;
+      const pieces = clip(ps, x, y);
+      if (!pieces.length) continue;
+      cells.push({ i: cells.length, s0: pieces[0][0], s1: pieces[pieces.length - 1][1], pieces, estRows: Math.round(rowsOf(pieces)),
+        sub: n > 1 ? [L, n] : null, dayStart: pieces[0][0] % 86400 === 0 });
+    }
+  }
+  return cells;
+}
+
+/**
  * The SlicePlan of section 7.1.
  *   req: {purpose, earliest, latest, budgetRows?, extras, target?: string[] (normalised CIDRs)}
  *   A target (splunk/DESIGN.md 22.7) is copied to the plan and to every web slice; extras
@@ -394,7 +444,45 @@ export function makePlan(req, ctx) {
   const xmodel = bl ? censusModel({ census, xcensus: o.xcensus || [], k: o.rowsPerEvent, kx: o.extrasPerEvent ?? 1 }) : null;
   const slices = [];
   let estRows = 0;
-  for (const [a, b] of sel.blocks) {
+  // 0.1.9 (design 6.2, D1, D10): every Splunk baseline plan (edge-padded) is planned in cells
+  const cells = bl && o.edgePad && o.cells !== false && !bl.refused
+    ? cellPlan(sel.blocks, censusModel({ census, xcensus: o.xcensus || [], fine: o.fine || null, k: o.rowsPerEvent, kx: o.extrasPerEvent ?? 1 }), o) : null;
+  let extrasEstRows = 0;
+  if (cells) {
+    const xc = o.xcensus || [];
+    const kx = o.extrasPerEvent ?? 1;
+    const xm = censusModel({ census, xcensus: xc, k: o.rowsPerEvent, kx });
+    const sid = (i, kind, n) => `c${String(i).padStart(4, "0")}-${kind}-${String(n).padStart(3, "0")}`;
+    for (const c of cells) {
+      // the kept set (D1): a record whose time is in the piece and whose event _time is within
+      // the pad of it; the piece's events [p0 - pad, p1 + pad) in disjoint _time slices
+      let nw = 0, nx = 0;
+      c.estWeb = 0; c.estX = 0;
+      for (const [a, b] of c.pieces) {
+        for (const w of sliceWindows(census, a - pad, b + pad, o)) {
+          const er = pushdown ? Math.round(rowsIn(census, Math.max(a, w.window[0]), Math.min(b, w.window[1]), o.rowsPerEvent)) : w.estRows;
+          slices.push({ id: sid(c.i, "web", nw++), kind: "web", earliest: w.window[0], latest: w.window[1], window: [a, b], cell: c.i,
+            estRows: er, edgePad: true, ...(pushdown ? { pushdown: true } : {}) });
+        }
+        const r = rowsIn(census, a, b, o.rowsPerEvent);
+        estRows += r; c.estWeb += r;
+      }
+      if (req.extras) {
+        for (const [a, b] of c.pieces) {
+          const lo = a - pad, hi = b + pad;
+          const wins = xc.length ? sliceWindows(xc, lo, hi, { ...o, rowsPerEvent: kx, maxSlice: o.extrasMaxSlice }).map((w) => w.window) : [];
+          if (!xc.length) for (let x = lo; x < hi; x = Math.min(hi, x + o.extrasMaxSlice)) wins.push([x, Math.min(hi, x + o.extrasMaxSlice)]);
+          for (const [x, y] of wins) {
+            const er = Math.round(xm.extrasRows(x, y));
+            extrasEstRows += er; c.estX += er;
+            slices.push({ id: sid(c.i, "extras", nx++), kind: "extras", earliest: x, latest: y, window: [a, b], cell: c.i, estRows: er, edgePad: true });
+          }
+        }
+      }
+      c.estWeb = Math.round(c.estWeb);
+    }
+  }
+  for (const [a, b] of cells ? [] : sel.blocks) {
     if (o.edgePad) {
       // 0.1.8 (P4, design 4.5, R3): the pad only at the block's edges. The block's events
       // [a - pad, b + pad) are cut in consecutive, disjoint _time ranges (no event is fetched
@@ -419,8 +507,7 @@ export function makePlan(req, ctx) {
     }
   }
   estRows = Math.round(estRows);
-  let extrasEstRows = 0;
-  if (req.extras) {
+  if (req.extras && !cells) {
     let n = 0;
     const xc = o.xcensus || [];
     const kx = o.extrasPerEvent ?? 1;
@@ -460,13 +547,14 @@ export function makePlan(req, ctx) {
     o.extrasPerEvent ?? 1, xcOf(o.xcensus), o.fine || null] : [];
   const key = JSON.stringify([purpose, earliest, latest, budgetRows === Infinity ? null : budgetRows,
     !!req.extras, pad, o.sliceRows, o.blockHours, o.idleGap, o.seed, o.rowsPerEvent, census, ...(o.edgePad ? ["edge"] : []),
-    ...(target ? [target] : []), ...samp]);
+    ...(target ? [target] : []), ...samp, ...(cells ? [["cells", BB.sliced.cell_s, cells.filter((c) => c.sub).map((c) => [c.s0, c.sub[0]])]] : [])]);
   return {
     id: `${purpose}-${fnv1a(key)}`, purpose, window: [earliest, latest], pad, slices, estRows,
     sampled: sel.sampled, ...(sel.sampled ? { blocks: sel.blocks } : {}),
     ...(sel.overBudget ? { overBudget: true } : {}), ...(sel.refused ? { refused: { code: "no_tile_fits", text: "no time block of the window fits the row budget", facts: {} } } : {}),
     ...(sel.tileSeconds ? { tileSeconds: sel.tileSeconds } : {}),
     source: o.source || null, ...(o.edgePad ? { edgePad: true } : {}),
+    ...(cells ? { cells, build: "sliced", cellS: BB.sliced.cell_s } : {}),
     ...(target ? { target } : {}),
     // additive (the id and the slices do not depend on them): the rows per event used, the
     // padded fetch estimate and the live limit

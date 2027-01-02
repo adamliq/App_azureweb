@@ -156,6 +156,31 @@
   "n_strata": 14,
   "rows_max_frac": 0.9,
   "sampling_v": 1,
+  "sliced": {
+   "cell_rows_ref": 1500000,
+   "cell_s": 21600,
+   "join_carry_s": 600,
+   "join_ttl_margin_s": 60,
+   "pin_max_s": 43200,
+   "seq_bits": 30,
+   "seq_epoch": 1577836800,
+   "seq_step_s": 900,
+   "sliced_engine_v": 1,
+   "sticky_j_s": 21600,
+   "sticky_max_items": 100000,
+   "sticky_max_keys": 64,
+   "sticky_max_restarts": 3,
+   "subcell_ladder": [
+    10800,
+    7200,
+    5400,
+    3600,
+    2700,
+    1800,
+    900
+   ],
+   "window_pushdown_baseline_default": "on"
+  },
   "strata": "utc_weekday_halfday",
   "tile_ladder_s": [
    43200,

@@ -787,6 +787,40 @@ shuffles side by side (`globalThis.WP_COMPACT = 0` is the object shuffle) and co
 the state and the report. The head-of-line slice now streams into MAP with a checkpoint that a
 retry undoes, so the records and their order are those of the buffered path.
 
+## The sliced baseline build (0.1.9 stage B)
+
+A Splunk baseline is now built in 6 h UTC cells (`engine/sliced.js`, PERFORMANCE.md "The sliced
+baseline build"): each cell is MAPped, JOINed and sessionized on its own, with what may still
+change (join groups that may meet a later record, sessions that may still grow) carried into the
+next cell, and the partials are merged at the end. The merged run is the one-shot's, aggregate by
+aggregate; the state digests and the reports are unchanged. Python builds in one piece, as
+before. What this adds to parity:
+
+* **B-JOIN duplicate check (review R4), both engines.** The B join skips a request only when it
+  repeats the previous one's id, ts and kind (`correlate.py` `join_b_group`, `correlate.js`
+  `BSweep.feed`). Before, the id alone was compared; a repeated id with another time could not
+  happen in the demo data, so the regenerated demo, the goldens and the vectors are unchanged.
+* **The kept set of a baseline (D1).** A baseline fetch keeps, per cell piece `[p0, p1)`, the
+  records of `[p0 - pad, p1 + pad)` whose record time is in `[p0, p1)`, and (D2) the search
+  carries the window clause (`window_pushdown_baseline_default = "on"`). A record further than
+  the pad from its event's `_time` is kept only if its cell's search reaches it, as with a
+  padded slice; 0.1.8's block-wide set is kept with `cells: false` (tests: `jobs.test.mjs` "edge
+  pad", rewritten per review R8).
+* **Order.** seq breaks ties only between duplicates of one event, so a cell's records may
+  arrive in any order (`order_independence.test.mjs`: 20 cuttings and permutations). A race in
+  `runPlan`'s reorder buffer that could hand on a finished slice before an earlier one (harmless
+  to the one-shot, which sorts) is fixed: a slice counts as open from the moment it is taken to
+  the moment it is in the buffer, and the buffer is sorted at each hand-on.
+
+| Check | Where | Result |
+|---|---|---|
+| Sliced = one-shot: merged run, parse counters, state digest; demo (and its golden tune and detect reports), agw, at 6 h, 1 h and 15 min cells | `splunk/ui/test/sliced.test.mjs` | pass |
+| Joins across a line (T within J = max(600, join_ttl + 60); an old front with a pending request; duplicate facts; duplicate rows), sessions across three cells, a never-resyncing entity, an empty cell, a one-cell window, untimed rows, an ip in two groups | `sliced.test.mjs` | pass |
+| The join-span guard: a key that recurs after its group closed restarts once with the key sticky; a key that pins the carry falls back to the one-shot (numbers only in the facts) | `sliced.test.mjs`, `sliced_mock.test.mjs` | pass |
+| The synth variants (`--vary-days --long-sessions --boundary-joins --gap-days`) at 6 h and 1 h | `sliced.test.mjs` | pass |
+| Local time: the same cells and digest with TZ = UTC, America/New_York, Asia/Kolkata, Australia/Lord_Howe | `sliced.test.mjs` | pass |
+| The mock Splunk path: the sliced engine build = the one-shot over the same plan, with lost jobs and resets, and with a sampled tile plan | `sliced_mock.test.mjs` | pass |
+
 ## How to re-run
 
 ```

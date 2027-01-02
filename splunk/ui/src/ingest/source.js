@@ -194,6 +194,7 @@ export async function runPlan(source, plan, { concurrency = 2, onSlice, onSplit,
     return m !== null && cmp(m, key) === 0;
   };
   const active = [];                    // keys of the slices being fetched
+  const finishing = [];                 // keys fetched, on their way to the reorder buffer
   const ready = [];                     // finished, not yet handed to onOrdered
   let chain = Promise.resolve();
   let wakers = [];
@@ -204,6 +205,7 @@ export async function runPlan(source, plan, { concurrency = 2, onSlice, onSplit,
     let m = null;
     for (const q of queue) if (m === null || cmp(q.key, m) < 0) m = q.key;
     for (const k of active) if (m === null || cmp(k, m) < 0) m = k;
+    for (const k of finishing) if (m === null || cmp(k, m) < 0) m = k;
     return m;
   };
   const firstOpenActive = () => {
@@ -211,8 +213,9 @@ export async function runPlan(source, plan, { concurrency = 2, onSlice, onSplit,
     return m !== null && active.some((k) => cmp(k, m) === 0);
   };
   const release = async () => {
-    ready.sort((x, y) => cmp(x.key, y.key));
     while (ready.length && !failed) {
+      // sorted each time: slices finish (and join the buffer) while one is being handed on
+      ready.sort((x, y) => cmp(x.key, y.key));
       const m = firstOpen();
       if (m !== null && cmp(m, ready[0].key) < 0) break;
       const d = ready.shift();
@@ -240,7 +243,10 @@ export async function runPlan(source, plan, { concurrency = 2, onSlice, onSplit,
         if (q.notBefore > now) { soon = Math.min(soon, q.notBefore); continue; }
         if (bi < 0 || cmp(q.key, queue[bi].key) < 0) bi = i;
       }
-      if (bi >= 0) return queue.splice(bi, 1)[0];
+      // taken and counted as being fetched in one step: the worker resumes a microtask later,
+      // and release() must not hand on a later slice in between (0.1.9: the sliced build
+      // takes slices in plan order)
+      if (bi >= 0) { const e = queue.splice(bi, 1)[0]; active.push(e.key); return e; }
       await nap(Math.max(1, Math.min(1000, soon - now)));
     }
   };
@@ -250,12 +256,12 @@ export async function runPlan(source, plan, { concurrency = 2, onSlice, onSplit,
       if (!entry) break;
       const { s, key } = entry;
       if (skip?.(s)) {
+        active.splice(active.indexOf(key), 1);
         done.push({ key, r: { slice: s, skipped: true } });
         if (onOrdered) await hand({ key, r: { slice: s, skipped: true } }).catch((e) => { failed ??= e; wake(); });
         continue;
       }
       try {
-        active.push(key);
         // the page's shared search-job slots (design ctx 2, UX23): context jobs take them too
         const rel = semaphore ? await semaphore.acquire(opts.signal) : null;
         let r;
@@ -271,11 +277,14 @@ export async function runPlan(source, plan, { concurrency = 2, onSlice, onSplit,
           continue;
         }
         active.splice(active.indexOf(key), 1);
+        // fetched, not yet in the reorder buffer (onSlice is awaited first): still open for
+        // release(), so no later slice is handed on in between
+        finishing.push(key);
         adaptive?.ok();
         source.sliceDone?.();
         wake();
         done.push({ key, r });
-        await onSlice?.(r);
+        try { await onSlice?.(r); } finally { finishing.splice(finishing.indexOf(key), 1); }
         if (onOrdered) await hand({ key, r });
       } catch (e) {
         const i = active.indexOf(key);

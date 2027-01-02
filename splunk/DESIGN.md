@@ -675,6 +675,19 @@ Target: >= 150 MB/s per worker on ASCII-heavy rows (section 18).
   get the same tuples in the same order (decoded records are fresh objects with the same keys
   and values); intern ids never order anything (the strings are compared). The join store is
   dropped after JOIN and the shuffle after REDUCE. No output changes.
+* **Sliced baseline build** (0.1.9, `engine/sliced.js`, PERFORMANCE.md "The sliced baseline
+  build"): a Splunk baseline plan is cut on the 6 h UTC grid (`cellPlan`; a cell with more than
+  1.5M planned rows is split into sub-cells by the census alone, never by the budget; a sampled
+  tile plan gives each cell its tiles' pieces). The slices come in cell order, and each cell is
+  MAPped, JOINed and sessionized by its own `CellBuilder`: join groups whose newest record is
+  within J = max(600, join_ttl + 60) s of the cell end, the b-join's open facts and pending
+  requests, and the sessions that may still grow are carried into the next cell; the rest is
+  kept as an encoded partial (`treecodec`, in memory in stage B). A finalize tail merges the
+  partials in the one-shot's order. A join reference that recurs after its group was joined
+  (the join-span guard) rebuilds from the cell that closed it with the key kept open (at most 3
+  restarts and 64 keys); beyond that, or when an open key would pin the carry (R6), the one-shot
+  builds the same plan (warning `join_span_oneshot`). The result is the one-shot's, byte for
+  byte. Live windows, appends and IR files build in one piece.
 * **Budget**: `budgetRows` (default 1 000 000 for a baseline, unlimited for live; lowered from
   20 000 000 after the measurements in PERFORMANCE.md "Sizing"). When the
   window holds more, the planner chooses **blocks**: whole periods of `block_hours` (default 12),

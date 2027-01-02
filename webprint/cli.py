@@ -183,6 +183,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--gzip", action="store_true")
     p.add_argument("--workers", type=int, default=1)
     p.add_argument("--no-plant", action="store_true")
+    # 0.1.9 (design 16.4): dataset variants for the sliced build; the defaults are unchanged
+    p.add_argument("--vary-days", action="store_true",
+                   help="a per-day seed and traffic scale (0.5-2x), a campaign on day 3, new clients from day 5")
+    p.add_argument("--long-sessions", action="store_true",
+                   help="a crawler active 02:00-10:00 each day and a probe every 60 s for 3 days")
+    p.add_argument("--boundary-joins", action="store_true",
+                   help="AFD/WAF, APIM/App Service and AFD/APIM pairs straddling every 6 h line")
+    p.add_argument("--gap-days", default="",
+                   help="comma-separated baseline day indexes (0 = first) with no records")
     p.add_argument("--scenario", choices=("estate", "agw-artex"), default="estate",
                    help="estate (default): the Front Door / APIM / App Service estate; "
                         "agw-artex: the synthetic Application Gateway scenario (0.1.7)")
@@ -587,7 +596,10 @@ def cmd_synth(args) -> int:
                                      files=args.files, gzip=args.gzip, workers=args.workers,
                                      plant=not args.no_plant)
     else:
-        paths = synth.generate(args.out, seed=args.seed, days=args.days)
+        gap = tuple(int(x) for x in str(args.gap_days).split(",") if x.strip())
+        paths = synth.generate(args.out, seed=args.seed, days=args.days, vary_days=args.vary_days,
+                               long_sessions=args.long_sessions, boundary_joins=args.boundary_joins,
+                               gap_days=gap)
     for k, v in sorted(paths.items()):
         print(f"{k}: {v}")
     return EXIT_OK

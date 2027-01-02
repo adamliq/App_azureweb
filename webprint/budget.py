@@ -53,6 +53,48 @@ JOBS = {
     "ADAPT_UP_AFTER": 5, "QUEUE_SLOW_S": 30, "MAX_COUNT_MIN": 500000, "MAX_COUNT_FACTOR": 10,
 }
 
+# 0.1.9 (design 6 and 19): the sliced baseline build. A Splunk baseline window is cut at the
+# UTC grid of CELL_S into cells; a cell busier than CELL_ROWS_REF planned rows is split into
+# equal sub-cells of the largest SUBCELL_LADDER length whose busiest one holds at most that
+# (review R7: a function of the census only, never of the memory budget). A join group is
+# carried to the next cell while its newest item is within J = max(JOIN_CARRY_S,
+# join_ttl + JOIN_TTL_MARGIN_S) of the cell end (R1); a join reference that recurs after its
+# group was joined restarts the build from that cell with the key sticky (D5), at most
+# STICKY_MAX_RESTARTS times, STICKY_MAX_KEYS keys and STICKY_MAX_ITEMS carried items, else the
+# one-shot. seq0 of a cell = floor((s0 - SEQ_EPOCH) / SEQ_STEP_S) * 2^SEQ_BITS (R24).
+CELL_S = 21600
+SUBCELL_LADDER = (10800, 7200, 5400, 3600, 2700, 1800, 900)
+CELL_ROWS_REF = 1_500_000
+JOIN_CARRY_S = 600
+JOIN_TTL_MARGIN_S = 60
+STICKY_MAX_RESTARTS = 3
+STICKY_MAX_KEYS = 64
+STICKY_MAX_ITEMS = 100_000
+STICKY_J_S = CELL_S                 # a sticky key's group is carried while its newest item is this recent
+PIN_MAX_S = 2 * CELL_S              # R6: a carry older than this stops the sliced build (join_span)
+SEQ_EPOCH = 1577836800              # 2020-01-01 UTC
+SEQ_STEP_S = 900
+SEQ_BITS = 30
+SLICED_ENGINE_V = 1
+WINDOW_PUSHDOWN_BASELINE_DEFAULT = "on"     # D2: every baseline cell sends only its own rows
+
+
+def sliced_constants() -> dict:
+    return {"cell_s": CELL_S, "subcell_ladder": list(SUBCELL_LADDER), "cell_rows_ref": CELL_ROWS_REF,
+            "join_carry_s": JOIN_CARRY_S, "join_ttl_margin_s": JOIN_TTL_MARGIN_S,
+            "sticky_max_restarts": STICKY_MAX_RESTARTS, "sticky_max_keys": STICKY_MAX_KEYS,
+            "sticky_max_items": STICKY_MAX_ITEMS, "sticky_j_s": STICKY_J_S, "pin_max_s": PIN_MAX_S,
+            "seq_epoch": SEQ_EPOCH, "seq_step_s": SEQ_STEP_S, "seq_bits": SEQ_BITS,
+            "sliced_engine_v": SLICED_ENGINE_V,
+            "window_pushdown_baseline_default": WINDOW_PUSHDOWN_BASELINE_DEFAULT}
+
+
+def join_carry_s(join_ttl) -> int:
+    """J of a config (review R1): a join group closes only once its newest item is this far
+    from the cell end, so a WAF hit within join_ttl of its access row never trips the guard."""
+    return max(JOIN_CARRY_S, int(float(join_ttl)) + JOIN_TTL_MARGIN_S)
+
+
 KEYS = ("blocks", "budget_rows", "est_rows", "fraction_bp", "method", "min_bp", "strata",
         "tile_s", "total_rows", "v")
 _INT_KEYS = ("budget_rows", "est_rows", "fraction_bp", "min_bp", "tile_s", "total_rows")
@@ -71,7 +113,7 @@ def constants() -> dict:
             "census_reuse_s": CENSUS_REUSE_S, "window_pushdown": list(WINDOW_PUSHDOWN),
             "window_pushdown_default": WINDOW_PUSHDOWN_DEFAULT,
             "abort_at_baseline": ABORT_AT_BASELINE, "warn_at_baseline": WARN_AT_BASELINE,
-            "jobs": dict(JOBS)}
+            "jobs": dict(JOBS), "sliced": sliced_constants()}
 
 
 def _int(v, lo: int = 0, hi: int = _MAX_INT) -> bool:

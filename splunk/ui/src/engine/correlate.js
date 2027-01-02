@@ -358,7 +358,7 @@ function bisectTs(items, t, lo) {
 
 const cmpDist = (a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : cmpStr(a[1], b[1]));
 
-function match(a, F) {
+export function match(a, F) {
   const t = a.ts;
   let items = F.items;
   let lo = F.lo;
@@ -407,29 +407,86 @@ function match(a, F) {
     false, best.front || null)];
 }
 
-/** Joins 3 and 5 for one b: key; items (App Service requests and BFacts) in (ts, id) order. */
-export function* joinBGroup(items, cfg, stats) {
-  const F = new Facts();
-  const pending = [];
-  let ph = 0;
-  let prev = null;
-  for (const it of items) {
-    if (it.id === prev && it.kind === "web") { inc(stats, "duplicates"); continue; }
-    prev = it.id;
-    const t = it.ts;
-    while (ph < pending.length && pending[ph].ts + B_HORIZON < t) {
-      const [a, p] = match(pending[ph++], F);
-      yield a;
-      if (p !== null) yield p;
+/**
+ * Joins 3 and 5 for one b: key as a sweep over time that can stop at a cut and resume (0.1.9
+ * design 6.4, review R3, R4): feed(item) in (ts, id) order, drain(cut) matches the pending App
+ * Service requests whose horizon ended before `cut` (every fact they can match is known then),
+ * state(cut, unswept) is what a later cell needs, or null. run(items) feeds every item and drains
+ * to the end: joinBGroup, the one-shot's path, is exactly that, so the one-shot and the sliced
+ * build run one implementation.
+ *
+ * The duplicate check (R4): an App Service item with the id and the ts of the item before it,
+ * as reducePart's (entity, ts, id) check; a same-ts pair always sits in one cell.
+ */
+export class BSweep {
+  constructor(st = null) {
+    this.F = new Facts();
+    this.pending = []; this.ph = 0;
+    this.prev = null; this.prevTs = null;
+    if (st) {
+      this.F.items = st.facts.slice(); this.F.used = new Set(st.used);
+      this.pending = st.pending.slice(); this.prev = st.prev; this.prevTs = st.prevTs;
     }
-    if (it.kind === "bfact") F.add(it);
-    else pending.push(it);
   }
-  while (ph < pending.length) {
-    const [a, p] = match(pending[ph++], F);
-    yield a;
-    if (p !== null) yield p;
+  /** one item; matched requests (and their patches) are pushed to `out` in match order */
+  feed(it, stats, out) {
+    if (it.id === this.prev && it.ts === this.prevTs && it.kind === "web") { inc(stats, "duplicates"); return; }
+    this.prev = it.id; this.prevTs = it.ts;
+    const t = it.ts, P = this.pending;
+    while (this.ph < P.length && P[this.ph].ts + B_HORIZON < t) this._match(out);
+    if (it.kind === "bfact") this.F.add(it);
+    else P.push(it);
   }
+  _match(out) {
+    const [a, p] = match(this.pending[this.ph], this.F);
+    this.pending[this.ph++] = null;
+    out.push(a);
+    if (p !== null) out.push(p);
+  }
+  /** match the pending requests whose horizon ends before `cut` (Infinity: all of them) */
+  drain(cut, out) {
+    const P = this.pending;
+    while (this.ph < P.length && P[this.ph].ts + B_HORIZON < cut) this._match(out);
+  }
+  /** the pending requests left */
+  open() { return this.pending.slice(this.ph); }
+  /**
+   * What a later cell needs of this sweep after drain(cut), or null when nothing can be read
+   * again. A later request has ts >= min(pending, unswept, cut), so a fact before that minus
+   * WINDOW_AFTER is never reached: the left edge moves over those facts and drops their used
+   * ids in order, exactly as match() would (R3), rather than keeping "the used ids of the kept
+   * facts" (wrong when two facts share an id).
+   */
+  state(cut, unswept = []) {
+    const pending = this.open();
+    const F = this.F;
+    let lowA = cut;
+    for (const a of pending) if (a.ts < lowA) lowA = a.ts;
+    for (const x of unswept) if (x[1] < lowA) lowA = x[1];
+    const edge = lowA - WINDOW_AFTER;
+    const items = F.items;
+    let lo = F.lo;
+    while (lo < items.length && items[lo].ts < edge) { F.used.delete(items[lo].id); lo++; }
+    F.lo = lo;
+    const facts = items.slice(lo);
+    if (!pending.length && !facts.length && !unswept.length) return null;
+    return { facts, used: [...F.used], pending, prev: this.prev, prevTs: this.prevTs };
+  }
+  /** every item, then the end: the one-shot (a generator, as joinBGroup always was) */
+  *run(items, stats) {
+    const out = [];
+    for (const it of items) {
+      this.feed(it, stats, out);
+      if (out.length) { yield* out; out.length = 0; }
+    }
+    this.drain(Infinity, out);
+    yield* out;
+  }
+}
+
+/** Joins 3 and 5 for one b: key; items (App Service requests and BFacts) in (ts, id) order. */
+export function joinBGroup(items, cfg, stats) {
+  return new BSweep().run(items, stats);
 }
 
 /** A Front Door row joined exactly to an APIM request (join 2), which can carry the backend

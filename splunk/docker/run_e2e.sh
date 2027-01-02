@@ -20,7 +20,8 @@
 # file path, Python = JS (cisa_fixture.py), 4e the Splunk context seed (ctx_e2e.py seed: the ES
 # stub app webprint_es_stub/, roles wp_plain and wp_time), 5a the targeted reference (ir fetch/run
 # --target-ip), 5b the JS ingest layer (ingest_e2e.mjs), 5e the 0.1.8 job path and role quotas
-# (jobs_e2e.mjs; creates the role and user wp_q1), 5c the ContextFetcher runs
+# (jobs_e2e.mjs; creates the role and user wp_q1), 5g the 0.1.9 sliced baseline build
+# (sliced_e2e.mjs), 5c the ContextFetcher runs
 # (ctx_e2e.mjs), 5d the context gates and parity (ctx_e2e.py check), 6 the page in Chromium
 # (page_e2e.cjs), 6b Splunk context in the page (ctx_page_e2e.cjs, ctx_e2e.py page), 7 the
 # AppInspect gate (D's tools/appinspect.sh), 8 RESULTS.md. Exit 1 on any failed check.
@@ -161,6 +162,9 @@ RESULTS=splunk/docker/RESULTS.md node splunk/docker/ingest_e2e.mjs --work "$WORK
 # a forced finalize (recorded), DELETE frees disk, admin / wp_plain / wp_q1 quotas ------------
 node splunk/docker/jobs_e2e.mjs "${INGEST_ARGS[@]}" --out "$WORK/jobs_e2e.json" --results splunk/docker/RESULTS.md | tee "$WORK/jobs.log" || status=1
 node splunk/docker/budget_e2e.mjs "${INGEST_ARGS[@]}" --out "$WORK/budget_e2e.json" --results splunk/docker/RESULTS.md | tee "$WORK/budget.log" || status=1
+# 5g. 0.1.9 the sliced baseline build: the cell plan keeps 0.1.8's edge-pad set, the sliced
+# engine build = the one-shot (state digest)
+node splunk/docker/sliced_e2e.mjs "${INGEST_ARGS[@]}" --out "$WORK/sliced_e2e.json" | tee "$WORK/sliced.log" || status=1
 
 # 5c-5d. Splunk context: the browser's ContextFetcher (Node) against the stub, then the 14.3
 # gates over SPL, the seed's ground truth and Python = JS on the fetched input

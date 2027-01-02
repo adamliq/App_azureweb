@@ -604,11 +604,15 @@ def join_b_group(items: Iterable[Union[WebRequest, BFact]], cfg: "Config", stats
     F = Facts()
     pending: deque = deque()
     prev = None
+    prev_ts = None
     for it in items:
-        if it.id == prev and type(it) is WebRequest:
+        # 0.1.9 (review R4): a duplicate has the id and the ts of the item before it, as
+        # _reduce_part's (entity, ts, id) check; a same-ts pair always sits in one slice
+        if it.id == prev and it.ts == prev_ts and type(it) is WebRequest:
             stats["duplicates"] += 1
             continue
         prev = it.id
+        prev_ts = it.ts
         t = it.ts
         while pending and pending[0].ts + B_HORIZON < t:
             a, p = _match(pending.popleft(), F)

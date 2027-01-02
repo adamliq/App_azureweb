@@ -777,12 +777,16 @@ class Population:
 
 
 def ordinary_day(es: Estate, pop: Population, rng: random.Random, day: float, d: int, *,
-                 live: bool = False) -> None:
+                 live: bool = False, scale: float = 1.0) -> None:
     """Section 18.3: browsers, portal staff, mobile app, partners, reporting, Googlebot, monitor,
-    health probes and Internet noise. `d` is the day index (0 = first baseline day)."""
+    health probes and Internet noise. `d` is the day index (0 = first baseline day). `scale`
+    (0.1.9 --vary-days) multiplies the browser sessions; 1.0 draws exactly as before."""
     w = es.w
     for c in pop.clients:
-        for _ in range(rng.choice((0, 0, 0, 1, 1, 2))):
+        n = rng.choice((0, 0, 0, 1, 1, 2))
+        if scale != 1.0:
+            n = int(n * scale + rng.random())
+        for _ in range(n):
             browse(es, rng, _hour_start(rng, day), c)
             if live:
                 pop.browsers_live.add("ip:" + c.ip)
@@ -1784,7 +1788,56 @@ def _baseline_actors(es: Estate, rng: random.Random, day: float, d: int) -> None
         es.plant("stuffing_kit_return", *("ip:" + i for i in ips))
 
 
-def generate(out_dir: str | Path, seed: int = 7, days: int = 10) -> dict[str, Path]:
+# ------------------------------------------------------------- 0.1.9 dataset variants (16.4)
+# Additive: with no variant set, generate() draws and writes exactly as before. Each variant
+# draws from its own seeded stream, never from the estate's.
+VARIANT_CRAWLER_IP = "66.249.70.50"
+VARIANT_PROBE_IP = "203.0.113.60"
+VARIANT_CAMPAIGN_IP = "203.0.113.77"
+VARIANT_JOIN_IPS = ("203.0.113.90", "203.0.113.91")
+
+
+def _long_sessions(es: Estate, vr: random.Random, day: float, d: int, day0: float) -> None:
+    """A crawler active 02:00-10:00 (across the 06:00 line), and a probe every 60 s for the
+    first three days (never an idle gap: a max_session chain across every line)."""
+    t = day + 2 * 3600 + vr.uniform(0, 30)
+    while t < day + 10 * 3600:
+        es.web(t, VARIANT_CRAWLER_IP, WWW, f"/products/{_zipf_product(vr)}", ua=UA_GOOGLEBOT,
+               bytes_out=vr.randint(20_000, 60_000))
+        t += vr.uniform(20, 40)
+    if day < day0 + 3 * 86400:
+        for k in range(1440):
+            es.web(day + 60 * k + 13, VARIANT_PROBE_IP, WWW, "/health", ua=UA_MONITOR, bytes_out=120,
+                   latency_s=0.02)
+
+
+def _boundary_joins(es: Estate, vr: random.Random, day: float) -> None:
+    """At every 6 h line of the day: a Front Door row just after the line with its WAF row just
+    before, an APIM request just after with the App Service request it reached just before,
+    and a Front Door row after the line whose APIM row (X-Azure-Ref) is before it."""
+    for h in range(0, 24, 6):
+        line = day + h * 3600
+        es.web(line + 0.0003, VARIANT_JOIN_IPS[0], WWW, "/search", query="q=%27%20or%201%3D1--",
+               ua=UA_CHROME, waf=_attack("sqli", "QueryParamValue:q", "' or 1=1--", block=False))
+        es.api(line + 0.002, VARIANT_JOIN_IPS[1], "orders", "list-orders", via_afd=False,
+               sub="mobile-app", ua=UA_MOBILE_ANDROID)
+        es.api(line - 0.01, VARIANT_JOIN_IPS[1], "orders", "list-orders", sub="mobile-app",
+               ua=UA_MOBILE_ANDROID)
+
+
+def _vary_day(es: Estate, pop: Population, vr: random.Random, day: float, d: int) -> float:
+    """--vary-days: the day's traffic scale (0.5-2x), a campaign on day 3 only, new entities
+    from day 5."""
+    if d == 3:
+        s_scanner(es, vr, day, ip=VARIANT_CAMPAIGN_IP, name="variant_campaign", hour=14)
+    if d == 5:
+        pop.clients.extend(Client(vr, pop.pool) for _ in range(40))
+    return 0.5 + 1.5 * vr.random()
+
+
+def generate(out_dir: str | Path, seed: int = 7, days: int = 10, *, vary_days: bool = False,
+             long_sessions: bool = False, boundary_joins: bool = False,
+             gap_days: Sequence[int] = ()) -> dict[str, Path]:
     """Writes baseline.jsonl and live.jsonl (one Event Hub body per line), baseline_extras.jsonl
     and live_extras.jsonl (the extra sources, kept apart so web-only runs are easy),
     config.json (the allow-lists and pattern config above, as a Config overlay) and
@@ -1801,11 +1854,29 @@ def generate(out_dir: str | Path, seed: int = 7, days: int = 10) -> dict[str, Pa
 
     wb = Writer(random.Random(rng.getrandbits(64)))
     eb = Estate(wb, seed)
+    variants = vary_days or long_sessions or boundary_joins or bool(gap_days)
     for d in range(days):
         day = day0 + d * 86400
-        ordinary_day(eb, pop, rng, day, d)
-        ordinary_extras(wb, rng, day)
-        _baseline_actors(eb, rng, day, d)
+        if not variants:
+            ordinary_day(eb, pop, rng, day, d)
+            ordinary_extras(wb, rng, day)
+            _baseline_actors(eb, rng, day, d)
+            pop.next_day(rng)
+            continue
+        # 0.1.9 (16.4): each variant its own stream per day; a gap day writes nothing
+        vr = random.Random(f"{seed}/variant/{d}")
+        if d in gap_days:
+            pop.next_day(rng)
+            continue
+        scale = _vary_day(eb, pop, vr, day, d) if vary_days else 1.0
+        dr = random.Random(f"{seed}/day/{d}") if vary_days else rng
+        ordinary_day(eb, pop, dr, day, d, scale=scale)
+        ordinary_extras(wb, dr, day)
+        _baseline_actors(eb, dr, day, d)
+        if long_sessions:
+            _long_sessions(eb, vr, day, d, day0)
+        if boundary_joins:
+            _boundary_joins(eb, vr, day)
         pop.next_day(rng)
     noise_base = len(pop.noise)
 

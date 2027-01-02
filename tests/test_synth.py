@@ -357,3 +357,32 @@ def test_bench_scale_writer(tmp_path):
               ua=S.UA_CHROME, bytes_out=1000, ja4="j")
     dt = time.perf_counter() - t
     print(f"ScaleWriter.afd: {100_000 / dt:,.0f} lines/s")
+
+
+def test_variants_0_1_9(tmp_path):
+    """0.1.9 (design 16.4): the variant flags are additive. With them: a missing day, the
+    crawler and the 60 s probe, a Front Door / WAF pair and an APIM / App Service pair on each
+    side of every 6 h line, a campaign on day 3, and the same bytes for the same seed."""
+    kw = dict(days=4, vary_days=True, long_sessions=True, boundary_joins=True, gap_days=(2,))
+    paths = S.generate(tmp_path / "a", seed=7, **kw)
+    base = [r for _, r in _records(paths["baseline"])]
+    day0 = S.LIVE_DAY.timestamp() - 4 * 86400
+
+    def ts(r):
+        t = r.get("time") or r.get("TimeGenerated") or r["properties"].get("TimeGenerated")
+        return S._parse_iso(t)
+
+    days = Counter(int((ts(r) - day0) // 86400) for r in base)
+    assert days[2] < 0.01 * days[1], days            # the gap day (late rows of day 1 only)
+    ips = Counter(ip for r in base for ip in _ips(r))
+    assert ips[S.VARIANT_PROBE_IP] >= 2 * 1440       # a probe a minute on days 0 and 1 (2 is the gap)
+    assert ips[S.VARIANT_CRAWLER_IP] > 100 and ips[S.VARIANT_CAMPAIGN_IP] > 100
+    # every 6 h line of a written day has a WAF row just before and its access row just after
+    lines = [day0 + d * 86400 + h * 3600 for d in (0, 1, 3) for h in (0, 6, 12, 18)]
+    near = [(ts(r), r["category"]) for r in base if S.VARIANT_JOIN_IPS[0] in _ips(r)]
+    for line in lines:
+        cats = {(c, t >= line) for t, c in near if abs(t - line) < 1}
+        assert ("FrontDoorWebApplicationFirewallLog", False) in cats and ("FrontDoorAccessLog", True) in cats, line
+    again = S.generate(tmp_path / "b", seed=7, **kw)
+    for k, p in paths.items():
+        assert filecmp.cmp(p, again[k], shallow=False), k

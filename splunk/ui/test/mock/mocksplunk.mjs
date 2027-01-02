@@ -51,9 +51,29 @@ export function loadTemplate(path = DEMO_IR, n = 4000) {
   return out;
 }
 
+// 0.1.9 stage B: the join reference of a template row (afd and waf: trackingreference f02,
+// apim: correlationid f24), so a Week with uniqueRefs makes it unique per event (the template
+// rows otherwise repeat their references all week, which the sliced build's join-span guard
+// sees as one reference recurring: the one-shot fallback)
+const REF_FIELD = { afd: 2, waf: 2, apim: 24 };
+function refCut(cat, rest) {
+  const want = REF_FIELD[cat];
+  if (want === undefined) return -1;
+  // rest = "," f01 "," f02 ...: the end of field `want` (before a closing quote)
+  let f = 0, i = 0, q = false;
+  for (; i < rest.length; i++) {
+    const ch = rest[i];
+    if (q) { if (ch === '"') { if (rest[i + 1] === '"') i++; else q = false; } continue; }
+    if (ch === '"') { q = true; continue; }
+    if (ch === ",") { if (f === want) return rest[i - 1] === '"' ? i - 1 : i; f++; }
+  }
+  return f === want ? (rest.endsWith('"') ? rest.length - 1 : rest.length) : -1;
+}
+
 export class Week {
-  constructor({ t0 = Date.UTC(2026, 11, 7) / 1000, days = 7, events = 1_000_000, k = 1, template = null, templateRows = 4000, peak = 3, skewMax = 120, burstS = HOUR } = {}) {
+  constructor({ t0 = Date.UTC(2026, 11, 7) / 1000, days = 7, events = 1_000_000, k = 1, template = null, templateRows = 4000, peak = 3, skewMax = 120, burstS = HOUR, uniqueRefs = false } = {}) {
     this.t0 = t0; this.days = days; this.k = k; this.events = events; this.skewMax = skewMax;
+    this.uniqueRefs = uniqueRefs;
     // burstS < 3600: every hour's events fall in its first burstS seconds (R8: a sub-hour census)
     this.span = Math.max(1, Math.min(HOUR, burstS));
     this.hours = days * 24;
@@ -68,6 +88,16 @@ export class Week {
     for (let h = 0; h < this.hours; h++) this.rowStart[h + 1] = this.rowStart[h] + this.count[h] * k;
     this.totalRows = this.rowStart[this.hours];
     this.tpl = Array.isArray(template) ? template : loadTemplate(template || DEMO_IR, templateRows);
+    // a reference is made unique by a suffix only where the row has one
+    this.cuts = this.tpl.map(([c, r]) => {
+      const out = [];
+      const k = refCut(c, r);
+      if (k > 0 && r[k - 1] !== ",") out.push(k);
+      // an APIM row's tracking reference is its X-Azure-Ref header
+      const m = c === "apim" ? /""X-Azure-Ref"",""([^"]+)/i.exec(r) : null;
+      if (m) out.push(m.index + m[0].length);
+      return out.sort((x, y) => x - y);
+    });
     this.avgBytes = this.tpl.reduce((n, [c, r]) => n + c.length + 1 + 28 + r.length + 1, 0) / this.tpl.length;
   }
   census(a, b) {
@@ -115,7 +145,16 @@ export class Week {
     const te = this.evTime(h, i);
     const x = h32((gid % 4294967296) ^ 0x2545f491);
     const tr = te - (x % (this.skewMax * 1000 + 1)) / 1000;
-    const [cat, rest] = this.tpl[h32((gid % 4294967296) ^ 0x9e3779b9) % this.tpl.length];
+    // aliasRefs (0.1.9 tests): gid → an earlier gid whose row (template and reference) this
+    // event repeats at its own time
+    const u = this.aliasRefs?.get(gid) ?? gid;
+    const ti = h32((u % 4294967296) ^ 0x9e3779b9) % this.tpl.length;
+    const [cat, r0] = this.tpl[ti];
+    let rest = r0;
+    if (this.uniqueRefs) {
+      const cs = this.cuts[ti];
+      for (let q = cs.length - 1; q >= 0; q--) rest = rest.slice(0, cs[q]) + "-u" + u + rest.slice(cs[q]);
+    }
     const iso = new Date(Math.floor(tr * 1000)).toISOString();
     return { gid, text: cat + "," + iso.slice(0, 23) + "0000Z" + rest, tr, te };
   }

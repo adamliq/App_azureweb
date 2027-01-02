@@ -10,6 +10,7 @@ import { Config, FIELD_TYPES } from "./config.js";
 import { RecordReader, Interner } from "./records.js";
 import { SLICE_CATEGORY, KEY as CISA_KEY, tables as cisaTables, matcherOfIds as cisaMatcherOfIds } from "./cisa.js";
 import { PlanBuilder } from "./plan.js";
+import { BaselineSink } from "./sliced.js";
 import { State, buildBaseline, detect, extendBaseline, tune } from "./pipeline.js";
 import { analyseAll } from "./analyst.js";
 import { canonical, canonicalChunks } from "./pyjson.js";
@@ -509,7 +510,9 @@ export class EngineSession {
       // O4: each chunk is parsed as soon as its slice and the slices before it are done (in plan
       // order, as before), so the window is never held as text; the parse stage then closes
       let nText = 0;
-      const onText = async (text) => {
+      const onText = async (text, slice) => {
+        // 0.1.9 (design 6.5): a sliced baseline routes a slice's records to its cell's builder
+        if (typeof pb.slice === "function") pb.slice(slice);
         const rr = new RecordReader(onRecord, { onRow, interner });
         rr.push(text);
         rr.end();
@@ -519,10 +522,12 @@ export class EngineSession {
       // 0.1.9 (design 4): MAP can take a slice back (PlanBuilder checkpoint and restore, the IR
       // diagnostics' counters), so collect streams the head-of-line slice as it arrives
       const rollback = this.headStream !== false && typeof pb.checkpoint === "function" ? {
-        mark: () => ({ pb: pb.checkpoint(), diag: structuredClone(diag.cats) }),
+        mark: (slice) => ({ pb: pb.checkpoint(slice), diag: structuredClone(diag.cats) }),
         undo: (m) => { pb.restore(m.pb); diag.cats = structuredClone(m.diag); },
       } : null;
-      const got = await collect(source, plan, { purpose: what === "buildBaseline" ? "baseline" : "live", signal, progress: step, preflight, watchdog, onText,
+      // the sink of a baseline learns its plan (cells or not) before the first slice
+      const pf = typeof pb.setPlan === "function" ? async (p) => { pb.setPlan(p); if (preflight) await preflight(p); } : preflight;
+      const got = await collect(source, plan, { purpose: what === "buildBaseline" ? "baseline" : "live", signal, progress: step, preflight: pf, watchdog, onText,
         rollback, ...(replan ? { replan: true } : {}) });
       this.lastFetch = { what, plan: got.plan, slices: got.slices, rows: got.rows, bytes: got.bytes, stream: got.stream || null,
         target: got.plan?.target || null };
@@ -530,7 +535,11 @@ export class EngineSession {
       step({ stage: "parse", total: pb.records, totalKind: "exact", unit: "records", done: pb.records, detail: "parsed while fetching" });
       // ir.read_ir(slices=True): one record per complete slice with its ~end f29 (the chunks
       // carry no sentinel; the splitter kept the tag), from which report.cisa.status is derived
-      for (const s of got.slices) if (s.complete) onRecord({ category: SLICE_CATEGORY, [CISA_KEY]: s.endTag || "" });
+      for (const s of got.slices) {
+        if (!s.complete) continue;
+        const rec = { category: SLICE_CATEGORY, [CISA_KEY]: s.endTag || "" };
+        if (typeof pb.sentinel === "function") pb.sentinel(rec, s.id); else onRecord(rec);
+      }
       watchdog?.records(pb.records, "parse", { final: true });
     } else throw new Error(`${what}: no files and no plan`);
     this.lastIr = diag.result();
@@ -544,7 +553,12 @@ export class EngineSession {
     const appendRefusal = () => new MemoryGuardError("Append is not available for a sampled baseline; rebuild the window", { code: "append_sampled", stage: "plan", kind: "baseline" });
     if (append && this.state.sampling) throw appendRefusal();
     const cfg = append ? this.state.cfg : Config.fromDict(this.cfg.toDict());
-    let pb = new PlanBuilder(cfg, { purpose: append ? "detect" : "baseline", progress: step });
+    // 0.1.9 (design 6.5, D10): a Splunk baseline is built in cells (BaselineSink picks the sliced
+    // build when the plan has cells); files, Append and the fallback run the one-shot
+    this.lastSliced = null;
+    const sinkFor = (oneshot = false) => (plan && !files ? new BaselineSink(cfg, { purpose: append ? "detect" : "baseline", progress: step, oneshot: oneshot || !!append || this.sliced === false })
+      : new PlanBuilder(cfg, { purpose: append ? "detect" : "baseline", progress: step }));
+    let pb = sinkFor();
     // 0.1.8 (design 5): a Splunk window is planned within the memory budget (the Row budget
     // maximum, the minimum fraction), checked before any fetch (refusals, the baseline model)
     // and watched while it runs (stopped at 1.00 of the budget); a k far above the probe's
@@ -553,12 +567,41 @@ export class EngineSession {
     if (plan && !files && !isPlanned(plan)) plan = this.baselineReq(plan, { minPct, budgetSource });
     const pre = (p) => { if (append && p?.sampling) throw appendRefusal(); guard?.preflight(p); };
     let replanned = false;
+    // a join-span trip (design 6.6, D5), while the cells are fetched or merged: the cells from
+    // the one that closed the key are fetched again, with the key sticky; beyond the sticky
+    // bounds (or a key that pins the carry, R6) the one-shot over the same plan, within the
+    // same memory preflight
+    let restarts = 0;
+    const isFallback = (e) => e?.name === "MemoryGuardError" && e.fallback === true;
+    const recover = async (e) => {
+      for (;;) {
+        if (isFallback(e)) {
+          step({ warn: { code: "join_span_oneshot", text: "a join reference recurs across the build's 6-hour slices, so the window was built in one piece" }, quiet: true });
+          this.lastSliced = { fallback: e.code, ...(pb.build ? { cells: pb.build.cells.length, restarts: pb.build.restarts } : {}) };
+          const full = pb.plan;
+          pb = sinkFor(true);
+          guard = this.baseGuardFor({ step, tr, append });
+          await this.ingest("buildBaseline", { plan: full }, pb, { source, step, signal, watchdog: guard?.wd || null, preflight: guard ? (p) => guard.preflight(p) : null });
+          return;
+        }
+        if (e?.name !== "CellRestart" || restarts++ >= 8) throw e;
+        step({ stage: "fetch", detail: `slices from ${e.from + 1} fetched again (a join reference recurs)`, quiet: true });
+        pb.resumeFrom(e.from);
+        const sub = { ...pb.plan, slices: pb.plan.slices.filter((x) => x.cell >= e.from) };
+        try {
+          await this.ingest("buildBaseline", { plan: sub }, pb, { source, step, signal, watchdog: guard?.wd || null, preflight: null });
+          pb.fetchedPlan = pb.plan;            // the whole plan was fetched, some cells twice
+          return;
+        } catch (e2) { e = e2; }
+      }
+    };
     for (;;) {
       try {
         await this.ingest("buildBaseline", { files, plan }, pb, { source, step, signal, watchdog: guard?.wd || null, preflight: plan && !files ? pre : null,
           replan: !replanned && !files && !!source?.replan });
         break;
       } catch (e) {
+        if (e?.name === "CellRestart" || isFallback(e)) { await recover(e); break; }
         if (e?.code !== "k_replan" || replanned || !e.plan) throw e;
         // R23: everything built so far goes (the rows, the chunks, the jobs: collect deleted
         // them), then the plan is made again with the measured k from the cached census
@@ -575,7 +618,7 @@ export class EngineSession {
         }
         step({ warn: { code: "k_replanned", text: `the records per event were about ${e.k}, not ${from}; the plan was redone within the budget` }, quiet: true });
         plan = next;
-        pb = new PlanBuilder(cfg, { purpose: append ? "detect" : "baseline", progress: step });
+        pb = sinkFor();
         guard = this.baseGuardFor({ step, tr, append });
       }
     }
@@ -583,7 +626,17 @@ export class EngineSession {
     const fetched = pb.fetchedPlan || null;
     const sampling = fetched?.sampling ? checkSampling(Object.fromEntries(Object.entries(fetched.sampling).filter(([k]) => k !== "pushdown"))) : null;
     const tick = new Ticker(16);
-    const run = await pb.finishAsync(() => tick.maybe());
+    let run = null;
+    while (run === null) {
+      try {
+        run = await pb.finishAsync(() => tick.maybe());
+      } catch (e) {
+        if (e?.name === "CellRestart" || isFallback(e)) { await recover(e); continue; }
+        throw e;
+      }
+    }
+    // the execution facts of the build (numbers only; never in the State or a report)
+    if (pb.build) this.lastSliced = { fallback: null, ...pb.build.stats, storeBytes: pb.build.store.bytes() };
     tr?.put("sessions", run.sessions);
     if (append) {
       const added = extendBaseline(this.state, [...run], { progress: step });

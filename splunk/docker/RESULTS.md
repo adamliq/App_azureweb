@@ -246,3 +246,15 @@ Reading of step 5e (Splunk 10.6 single instance, the local test container):
 | J6a the window clause keeps the same records and sends fewer rows | pass | `{"error":null,"totalRows":78161,"budgetRows":19540,"sampled":true,"tileS":7200,"fractionBp":2490,"strata":[14,14],"blocks":14,"slices":28,"records":19461,"missing":0,"extra":0,"rowsSentClause":20581,"rowsSentNoClause":33131,"mbClause":10.2,"mbNoClause":16.6}` |
 | J6b Asia/Kolkata plans the same census, 900 s census and blocks as UTC (R9) | pass | `{"error":null,"censusBins":170,"fineBins":672,"blocks":15,"sameCensus":true,"sameFine":true,"sameBlocks":true,"sameKey":true,"firstFine":[1796601600,41]}` |
 
+## Step 5g: the 0.1.9 sliced baseline build (`sliced_e2e.mjs`, Node; stage B, 2027-01-02)
+
+The indexed synth week (seed 7, 2026-12-07 .. 2026-12-14), the generated macros inlined. 5g-1:
+the 6 h cell plan with the window clause (28 cells, 56 slices) keeps the same record multiset as
+0.1.8's edge-pad blocks (15 slices); it fetches 2 % more rows (each cell's pad). 5g-5: the
+engine's sliced build and the one-shot over the same plan give the same state digest; no
+restart, no fallback. 5g-2..4 (macros, late data, time zones through the proxy) are stage C.
+
+| step | result | facts |
+|---|---|---|
+| 5g-1 the cell plan with the window clause keeps 0.1.8's edge-pad set | pass | `{"records":78838,"blockRecords":78838,"missing":0,"extra":0,"cells":28,"slices":56,"blockSlices":15,"rowsFetched":81053,"blockRowsFetched":79417,"cellsS":77,"blockS":42.3,"jobsLeft":0}` |
+| 5g-5 the sliced engine build = the one-shot over the same plan (state digest) | pass | `{"sessions":2936,"oneshotSessions":2936,"state":"57b74b3bb885705a","oneshotState":"57b74b3bb885705a","cells":28,"facts":{"fallback":null,"cells":28,"built":28,"restarts":0,"carriedJoinGroups":959,"maxJoinSpan":0.18000102043151855,"maxCarryRows":1526,"carryBytes":401251,"records":78894,"storeBytes":20829278},"slicedS":92.1,"oneshotS":87.9,"warns":[]}` |

@@ -40,7 +40,9 @@ export class SplunkSource {
     // sliceRows unset: the plan's default for its purpose (DEFAULTS.sliceRows, liveSliceRows live)
     this.planOpts = { ...(o.sliceRows ? { sliceRows: o.sliceRows } : {}), blockHours: o.blockHours ?? DEFAULTS.blockHours,
                       idleGap: o.idleGap ?? DEFAULTS.idleGap, seed: o.seed ?? DEFAULTS.seed,
-                      ...(o.limitRows ? { limitRows: o.limitRows } : {}) };
+                      ...(o.limitRows ? { limitRows: o.limitRows } : {}),
+                      // 0.1.9: false plans a baseline as one block (0.1.8's kept set; tests and tools)
+                      ...(o.cells === false ? { cells: false } : {}) };
     // the k probe before every live and targeted plan (PERFORMANCE.md "Memory guard"); false
     // skips it. A baseline plan never probes: its blocks stay those of one row per census event
     // (or the k measured from an earlier fetch), so the default baseline sample is unchanged
@@ -51,7 +53,8 @@ export class SplunkSource {
     this.irJobs = o.irJobs !== false;
     this.edgePad = o.edgePad !== false;
     // the SPL window clause (D3): "off" | "sampled" (default: sampled baselines only) | "on"
-    this.windowPushdown = BB.window_pushdown.includes(o.windowPushdown) ? o.windowPushdown : BB.window_pushdown_default;
+    // null: the planner's default (0.1.9 D2: "on" for a baseline)
+    this.windowPushdown = BB.window_pushdown.includes(o.windowPushdown) ? o.windowPushdown : null;
     this.now = typeof o.now === "function" ? o.now : () => Date.now();
     this.minSlice = o.minSlice ?? 10;
     // the quota: read from the role endpoints (o.quota: a fixed record, tests; false: no read,
@@ -228,7 +231,7 @@ export class SplunkSource {
     // 900 s census (an hour's events may all fall in ten minutes), then the plan is made again
     let fine = null;
     if (base) {
-      if (plan.sampled && this.windowPushdown !== "off") {
+      if (plan.sampled && (this.windowPushdown ?? BB.sliced.window_pushdown_baseline_default) !== "off") {
         const a = Math.floor(req.earliest / 3600) * 3600, b = Math.ceil(req.latest / 3600) * 3600;
         fine = parseFineCensus(await this._small(fineCensusSearch(this.macros), { earliest: a, latest: b, signal }));
         plan = makePlan(req, { ...ctx, fine });
