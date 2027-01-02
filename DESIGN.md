@@ -7416,3 +7416,9 @@ build"); Python has the twin, for the CLI and for parity:
 
 The Python one-shot stays the reference; the sliced build equals it (merged run, parse counters,
 state digest) and the browser's (splunk/PARITY.md "The Python sliced baseline twin").
+
+The browser side of 0.1.9 (compact records, the cells and their carry, the join-span guard, the
+finalize, the stored cells in OPFS, resume, reuse, the lifetime and quota eviction, MEM 6 and the
+raised exact threshold) is splunk/DESIGN.md section 31; the measurements are
+splunk/PERFORMANCE.md "Baseline in slices (0.1.9)", the equality matrix splunk/PARITY.md "0.1.9
+in summary". The Python engine's detection and every exact report are unchanged.

@@ -143,6 +143,8 @@
    the layout; Details grows the panel upwards (it is fixed to the bottom) */
 .wp-progress { font-size: 12.5px; max-height: calc(100vh - 40px); display: flex; flex-direction: column; }
 .wp-progress .ln { height: 18px; line-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+/* 0.1.9: the slice line of a baseline build wraps onto a second line it always keeps (no shift) */
+.wp-progress .ln.cells { height: 36px; white-space: normal; }
 .wp-progress .tnum, .wp-progress .el { font-variant-numeric: tabular-nums; }
 .wp-progress .hd { display: flex; align-items: center; gap: 8px; height: 24px; line-height: 24px; overflow: visible; }
 /* the header's buttons fit its 24px line (border and padding included) and their focus ring is

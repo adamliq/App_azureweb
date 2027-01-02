@@ -110,7 +110,7 @@ export function Progress({ job, others = [], now = Date.now(), onCancel, onDismi
         : <>
           <div class="ln tnum" data-testid="job-counts" title={fl || cur?.detail || undefined}>{flShort || countsLine(cur, counts)}</div>
           <div class="ln tnum wp-muted" data-testid="job-rate" style={{ visibility: rate ? "visible" : "hidden" }}>{rate || "\u00a0"}</div>
-          {(bl || slicedJob) && <div class="ln tnum" data-testid="build-cells" title={bl || undefined} style={{ visibility: bl ? "visible" : "hidden" }}>{bl || "\u00a0"}</div>}
+          {(bl || slicedJob) && <div class="ln tnum cells" data-testid="build-cells" title={bl || undefined} style={{ visibility: bl ? "visible" : "hidden" }}>{bl || "\u00a0"}</div>}
         </>}
       <div class="ln wn" data-testid="job-warn" style={{ visibility: lastWarn ? "visible" : "hidden" }} title={lastWarn?.text || undefined}>
         {lastWarn ? `\u26a0 ${lastWarn.text || lastWarn.code}${warns.length > 1 ? ` (+${warns.length - 1})` : ""}` : "\u00a0"}</div>

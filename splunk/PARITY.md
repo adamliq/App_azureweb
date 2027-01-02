@@ -862,6 +862,51 @@ cell plan are shared vectors (`vectors.json` "sliced", `test/sliced_vectors.test
 | `--partials`: resume after a stop, reuse, a corrupt block, expiry, a rolling window; `ir fetch --cells` slices | `tests/test_sliced.py` | pass |
 | The 1M fixture (`synth --scale`, 8 days): Python sliced = one-shot = Node sliced | `tests/test_sliced.py` (slow) | pass |
 
+## 0.1.9 in summary: why the sliced build is exact, and the digest matrix
+
+**The merge argument.** The one-shot's baseline is MAP, then the T and B joins per key, then
+REDUCE (the sessionizer per entity, in time order), then the finalize. Each step is local in
+time: a join group can only gain a record within J = max(600, join_ttl + 60) s of its newest
+item (review R1), a B fact only within its open window and pending request (R2), and a session
+only within the idle gap of its last event or below `max_session`. A cell therefore finalizes
+exactly the groups, facts and sessions that no later record can reach, and carries the rest
+forward with everything they need (their records, their order keys, the sweep's state). The
+partials are kept in the one-shot's order (the order-preserving treecodec) and merged partition
+by partition in that order, so the finalize sees the same AggRun. Two things would break the
+locality: a reference that recurs after its group closed (the join-span guard detects it by the
+closed set's hashes and rebuilds from that cell with the key kept open, or builds in one piece)
+and an order that depends on arrival (seq orders only duplicates of one event, and the R4
+duplicate rule compares id, ts and kind in both engines, so a cell's records may come in any
+order). The kept set (D1: per cell piece, the records of the padded range whose record time is in
+the piece) is the same set 0.1.8's edge-pad slices kept (docker 5g-1: 0 missing, 0 extra).
+
+**Reuse does not change the result.** A stored cell is used only when its key (versions, result
+settings, partitions, J, grid, pad, sources, the macros digest, its bounds and pieces), its census
+signature and its carry in all match; a rebase changes only what the heads need and is checked by
+the carry's sha256; anything else is a miss and the cell is fetched again. Every resume and reuse
+test compares its state digest with a build without a store.
+
+**Order independence.** `order_independence.test.mjs`: 20 cuttings of the window into slices and
+permutations of the records within a cell (14 on the agw demo, 3 on the demo, 3 on a mock week
+whose template rows repeat ids and references): one state digest.
+
+| Case | Node (JS) | Chromium (JS) | Python | Where |
+|---|---|---|---|---|
+| demo with extras, 6 h / 1 h / 15 min cells, with the golden tune and detect reports | = one-shot | | = one-shot = Node | `sliced.test.mjs`, `test_sliced.py` |
+| agw demo, 6 h / 1 h / 15 min | = | | = = Node | same |
+| the 1M fixture (Python) / the 1M mock week (JS) | = (`bl_sliced.mjs`, stored, memory store, resumed, reused) | = Node's digest (`bl_chromium.cjs`) | = one-shot = Node (slow test) | PERFORMANCE.md |
+| non-identical days, long sessions, joins across the lines, gap days (synth flags) | = | | = | `sliced.test.mjs`, `test_sliced.py` |
+| a DST change; TZ = UTC, New York, Kolkata, Lord Howe | = | | = | same; docker 5g-4 (users in Kolkata and New York: the same census, cells and plan key) |
+| missing days, a partial window, one cell, an empty cell | = | | = | same |
+| sessions across three cells, a never-resyncing entity, joins across a line (R1-R3), an ip in two groups, untimed rows | = | | = | same |
+| the join-span guard (restart, one-shot fallback) | = | | = | same |
+| stored cells: resume after a stop or a reload, the same window again, the next day, late data, a corrupt block | = | = (resume after a reload = a full build) | = (`--partials`) | `cache.test.mjs`, `partials.test.mjs`, `sliced.spec.cjs`, `test_sliced.py`, docker 5g-3 and 5g-5 |
+| compact records: every existing output | unchanged | unchanged | n/a | `compact.test.mjs`; `docs/demo/data` regenerates byte-identical |
+
+The browser's stored cells (`.wpp`/`.wpk`) and Python's (`.wpy`/`.wpc`) are separate formats;
+only the states are compared. The exact outputs, the state format (2 exact, 3 sampled) and the
+report format did not change in 0.1.9.
+
 ## How to re-run
 
 ```

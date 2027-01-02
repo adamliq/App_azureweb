@@ -149,7 +149,8 @@ Results are deterministic and do not depend on `--workers`.
   [Splunk context](#h-splunk-context-enterprise-security), [IP allow-list](#i-ip-allow-list),
   [Application Gateway](#j-application-gateway), [ARTEX marks and Workers](#k-artex-worker-ids-self-naming-and-the-workers-view),
   [Traffic features and payload structure](#l-traffic-features-and-payload-structure),
-  [KQL hunting queries](#m-kql-hunting-queries), [Baseline at scale](#n-baseline-at-scale-quotas-and-sampling)
+  [KQL hunting queries](#m-kql-hunting-queries), [Baseline at scale](#n-baseline-at-scale-quotas-and-sampling),
+  [Baseline in slices: resume and the slice cache](#o-baseline-in-slices-resume-and-the-slice-cache)
 * [Command-line quick start](#quick-start), [Connecting to Event Hub](#connecting-to-event-hub),
   [Splunk Cloud app](#splunk-cloud-app), [Command line](#command-line),
   [Evaluation on AIR-DS-2026-001](#evaluation-on-air-ds-2026-001), [Sources](#sources),
@@ -224,6 +225,12 @@ engine's byte for byte. Click an image for full size. To try it yourself, open t
 | [![Job panel of a baseline build](screenshots/55-job-panel-baseline.png)](screenshots/55-job-panel-baseline.png) | [![Sampled badge and popover](screenshots/56-sampled-badge.png)](screenshots/56-sampled-badge.png) |
 | **Baseline sample minimum** (Settings): below this share of the window's events the app refuses to sample a baseline (default 2 %, 1-100 %; 100 % turns sampling off); a window that fits the Row budget is always used whole | |
 | [![Baseline sample minimum in Settings](screenshots/57-settings-sample-min.png)](screenshots/57-settings-sample-min.png) | |
+| **Baseline in slices, one day on** (0.1.9, section O; the mock Splunk, a week of 140,000 events): Plan for baseline "default" over three whole UTC days after a build over the first two: "The window holds about 65,619 records ... the whole window is used (exact). Built in 12 slices of 6 h (UTC). 8 are stored in this browser from a build less than an hour ago; 4 are fetched (about 21,873 rows)"; the Row budget maximum of a sliced build (6,000,000), the whole-UTC-day window hint, "Built exactly from 8 slices" and the Slice cache column | **Resume offer**: a build of "weekly" killed by a page reload after 5 of its 12 slices. After the reload the Baseline card offers "A build of baseline "weekly" stopped after slice 5 of 12 (the tab was closed or reloaded). Resume fetches the remaining 7." with Resume and Discard, and "Load from stored slices" for the finished "default" whose State is not in this tab |
+| [![Plan of a baseline built in slices](screenshots/58-data-baseline-sliced-plan.png)](screenshots/58-data-baseline-sliced-plan.png) | [![Resume offer after a reload](screenshots/59-data-baseline-resume.png)](screenshots/59-data-baseline-resume.png) |
+| **Job panel of a sliced build**: that 12-slice build of "default" mid-way: "Search 7 of 8", "Slice 9 of 12 (6 h, UTC) · 8 from this browser · 1 fetched"; Details: the carry ("347 rows of open sessions"), the cache and its lifetime, a day-start copy, the searches against the quota. Numbers and fixed words only | **Saved baselines and the slice cache**: the Slice cache column ("12 slices · 9.9 MB · kept 48 h more"), Clear cache, and the Delete dialog: "Delete the saved baseline weekly and its stored slices? The slices hold the window's addresses; they are removed from this browser now." |
+| [![Job panel of a sliced baseline build](screenshots/60-job-panel-sliced.png)](screenshots/60-job-panel-sliced.png) | [![Slice cache column and Delete dialog](screenshots/61-data-baselines-cache.png)](screenshots/61-data-baselines-cache.png) |
+| **Stored baseline slices** (Settings): how long finished slices are kept after their last use (default 48 h, 0-336; 0 keeps them only to resume a build), the OPFS line ("18.3 MB of slices in 2 baselines · 10.0 GB free") and Clear all stored slices | |
+| [![Stored baseline slices in Settings](screenshots/62-settings-slice-cache.png)](screenshots/62-settings-slice-cache.png) | |
 
 ## Overview
 
@@ -968,9 +975,9 @@ more than one browser tab can hold (about 1.4 million records when the tab's mem
 0.1.8 the Splunk app plans the baseline inside the tab's memory before anything is fetched,
 and fetches it in a way Splunk's limits and slow networks cannot break.
 
-* **Exact when it fits.** A window that fits the Row budget (default 1,000,000) is fetched
-  whole, and the baseline and every report are byte-identical to 0.1.7 and to the Python
-  engine.
+* **Exact when it fits.** A window that fits the Row budget (default 1,000,000 in 0.1.8; from
+  0.1.9 what this tab holds when built in slices, up to 6,000,000, section O) is fetched whole,
+  and the baseline and every report are byte-identical to 0.1.7 and to the Python engine.
 * **Sampled when it does not.** The window is cut into whole UTC time blocks (12 h down to
   15 min) and blocks are picked round-robin over the 14 weekday x half-day periods, so every
   period is represented; blocks are kept at least the idle gap apart, so no session spans two
@@ -1015,8 +1022,61 @@ and fetches it in a way Splunk's limits and slow networks cannot break.
 
 What is measured (mock Splunk and docker Splunk 10.6) is in
 [splunk/PERFORMANCE.md](splunk/PERFORMANCE.md) "The Splunk job path" and "The guarded baseline
-budget"; the design in [splunk/DESIGN.md](splunk/DESIGN.md) section 30. Per-slice resume of an
-interrupted build, compact records and the entity sample come in later versions.
+budget"; the design in [splunk/DESIGN.md](splunk/DESIGN.md) section 30. Section O below is what
+0.1.9 adds: compact records, the build in slices, resume and the slice cache. The entity sample
+comes in a later version.
+
+### O. Baseline in slices: resume and the slice cache
+
+From 0.1.9 the Splunk app builds a baseline in 6-hour UTC slices, keeps the finished slices in
+this browser, and merges them into the same baseline a build in one piece would give, byte for
+byte.
+
+* **Exact up to about 5-6 million records.** Between reading and sessionizing, records are kept
+  in compact typed arrays (strings interned once), and each slice is joined and sessionized on
+  its own; only what may still change (join groups that may meet a later record, sessions that
+  may still grow) is carried into the next slice. A tab with the default memory budget now
+  builds a window of up to 6,000,000 records exactly (Chromium, measured on the mock Splunk:
+  3M records peak at 786 MB of worker heap, 5M at 1.07 GB, the 6M cap at 1.34 GB). A larger
+  window is sampled as in section N, to about 3,000,000 records by default, with the badge and
+  the 2 % minimum; the Row budget hint on the Data card states both numbers.
+* **The same baseline.** The merged baseline equals the build in one piece: the canonical state
+  digest and the reports are identical in Node, Chromium and Python, on the demo, the 1M
+  fixture, windows whose days differ, a DST change, non-UTC user time zones, missing and partial
+  days, and sessions and join groups that cross slice boundaries (splunk/PARITY.md). A join
+  reference that spans more slices than the carry holds makes the app build that window in one
+  piece instead, and say so; it never guesses.
+* **Resume.** A build stopped by a reload, a closed tab, a time-out or a network failure
+  resumes from the slices it finished: the Baseline card offers *Resume* ("Resume fetches the
+  remaining 7") and only the unfinished slices are fetched again. A finished build whose State is
+  not in the tab can be loaded from the stored slices without fetching any data (only the census
+  is searched). While another tab builds the same baseline, the card says so and offers no
+  Resume.
+* **The next day fetches only the new slices.** The default Build window starts at 00:00 UTC
+  seven days ago, so the next day's build reuses the stored slices of the days it shares and
+  fetches the new ones. Plan says how many slices are stored and how many rows remain to fetch.
+  A slice is reused only if its settings, its census (the event counts Splunk reports for it,
+  so late-arriving data is noticed) and the state carried into it all match; anything else is
+  fetched again, so reuse never changes the result.
+* **Where the slices are kept, and for how long.** In the browser's origin-private file system
+  (OPFS), per baseline, under the analyst's own storage. They hold the window's entity IP
+  addresses, so they expire on their own 48 h after their last use (Settings, *Stored baseline
+  slices*: 0-336 h; 0 keeps them only to resume a build, at most a day), and are removed with
+  *Delete* on the saved baseline, *Clear cache*, *Clear all stored slices*, *Clear my data*, and
+  when the browser's storage runs short (a quota check before every write; past it the rest of
+  the build stays in memory). Nothing is written to `localStorage` except the lifetime (a
+  number); progress, toasts and the job panel show numbers and fixed words only. Without OPFS (an
+  old browser, or Splunk Web over plain HTTP) the build still runs in slices, held in memory,
+  with no resume or reuse; the Data card says why.
+* **Progress.** The job panel shows "Slice 9 of 12 (6 h, UTC) · 8 from this browser · 1
+  fetched" and, in Details, the rows carried between slices and the cache size.
+* **The same build in Python.** `ir fetch --cells` and `ir run --baseline-days [--partials DIR]`
+  (section N) build in the same slices; `--partials` is the Python counterpart of the browser's
+  stored slices.
+
+The measurements (memory, time, stored bytes, resume, next day) are in
+[splunk/PERFORMANCE.md](splunk/PERFORMANCE.md) "Baseline in slices (0.1.9)"; the design in
+[splunk/DESIGN.md](splunk/DESIGN.md) section 31.
 
 ## Quick start
 
@@ -1493,8 +1553,8 @@ The main gaps are below; DESIGN.md, section 21, has the full list.
 * **Sampled baselines are time blocks, not entities.** A baseline larger than the tab holds is
   a sample of whole time blocks (at least 2 % by default): sessions longer than a block are cut
   at its edges, and popularity is counted from the sampled blocks only. How far scores from a
-  1-3 % sample drift from an exact baseline is not measured yet. A build interrupted midway
-  starts again from the first slice (no per-slice resume yet).
+  1-3 % sample drift from an exact baseline is not measured yet. (0.1.9: a build interrupted
+  midway resumes from its finished slices, section O.)
 * **Worker IDs and names are client-written.** A site whose own ids look like `i1234` can still
   show a lead (the namespace and attack-like rules keep most of them out); an agent that does not
   write them is not found, and their absence means nothing.

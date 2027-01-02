@@ -4170,3 +4170,57 @@ change to the badge, the report or the exports.
   `splunk/app/screenshot-*.png` and copied to `screenshots/`): the Baseline card with a
   sampled baseline, the refusal card at a 90 % minimum, the job panel mid-fetch, Overview with
   the pill's popover, and the Settings minimum.
+
+## 31. 0.1.9: baseline in slices (compact records, cells, resume, the slice cache)
+
+0.1.9 builds a Splunk baseline in 6 h UTC cells and keeps the finished cells in this browser, so a
+build resumes, the next day's build fetches only the new cells, and a window of up to 6M records
+is built exactly. The merged state is the one-shot's, byte for byte (PARITY.md). The details are
+in section 7.4 ("Compact records", "Sliced baseline build", "Stored cells, resume and reuse",
+"The sliced build in the UI"); this section is the map.
+
+### 31.1 The pieces
+
+| Piece | Where | What it does |
+|---|---|---|
+| Compact records | `engine/compact.js` (`RecStore`, `StrTab`, `CShuffle`) | records between MAP and REDUCE as tagged u32 words in paged typed arrays, strings interned (64 shards, each below 2^24 ids, 2^29 in all; past it `compact_limit`); `take` sorts by the comparators' order, never by intern id; the join store is freed after the b-join, the shuffle after REDUCE |
+| Streamed head slice | `ingest/collect.js`, `ingest/source.js` | the earliest slice not yet handed on is parsed as it arrives, behind a MAP checkpoint a retry undoes |
+| Cell plan | `ingest/plan.js` `cellPlan` | the plan cut on the 6 h UTC grid (sub-cells from the census only, above 1.5M rows; a sampled plan's tiles split per cell); each cell piece keeps the records of `[p0 - pad, p1 + pad)` whose record time is in `[p0, p1)` (D1), with the window clause in the search (D2) |
+| Cell build and carry | `engine/sliced.js` `CellBuilder`, `correlate.js` `BSweep` | MAP, the T join (groups whose newest item is within J = max(600, join_ttl + 60) s of the cell end are carried), the B sweep (open facts, pending requests, unswept records carried), REDUCE up to the cut B, the sessions that may still grow carried |
+| Join-span guard | `sliced.js` `SlicedBuild` | a reference that recurs after its group closed restarts from the cell that closed it with the key kept open (at most 3 restarts, 64 keys); a key that would pin the carry (R6), or more restarts, builds the same plan in one piece (`join_span_oneshot`; re-planned within the one-shot's maximum if needed: `join_span_resampled`) |
+| Finalize | `sliced.js` | the partials merged partition by partition in the one-shot's order, then the one-shot's stages; checked against the real session count (`mem_finalize`, a refusal card offering a sample) |
+| Store | `engine/partials.js` | per cell a `.wpp` (partial) and a `.wpk` (carry out) under `webprint/1/u-<hash>/blcache/<baseline>/`, blocks gzip level 1 with a sha256 each, written through `.tmp` and renamed; `manifest.json` last; a corrupt block refetches only its cell; without OPFS a memory store for the one build (D3) |
+| Reuse | `partials.js`, `sliced.js` | a cell is reused when its key (versions, result settings, partitions, J, grid, pad, sources, the macros digest, the cell's bounds and pieces; never the window), its census signature and its carry in match and it is sealed or written by this job; day-start cells also keep a fresh variant; a carry that differs only in what the heads need is rebased |
+| Jobs and resume | `engine/index.js`, `compute/jobs.js` | a build is a job (`plan`, `cell:i`, `flush`, `finalize`, with `plan.json`); `resume` continues a stopped or killed build from its plan and stored cells; a job older than 24 h (`RESUME_MAX_S`) is built again, reusing its cells; a Web Lock per baseline name keeps two tabs from building one baseline (R19) |
+| Lifetime and quota | `partials.js`, `worker/host.js` | entries live 48 h after their last use (Settings 0-336 h, `webprint:blCacheTtlH`; 0: only to resume) and at most the window plus that from when they were built; swept at init, hourly and on a Settings change; a write keeps the origin within 0.8 x quota - 64 MiB, evicting expired entries, then other baselines least recently used, then this cache's unused entries; still short: `cache_full`, the rest in memory |
+| Memory model | `engine/memmodel.js` (MEM 6), `engine/watchdog.js` | the sliced estimate; the Row budget maximum min(6M, 90 % of `rowsThatFitSliced`), the default sample min(that, 3M) (D6, D7); `sessions_replan` between 10 % and 25 % of the cells |
+| UI | `ui/model/sliced.js`, `ui/views/data.jsx`, `settings.jsx`, `components/Progress.jsx` | Plan's slice sentence (`cachePreview`), the resume banner (re-asked every 3 s while another tab holds the lock, which also covers the moment after a reload when the old page's lock is not yet released), the job panel's slice line (two lines kept, so it never truncates or shifts) and carry line, the Slice cache column with Clear cache and Delete, the Settings card |
+| Python twin | `webprint/sliced.py`, `treecodec.py` | the same cells and state (`ir run --baseline-days`, `--partials`, `ir fetch --cells`; top-level DESIGN.md section 33) |
+
+### 31.2 Privacy and AppInspect
+
+* The stored cells hold entity IP addresses. They live only in OPFS under the user's directory
+  (file names are hex keys, manifests and `job.json`/`plan.json` hold numbers, hex and the
+  checked baseline name), expire with the lifetime, and go with Delete baseline, Clear cache,
+  Clear all stored slices, Clear my data and quota eviction. `localStorage` gains only
+  `webprint:blCacheTtlH` (a number). Progress, toasts, the job panel, job errors (scrubbed) and
+  the fallback facts carry numbers and fixed words only (`sliced.spec.cjs` checks each tick,
+  the OPFS JSON and the file names).
+* Built-in splunkd endpoints only: 0.1.9 adds reads of the app's macros (`data/macros`, else
+  `configs/conf-macros`) for the cache key; a role that cannot read them turns cross-build
+  reuse off (`cache_off_macros`) and resume still works. No new conf file, macro, custom REST
+  endpoint, `eval`, `new Function` or inline script; fflate (MIT) is bundled for gzip
+  (APPINSPECT.md "0.1.9").
+
+### 31.3 Tests and screenshots
+
+* Node: `test/compact.test.mjs`, `sliced.test.mjs`, `order_independence.test.mjs`,
+  `sliced_mock.test.mjs`, `partials.test.mjs`, `cache.test.mjs`, `sliced_vectors.test.mjs`,
+  `sliced_ui.test.mjs`; Chromium `test/browser/sliced.spec.cjs`; Python `tests/test_sliced.py`
+  (with the 1M case, slow); docker step 5g (`splunk/docker/sliced_e2e.mjs`).
+* Screenshots 58-62 come from `test/browser/shots_v019.cjs` (1440 x 1000 at device scale 2, the
+  mock Splunk: a week of 140 000 events with unique references, admin; written to
+  `splunk/app/screenshot-*.png` and copied to `screenshots/`): the plan of "default" one day on
+  (8 of 12 slices stored, 4 fetched), the resume offer after a reload killed a build of
+  "weekly" after 5 of 12 slices, the job panel of the 12-slice build mid-way, the saved
+  baselines with the Slice cache column and the Delete dialog, and the Settings card.

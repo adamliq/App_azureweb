@@ -340,7 +340,12 @@ export function DataView() {
   const [preview, setPreview] = useKept("preview", null);    // cachePreview of the plan (numbers only)
   // the stored slices and the baseline build jobs (numbers, fixed words and baseline names)
   const bcache = useAsync(() => (api.has("baselineCache") ? api.call("baselineCache") : null), [tick]);
-  const bjobs = useAsync(() => (api.has("baselineJobs") ? api.call("baselineJobs") : null), [tick]);
+  const [jobsTick, setJobsTick] = useState(0);
+  const bjobs = useAsync(() => (api.has("baselineJobs") ? api.call("baselineJobs") : null), [tick, jobsTick]);
+  // "being built in another tab" is asked again every 3 s: that tab may stop, and right after a
+  // reload the old page's lock can still be held for a moment (the offer then turns to Resume)
+  const anyBusy = (bjobs.data || []).some((j) => j.busy);
+  useEffect(() => { if (!anyBusy) return undefined; const t = setTimeout(() => setJobsTick((x) => x + 1), 3000); return () => clearTimeout(t); }, [anyBusy, bjobs.data]);
   const [gone, setGone] = useState(() => new Set());        // saved baselines deleted in this tab
   const [confirmDel, setConfirmDel] = useState(null);
   const jobs = init.jobs || [];

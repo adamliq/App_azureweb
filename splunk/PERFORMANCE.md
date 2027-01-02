@@ -1114,6 +1114,56 @@ records, build 42 s, peak worker heap **924 MB**, renderer 2.56 GB, no address i
 events or the page's storage, no job left. With a minimum of 90 % the Plan shows the refusal
 card and a Build is refused before any IR search.
 
+## Baseline in slices (0.1.9)
+
+A summary of the four sections that follow (stages A-D) and of the UI runs (stages E and F). A
+Splunk baseline is built in 6 h UTC cells: records live in typed arrays between MAP and REDUCE
+(compact records), each cell is joined and sessionized on its own with a carry of what may
+still change, the cells are kept in OPFS, and the finalize merges them into the one-shot's
+state. The state digest and the reports equal the one-shot's in every case of PARITY.md.
+
+**Memory model.** MEM version 6 (`engine/memmodel.js`): `liveRow` 615 B, `mapRow` 490 B,
+`reduceSession` 11.5 KB, `finSession` 7.2 KB, and the sliced terms (`estimateSliced`,
+`rowsThatFitSliced`: the open cell's fetch, MAP and JOIN, the carry, the memory store when OPFS is
+missing, and the finalize's partitions). The planner's exact threshold for a sliced build is
+min(6 000 000, 90 % of `rowsThatFitSliced`) (D7); above it the window is sampled to min(that,
+3 000 000) records by default (D6), with the badge and the 2 % minimum. At the 2 GB default budget
+that is the 6M cap (0.1.8: about 1.4M exact).
+
+**Measured** (Chromium, the shipped bundle, js rung, OPFS sync handles, the mock splunkd with
+unique references, a 7-day window of 28 cells; details in "Stored cells, resume and reuse"):
+
+| Rows in the window | Plan | Build | Peak worker heap | Stored in OPFS | The same window again |
+|---|---|---|---|---|---|
+| 1 000 000 | exact | 110 s | 305 MB | 117 MB | 15.8 s, 28 of 28 cells reused |
+| 3 000 000 | exact | 281 s | 786 MB | 313 MB | |
+| 5 000 000 | exact | 457 s | 1 072 MB | 510 MB | |
+| 6 000 000 (cap) | exact | 553 s | 1 337 MB | 607 MB | |
+| 50 000 000 | sampled 5.99 % (3M rows) | 302 s | 966 MB | 329 MB | 9.6 s, 15 of 15 cells reused |
+
+So the build is exact up to about 5M records within about 1 GB of worker heap, and up to the 6M
+cap within 1.4 GB. The stored cells take about 100 bytes a row (gzip level 1). The sliced build
+takes about 1.75 x the one-shot's time in Node at 1M (118 s against 68 s; the encode, gzip and
+sha256 of the cells and the per-cell sessionizer) and about half its peak (620 MB against
+1 494 MB); the Python twin takes 1.4 x its one-shot (294 s against 210 s at 1M).
+
+**Resume and reuse** (rows or searches fetched again):
+
+| Case | Where | Fetched |
+|---|---|---|
+| Node, 1M rows, stopped after 10 of 28 cells, resumed | `tools/bl_sliced.mjs` | 648 690 rows: the 18 unfinished cells (a build never stopped fetches 1 005 520; the resume's share of it is about 590 000, the rest is the open cell and the pad overlap) |
+| Chromium UI, a 12-cell build killed by a reload after 6 cells, resumed | `test/browser/sliced.spec.cjs` | 12 IR searches against 24 for a full build of the same window; the state digest equal to the full build's |
+| Chromium UI, a finished build loaded from the stored slices | `sliced.spec.cjs` | 0 IR searches (the census only) |
+| the same window again | Node, Chromium, docker 5g-5 | 0 rows; 7.5 s against 44 s on docker Splunk |
+| the window moved by one day (3 days, 12 cells, aligned to 00:00 UTC) | `test/cache.test.mjs` | 5 cells (7 of the 8 shared cells from the store), 19 searches against 29 |
+| 3 late events in one hour of day 2 | `cache.test.mjs`, docker 5g-3 | that cell and the cells after it whose carry changed (docker: 2 of 28 fetched, 26 reused) |
+| Screenshot run (`test/browser/shots_v019.cjs`): "default" over 2 days (8 cells), then over 3 days | mock Splunk | the second plan: 8 stored, 4 fetched (about 21 900 of 65 600 rows) |
+
+**Not measured.** A real estate's join references close within the join TTL, so its carry
+should be far smaller than the mock's unique-reference week (up to 240 000 carried records at
+6M); the 50M and 6M Chromium runs were run once each. The docker Splunk checks (RESULTS.md step
+5g) run the engine in Node against the real search API; the Chromium runs use the mock.
+
 ## Compact records and the streamed head slice (0.1.9 stage A)
 
 **What changed.** Between MAP and REDUCE the records no longer live as JS objects

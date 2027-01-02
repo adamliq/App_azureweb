@@ -106,6 +106,27 @@ of a sampled baseline is `_time` bounds as integers; `macros.conf` is unchanged)
 `tools/av_scan.mjs --demo` and `--repo` pass (clamav: 0 detections); the mock Splunk and the
 generators are plain JS and their data is made at run time, never committed.
 
+The 0.1.9 work (2027-01-02, baseline in slices; still packaged as `webprint-0.1.8.spl` until
+the release; splunk/DESIGN.md section 31) gives the same counts: cloud 0 error, 0 failure, 0
+future_failure, 1 warning, 96 success, 150 not_applicable, 1 skipped; private_victoria 0/0/0, 1
+warning, 94 success, 148 not_applicable, 1 skipped; the warning is still only
+`check_hostnames_and_ips`. It adds no file outside the bundles, conf stanza, macro, lookup,
+collection, saved search, capability, dependency or host, and no custom REST endpoint. What it
+adds:
+
+| Use | Endpoint or API | Why |
+|---|---|---|
+| the app's macros, for the slice cache key | `data/macros` (GET, the app namespace), else `configs/conf-macros` (GET) | a stored slice is reused only while the `webprint*` macros that made its searches are unchanged; a role that cannot read them turns reuse across builds off (`cache_off_macros`), resume still works |
+| stored slices of a baseline build | OPFS (`navigator.storage.getDirectory()`, sync access handles in the worker), under the user's own directory | resume and reuse; the slices hold entity addresses, expire after 48 h without use (Settings), are removed with Delete baseline, Clear and on quota pressure (checked before each write), and are never written to `localStorage` |
+| one build per baseline across tabs | Web Locks (`navigator.locks`) | a second tab sees "being built in another tab" |
+| gzip of the stored blocks | fflate 0.8.2 (MIT, bundled; THIRD-PARTY-NOTICES.txt) | a synchronous gzip in the worker (the finalize reads one block at a time) |
+
+`localStorage` gains only `webprint:blCacheTtlH` (a number). No `eval`, `new Function`, inline
+script or string timer; the heuristic check (`tools/check_package.mjs`) passes with the usual
+two warnings (long bundle lines). `tools/av_scan.mjs --demo` and `--repo` pass (clamav: 0
+detections). Without OPFS, or on a plain-HTTP origin, the build keeps its slices in memory and
+nothing is stored.
+
 The skipped check is `check_for_valid_package_id`. It applies only to packages that ship an
 `app.manifest`. Webprint does not ship one; `app.conf` carries `[package] id = webprint`.
 
