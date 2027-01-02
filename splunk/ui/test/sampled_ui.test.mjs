@@ -240,13 +240,14 @@ test("banner: the sampled baseline note is fixed (no dismiss) and separate from 
   assert.equal(bannerNotes({ caps: { secure: true }, storage: "opfs" }).some((n) => n.id === "baseline-sampled"), false);
 });
 
-test("the Python disclosure of a sampled baseline: --baseline-window and --baseline-sampled, parsed by webprint.budget", async () => {
+test("the Python disclosure of a sampled baseline: fetch --cells, --baseline-days, --baseline-window and --baseline-sampled, parsed by webprint.budget", async () => {
   const { baselineCliText } = await import("../src/ui/model/sampled.js");
   const t = baselineCliText(S);
   const lines = t.split("\n");
   assert.equal(lines.length, 1 + S.blocks.length + 1);
-  assert.match(lines[1], new RegExp(`--earliest ${S.blocks[0][0]} --latest ${S.blocks[0][1]} --edge-pad --window-pushdown --out baseline/block1$`));
+  assert.match(lines[1], new RegExp(`--earliest ${S.blocks[0][0]} --latest ${S.blocks[0][1]} --cells --out baseline/block1$`));
   const run = lines[lines.length - 1];
+  assert.match(run, / --baseline-days --baseline-window /);
   const win = /--baseline-window "([^"]+)"/.exec(run)[1];
   const arg = /--baseline-sampled "([^"]+)"/.exec(run)[1];
   assert.equal(win, S.blocks.map(([a, b]) => `${a},${b}`).join(";"));

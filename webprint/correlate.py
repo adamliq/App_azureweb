@@ -43,7 +43,7 @@ from .config import (
     NetClassifier,
     strip_ip_port,
 )
-from .parser import WebRequest
+from .parser import WebRequest, unwire, wire
 from .route import FLAG_BIT, PAYLOAD_MASK, classify, template
 from .waf import WafHit, verdict
 from . import cisa
@@ -594,40 +594,101 @@ def _match(a: WebRequest, F: Facts) -> tuple[WebRequest, Patch | None]:
                     "app|" + a.resource_id if a.resource_id else "", False, best.front)
 
 
-def join_b_group(items: Iterable[Union[WebRequest, BFact]], cfg: "Config", stats: Counter
-                 ) -> Iterator[Union[WebRequest, Patch]]:
-    """Joins 3 and 5 for one "b:<host>|<path>" key, as a sweep over time. `items` are App
-    Service requests and BFacts in (ts, id) order. An App Service row is matched once every
-    fact that could match it has been seen (B_HORIZON later), in (ts, id) order, so each fact
-    joins at most one row. App Service requests come out with ref/corr set; matched facts come
-    out as Patches. Memory is the facts and rows inside the window."""
-    F = Facts()
-    pending: deque = deque()
-    prev = None
-    prev_ts = None
-    for it in items:
+class JoinBSweep:
+    """Joins 3 and 5 for one "b:<host>|<path>" key as a resumable sweep over time (0.1.9,
+    design 6.4; correlate.js BSweep). `feed` takes the items in (ts, id) order; an App Service
+    row is matched once every fact that could match it has been seen (B_HORIZON later), in
+    (ts, id) order, so each fact joins at most one row. `drain(cut)` matches the rows whose
+    horizon ended before `cut` (inf: all of them); `state(cut, low)` is what a later cell of a
+    sliced build needs, and JoinBSweep(state) resumes it. The one-shot (`run`) feeds every item
+    and drains to inf, so both builds run this one implementation."""
+    __slots__ = ("F", "pending", "prev", "prev_ts")
+
+    def __init__(self, state: dict | None = None) -> None:
+        self.F = Facts()
+        self.pending: deque = deque()
+        self.prev = None
+        self.prev_ts = None
+        if state is not None:
+            self.F.items = [BFact(*f) for f in state["facts"]]
+            self.F.used = set(state["used"])
+            self.pending = deque(unwire(a) for a in state["pending"])
+            self.prev = state["prev"]
+            self.prev_ts = state["prev_ts"]
+
+    def feed(self, it: Union[WebRequest, BFact], stats: Counter, out: list) -> None:
+        """One item; the rows it lets match (and their patches) are appended to `out`."""
         # 0.1.9 (review R4): a duplicate has the id and the ts of the item before it, as
         # _reduce_part's (entity, ts, id) check; a same-ts pair always sits in one slice
-        if it.id == prev and it.ts == prev_ts and type(it) is WebRequest:
+        if it.id == self.prev and it.ts == self.prev_ts and type(it) is WebRequest:
             stats["duplicates"] += 1
-            continue
-        prev = it.id
-        prev_ts = it.ts
+            return
+        self.prev = it.id
+        self.prev_ts = it.ts
         t = it.ts
+        pending = self.pending
         while pending and pending[0].ts + B_HORIZON < t:
-            a, p = _match(pending.popleft(), F)
-            yield a
+            a, p = _match(pending.popleft(), self.F)
+            out.append(a)
             if p is not None:
-                yield p
+                out.append(p)
         if type(it) is BFact:
-            F.add(it)
+            self.F.add(it)
         else:
             pending.append(it)
-    while pending:
-        a, p = _match(pending.popleft(), F)
-        yield a
-        if p is not None:
-            yield p
+
+    def drain(self, cut: float, out: list) -> None:
+        """Match the pending rows whose horizon ends before `cut` (inf: every one)."""
+        pending = self.pending
+        while pending and pending[0].ts + B_HORIZON < cut:
+            a, p = _match(pending.popleft(), self.F)
+            out.append(a)
+            if p is not None:
+                out.append(p)
+
+    def state(self, cut: float, low: float = float("inf")) -> dict | None:
+        """What a later cell needs after drain(cut), or None when nothing can be read again. A
+        later row has ts >= min(pending, `low` (the oldest unswept item), cut), so a fact before
+        that minus WINDOW_AFTER is never reached: the left edge moves over those facts and drops
+        their used ids in order, exactly as _match would (review R3)."""
+        lowa = min(cut, low)
+        for a in self.pending:
+            if a.ts < lowa:
+                lowa = a.ts
+        edge = lowa - WINDOW_AFTER
+        F = self.F
+        items, lo = F.items, F.lo
+        while lo < len(items) and items[lo].ts < edge:
+            F.used.discard(items[lo].id)
+            lo += 1
+        F.lo = lo
+        facts = items[lo:]
+        if not self.pending and not facts and low == float("inf"):
+            return None
+        return {"facts": [tuple(f) for f in facts], "used": sorted(F.used),
+                "pending": [wire(a) for a in self.pending], "prev": self.prev,
+                "prev_ts": self.prev_ts}
+
+    def run(self, items: Iterable[Union[WebRequest, BFact]], stats: Counter
+            ) -> Iterator[Union[WebRequest, Patch]]:
+        """Every item, then the end: the one-shot."""
+        out: list = []
+        for it in items:
+            self.feed(it, stats, out)
+            if out:
+                yield from out
+                out.clear()
+        self.drain(float("inf"), out)
+        yield from out
+
+
+def join_b_group(items: Iterable[Union[WebRequest, BFact]], cfg: "Config", stats: Counter
+                 ) -> Iterator[Union[WebRequest, Patch]]:
+    """Joins 3 and 5 for one "b:<host>|<path>" key, as a sweep over time (JoinBSweep.run).
+    `items` are App Service requests and BFacts in (ts, id) order. App Service requests come
+    out with ref/corr set; matched facts come out as Patches. Memory is the facts and rows
+    inside the window."""
+    return JoinBSweep().run(items, stats)
 
 
 # --------------------------------------------------------------------------- batch reference

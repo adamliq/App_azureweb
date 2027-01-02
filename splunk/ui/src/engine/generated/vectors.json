@@ -5726,6 +5726,4500 @@
    }
   ]
  },
+ "sliced": {
+  "cells": [
+   {
+    "blocks": [
+     [
+      1796432400,
+      1796686200
+     ]
+    ],
+    "cells": [
+     {
+      "dayStart": false,
+      "estRows": 0,
+      "i": 0,
+      "pieces": [
+       [
+        1796432400,
+        1796450400
+       ]
+      ],
+      "s0": 1796432400,
+      "s1": 1796450400,
+      "sub": null
+     },
+     {
+      "dayStart": false,
+      "estRows": 0,
+      "i": 1,
+      "pieces": [
+       [
+        1796450400,
+        1796472000
+       ]
+      ],
+      "s0": 1796450400,
+      "s1": 1796472000,
+      "sub": null
+     },
+     {
+      "dayStart": false,
+      "estRows": 0,
+      "i": 2,
+      "pieces": [
+       [
+        1796472000,
+        1796493600
+       ]
+      ],
+      "s0": 1796472000,
+      "s1": 1796493600,
+      "sub": null
+     },
+     {
+      "dayStart": false,
+      "estRows": 0,
+      "i": 3,
+      "pieces": [
+       [
+        1796493600,
+        1796515200
+       ]
+      ],
+      "s0": 1796493600,
+      "s1": 1796515200,
+      "sub": null
+     },
+     {
+      "dayStart": true,
+      "estRows": 0,
+      "i": 4,
+      "pieces": [
+       [
+        1796515200,
+        1796536800
+       ]
+      ],
+      "s0": 1796515200,
+      "s1": 1796536800,
+      "sub": null
+     },
+     {
+      "dayStart": false,
+      "estRows": 0,
+      "i": 5,
+      "pieces": [
+       [
+        1796536800,
+        1796558400
+       ]
+      ],
+      "s0": 1796536800,
+      "s1": 1796558400,
+      "sub": null
+     },
+     {
+      "dayStart": false,
+      "estRows": 0,
+      "i": 6,
+      "pieces": [
+       [
+        1796558400,
+        1796580000
+       ]
+      ],
+      "s0": 1796558400,
+      "s1": 1796580000,
+      "sub": null
+     },
+     {
+      "dayStart": false,
+      "estRows": 0,
+      "i": 7,
+      "pieces": [
+       [
+        1796580000,
+        1796601600
+       ]
+      ],
+      "s0": 1796580000,
+      "s1": 1796601600,
+      "sub": null
+     },
+     {
+      "dayStart": true,
+      "estRows": 0,
+      "i": 8,
+      "pieces": [
+       [
+        1796601600,
+        1796623200
+       ]
+      ],
+      "s0": 1796601600,
+      "s1": 1796623200,
+      "sub": null
+     },
+     {
+      "dayStart": false,
+      "estRows": 0,
+      "i": 9,
+      "pieces": [
+       [
+        1796623200,
+        1796644800
+       ]
+      ],
+      "s0": 1796623200,
+      "s1": 1796644800,
+      "sub": null
+     },
+     {
+      "dayStart": false,
+      "estRows": 0,
+      "i": 10,
+      "pieces": [
+       [
+        1796644800,
+        1796666400
+       ]
+      ],
+      "s0": 1796644800,
+      "s1": 1796666400,
+      "sub": null
+     },
+     {
+      "dayStart": false,
+      "estRows": 0,
+      "i": 11,
+      "pieces": [
+       [
+        1796666400,
+        1796686200
+       ]
+      ],
+      "s0": 1796666400,
+      "s1": 1796686200,
+      "sub": null
+     }
+    ],
+    "fine": false,
+    "hours": [],
+    "ref": null
+   },
+   {
+    "blocks": [
+     [
+      1796428800,
+      1796436000
+     ],
+     [
+      1796472000,
+      1796479200
+     ],
+     [
+      1796493600,
+      1796500800
+     ]
+    ],
+    "cells": [
+     {
+      "dayStart": true,
+      "estRows": 0,
+      "i": 0,
+      "pieces": [
+       [
+        1796428800,
+        1796436000
+       ]
+      ],
+      "s0": 1796428800,
+      "s1": 1796436000,
+      "sub": null
+     },
+     {
+      "dayStart": false,
+      "estRows": 0,
+      "i": 1,
+      "pieces": [
+       [
+        1796472000,
+        1796479200
+       ]
+      ],
+      "s0": 1796472000,
+      "s1": 1796479200,
+      "sub": null
+     },
+     {
+      "dayStart": false,
+      "estRows": 0,
+      "i": 2,
+      "pieces": [
+       [
+        1796493600,
+        1796500800
+       ]
+      ],
+      "s0": 1796493600,
+      "s1": 1796500800,
+      "sub": null
+     }
+    ],
+    "fine": false,
+    "hours": [],
+    "ref": null
+   },
+   {
+    "blocks": [
+     [
+      1796428800,
+      1796515200
+     ]
+    ],
+    "cells": [
+     {
+      "dayStart": true,
+      "estRows": 0,
+      "i": 0,
+      "pieces": [
+       [
+        1796428800,
+        1796450400
+       ]
+      ],
+      "s0": 1796428800,
+      "s1": 1796450400,
+      "sub": null
+     },
+     {
+      "dayStart": false,
+      "estRows": 910000,
+      "i": 1,
+      "pieces": [
+       [
+        1796450400,
+        1796457600
+       ]
+      ],
+      "s0": 1796450400,
+      "s1": 1796457600,
+      "sub": [
+       7200,
+       3
+      ]
+     },
+     {
+      "dayStart": false,
+      "estRows": 910000,
+      "i": 2,
+      "pieces": [
+       [
+        1796457600,
+        1796464800
+       ]
+      ],
+      "s0": 1796457600,
+      "s1": 1796464800,
+      "sub": [
+       7200,
+       3
+      ]
+     },
+     {
+      "dayStart": false,
+      "estRows": 20000,
+      "i": 3,
+      "pieces": [
+       [
+        1796464800,
+        1796472000
+       ]
+      ],
+      "s0": 1796464800,
+      "s1": 1796472000,
+      "sub": [
+       7200,
+       3
+      ]
+     },
+     {
+      "dayStart": false,
+      "estRows": 0,
+      "i": 4,
+      "pieces": [
+       [
+        1796472000,
+        1796493600
+       ]
+      ],
+      "s0": 1796472000,
+      "s1": 1796493600,
+      "sub": null
+     },
+     {
+      "dayStart": false,
+      "estRows": 0,
+      "i": 5,
+      "pieces": [
+       [
+        1796493600,
+        1796515200
+       ]
+      ],
+      "s0": 1796493600,
+      "s1": 1796515200,
+      "sub": null
+     }
+    ],
+    "fine": false,
+    "hours": [
+     [
+      1796450400,
+      10000
+     ],
+     [
+      1796454000,
+      900000
+     ],
+     [
+      1796457600,
+      900000
+     ],
+     [
+      1796461200,
+      10000
+     ],
+     [
+      1796464800,
+      10000
+     ],
+     [
+      1796468400,
+      10000
+     ]
+    ],
+    "ref": 1500000
+   },
+   {
+    "blocks": [
+     [
+      1796428800,
+      1796515200
+     ]
+    ],
+    "cells": [
+     {
+      "dayStart": true,
+      "estRows": 0,
+      "i": 0,
+      "pieces": [
+       [
+        1796428800,
+        1796450400
+       ]
+      ],
+      "s0": 1796428800,
+      "s1": 1796450400,
+      "sub": null
+     },
+     {
+      "dayStart": false,
+      "estRows": 10000,
+      "i": 1,
+      "pieces": [
+       [
+        1796450400,
+        1796454000
+       ]
+      ],
+      "s0": 1796450400,
+      "s1": 1796454000,
+      "sub": [
+       3600,
+       6
+      ]
+     },
+     {
+      "dayStart": false,
+      "estRows": 900000,
+      "i": 2,
+      "pieces": [
+       [
+        1796454000,
+        1796457600
+       ]
+      ],
+      "s0": 1796454000,
+      "s1": 1796457600,
+      "sub": [
+       3600,
+       6
+      ]
+     },
+     {
+      "dayStart": false,
+      "estRows": 900000,
+      "i": 3,
+      "pieces": [
+       [
+        1796457600,
+        1796461200
+       ]
+      ],
+      "s0": 1796457600,
+      "s1": 1796461200,
+      "sub": [
+       3600,
+       6
+      ]
+     },
+     {
+      "dayStart": false,
+      "estRows": 10000,
+      "i": 4,
+      "pieces": [
+       [
+        1796461200,
+        1796464800
+       ]
+      ],
+      "s0": 1796461200,
+      "s1": 1796464800,
+      "sub": [
+       3600,
+       6
+      ]
+     },
+     {
+      "dayStart": false,
+      "estRows": 10000,
+      "i": 5,
+      "pieces": [
+       [
+        1796464800,
+        1796468400
+       ]
+      ],
+      "s0": 1796464800,
+      "s1": 1796468400,
+      "sub": [
+       3600,
+       6
+      ]
+     },
+     {
+      "dayStart": false,
+      "estRows": 10000,
+      "i": 6,
+      "pieces": [
+       [
+        1796468400,
+        1796472000
+       ]
+      ],
+      "s0": 1796468400,
+      "s1": 1796472000,
+      "sub": [
+       3600,
+       6
+      ]
+     },
+     {
+      "dayStart": false,
+      "estRows": 0,
+      "i": 7,
+      "pieces": [
+       [
+        1796472000,
+        1796493600
+       ]
+      ],
+      "s0": 1796472000,
+      "s1": 1796493600,
+      "sub": null
+     },
+     {
+      "dayStart": false,
+      "estRows": 0,
+      "i": 8,
+      "pieces": [
+       [
+        1796493600,
+        1796515200
+       ]
+      ],
+      "s0": 1796493600,
+      "s1": 1796515200,
+      "sub": null
+     }
+    ],
+    "fine": false,
+    "hours": [
+     [
+      1796450400,
+      10000
+     ],
+     [
+      1796454000,
+      900000
+     ],
+     [
+      1796457600,
+      900000
+     ],
+     [
+      1796461200,
+      10000
+     ],
+     [
+      1796464800,
+      10000
+     ],
+     [
+      1796468400,
+      10000
+     ]
+    ],
+    "ref": 400000
+   },
+   {
+    "blocks": [
+     [
+      1796428800,
+      1796515200
+     ]
+    ],
+    "cells": [
+     {
+      "dayStart": true,
+      "estRows": 0,
+      "i": 0,
+      "pieces": [
+       [
+        1796428800,
+        1796450400
+       ]
+      ],
+      "s0": 1796428800,
+      "s1": 1796450400,
+      "sub": null
+     },
+     {
+      "dayStart": false,
+      "estRows": 2500,
+      "i": 1,
+      "pieces": [
+       [
+        1796450400,
+        1796451300
+       ]
+      ],
+      "s0": 1796450400,
+      "s1": 1796451300,
+      "sub": [
+       900,
+       24
+      ]
+     },
+     {
+      "dayStart": false,
+      "estRows": 2500,
+      "i": 2,
+      "pieces": [
+       [
+        1796451300,
+        1796452200
+       ]
+      ],
+      "s0": 1796451300,
+      "s1": 1796452200,
+      "sub": [
+       900,
+       24
+      ]
+     },
+     {
+      "dayStart": false,
+      "estRows": 2500,
+      "i": 3,
+      "pieces": [
+       [
+        1796452200,
+        1796453100
+       ]
+      ],
+      "s0": 1796452200,
+      "s1": 1796453100,
+      "sub": [
+       900,
+       24
+      ]
+     },
+     {
+      "dayStart": false,
+      "estRows": 2500,
+      "i": 4,
+      "pieces": [
+       [
+        1796453100,
+        1796454000
+       ]
+      ],
+      "s0": 1796453100,
+      "s1": 1796454000,
+      "sub": [
+       900,
+       24
+      ]
+     },
+     {
+      "dayStart": false,
+      "estRows": 225000,
+      "i": 5,
+      "pieces": [
+       [
+        1796454000,
+        1796454900
+       ]
+      ],
+      "s0": 1796454000,
+      "s1": 1796454900,
+      "sub": [
+       900,
+       24
+      ]
+     },
+     {
+      "dayStart": false,
+      "estRows": 225000,
+      "i": 6,
+      "pieces": [
+       [
+        1796454900,
+        1796455800
+       ]
+      ],
+      "s0": 1796454900,
+      "s1": 1796455800,
+      "sub": [
+       900,
+       24
+      ]
+     },
+     {
+      "dayStart": false,
+      "estRows": 225000,
+      "i": 7,
+      "pieces": [
+       [
+        1796455800,
+        1796456700
+       ]
+      ],
+      "s0": 1796455800,
+      "s1": 1796456700,
+      "sub": [
+       900,
+       24
+      ]
+     },
+     {
+      "dayStart": false,
+      "estRows": 225000,
+      "i": 8,
+      "pieces": [
+       [
+        1796456700,
+        1796457600
+       ]
+      ],
+      "s0": 1796456700,
+      "s1": 1796457600,
+      "sub": [
+       900,
+       24
+      ]
+     },
+     {
+      "dayStart": false,
+      "estRows": 225000,
+      "i": 9,
+      "pieces": [
+       [
+        1796457600,
+        1796458500
+       ]
+      ],
+      "s0": 1796457600,
+      "s1": 1796458500,
+      "sub": [
+       900,
+       24
+      ]
+     },
+     {
+      "dayStart": false,
+      "estRows": 225000,
+      "i": 10,
+      "pieces": [
+       [
+        1796458500,
+        1796459400
+       ]
+      ],
+      "s0": 1796458500,
+      "s1": 1796459400,
+      "sub": [
+       900,
+       24
+      ]
+     },
+     {
+      "dayStart": false,
+      "estRows": 225000,
+      "i": 11,
+      "pieces": [
+       [
+        1796459400,
+        1796460300
+       ]
+      ],
+      "s0": 1796459400,
+      "s1": 1796460300,
+      "sub": [
+       900,
+       24
+      ]
+     },
+     {
+      "dayStart": false,
+      "estRows": 225000,
+      "i": 12,
+      "pieces": [
+       [
+        1796460300,
+        1796461200
+       ]
+      ],
+      "s0": 1796460300,
+      "s1": 1796461200,
+      "sub": [
+       900,
+       24
+      ]
+     },
+     {
+      "dayStart": false,
+      "estRows": 2500,
+      "i": 13,
+      "pieces": [
+       [
+        1796461200,
+        1796462100
+       ]
+      ],
+      "s0": 1796461200,
+      "s1": 1796462100,
+      "sub": [
+       900,
+       24
+      ]
+     },
+     {
+      "dayStart": false,
+      "estRows": 2500,
+      "i": 14,
+      "pieces": [
+       [
+        1796462100,
+        1796463000
+       ]
+      ],
+      "s0": 1796462100,
+      "s1": 1796463000,
+      "sub": [
+       900,
+       24
+      ]
+     },
+     {
+      "dayStart": false,
+      "estRows": 2500,
+      "i": 15,
+      "pieces": [
+       [
+        1796463000,
+        1796463900
+       ]
+      ],
+      "s0": 1796463000,
+      "s1": 1796463900,
+      "sub": [
+       900,
+       24
+      ]
+     },
+     {
+      "dayStart": false,
+      "estRows": 2500,
+      "i": 16,
+      "pieces": [
+       [
+        1796463900,
+        1796464800
+       ]
+      ],
+      "s0": 1796463900,
+      "s1": 1796464800,
+      "sub": [
+       900,
+       24
+      ]
+     },
+     {
+      "dayStart": false,
+      "estRows": 2500,
+      "i": 17,
+      "pieces": [
+       [
+        1796464800,
+        1796465700
+       ]
+      ],
+      "s0": 1796464800,
+      "s1": 1796465700,
+      "sub": [
+       900,
+       24
+      ]
+     },
+     {
+      "dayStart": false,
+      "estRows": 2500,
+      "i": 18,
+      "pieces": [
+       [
+        1796465700,
+        1796466600
+       ]
+      ],
+      "s0": 1796465700,
+      "s1": 1796466600,
+      "sub": [
+       900,
+       24
+      ]
+     },
+     {
+      "dayStart": false,
+      "estRows": 2500,
+      "i": 19,
+      "pieces": [
+       [
+        1796466600,
+        1796467500
+       ]
+      ],
+      "s0": 1796466600,
+      "s1": 1796467500,
+      "sub": [
+       900,
+       24
+      ]
+     },
+     {
+      "dayStart": false,
+      "estRows": 2500,
+      "i": 20,
+      "pieces": [
+       [
+        1796467500,
+        1796468400
+       ]
+      ],
+      "s0": 1796467500,
+      "s1": 1796468400,
+      "sub": [
+       900,
+       24
+      ]
+     },
+     {
+      "dayStart": false,
+      "estRows": 2500,
+      "i": 21,
+      "pieces": [
+       [
+        1796468400,
+        1796469300
+       ]
+      ],
+      "s0": 1796468400,
+      "s1": 1796469300,
+      "sub": [
+       900,
+       24
+      ]
+     },
+     {
+      "dayStart": false,
+      "estRows": 2500,
+      "i": 22,
+      "pieces": [
+       [
+        1796469300,
+        1796470200
+       ]
+      ],
+      "s0": 1796469300,
+      "s1": 1796470200,
+      "sub": [
+       900,
+       24
+      ]
+     },
+     {
+      "dayStart": false,
+      "estRows": 2500,
+      "i": 23,
+      "pieces": [
+       [
+        1796470200,
+        1796471100
+       ]
+      ],
+      "s0": 1796470200,
+      "s1": 1796471100,
+      "sub": [
+       900,
+       24
+      ]
+     },
+     {
+      "dayStart": false,
+      "estRows": 2500,
+      "i": 24,
+      "pieces": [
+       [
+        1796471100,
+        1796472000
+       ]
+      ],
+      "s0": 1796471100,
+      "s1": 1796472000,
+      "sub": [
+       900,
+       24
+      ]
+     },
+     {
+      "dayStart": false,
+      "estRows": 0,
+      "i": 25,
+      "pieces": [
+       [
+        1796472000,
+        1796493600
+       ]
+      ],
+      "s0": 1796472000,
+      "s1": 1796493600,
+      "sub": null
+     },
+     {
+      "dayStart": false,
+      "estRows": 0,
+      "i": 26,
+      "pieces": [
+       [
+        1796493600,
+        1796515200
+       ]
+      ],
+      "s0": 1796493600,
+      "s1": 1796515200,
+      "sub": null
+     }
+    ],
+    "fine": true,
+    "hours": [
+     [
+      1796450400,
+      10000
+     ],
+     [
+      1796454000,
+      900000
+     ],
+     [
+      1796457600,
+      900000
+     ],
+     [
+      1796461200,
+      10000
+     ],
+     [
+      1796464800,
+      10000
+     ],
+     [
+      1796468400,
+      10000
+     ]
+    ],
+    "ref": 400000
+   },
+   {
+    "blocks": [
+     [
+      1796450800,
+      1796468800
+     ]
+    ],
+    "cells": [
+     {
+      "dayStart": false,
+      "estRows": 1389,
+      "i": 0,
+      "pieces": [
+       [
+        1796450800,
+        1796451300
+       ]
+      ],
+      "s0": 1796450800,
+      "s1": 1796451300,
+      "sub": [
+       900,
+       24
+      ]
+     },
+     {
+      "dayStart": false,
+      "estRows": 2500,
+      "i": 1,
+      "pieces": [
+       [
+        1796451300,
+        1796452200
+       ]
+      ],
+      "s0": 1796451300,
+      "s1": 1796452200,
+      "sub": [
+       900,
+       24
+      ]
+     },
+     {
+      "dayStart": false,
+      "estRows": 2500,
+      "i": 2,
+      "pieces": [
+       [
+        1796452200,
+        1796453100
+       ]
+      ],
+      "s0": 1796452200,
+      "s1": 1796453100,
+      "sub": [
+       900,
+       24
+      ]
+     },
+     {
+      "dayStart": false,
+      "estRows": 2500,
+      "i": 3,
+      "pieces": [
+       [
+        1796453100,
+        1796454000
+       ]
+      ],
+      "s0": 1796453100,
+      "s1": 1796454000,
+      "sub": [
+       900,
+       24
+      ]
+     },
+     {
+      "dayStart": false,
+      "estRows": 225000,
+      "i": 4,
+      "pieces": [
+       [
+        1796454000,
+        1796454900
+       ]
+      ],
+      "s0": 1796454000,
+      "s1": 1796454900,
+      "sub": [
+       900,
+       24
+      ]
+     },
+     {
+      "dayStart": false,
+      "estRows": 225000,
+      "i": 5,
+      "pieces": [
+       [
+        1796454900,
+        1796455800
+       ]
+      ],
+      "s0": 1796454900,
+      "s1": 1796455800,
+      "sub": [
+       900,
+       24
+      ]
+     },
+     {
+      "dayStart": false,
+      "estRows": 225000,
+      "i": 6,
+      "pieces": [
+       [
+        1796455800,
+        1796456700
+       ]
+      ],
+      "s0": 1796455800,
+      "s1": 1796456700,
+      "sub": [
+       900,
+       24
+      ]
+     },
+     {
+      "dayStart": false,
+      "estRows": 225000,
+      "i": 7,
+      "pieces": [
+       [
+        1796456700,
+        1796457600
+       ]
+      ],
+      "s0": 1796456700,
+      "s1": 1796457600,
+      "sub": [
+       900,
+       24
+      ]
+     },
+     {
+      "dayStart": false,
+      "estRows": 225000,
+      "i": 8,
+      "pieces": [
+       [
+        1796457600,
+        1796458500
+       ]
+      ],
+      "s0": 1796457600,
+      "s1": 1796458500,
+      "sub": [
+       900,
+       24
+      ]
+     },
+     {
+      "dayStart": false,
+      "estRows": 225000,
+      "i": 9,
+      "pieces": [
+       [
+        1796458500,
+        1796459400
+       ]
+      ],
+      "s0": 1796458500,
+      "s1": 1796459400,
+      "sub": [
+       900,
+       24
+      ]
+     },
+     {
+      "dayStart": false,
+      "estRows": 225000,
+      "i": 10,
+      "pieces": [
+       [
+        1796459400,
+        1796460300
+       ]
+      ],
+      "s0": 1796459400,
+      "s1": 1796460300,
+      "sub": [
+       900,
+       24
+      ]
+     },
+     {
+      "dayStart": false,
+      "estRows": 225000,
+      "i": 11,
+      "pieces": [
+       [
+        1796460300,
+        1796461200
+       ]
+      ],
+      "s0": 1796460300,
+      "s1": 1796461200,
+      "sub": [
+       900,
+       24
+      ]
+     },
+     {
+      "dayStart": false,
+      "estRows": 2500,
+      "i": 12,
+      "pieces": [
+       [
+        1796461200,
+        1796462100
+       ]
+      ],
+      "s0": 1796461200,
+      "s1": 1796462100,
+      "sub": [
+       900,
+       24
+      ]
+     },
+     {
+      "dayStart": false,
+      "estRows": 2500,
+      "i": 13,
+      "pieces": [
+       [
+        1796462100,
+        1796463000
+       ]
+      ],
+      "s0": 1796462100,
+      "s1": 1796463000,
+      "sub": [
+       900,
+       24
+      ]
+     },
+     {
+      "dayStart": false,
+      "estRows": 2500,
+      "i": 14,
+      "pieces": [
+       [
+        1796463000,
+        1796463900
+       ]
+      ],
+      "s0": 1796463000,
+      "s1": 1796463900,
+      "sub": [
+       900,
+       24
+      ]
+     },
+     {
+      "dayStart": false,
+      "estRows": 2500,
+      "i": 15,
+      "pieces": [
+       [
+        1796463900,
+        1796464800
+       ]
+      ],
+      "s0": 1796463900,
+      "s1": 1796464800,
+      "sub": [
+       900,
+       24
+      ]
+     },
+     {
+      "dayStart": false,
+      "estRows": 2500,
+      "i": 16,
+      "pieces": [
+       [
+        1796464800,
+        1796465700
+       ]
+      ],
+      "s0": 1796464800,
+      "s1": 1796465700,
+      "sub": [
+       900,
+       24
+      ]
+     },
+     {
+      "dayStart": false,
+      "estRows": 2500,
+      "i": 17,
+      "pieces": [
+       [
+        1796465700,
+        1796466600
+       ]
+      ],
+      "s0": 1796465700,
+      "s1": 1796466600,
+      "sub": [
+       900,
+       24
+      ]
+     },
+     {
+      "dayStart": false,
+      "estRows": 2500,
+      "i": 18,
+      "pieces": [
+       [
+        1796466600,
+        1796467500
+       ]
+      ],
+      "s0": 1796466600,
+      "s1": 1796467500,
+      "sub": [
+       900,
+       24
+      ]
+     },
+     {
+      "dayStart": false,
+      "estRows": 2500,
+      "i": 19,
+      "pieces": [
+       [
+        1796467500,
+        1796468400
+       ]
+      ],
+      "s0": 1796467500,
+      "s1": 1796468400,
+      "sub": [
+       900,
+       24
+      ]
+     },
+     {
+      "dayStart": false,
+      "estRows": 1111,
+      "i": 20,
+      "pieces": [
+       [
+        1796468400,
+        1796468800
+       ]
+      ],
+      "s0": 1796468400,
+      "s1": 1796468800,
+      "sub": [
+       900,
+       24
+      ]
+     }
+    ],
+    "fine": true,
+    "hours": [
+     [
+      1796450400,
+      10000
+     ],
+     [
+      1796454000,
+      900000
+     ],
+     [
+      1796457600,
+      900000
+     ],
+     [
+      1796461200,
+      10000
+     ],
+     [
+      1796464800,
+      10000
+     ],
+     [
+      1796468400,
+      10000
+     ]
+    ],
+    "ref": 100000
+   }
+  ],
+  "h64": [
+   [
+    "",
+    "cbf29ce484222325"
+   ],
+   [
+    "a",
+    "af63dc4c8601ec8c"
+   ],
+   [
+    "foobar",
+    "85944171f73967e8"
+   ],
+   [
+    "t:afd|0AbCdEf",
+    "096b47f3b04d5eef"
+   ],
+   [
+    "b:api.example.com|/v1/orders",
+    "6e6d312a4bdea394"
+   ],
+   [
+    "w:\u00e9\ud83d\ude00",
+    "64c49cb6a7005ac9"
+   ],
+   [
+    "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk",
+    "1f2d4d02dcfcfcf1"
+   ]
+  ],
+  "join_carry_s": [
+   [
+    0,
+    600
+   ],
+   [
+    300,
+    600
+   ],
+   [
+    540,
+    600
+   ],
+   [
+    900,
+    960
+   ],
+   [
+    1200.5,
+    1260
+   ]
+  ],
+  "partial_key": [
+   {
+    "J": 900,
+    "cell": {
+     "s0": 1796428800,
+     "s1": 1796450400
+    },
+    "cfg": {
+     "afd_backend": [
+      "147.243.0.0/16"
+     ],
+     "agent_uas": [
+      "artex",
+      "norma/",
+      "antifox"
+     ],
+     "agentic_routes": 100,
+     "agentic_static_max": 0.05,
+     "agentic_think_s": 1.0,
+     "agentic_window": 300.0,
+     "agw_subnets": [],
+     "ai_reaction_mode": "raise",
+     "allow_cidrs": [],
+     "apim_behind_afd": false,
+     "apim_vips": [],
+     "archetype_batch": 4096,
+     "archetype_init": 20000,
+     "archetype_iters": 100,
+     "archetype_k": 48,
+     "archetype_merge_sim": 0.95,
+     "archetype_min_sim": 0.5,
+     "archetype_sample": 200000,
+     "aspnet_min_routes": 3,
+     "assets_enabled": true,
+     "backend_error_min": 3,
+     "backend_error_ratio": 0.3,
+     "beacon_cv": 0.1,
+     "beacon_min": 6,
+     "beacon_min_iv": 5.0,
+     "burst_gap": 1.0,
+     "burst_min": 5,
+     "burst_window": 10.0,
+     "cache_bust_min": 50,
+     "cache_bust_qkey_ratio": 0.5,
+     "cache_bust_ratio": 0.9,
+     "campaign_day_detail": 14,
+     "campaign_ips": 256,
+     "campaign_max": 50000,
+     "campaign_max_sessions": 1000000,
+     "campaign_min_keys": 2,
+     "campaign_min_score": 0.6,
+     "campaign_ttl_days": 90.0,
+     "categories": [
+      "afd",
+      "waf",
+      "apim",
+      "app",
+      "agw",
+      "agwf"
+     ],
+     "cisa_authorized": [],
+     "cisa_rules": [
+      "c261455"
+     ],
+     "cisa_suppress": [],
+     "cluster_max_candidates": 200000,
+     "cluster_max_nn": 0.98,
+     "cluster_min_entities": 3,
+     "cluster_require_signals": true,
+     "cluster_threshold": 0.97,
+     "conc_cap": 64,
+     "crawl_routes": 20,
+     "crawl_window_routes": 100,
+     "cv_human": 1.0,
+     "cv_machine": 0.3,
+     "cv_min_gaps": 10,
+     "dedup_bucket": 60.0,
+     "dedup_bucket_cap": 2000000,
+     "dedup_horizon": 1800.0,
+     "device_map": {},
+     "distributed_max_targets": 3,
+     "distributed_networks": 6,
+     "distributed_window": 86400.0,
+     "drift_min_sessions": 20,
+     "drift_z": 4.0,
+     "edge_cap": 2048,
+     "emerging_link": 0.9,
+     "emerging_max_base_days": 1,
+     "emerging_min_entities": 5,
+     "emerging_residual_max": 200000,
+     "emerging_weak_sim": 0.6,
+     "entity_mode": "ip",
+     "enum_404_ratio": 0.5,
+     "enum_404_routes": 15,
+     "enum_min_requests": 20,
+     "exec_min_req": 10,
+     "extra_categories": [
+      "mde_proc",
+      "kv",
+      "aad_audit",
+      "aad_signin",
+      "graph",
+      "aks_audit",
+      "dns"
+     ],
+     "extras_hash_names": false,
+     "extras_max_events": 100000,
+     "failure_burst": 10,
+     "failure_window": 60.0,
+     "flag_campaigns": true,
+     "flood_429_ratio": 0.3,
+     "flood_min_requests": 50,
+     "flood_requests": 200,
+     "fronted_min_requests": 50,
+     "fronted_share": 0.95,
+     "fronted_sites": [],
+     "good_bot_cidrs": [
+      "66.249.64.0/19",
+      "157.55.39.0/24",
+      "207.46.13.0/24",
+      "40.77.167.0/24",
+      "2001:4860:4801::/48"
+     ],
+     "graph_burst_ops": 50,
+     "hifi_in_report": false,
+     "hifi_min_families": 2,
+     "hifi_web_min_signals": 2,
+     "host_sweep_hosts": 5,
+     "hset_rare_max_entities": 2,
+     "hset_rare_min_pop": 20,
+     "hset_rare_share": 0.01,
+     "id_enum_ids": 25,
+     "idle_gap": 1800.0,
+     "idle_s": 300.0,
+     "join_buffer_max": 1000000,
+     "join_ttl": 900.0,
+     "key_guess_min": 5,
+     "key_ip_churn": 6,
+     "killchain_lead": 600.0,
+     "killchain_min_stages": 4,
+     "killchain_slack": 600.0,
+     "killchain_window": 10800.0,
+     "kinds": "all",
+     "known_scanners": [],
+     "kv_burst": 20,
+     "kv_distinct": 10,
+     "kv_window": 300.0,
+     "large_response_bytes": 50000000,
+     "large_response_factor": 10.0,
+     "large_upload_bytes": 20000000,
+     "lateness": 600.0,
+     "login_routes": [],
+     "marks_enabled": true,
+     "marks_extra_max": 20000,
+     "marks_ids_max": 64,
+     "marks_report_max": 500,
+     "max_open_sessions": 2000000,
+     "max_segments": 16,
+     "max_session": 14400.0,
+     "min_events": 1,
+     "min_events_ip": 3,
+     "min_history": 3,
+     "mmdb_asn": "",
+     "mmdb_city": "",
+     "motif_capacity": 65536,
+     "motif_common_share": 0.01,
+     "motif_n": 3,
+     "motif_rare_max": 2,
+     "motif_session_cap": 32,
+     "motif_shared_entities": 5,
+     "motif_top_k": 8,
+     "mutation_min_routes": 2,
+     "mutation_retries": 3,
+     "mutation_variants": 4,
+     "net_prefix_v4": 24,
+     "net_prefix_v6": 64,
+     "net_view": true,
+     "outlier_threshold": 0.9,
+     "pattern_file": "",
+     "pattern_flag_score": 0.8,
+     "pattern_min_score": 0.5,
+     "pattern_top_k": 3,
+     "patterns": "library,motifs,archetypes,campaigns,extras",
+     "pause_s": 30.0,
+     "period_max_jitter": 0.15,
+     "period_min_share": 0.6,
+     "pop_min_entities": 3,
+     "popular_route_entities": 5,
+     "popularity_cap": 64,
+     "popularity_keys": 1000000,
+     "proc_velocity": 10,
+     "proc_window": 300.0,
+     "profile_max_entities": 5000000,
+     "profile_set_cap": 512,
+     "profile_ttl_days": 30.0,
+     "proto_min_members": 20,
+     "pv_distinct_lo": 0.2,
+     "pv_distinct_min": 0.5,
+     "pv_focus_share": 0.6,
+     "pv_h_hi": 5.0,
+     "pv_h_lo": 2.0,
+     "pv_min_n": 8,
+     "pv_random_bits": 5,
+     "pv_random_cv": 0.15,
+     "pv_random_share": 0.7,
+     "pv_react_min": 4,
+     "pv_struct_share": 0.6,
+     "pv_sweep_share": 0.5,
+     "pv_template_top": 0.6,
+     "rare_max_entities": 1,
+     "rare_route_min_requests": 3,
+     "rate_deque_cap": 4096,
+     "rca_dep_min": 0.3,
+     "rca_min": 5,
+     "react_apim_validation": [
+      "validate-parameters",
+      "validate-content",
+      "validate-headers"
+     ],
+     "react_backoff_hi": 2.4,
+     "react_backoff_lo": 1.6,
+     "react_contrast": 2.0,
+     "react_cv_max": 0.9,
+     "react_cv_min": 0.15,
+     "react_fast_gap": 0.3,
+     "react_follow_min": 2,
+     "react_follow_new_max": 3,
+     "react_follow_share": 0.3,
+     "react_follow_window_s": 120.0,
+     "react_lat_ambig_s": 0.5,
+     "react_llm_max_s": 10.0,
+     "react_llm_share": 0.6,
+     "react_min_n": 6,
+     "react_mining_min": 10,
+     "react_ok_fast_share": 0.5,
+     "react_ok_min": 5,
+     "react_rephrase_min": 4,
+     "react_rephrase_share": 0.4,
+     "react_rephrase_window_s": 120.0,
+     "react_script_s": 1.0,
+     "react_slow_delta": 0.5,
+     "react_slow_share": 0.2,
+     "recover_k": 5,
+     "report_max_anomalies": 20000,
+     "resume_gap": 86400.0,
+     "rotate_s": 300.0,
+     "route_motif_n": 2,
+     "seed": 7,
+     "segment_rows": 262144,
+     "sensitive_probe_routes": 3,
+     "sensitive_routes": [],
+     "shared_subscriptions": [
+      "unlimited",
+      "master"
+     ],
+     "signin_fail_burst": 20,
+     "signin_window": 300.0,
+     "site_identities": {},
+     "stable_max_networks": 8,
+     "stage_slack": 60.0,
+     "stage_window": 3600.0,
+     "stop_df": 0.5,
+     "stop_min_sessions": 200,
+     "stuffing_fail_ratio": 0.7,
+     "stuffing_min": 10,
+     "stuffing_small_body": 2048,
+     "thr_conc": 4,
+     "thr_disc": 20,
+     "thr_r60": 120,
+     "threat_ips": [],
+     "tilde_min": 5,
+     "trusted_proxies": [],
+     "tune_max_queries": 5000,
+     "ua_kmv_k": 128,
+     "ua_rot_med_max": 3,
+     "ua_rot_min_distinct": 5,
+     "ua_rot_min_req": 10,
+     "ua_rot_min_window": 4,
+     "ua_rot_switch_share": 0.3,
+     "ua_spike_hist": 24,
+     "ua_spike_min": 50,
+     "ua_spike_min_hist": 6,
+     "ua_spike_ratio": 4.0,
+     "ua_window_s": 300.0,
+     "upload_ratio": 10.0,
+     "vanished_min_days": 5,
+     "vanished_min_sessions": 20,
+     "volume_factor": 5.0,
+     "volume_min": 200,
+     "waf_family_rules": 5,
+     "waf_success_window": 3600.0,
+     "warmup_days": 2.0,
+     "web_server_procs": [
+      "w3wp.exe",
+      "node",
+      "node.exe",
+      "java",
+      "java.exe",
+      "python",
+      "python.exe",
+      "python3",
+      "dotnet",
+      "dotnet.exe",
+      "php-cgi.exe",
+      "httpd",
+      "tomcat*"
+     ],
+     "window": 0.0,
+     "worker_excl_extra": [],
+     "worker_first_within_s": 86400.0,
+     "worker_lifetime_s": 86400.0,
+     "worker_multi_host_s": 600.0,
+     "worker_near": 50,
+     "worker_ns_max_ids": 200,
+     "worker_ns_min_ips": 5,
+     "worker_show_min": 2,
+     "worker_strong_min": 2,
+     "xff_rotate": 3
+    },
+    "join_shards": 64,
+    "key": "c1-4f64af5f771409ab60093394d6c10e08cc7d08f5",
+    "pad": 0,
+    "partitions": 64,
+    "src": {}
+   },
+   {
+    "J": 900,
+    "cell": {
+     "s0": 1796432400,
+     "s1": 1796450400
+    },
+    "cfg": {
+     "afd_backend": [
+      "147.243.0.0/16"
+     ],
+     "agent_uas": [
+      "artex",
+      "norma/",
+      "antifox"
+     ],
+     "agentic_routes": 100,
+     "agentic_static_max": 0.05,
+     "agentic_think_s": 1.0,
+     "agentic_window": 300.0,
+     "agw_subnets": [],
+     "ai_reaction_mode": "raise",
+     "allow_cidrs": [],
+     "apim_behind_afd": false,
+     "apim_vips": [],
+     "archetype_batch": 4096,
+     "archetype_init": 20000,
+     "archetype_iters": 100,
+     "archetype_k": 48,
+     "archetype_merge_sim": 0.95,
+     "archetype_min_sim": 0.5,
+     "archetype_sample": 200000,
+     "aspnet_min_routes": 3,
+     "assets_enabled": true,
+     "backend_error_min": 3,
+     "backend_error_ratio": 0.3,
+     "beacon_cv": 0.1,
+     "beacon_min": 6,
+     "beacon_min_iv": 5.0,
+     "burst_gap": 1.0,
+     "burst_min": 5,
+     "burst_window": 10.0,
+     "cache_bust_min": 50,
+     "cache_bust_qkey_ratio": 0.5,
+     "cache_bust_ratio": 0.9,
+     "campaign_day_detail": 14,
+     "campaign_ips": 256,
+     "campaign_max": 50000,
+     "campaign_max_sessions": 1000000,
+     "campaign_min_keys": 2,
+     "campaign_min_score": 0.6,
+     "campaign_ttl_days": 90.0,
+     "categories": [
+      "afd",
+      "waf",
+      "apim",
+      "app",
+      "agw",
+      "agwf"
+     ],
+     "cisa_authorized": [],
+     "cisa_rules": [
+      "c261455"
+     ],
+     "cisa_suppress": [],
+     "cluster_max_candidates": 200000,
+     "cluster_max_nn": 0.98,
+     "cluster_min_entities": 3,
+     "cluster_require_signals": true,
+     "cluster_threshold": 0.97,
+     "conc_cap": 64,
+     "crawl_routes": 20,
+     "crawl_window_routes": 100,
+     "cv_human": 1.0,
+     "cv_machine": 0.3,
+     "cv_min_gaps": 10,
+     "dedup_bucket": 60.0,
+     "dedup_bucket_cap": 2000000,
+     "dedup_horizon": 1800.0,
+     "device_map": {},
+     "distributed_max_targets": 3,
+     "distributed_networks": 6,
+     "distributed_window": 86400.0,
+     "drift_min_sessions": 20,
+     "drift_z": 4.0,
+     "edge_cap": 2048,
+     "emerging_link": 0.9,
+     "emerging_max_base_days": 1,
+     "emerging_min_entities": 5,
+     "emerging_residual_max": 200000,
+     "emerging_weak_sim": 0.6,
+     "entity_mode": "ip",
+     "enum_404_ratio": 0.5,
+     "enum_404_routes": 15,
+     "enum_min_requests": 20,
+     "exec_min_req": 10,
+     "extra_categories": [
+      "mde_proc",
+      "kv",
+      "aad_audit",
+      "aad_signin",
+      "graph",
+      "aks_audit",
+      "dns"
+     ],
+     "extras_hash_names": false,
+     "extras_max_events": 100000,
+     "failure_burst": 10,
+     "failure_window": 60.0,
+     "flag_campaigns": true,
+     "flood_429_ratio": 0.3,
+     "flood_min_requests": 50,
+     "flood_requests": 200,
+     "fronted_min_requests": 50,
+     "fronted_share": 0.95,
+     "fronted_sites": [],
+     "good_bot_cidrs": [
+      "66.249.64.0/19",
+      "157.55.39.0/24",
+      "207.46.13.0/24",
+      "40.77.167.0/24",
+      "2001:4860:4801::/48"
+     ],
+     "graph_burst_ops": 50,
+     "hifi_in_report": false,
+     "hifi_min_families": 2,
+     "hifi_web_min_signals": 2,
+     "host_sweep_hosts": 5,
+     "hset_rare_max_entities": 2,
+     "hset_rare_min_pop": 20,
+     "hset_rare_share": 0.01,
+     "id_enum_ids": 25,
+     "idle_gap": 1800.0,
+     "idle_s": 300.0,
+     "join_buffer_max": 1000000,
+     "join_ttl": 900.0,
+     "key_guess_min": 5,
+     "key_ip_churn": 6,
+     "killchain_lead": 600.0,
+     "killchain_min_stages": 4,
+     "killchain_slack": 600.0,
+     "killchain_window": 10800.0,
+     "kinds": "all",
+     "known_scanners": [],
+     "kv_burst": 20,
+     "kv_distinct": 10,
+     "kv_window": 300.0,
+     "large_response_bytes": 50000000,
+     "large_response_factor": 10.0,
+     "large_upload_bytes": 20000000,
+     "lateness": 600.0,
+     "login_routes": [],
+     "marks_enabled": true,
+     "marks_extra_max": 20000,
+     "marks_ids_max": 64,
+     "marks_report_max": 500,
+     "max_open_sessions": 2000000,
+     "max_segments": 16,
+     "max_session": 14400.0,
+     "min_events": 1,
+     "min_events_ip": 3,
+     "min_history": 3,
+     "mmdb_asn": "",
+     "mmdb_city": "",
+     "motif_capacity": 65536,
+     "motif_common_share": 0.01,
+     "motif_n": 3,
+     "motif_rare_max": 2,
+     "motif_session_cap": 32,
+     "motif_shared_entities": 5,
+     "motif_top_k": 8,
+     "mutation_min_routes": 2,
+     "mutation_retries": 3,
+     "mutation_variants": 4,
+     "net_prefix_v4": 24,
+     "net_prefix_v6": 64,
+     "net_view": true,
+     "outlier_threshold": 0.9,
+     "pattern_file": "",
+     "pattern_flag_score": 0.8,
+     "pattern_min_score": 0.5,
+     "pattern_top_k": 3,
+     "patterns": "library,motifs,archetypes,campaigns,extras",
+     "pause_s": 30.0,
+     "period_max_jitter": 0.15,
+     "period_min_share": 0.6,
+     "pop_min_entities": 3,
+     "popular_route_entities": 5,
+     "popularity_cap": 64,
+     "popularity_keys": 1000000,
+     "proc_velocity": 10,
+     "proc_window": 300.0,
+     "profile_max_entities": 5000000,
+     "profile_set_cap": 512,
+     "profile_ttl_days": 30.0,
+     "proto_min_members": 20,
+     "pv_distinct_lo": 0.2,
+     "pv_distinct_min": 0.5,
+     "pv_focus_share": 0.6,
+     "pv_h_hi": 5.0,
+     "pv_h_lo": 2.0,
+     "pv_min_n": 8,
+     "pv_random_bits": 5,
+     "pv_random_cv": 0.15,
+     "pv_random_share": 0.7,
+     "pv_react_min": 4,
+     "pv_struct_share": 0.6,
+     "pv_sweep_share": 0.5,
+     "pv_template_top": 0.6,
+     "rare_max_entities": 1,
+     "rare_route_min_requests": 3,
+     "rate_deque_cap": 4096,
+     "rca_dep_min": 0.3,
+     "rca_min": 5,
+     "react_apim_validation": [
+      "validate-parameters",
+      "validate-content",
+      "validate-headers"
+     ],
+     "react_backoff_hi": 2.4,
+     "react_backoff_lo": 1.6,
+     "react_contrast": 2.0,
+     "react_cv_max": 0.9,
+     "react_cv_min": 0.15,
+     "react_fast_gap": 0.3,
+     "react_follow_min": 2,
+     "react_follow_new_max": 3,
+     "react_follow_share": 0.3,
+     "react_follow_window_s": 120.0,
+     "react_lat_ambig_s": 0.5,
+     "react_llm_max_s": 10.0,
+     "react_llm_share": 0.6,
+     "react_min_n": 6,
+     "react_mining_min": 10,
+     "react_ok_fast_share": 0.5,
+     "react_ok_min": 5,
+     "react_rephrase_min": 4,
+     "react_rephrase_share": 0.4,
+     "react_rephrase_window_s": 120.0,
+     "react_script_s": 1.0,
+     "react_slow_delta": 0.5,
+     "react_slow_share": 0.2,
+     "recover_k": 5,
+     "report_max_anomalies": 20000,
+     "resume_gap": 86400.0,
+     "rotate_s": 300.0,
+     "route_motif_n": 2,
+     "seed": 7,
+     "segment_rows": 262144,
+     "sensitive_probe_routes": 3,
+     "sensitive_routes": [],
+     "shared_subscriptions": [
+      "unlimited",
+      "master"
+     ],
+     "signin_fail_burst": 20,
+     "signin_window": 300.0,
+     "site_identities": {},
+     "stable_max_networks": 8,
+     "stage_slack": 60.0,
+     "stage_window": 3600.0,
+     "stop_df": 0.5,
+     "stop_min_sessions": 200,
+     "stuffing_fail_ratio": 0.7,
+     "stuffing_min": 10,
+     "stuffing_small_body": 2048,
+     "thr_conc": 4,
+     "thr_disc": 20,
+     "thr_r60": 120,
+     "threat_ips": [],
+     "tilde_min": 5,
+     "trusted_proxies": [],
+     "tune_max_queries": 5000,
+     "ua_kmv_k": 128,
+     "ua_rot_med_max": 3,
+     "ua_rot_min_distinct": 5,
+     "ua_rot_min_req": 10,
+     "ua_rot_min_window": 4,
+     "ua_rot_switch_share": 0.3,
+     "ua_spike_hist": 24,
+     "ua_spike_min": 50,
+     "ua_spike_min_hist": 6,
+     "ua_spike_ratio": 4.0,
+     "ua_window_s": 300.0,
+     "upload_ratio": 10.0,
+     "vanished_min_days": 5,
+     "vanished_min_sessions": 20,
+     "volume_factor": 5.0,
+     "volume_min": 200,
+     "waf_family_rules": 5,
+     "waf_success_window": 3600.0,
+     "warmup_days": 2.0,
+     "web_server_procs": [
+      "w3wp.exe",
+      "node",
+      "node.exe",
+      "java",
+      "java.exe",
+      "python",
+      "python.exe",
+      "python3",
+      "dotnet",
+      "dotnet.exe",
+      "php-cgi.exe",
+      "httpd",
+      "tomcat*"
+     ],
+     "window": 0.0,
+     "worker_excl_extra": [],
+     "worker_first_within_s": 86400.0,
+     "worker_lifetime_s": 86400.0,
+     "worker_multi_host_s": 600.0,
+     "worker_near": 50,
+     "worker_ns_max_ids": 200,
+     "worker_ns_min_ips": 5,
+     "worker_show_min": 2,
+     "worker_strong_min": 2,
+     "xff_rotate": 3
+    },
+    "join_shards": 64,
+    "key": "c1-d279c6554b80bf080465345d2a8e7ba480fdb32e",
+    "pad": 0,
+    "partitions": 64,
+    "src": {}
+   },
+   {
+    "J": 900,
+    "cell": {
+     "pieces": [
+      [
+       1796428800,
+       1796436000
+      ],
+      [
+       1796443200,
+       1796450400
+      ]
+     ],
+     "s0": 1796428800,
+     "s1": 1796450400
+    },
+    "cfg": {
+     "afd_backend": [
+      "147.243.0.0/16"
+     ],
+     "agent_uas": [
+      "artex",
+      "norma/",
+      "antifox"
+     ],
+     "agentic_routes": 100,
+     "agentic_static_max": 0.05,
+     "agentic_think_s": 1.0,
+     "agentic_window": 300.0,
+     "agw_subnets": [],
+     "ai_reaction_mode": "raise",
+     "allow_cidrs": [],
+     "apim_behind_afd": false,
+     "apim_vips": [],
+     "archetype_batch": 4096,
+     "archetype_init": 20000,
+     "archetype_iters": 100,
+     "archetype_k": 48,
+     "archetype_merge_sim": 0.95,
+     "archetype_min_sim": 0.5,
+     "archetype_sample": 200000,
+     "aspnet_min_routes": 3,
+     "assets_enabled": true,
+     "backend_error_min": 3,
+     "backend_error_ratio": 0.3,
+     "beacon_cv": 0.1,
+     "beacon_min": 6,
+     "beacon_min_iv": 5.0,
+     "burst_gap": 1.0,
+     "burst_min": 5,
+     "burst_window": 10.0,
+     "cache_bust_min": 50,
+     "cache_bust_qkey_ratio": 0.5,
+     "cache_bust_ratio": 0.9,
+     "campaign_day_detail": 14,
+     "campaign_ips": 256,
+     "campaign_max": 50000,
+     "campaign_max_sessions": 1000000,
+     "campaign_min_keys": 2,
+     "campaign_min_score": 0.6,
+     "campaign_ttl_days": 90.0,
+     "categories": [
+      "afd",
+      "waf",
+      "apim",
+      "app",
+      "agw",
+      "agwf"
+     ],
+     "cisa_authorized": [],
+     "cisa_rules": [
+      "c261455"
+     ],
+     "cisa_suppress": [],
+     "cluster_max_candidates": 200000,
+     "cluster_max_nn": 0.98,
+     "cluster_min_entities": 3,
+     "cluster_require_signals": true,
+     "cluster_threshold": 0.97,
+     "conc_cap": 64,
+     "crawl_routes": 20,
+     "crawl_window_routes": 100,
+     "cv_human": 1.0,
+     "cv_machine": 0.3,
+     "cv_min_gaps": 10,
+     "dedup_bucket": 60.0,
+     "dedup_bucket_cap": 2000000,
+     "dedup_horizon": 1800.0,
+     "device_map": {},
+     "distributed_max_targets": 3,
+     "distributed_networks": 6,
+     "distributed_window": 86400.0,
+     "drift_min_sessions": 20,
+     "drift_z": 4.0,
+     "edge_cap": 2048,
+     "emerging_link": 0.9,
+     "emerging_max_base_days": 1,
+     "emerging_min_entities": 5,
+     "emerging_residual_max": 200000,
+     "emerging_weak_sim": 0.6,
+     "entity_mode": "ip",
+     "enum_404_ratio": 0.5,
+     "enum_404_routes": 15,
+     "enum_min_requests": 20,
+     "exec_min_req": 10,
+     "extra_categories": [
+      "mde_proc",
+      "kv",
+      "aad_audit",
+      "aad_signin",
+      "graph",
+      "aks_audit",
+      "dns"
+     ],
+     "extras_hash_names": false,
+     "extras_max_events": 100000,
+     "failure_burst": 10,
+     "failure_window": 60.0,
+     "flag_campaigns": true,
+     "flood_429_ratio": 0.3,
+     "flood_min_requests": 50,
+     "flood_requests": 200,
+     "fronted_min_requests": 50,
+     "fronted_share": 0.95,
+     "fronted_sites": [],
+     "good_bot_cidrs": [
+      "66.249.64.0/19",
+      "157.55.39.0/24",
+      "207.46.13.0/24",
+      "40.77.167.0/24",
+      "2001:4860:4801::/48"
+     ],
+     "graph_burst_ops": 50,
+     "hifi_in_report": false,
+     "hifi_min_families": 2,
+     "hifi_web_min_signals": 2,
+     "host_sweep_hosts": 5,
+     "hset_rare_max_entities": 2,
+     "hset_rare_min_pop": 20,
+     "hset_rare_share": 0.01,
+     "id_enum_ids": 25,
+     "idle_gap": 1800.0,
+     "idle_s": 300.0,
+     "join_buffer_max": 1000000,
+     "join_ttl": 900.0,
+     "key_guess_min": 5,
+     "key_ip_churn": 6,
+     "killchain_lead": 600.0,
+     "killchain_min_stages": 4,
+     "killchain_slack": 600.0,
+     "killchain_window": 10800.0,
+     "kinds": "all",
+     "known_scanners": [],
+     "kv_burst": 20,
+     "kv_distinct": 10,
+     "kv_window": 300.0,
+     "large_response_bytes": 50000000,
+     "large_response_factor": 10.0,
+     "large_upload_bytes": 20000000,
+     "lateness": 600.0,
+     "login_routes": [],
+     "marks_enabled": true,
+     "marks_extra_max": 20000,
+     "marks_ids_max": 64,
+     "marks_report_max": 500,
+     "max_open_sessions": 2000000,
+     "max_segments": 16,
+     "max_session": 14400.0,
+     "min_events": 1,
+     "min_events_ip": 3,
+     "min_history": 3,
+     "mmdb_asn": "",
+     "mmdb_city": "",
+     "motif_capacity": 65536,
+     "motif_common_share": 0.01,
+     "motif_n": 3,
+     "motif_rare_max": 2,
+     "motif_session_cap": 32,
+     "motif_shared_entities": 5,
+     "motif_top_k": 8,
+     "mutation_min_routes": 2,
+     "mutation_retries": 3,
+     "mutation_variants": 4,
+     "net_prefix_v4": 24,
+     "net_prefix_v6": 64,
+     "net_view": true,
+     "outlier_threshold": 0.9,
+     "pattern_file": "",
+     "pattern_flag_score": 0.8,
+     "pattern_min_score": 0.5,
+     "pattern_top_k": 3,
+     "patterns": "library,motifs,archetypes,campaigns,extras",
+     "pause_s": 30.0,
+     "period_max_jitter": 0.15,
+     "period_min_share": 0.6,
+     "pop_min_entities": 3,
+     "popular_route_entities": 5,
+     "popularity_cap": 64,
+     "popularity_keys": 1000000,
+     "proc_velocity": 10,
+     "proc_window": 300.0,
+     "profile_max_entities": 5000000,
+     "profile_set_cap": 512,
+     "profile_ttl_days": 30.0,
+     "proto_min_members": 20,
+     "pv_distinct_lo": 0.2,
+     "pv_distinct_min": 0.5,
+     "pv_focus_share": 0.6,
+     "pv_h_hi": 5.0,
+     "pv_h_lo": 2.0,
+     "pv_min_n": 8,
+     "pv_random_bits": 5,
+     "pv_random_cv": 0.15,
+     "pv_random_share": 0.7,
+     "pv_react_min": 4,
+     "pv_struct_share": 0.6,
+     "pv_sweep_share": 0.5,
+     "pv_template_top": 0.6,
+     "rare_max_entities": 1,
+     "rare_route_min_requests": 3,
+     "rate_deque_cap": 4096,
+     "rca_dep_min": 0.3,
+     "rca_min": 5,
+     "react_apim_validation": [
+      "validate-parameters",
+      "validate-content",
+      "validate-headers"
+     ],
+     "react_backoff_hi": 2.4,
+     "react_backoff_lo": 1.6,
+     "react_contrast": 2.0,
+     "react_cv_max": 0.9,
+     "react_cv_min": 0.15,
+     "react_fast_gap": 0.3,
+     "react_follow_min": 2,
+     "react_follow_new_max": 3,
+     "react_follow_share": 0.3,
+     "react_follow_window_s": 120.0,
+     "react_lat_ambig_s": 0.5,
+     "react_llm_max_s": 10.0,
+     "react_llm_share": 0.6,
+     "react_min_n": 6,
+     "react_mining_min": 10,
+     "react_ok_fast_share": 0.5,
+     "react_ok_min": 5,
+     "react_rephrase_min": 4,
+     "react_rephrase_share": 0.4,
+     "react_rephrase_window_s": 120.0,
+     "react_script_s": 1.0,
+     "react_slow_delta": 0.5,
+     "react_slow_share": 0.2,
+     "recover_k": 5,
+     "report_max_anomalies": 20000,
+     "resume_gap": 86400.0,
+     "rotate_s": 300.0,
+     "route_motif_n": 2,
+     "seed": 7,
+     "segment_rows": 262144,
+     "sensitive_probe_routes": 3,
+     "sensitive_routes": [],
+     "shared_subscriptions": [
+      "unlimited",
+      "master"
+     ],
+     "signin_fail_burst": 20,
+     "signin_window": 300.0,
+     "site_identities": {},
+     "stable_max_networks": 8,
+     "stage_slack": 60.0,
+     "stage_window": 3600.0,
+     "stop_df": 0.5,
+     "stop_min_sessions": 200,
+     "stuffing_fail_ratio": 0.7,
+     "stuffing_min": 10,
+     "stuffing_small_body": 2048,
+     "thr_conc": 4,
+     "thr_disc": 20,
+     "thr_r60": 120,
+     "threat_ips": [],
+     "tilde_min": 5,
+     "trusted_proxies": [],
+     "tune_max_queries": 5000,
+     "ua_kmv_k": 128,
+     "ua_rot_med_max": 3,
+     "ua_rot_min_distinct": 5,
+     "ua_rot_min_req": 10,
+     "ua_rot_min_window": 4,
+     "ua_rot_switch_share": 0.3,
+     "ua_spike_hist": 24,
+     "ua_spike_min": 50,
+     "ua_spike_min_hist": 6,
+     "ua_spike_ratio": 4.0,
+     "ua_window_s": 300.0,
+     "upload_ratio": 10.0,
+     "vanished_min_days": 5,
+     "vanished_min_sessions": 20,
+     "volume_factor": 5.0,
+     "volume_min": 200,
+     "waf_family_rules": 5,
+     "waf_success_window": 3600.0,
+     "warmup_days": 2.0,
+     "web_server_procs": [
+      "w3wp.exe",
+      "node",
+      "node.exe",
+      "java",
+      "java.exe",
+      "python",
+      "python.exe",
+      "python3",
+      "dotnet",
+      "dotnet.exe",
+      "php-cgi.exe",
+      "httpd",
+      "tomcat*"
+     ],
+     "window": 0.0,
+     "worker_excl_extra": [],
+     "worker_first_within_s": 86400.0,
+     "worker_lifetime_s": 86400.0,
+     "worker_multi_host_s": 600.0,
+     "worker_near": 50,
+     "worker_ns_max_ids": 200,
+     "worker_ns_min_ips": 5,
+     "worker_show_min": 2,
+     "worker_strong_min": 2,
+     "xff_rotate": 3
+    },
+    "join_shards": 64,
+    "key": "c1-7423df9e7ba9e1a8de16baaffca192d9b9f170a3",
+    "pad": 0,
+    "partitions": 64,
+    "src": {}
+   },
+   {
+    "J": 900,
+    "cell": {
+     "s0": 1796428800,
+     "s1": 1796450400
+    },
+    "cfg": {
+     "afd_backend": [
+      "147.243.0.0/16"
+     ],
+     "agent_uas": [
+      "artex",
+      "norma/",
+      "antifox"
+     ],
+     "agentic_routes": 100,
+     "agentic_static_max": 0.05,
+     "agentic_think_s": 1.0,
+     "agentic_window": 300.0,
+     "agw_subnets": [],
+     "ai_reaction_mode": "raise",
+     "allow_cidrs": [],
+     "apim_behind_afd": false,
+     "apim_vips": [],
+     "archetype_batch": 4096,
+     "archetype_init": 20000,
+     "archetype_iters": 100,
+     "archetype_k": 48,
+     "archetype_merge_sim": 0.95,
+     "archetype_min_sim": 0.5,
+     "archetype_sample": 200000,
+     "aspnet_min_routes": 3,
+     "assets_enabled": true,
+     "backend_error_min": 3,
+     "backend_error_ratio": 0.3,
+     "beacon_cv": 0.1,
+     "beacon_min": 6,
+     "beacon_min_iv": 5.0,
+     "burst_gap": 1.0,
+     "burst_min": 5,
+     "burst_window": 10.0,
+     "cache_bust_min": 50,
+     "cache_bust_qkey_ratio": 0.5,
+     "cache_bust_ratio": 0.9,
+     "campaign_day_detail": 14,
+     "campaign_ips": 256,
+     "campaign_max": 50000,
+     "campaign_max_sessions": 1000000,
+     "campaign_min_keys": 2,
+     "campaign_min_score": 0.6,
+     "campaign_ttl_days": 90.0,
+     "categories": [
+      "afd",
+      "waf",
+      "apim",
+      "app",
+      "agw",
+      "agwf"
+     ],
+     "cisa_authorized": [],
+     "cisa_rules": [
+      "c261455"
+     ],
+     "cisa_suppress": [],
+     "cluster_max_candidates": 200000,
+     "cluster_max_nn": 0.98,
+     "cluster_min_entities": 3,
+     "cluster_require_signals": true,
+     "cluster_threshold": 0.97,
+     "conc_cap": 64,
+     "crawl_routes": 20,
+     "crawl_window_routes": 100,
+     "cv_human": 1.0,
+     "cv_machine": 0.3,
+     "cv_min_gaps": 10,
+     "dedup_bucket": 60.0,
+     "dedup_bucket_cap": 2000000,
+     "dedup_horizon": 1800.0,
+     "device_map": {},
+     "distributed_max_targets": 3,
+     "distributed_networks": 6,
+     "distributed_window": 86400.0,
+     "drift_min_sessions": 20,
+     "drift_z": 4.0,
+     "edge_cap": 2048,
+     "emerging_link": 0.9,
+     "emerging_max_base_days": 1,
+     "emerging_min_entities": 5,
+     "emerging_residual_max": 200000,
+     "emerging_weak_sim": 0.6,
+     "entity_mode": "ip",
+     "enum_404_ratio": 0.5,
+     "enum_404_routes": 15,
+     "enum_min_requests": 20,
+     "exec_min_req": 10,
+     "extra_categories": [
+      "mde_proc",
+      "kv",
+      "aad_audit",
+      "aad_signin",
+      "graph",
+      "aks_audit",
+      "dns"
+     ],
+     "extras_hash_names": false,
+     "extras_max_events": 100000,
+     "failure_burst": 10,
+     "failure_window": 60.0,
+     "flag_campaigns": true,
+     "flood_429_ratio": 0.3,
+     "flood_min_requests": 50,
+     "flood_requests": 200,
+     "fronted_min_requests": 50,
+     "fronted_share": 0.95,
+     "fronted_sites": [],
+     "good_bot_cidrs": [
+      "66.249.64.0/19",
+      "157.55.39.0/24",
+      "207.46.13.0/24",
+      "40.77.167.0/24",
+      "2001:4860:4801::/48"
+     ],
+     "graph_burst_ops": 50,
+     "hifi_in_report": false,
+     "hifi_min_families": 2,
+     "hifi_web_min_signals": 2,
+     "host_sweep_hosts": 5,
+     "hset_rare_max_entities": 2,
+     "hset_rare_min_pop": 20,
+     "hset_rare_share": 0.01,
+     "id_enum_ids": 25,
+     "idle_gap": 1800.0,
+     "idle_s": 300.0,
+     "join_buffer_max": 1000000,
+     "join_ttl": 900.0,
+     "key_guess_min": 5,
+     "key_ip_churn": 6,
+     "killchain_lead": 600.0,
+     "killchain_min_stages": 4,
+     "killchain_slack": 600.0,
+     "killchain_window": 10800.0,
+     "kinds": "all",
+     "known_scanners": [],
+     "kv_burst": 20,
+     "kv_distinct": 10,
+     "kv_window": 300.0,
+     "large_response_bytes": 50000000,
+     "large_response_factor": 10.0,
+     "large_upload_bytes": 20000000,
+     "lateness": 600.0,
+     "login_routes": [],
+     "marks_enabled": true,
+     "marks_extra_max": 20000,
+     "marks_ids_max": 64,
+     "marks_report_max": 500,
+     "max_open_sessions": 2000000,
+     "max_segments": 16,
+     "max_session": 14400.0,
+     "min_events": 1,
+     "min_events_ip": 3,
+     "min_history": 3,
+     "mmdb_asn": "",
+     "mmdb_city": "",
+     "motif_capacity": 65536,
+     "motif_common_share": 0.01,
+     "motif_n": 3,
+     "motif_rare_max": 2,
+     "motif_session_cap": 32,
+     "motif_shared_entities": 5,
+     "motif_top_k": 8,
+     "mutation_min_routes": 2,
+     "mutation_retries": 3,
+     "mutation_variants": 4,
+     "net_prefix_v4": 24,
+     "net_prefix_v6": 64,
+     "net_view": true,
+     "outlier_threshold": 0.9,
+     "pattern_file": "",
+     "pattern_flag_score": 0.8,
+     "pattern_min_score": 0.5,
+     "pattern_top_k": 3,
+     "patterns": "library,motifs,archetypes,campaigns,extras",
+     "pause_s": 30.0,
+     "period_max_jitter": 0.15,
+     "period_min_share": 0.6,
+     "pop_min_entities": 3,
+     "popular_route_entities": 5,
+     "popularity_cap": 64,
+     "popularity_keys": 1000000,
+     "proc_velocity": 10,
+     "proc_window": 300.0,
+     "profile_max_entities": 5000000,
+     "profile_set_cap": 512,
+     "profile_ttl_days": 30.0,
+     "proto_min_members": 20,
+     "pv_distinct_lo": 0.2,
+     "pv_distinct_min": 0.5,
+     "pv_focus_share": 0.6,
+     "pv_h_hi": 5.0,
+     "pv_h_lo": 2.0,
+     "pv_min_n": 8,
+     "pv_random_bits": 5,
+     "pv_random_cv": 0.15,
+     "pv_random_share": 0.7,
+     "pv_react_min": 4,
+     "pv_struct_share": 0.6,
+     "pv_sweep_share": 0.5,
+     "pv_template_top": 0.6,
+     "rare_max_entities": 1,
+     "rare_route_min_requests": 3,
+     "rate_deque_cap": 4096,
+     "rca_dep_min": 0.3,
+     "rca_min": 5,
+     "react_apim_validation": [
+      "validate-parameters",
+      "validate-content",
+      "validate-headers"
+     ],
+     "react_backoff_hi": 2.4,
+     "react_backoff_lo": 1.6,
+     "react_contrast": 2.0,
+     "react_cv_max": 0.9,
+     "react_cv_min": 0.15,
+     "react_fast_gap": 0.3,
+     "react_follow_min": 2,
+     "react_follow_new_max": 3,
+     "react_follow_share": 0.3,
+     "react_follow_window_s": 120.0,
+     "react_lat_ambig_s": 0.5,
+     "react_llm_max_s": 10.0,
+     "react_llm_share": 0.6,
+     "react_min_n": 6,
+     "react_mining_min": 10,
+     "react_ok_fast_share": 0.5,
+     "react_ok_min": 5,
+     "react_rephrase_min": 4,
+     "react_rephrase_share": 0.4,
+     "react_rephrase_window_s": 120.0,
+     "react_script_s": 1.0,
+     "react_slow_delta": 0.5,
+     "react_slow_share": 0.2,
+     "recover_k": 5,
+     "report_max_anomalies": 20000,
+     "resume_gap": 86400.0,
+     "rotate_s": 300.0,
+     "route_motif_n": 2,
+     "seed": 7,
+     "segment_rows": 262144,
+     "sensitive_probe_routes": 3,
+     "sensitive_routes": [],
+     "shared_subscriptions": [
+      "unlimited",
+      "master"
+     ],
+     "signin_fail_burst": 20,
+     "signin_window": 300.0,
+     "site_identities": {},
+     "stable_max_networks": 8,
+     "stage_slack": 60.0,
+     "stage_window": 3600.0,
+     "stop_df": 0.5,
+     "stop_min_sessions": 200,
+     "stuffing_fail_ratio": 0.7,
+     "stuffing_min": 10,
+     "stuffing_small_body": 2048,
+     "thr_conc": 4,
+     "thr_disc": 20,
+     "thr_r60": 120,
+     "threat_ips": [],
+     "tilde_min": 5,
+     "trusted_proxies": [],
+     "tune_max_queries": 5000,
+     "ua_kmv_k": 128,
+     "ua_rot_med_max": 3,
+     "ua_rot_min_distinct": 5,
+     "ua_rot_min_req": 10,
+     "ua_rot_min_window": 4,
+     "ua_rot_switch_share": 0.3,
+     "ua_spike_hist": 24,
+     "ua_spike_min": 50,
+     "ua_spike_min_hist": 6,
+     "ua_spike_ratio": 4.0,
+     "ua_window_s": 300.0,
+     "upload_ratio": 10.0,
+     "vanished_min_days": 5,
+     "vanished_min_sessions": 20,
+     "volume_factor": 5.0,
+     "volume_min": 200,
+     "waf_family_rules": 5,
+     "waf_success_window": 3600.0,
+     "warmup_days": 2.0,
+     "web_server_procs": [
+      "w3wp.exe",
+      "node",
+      "node.exe",
+      "java",
+      "java.exe",
+      "python",
+      "python.exe",
+      "python3",
+      "dotnet",
+      "dotnet.exe",
+      "php-cgi.exe",
+      "httpd",
+      "tomcat*"
+     ],
+     "window": 0.0,
+     "worker_excl_extra": [],
+     "worker_first_within_s": 86400.0,
+     "worker_lifetime_s": 86400.0,
+     "worker_multi_host_s": 600.0,
+     "worker_near": 50,
+     "worker_ns_max_ids": 200,
+     "worker_ns_min_ips": 5,
+     "worker_show_min": 2,
+     "worker_strong_min": 2,
+     "xff_rotate": 3
+    },
+    "join_shards": 64,
+    "key": "c1-124674cffec54f47ee53f1b8044c2a5f2c4f21e3",
+    "pad": 300,
+    "partitions": 64,
+    "src": {
+     "cisa": true,
+     "extras": true,
+     "kind": "splunk",
+     "macros": "ab12"
+    }
+   },
+   {
+    "J": 900,
+    "cell": {
+     "s0": 1796432400,
+     "s1": 1796450400
+    },
+    "cfg": {
+     "afd_backend": [
+      "147.243.0.0/16"
+     ],
+     "agent_uas": [
+      "artex",
+      "norma/",
+      "antifox"
+     ],
+     "agentic_routes": 100,
+     "agentic_static_max": 0.05,
+     "agentic_think_s": 1.0,
+     "agentic_window": 300.0,
+     "agw_subnets": [],
+     "ai_reaction_mode": "raise",
+     "allow_cidrs": [],
+     "apim_behind_afd": false,
+     "apim_vips": [],
+     "archetype_batch": 4096,
+     "archetype_init": 20000,
+     "archetype_iters": 100,
+     "archetype_k": 48,
+     "archetype_merge_sim": 0.95,
+     "archetype_min_sim": 0.5,
+     "archetype_sample": 200000,
+     "aspnet_min_routes": 3,
+     "assets_enabled": true,
+     "backend_error_min": 3,
+     "backend_error_ratio": 0.3,
+     "beacon_cv": 0.1,
+     "beacon_min": 6,
+     "beacon_min_iv": 5.0,
+     "burst_gap": 1.0,
+     "burst_min": 5,
+     "burst_window": 10.0,
+     "cache_bust_min": 50,
+     "cache_bust_qkey_ratio": 0.5,
+     "cache_bust_ratio": 0.9,
+     "campaign_day_detail": 14,
+     "campaign_ips": 256,
+     "campaign_max": 50000,
+     "campaign_max_sessions": 1000000,
+     "campaign_min_keys": 2,
+     "campaign_min_score": 0.6,
+     "campaign_ttl_days": 90.0,
+     "categories": [
+      "afd",
+      "waf",
+      "apim",
+      "app",
+      "agw",
+      "agwf"
+     ],
+     "cisa_authorized": [],
+     "cisa_rules": [
+      "c261455"
+     ],
+     "cisa_suppress": [],
+     "cluster_max_candidates": 200000,
+     "cluster_max_nn": 0.98,
+     "cluster_min_entities": 3,
+     "cluster_require_signals": true,
+     "cluster_threshold": 0.97,
+     "conc_cap": 64,
+     "crawl_routes": 20,
+     "crawl_window_routes": 100,
+     "cv_human": 1.0,
+     "cv_machine": 0.3,
+     "cv_min_gaps": 10,
+     "dedup_bucket": 60.0,
+     "dedup_bucket_cap": 2000000,
+     "dedup_horizon": 1800.0,
+     "device_map": {},
+     "distributed_max_targets": 3,
+     "distributed_networks": 6,
+     "distributed_window": 86400.0,
+     "drift_min_sessions": 20,
+     "drift_z": 4.0,
+     "edge_cap": 2048,
+     "emerging_link": 0.9,
+     "emerging_max_base_days": 1,
+     "emerging_min_entities": 5,
+     "emerging_residual_max": 200000,
+     "emerging_weak_sim": 0.6,
+     "entity_mode": "ip",
+     "enum_404_ratio": 0.5,
+     "enum_404_routes": 15,
+     "enum_min_requests": 20,
+     "exec_min_req": 10,
+     "extra_categories": [
+      "mde_proc",
+      "kv",
+      "aad_audit",
+      "aad_signin",
+      "graph",
+      "aks_audit",
+      "dns"
+     ],
+     "extras_hash_names": false,
+     "extras_max_events": 100000,
+     "failure_burst": 10,
+     "failure_window": 60.0,
+     "flag_campaigns": true,
+     "flood_429_ratio": 0.3,
+     "flood_min_requests": 50,
+     "flood_requests": 200,
+     "fronted_min_requests": 50,
+     "fronted_share": 0.95,
+     "fronted_sites": [],
+     "good_bot_cidrs": [
+      "66.249.64.0/19",
+      "157.55.39.0/24",
+      "207.46.13.0/24",
+      "40.77.167.0/24",
+      "2001:4860:4801::/48"
+     ],
+     "graph_burst_ops": 50,
+     "hifi_in_report": false,
+     "hifi_min_families": 2,
+     "hifi_web_min_signals": 2,
+     "host_sweep_hosts": 5,
+     "hset_rare_max_entities": 2,
+     "hset_rare_min_pop": 20,
+     "hset_rare_share": 0.01,
+     "id_enum_ids": 25,
+     "idle_gap": 1800.0,
+     "idle_s": 300.0,
+     "join_buffer_max": 1000000,
+     "join_ttl": 900.0,
+     "key_guess_min": 5,
+     "key_ip_churn": 6,
+     "killchain_lead": 600.0,
+     "killchain_min_stages": 4,
+     "killchain_slack": 600.0,
+     "killchain_window": 10800.0,
+     "kinds": "all",
+     "known_scanners": [],
+     "kv_burst": 20,
+     "kv_distinct": 10,
+     "kv_window": 300.0,
+     "large_response_bytes": 50000000,
+     "large_response_factor": 10.0,
+     "large_upload_bytes": 20000000,
+     "lateness": 600.0,
+     "login_routes": [],
+     "marks_enabled": true,
+     "marks_extra_max": 20000,
+     "marks_ids_max": 64,
+     "marks_report_max": 500,
+     "max_open_sessions": 2000000,
+     "max_segments": 16,
+     "max_session": 14400.0,
+     "min_events": 1,
+     "min_events_ip": 3,
+     "min_history": 3,
+     "mmdb_asn": "",
+     "mmdb_city": "",
+     "motif_capacity": 65536,
+     "motif_common_share": 0.01,
+     "motif_n": 3,
+     "motif_rare_max": 2,
+     "motif_session_cap": 32,
+     "motif_shared_entities": 5,
+     "motif_top_k": 8,
+     "mutation_min_routes": 2,
+     "mutation_retries": 3,
+     "mutation_variants": 4,
+     "net_prefix_v4": 24,
+     "net_prefix_v6": 64,
+     "net_view": true,
+     "outlier_threshold": 0.9,
+     "pattern_file": "",
+     "pattern_flag_score": 0.8,
+     "pattern_min_score": 0.5,
+     "pattern_top_k": 3,
+     "patterns": "library,motifs,archetypes,campaigns,extras",
+     "pause_s": 30.0,
+     "period_max_jitter": 0.15,
+     "period_min_share": 0.6,
+     "pop_min_entities": 3,
+     "popular_route_entities": 5,
+     "popularity_cap": 64,
+     "popularity_keys": 1000000,
+     "proc_velocity": 10,
+     "proc_window": 300.0,
+     "profile_max_entities": 5000000,
+     "profile_set_cap": 512,
+     "profile_ttl_days": 30.0,
+     "proto_min_members": 20,
+     "pv_distinct_lo": 0.2,
+     "pv_distinct_min": 0.5,
+     "pv_focus_share": 0.6,
+     "pv_h_hi": 5.0,
+     "pv_h_lo": 2.0,
+     "pv_min_n": 8,
+     "pv_random_bits": 5,
+     "pv_random_cv": 0.15,
+     "pv_random_share": 0.7,
+     "pv_react_min": 4,
+     "pv_struct_share": 0.6,
+     "pv_sweep_share": 0.5,
+     "pv_template_top": 0.6,
+     "rare_max_entities": 1,
+     "rare_route_min_requests": 3,
+     "rate_deque_cap": 4096,
+     "rca_dep_min": 0.3,
+     "rca_min": 5,
+     "react_apim_validation": [
+      "validate-parameters",
+      "validate-content",
+      "validate-headers"
+     ],
+     "react_backoff_hi": 2.4,
+     "react_backoff_lo": 1.6,
+     "react_contrast": 2.0,
+     "react_cv_max": 0.9,
+     "react_cv_min": 0.15,
+     "react_fast_gap": 0.3,
+     "react_follow_min": 2,
+     "react_follow_new_max": 3,
+     "react_follow_share": 0.3,
+     "react_follow_window_s": 120.0,
+     "react_lat_ambig_s": 0.5,
+     "react_llm_max_s": 10.0,
+     "react_llm_share": 0.6,
+     "react_min_n": 6,
+     "react_mining_min": 10,
+     "react_ok_fast_share": 0.5,
+     "react_ok_min": 5,
+     "react_rephrase_min": 4,
+     "react_rephrase_share": 0.4,
+     "react_rephrase_window_s": 120.0,
+     "react_script_s": 1.0,
+     "react_slow_delta": 0.5,
+     "react_slow_share": 0.2,
+     "recover_k": 5,
+     "report_max_anomalies": 20000,
+     "resume_gap": 86400.0,
+     "rotate_s": 300.0,
+     "route_motif_n": 2,
+     "seed": 7,
+     "segment_rows": 262144,
+     "sensitive_probe_routes": 3,
+     "sensitive_routes": [],
+     "shared_subscriptions": [
+      "unlimited",
+      "master"
+     ],
+     "signin_fail_burst": 20,
+     "signin_window": 300.0,
+     "site_identities": {},
+     "stable_max_networks": 8,
+     "stage_slack": 60.0,
+     "stage_window": 3600.0,
+     "stop_df": 0.5,
+     "stop_min_sessions": 200,
+     "stuffing_fail_ratio": 0.7,
+     "stuffing_min": 10,
+     "stuffing_small_body": 2048,
+     "thr_conc": 4,
+     "thr_disc": 20,
+     "thr_r60": 120,
+     "threat_ips": [],
+     "tilde_min": 5,
+     "trusted_proxies": [],
+     "tune_max_queries": 5000,
+     "ua_kmv_k": 128,
+     "ua_rot_med_max": 3,
+     "ua_rot_min_distinct": 5,
+     "ua_rot_min_req": 10,
+     "ua_rot_min_window": 4,
+     "ua_rot_switch_share": 0.3,
+     "ua_spike_hist": 24,
+     "ua_spike_min": 50,
+     "ua_spike_min_hist": 6,
+     "ua_spike_ratio": 4.0,
+     "ua_window_s": 300.0,
+     "upload_ratio": 10.0,
+     "vanished_min_days": 5,
+     "vanished_min_sessions": 20,
+     "volume_factor": 5.0,
+     "volume_min": 200,
+     "waf_family_rules": 5,
+     "waf_success_window": 3600.0,
+     "warmup_days": 2.0,
+     "web_server_procs": [
+      "w3wp.exe",
+      "node",
+      "node.exe",
+      "java",
+      "java.exe",
+      "python",
+      "python.exe",
+      "python3",
+      "dotnet",
+      "dotnet.exe",
+      "php-cgi.exe",
+      "httpd",
+      "tomcat*"
+     ],
+     "window": 0.0,
+     "worker_excl_extra": [],
+     "worker_first_within_s": 86400.0,
+     "worker_lifetime_s": 86400.0,
+     "worker_multi_host_s": 600.0,
+     "worker_near": 50,
+     "worker_ns_max_ids": 200,
+     "worker_ns_min_ips": 5,
+     "worker_show_min": 2,
+     "worker_strong_min": 2,
+     "xff_rotate": 3
+    },
+    "join_shards": 64,
+    "key": "c1-f2b58db811cdf0279fbb9c2d62d9b4d8788211b9",
+    "pad": 300,
+    "partitions": 64,
+    "src": {
+     "cisa": true,
+     "extras": true,
+     "kind": "splunk",
+     "macros": "ab12"
+    }
+   },
+   {
+    "J": 900,
+    "cell": {
+     "pieces": [
+      [
+       1796428800,
+       1796436000
+      ],
+      [
+       1796443200,
+       1796450400
+      ]
+     ],
+     "s0": 1796428800,
+     "s1": 1796450400
+    },
+    "cfg": {
+     "afd_backend": [
+      "147.243.0.0/16"
+     ],
+     "agent_uas": [
+      "artex",
+      "norma/",
+      "antifox"
+     ],
+     "agentic_routes": 100,
+     "agentic_static_max": 0.05,
+     "agentic_think_s": 1.0,
+     "agentic_window": 300.0,
+     "agw_subnets": [],
+     "ai_reaction_mode": "raise",
+     "allow_cidrs": [],
+     "apim_behind_afd": false,
+     "apim_vips": [],
+     "archetype_batch": 4096,
+     "archetype_init": 20000,
+     "archetype_iters": 100,
+     "archetype_k": 48,
+     "archetype_merge_sim": 0.95,
+     "archetype_min_sim": 0.5,
+     "archetype_sample": 200000,
+     "aspnet_min_routes": 3,
+     "assets_enabled": true,
+     "backend_error_min": 3,
+     "backend_error_ratio": 0.3,
+     "beacon_cv": 0.1,
+     "beacon_min": 6,
+     "beacon_min_iv": 5.0,
+     "burst_gap": 1.0,
+     "burst_min": 5,
+     "burst_window": 10.0,
+     "cache_bust_min": 50,
+     "cache_bust_qkey_ratio": 0.5,
+     "cache_bust_ratio": 0.9,
+     "campaign_day_detail": 14,
+     "campaign_ips": 256,
+     "campaign_max": 50000,
+     "campaign_max_sessions": 1000000,
+     "campaign_min_keys": 2,
+     "campaign_min_score": 0.6,
+     "campaign_ttl_days": 90.0,
+     "categories": [
+      "afd",
+      "waf",
+      "apim",
+      "app",
+      "agw",
+      "agwf"
+     ],
+     "cisa_authorized": [],
+     "cisa_rules": [
+      "c261455"
+     ],
+     "cisa_suppress": [],
+     "cluster_max_candidates": 200000,
+     "cluster_max_nn": 0.98,
+     "cluster_min_entities": 3,
+     "cluster_require_signals": true,
+     "cluster_threshold": 0.97,
+     "conc_cap": 64,
+     "crawl_routes": 20,
+     "crawl_window_routes": 100,
+     "cv_human": 1.0,
+     "cv_machine": 0.3,
+     "cv_min_gaps": 10,
+     "dedup_bucket": 60.0,
+     "dedup_bucket_cap": 2000000,
+     "dedup_horizon": 1800.0,
+     "device_map": {},
+     "distributed_max_targets": 3,
+     "distributed_networks": 6,
+     "distributed_window": 86400.0,
+     "drift_min_sessions": 20,
+     "drift_z": 4.0,
+     "edge_cap": 2048,
+     "emerging_link": 0.9,
+     "emerging_max_base_days": 1,
+     "emerging_min_entities": 5,
+     "emerging_residual_max": 200000,
+     "emerging_weak_sim": 0.6,
+     "entity_mode": "ip",
+     "enum_404_ratio": 0.5,
+     "enum_404_routes": 15,
+     "enum_min_requests": 20,
+     "exec_min_req": 10,
+     "extra_categories": [
+      "mde_proc",
+      "kv",
+      "aad_audit",
+      "aad_signin",
+      "graph",
+      "aks_audit",
+      "dns"
+     ],
+     "extras_hash_names": false,
+     "extras_max_events": 100000,
+     "failure_burst": 10,
+     "failure_window": 60.0,
+     "flag_campaigns": true,
+     "flood_429_ratio": 0.3,
+     "flood_min_requests": 50,
+     "flood_requests": 200,
+     "fronted_min_requests": 50,
+     "fronted_share": 0.95,
+     "fronted_sites": [],
+     "good_bot_cidrs": [
+      "66.249.64.0/19",
+      "157.55.39.0/24",
+      "207.46.13.0/24",
+      "40.77.167.0/24",
+      "2001:4860:4801::/48"
+     ],
+     "graph_burst_ops": 50,
+     "hifi_in_report": false,
+     "hifi_min_families": 2,
+     "hifi_web_min_signals": 2,
+     "host_sweep_hosts": 5,
+     "hset_rare_max_entities": 2,
+     "hset_rare_min_pop": 20,
+     "hset_rare_share": 0.01,
+     "id_enum_ids": 25,
+     "idle_gap": 1800.0,
+     "idle_s": 300.0,
+     "join_buffer_max": 1000000,
+     "join_ttl": 900.0,
+     "key_guess_min": 5,
+     "key_ip_churn": 6,
+     "killchain_lead": 600.0,
+     "killchain_min_stages": 4,
+     "killchain_slack": 600.0,
+     "killchain_window": 10800.0,
+     "kinds": "all",
+     "known_scanners": [],
+     "kv_burst": 20,
+     "kv_distinct": 10,
+     "kv_window": 300.0,
+     "large_response_bytes": 50000000,
+     "large_response_factor": 10.0,
+     "large_upload_bytes": 20000000,
+     "lateness": 600.0,
+     "login_routes": [],
+     "marks_enabled": true,
+     "marks_extra_max": 20000,
+     "marks_ids_max": 64,
+     "marks_report_max": 500,
+     "max_open_sessions": 2000000,
+     "max_segments": 16,
+     "max_session": 14400.0,
+     "min_events": 1,
+     "min_events_ip": 3,
+     "min_history": 3,
+     "mmdb_asn": "",
+     "mmdb_city": "",
+     "motif_capacity": 65536,
+     "motif_common_share": 0.01,
+     "motif_n": 3,
+     "motif_rare_max": 2,
+     "motif_session_cap": 32,
+     "motif_shared_entities": 5,
+     "motif_top_k": 8,
+     "mutation_min_routes": 2,
+     "mutation_retries": 3,
+     "mutation_variants": 4,
+     "net_prefix_v4": 24,
+     "net_prefix_v6": 64,
+     "net_view": true,
+     "outlier_threshold": 0.9,
+     "pattern_file": "",
+     "pattern_flag_score": 0.8,
+     "pattern_min_score": 0.5,
+     "pattern_top_k": 3,
+     "patterns": "library,motifs,archetypes,campaigns,extras",
+     "pause_s": 30.0,
+     "period_max_jitter": 0.15,
+     "period_min_share": 0.6,
+     "pop_min_entities": 3,
+     "popular_route_entities": 5,
+     "popularity_cap": 64,
+     "popularity_keys": 1000000,
+     "proc_velocity": 10,
+     "proc_window": 300.0,
+     "profile_max_entities": 5000000,
+     "profile_set_cap": 512,
+     "profile_ttl_days": 30.0,
+     "proto_min_members": 20,
+     "pv_distinct_lo": 0.2,
+     "pv_distinct_min": 0.5,
+     "pv_focus_share": 0.6,
+     "pv_h_hi": 5.0,
+     "pv_h_lo": 2.0,
+     "pv_min_n": 8,
+     "pv_random_bits": 5,
+     "pv_random_cv": 0.15,
+     "pv_random_share": 0.7,
+     "pv_react_min": 4,
+     "pv_struct_share": 0.6,
+     "pv_sweep_share": 0.5,
+     "pv_template_top": 0.6,
+     "rare_max_entities": 1,
+     "rare_route_min_requests": 3,
+     "rate_deque_cap": 4096,
+     "rca_dep_min": 0.3,
+     "rca_min": 5,
+     "react_apim_validation": [
+      "validate-parameters",
+      "validate-content",
+      "validate-headers"
+     ],
+     "react_backoff_hi": 2.4,
+     "react_backoff_lo": 1.6,
+     "react_contrast": 2.0,
+     "react_cv_max": 0.9,
+     "react_cv_min": 0.15,
+     "react_fast_gap": 0.3,
+     "react_follow_min": 2,
+     "react_follow_new_max": 3,
+     "react_follow_share": 0.3,
+     "react_follow_window_s": 120.0,
+     "react_lat_ambig_s": 0.5,
+     "react_llm_max_s": 10.0,
+     "react_llm_share": 0.6,
+     "react_min_n": 6,
+     "react_mining_min": 10,
+     "react_ok_fast_share": 0.5,
+     "react_ok_min": 5,
+     "react_rephrase_min": 4,
+     "react_rephrase_share": 0.4,
+     "react_rephrase_window_s": 120.0,
+     "react_script_s": 1.0,
+     "react_slow_delta": 0.5,
+     "react_slow_share": 0.2,
+     "recover_k": 5,
+     "report_max_anomalies": 20000,
+     "resume_gap": 86400.0,
+     "rotate_s": 300.0,
+     "route_motif_n": 2,
+     "seed": 7,
+     "segment_rows": 262144,
+     "sensitive_probe_routes": 3,
+     "sensitive_routes": [],
+     "shared_subscriptions": [
+      "unlimited",
+      "master"
+     ],
+     "signin_fail_burst": 20,
+     "signin_window": 300.0,
+     "site_identities": {},
+     "stable_max_networks": 8,
+     "stage_slack": 60.0,
+     "stage_window": 3600.0,
+     "stop_df": 0.5,
+     "stop_min_sessions": 200,
+     "stuffing_fail_ratio": 0.7,
+     "stuffing_min": 10,
+     "stuffing_small_body": 2048,
+     "thr_conc": 4,
+     "thr_disc": 20,
+     "thr_r60": 120,
+     "threat_ips": [],
+     "tilde_min": 5,
+     "trusted_proxies": [],
+     "tune_max_queries": 5000,
+     "ua_kmv_k": 128,
+     "ua_rot_med_max": 3,
+     "ua_rot_min_distinct": 5,
+     "ua_rot_min_req": 10,
+     "ua_rot_min_window": 4,
+     "ua_rot_switch_share": 0.3,
+     "ua_spike_hist": 24,
+     "ua_spike_min": 50,
+     "ua_spike_min_hist": 6,
+     "ua_spike_ratio": 4.0,
+     "ua_window_s": 300.0,
+     "upload_ratio": 10.0,
+     "vanished_min_days": 5,
+     "vanished_min_sessions": 20,
+     "volume_factor": 5.0,
+     "volume_min": 200,
+     "waf_family_rules": 5,
+     "waf_success_window": 3600.0,
+     "warmup_days": 2.0,
+     "web_server_procs": [
+      "w3wp.exe",
+      "node",
+      "node.exe",
+      "java",
+      "java.exe",
+      "python",
+      "python.exe",
+      "python3",
+      "dotnet",
+      "dotnet.exe",
+      "php-cgi.exe",
+      "httpd",
+      "tomcat*"
+     ],
+     "window": 0.0,
+     "worker_excl_extra": [],
+     "worker_first_within_s": 86400.0,
+     "worker_lifetime_s": 86400.0,
+     "worker_multi_host_s": 600.0,
+     "worker_near": 50,
+     "worker_ns_max_ids": 200,
+     "worker_ns_min_ips": 5,
+     "worker_show_min": 2,
+     "worker_strong_min": 2,
+     "xff_rotate": 3
+    },
+    "join_shards": 64,
+    "key": "c1-6ad1250d30e2f9f23c5360769fdf4c941cfa0b3b",
+    "pad": 300,
+    "partitions": 64,
+    "src": {
+     "cisa": true,
+     "extras": true,
+     "kind": "splunk",
+     "macros": "ab12"
+    }
+   },
+   {
+    "J": 1260,
+    "cell": {
+     "s0": 1796428800,
+     "s1": 1796450400
+    },
+    "cfg": {
+     "afd_backend": [
+      "147.243.0.0/16"
+     ],
+     "agent_uas": [
+      "artex",
+      "norma/",
+      "antifox"
+     ],
+     "agentic_routes": 100,
+     "agentic_static_max": 0.05,
+     "agentic_think_s": 1.0,
+     "agentic_window": 300.0,
+     "agw_subnets": [],
+     "ai_reaction_mode": "raise",
+     "allow_cidrs": [],
+     "apim_behind_afd": false,
+     "apim_vips": [],
+     "archetype_batch": 4096,
+     "archetype_init": 20000,
+     "archetype_iters": 100,
+     "archetype_k": 48,
+     "archetype_merge_sim": 0.95,
+     "archetype_min_sim": 0.5,
+     "archetype_sample": 200000,
+     "aspnet_min_routes": 3,
+     "assets_enabled": true,
+     "backend_error_min": 3,
+     "backend_error_ratio": 0.3,
+     "beacon_cv": 0.1,
+     "beacon_min": 6,
+     "beacon_min_iv": 5.0,
+     "burst_gap": 1.0,
+     "burst_min": 5,
+     "burst_window": 10.0,
+     "cache_bust_min": 50,
+     "cache_bust_qkey_ratio": 0.5,
+     "cache_bust_ratio": 0.9,
+     "campaign_day_detail": 14,
+     "campaign_ips": 256,
+     "campaign_max": 50000,
+     "campaign_max_sessions": 1000000,
+     "campaign_min_keys": 2,
+     "campaign_min_score": 0.6,
+     "campaign_ttl_days": 90.0,
+     "categories": [
+      "afd",
+      "waf",
+      "apim",
+      "app",
+      "agw",
+      "agwf"
+     ],
+     "cisa_authorized": [],
+     "cisa_rules": [
+      "c261455"
+     ],
+     "cisa_suppress": [],
+     "cluster_max_candidates": 200000,
+     "cluster_max_nn": 0.98,
+     "cluster_min_entities": 3,
+     "cluster_require_signals": true,
+     "cluster_threshold": 0.97,
+     "conc_cap": 64,
+     "crawl_routes": 20,
+     "crawl_window_routes": 100,
+     "cv_human": 1.0,
+     "cv_machine": 0.3,
+     "cv_min_gaps": 10,
+     "dedup_bucket": 60.0,
+     "dedup_bucket_cap": 2000000,
+     "dedup_horizon": 1800.0,
+     "device_map": {},
+     "distributed_max_targets": 3,
+     "distributed_networks": 6,
+     "distributed_window": 86400.0,
+     "drift_min_sessions": 20,
+     "drift_z": 4.0,
+     "edge_cap": 2048,
+     "emerging_link": 0.9,
+     "emerging_max_base_days": 1,
+     "emerging_min_entities": 5,
+     "emerging_residual_max": 200000,
+     "emerging_weak_sim": 0.6,
+     "entity_mode": "ip",
+     "enum_404_ratio": 0.5,
+     "enum_404_routes": 15,
+     "enum_min_requests": 20,
+     "exec_min_req": 10,
+     "extra_categories": [
+      "mde_proc",
+      "kv",
+      "aad_audit",
+      "aad_signin",
+      "graph",
+      "aks_audit",
+      "dns"
+     ],
+     "extras_hash_names": false,
+     "extras_max_events": 100000,
+     "failure_burst": 10,
+     "failure_window": 60.0,
+     "flag_campaigns": true,
+     "flood_429_ratio": 0.3,
+     "flood_min_requests": 50,
+     "flood_requests": 200,
+     "fronted_min_requests": 50,
+     "fronted_share": 0.95,
+     "fronted_sites": [],
+     "good_bot_cidrs": [
+      "66.249.64.0/19",
+      "157.55.39.0/24",
+      "207.46.13.0/24",
+      "40.77.167.0/24",
+      "2001:4860:4801::/48"
+     ],
+     "graph_burst_ops": 50,
+     "hifi_in_report": false,
+     "hifi_min_families": 2,
+     "hifi_web_min_signals": 2,
+     "host_sweep_hosts": 5,
+     "hset_rare_max_entities": 2,
+     "hset_rare_min_pop": 20,
+     "hset_rare_share": 0.01,
+     "id_enum_ids": 25,
+     "idle_gap": 900.0,
+     "idle_s": 300.0,
+     "join_buffer_max": 1000000,
+     "join_ttl": 1200.0,
+     "key_guess_min": 5,
+     "key_ip_churn": 6,
+     "killchain_lead": 600.0,
+     "killchain_min_stages": 4,
+     "killchain_slack": 600.0,
+     "killchain_window": 10800.0,
+     "kinds": "all",
+     "known_scanners": [],
+     "kv_burst": 20,
+     "kv_distinct": 10,
+     "kv_window": 300.0,
+     "large_response_bytes": 50000000,
+     "large_response_factor": 10.0,
+     "large_upload_bytes": 20000000,
+     "lateness": 600.0,
+     "login_routes": [],
+     "marks_enabled": true,
+     "marks_extra_max": 20000,
+     "marks_ids_max": 64,
+     "marks_report_max": 500,
+     "max_open_sessions": 2000000,
+     "max_segments": 16,
+     "max_session": 14400.0,
+     "min_events": 1,
+     "min_events_ip": 3,
+     "min_history": 3,
+     "mmdb_asn": "",
+     "mmdb_city": "",
+     "motif_capacity": 65536,
+     "motif_common_share": 0.01,
+     "motif_n": 3,
+     "motif_rare_max": 2,
+     "motif_session_cap": 32,
+     "motif_shared_entities": 5,
+     "motif_top_k": 8,
+     "mutation_min_routes": 2,
+     "mutation_retries": 3,
+     "mutation_variants": 4,
+     "net_prefix_v4": 24,
+     "net_prefix_v6": 64,
+     "net_view": true,
+     "outlier_threshold": 0.9,
+     "pattern_file": "",
+     "pattern_flag_score": 0.8,
+     "pattern_min_score": 0.5,
+     "pattern_top_k": 3,
+     "patterns": "library,motifs,archetypes,campaigns,extras",
+     "pause_s": 30.0,
+     "period_max_jitter": 0.15,
+     "period_min_share": 0.6,
+     "pop_min_entities": 3,
+     "popular_route_entities": 5,
+     "popularity_cap": 64,
+     "popularity_keys": 1000000,
+     "proc_velocity": 10,
+     "proc_window": 300.0,
+     "profile_max_entities": 5000000,
+     "profile_set_cap": 512,
+     "profile_ttl_days": 30.0,
+     "proto_min_members": 20,
+     "pv_distinct_lo": 0.2,
+     "pv_distinct_min": 0.5,
+     "pv_focus_share": 0.6,
+     "pv_h_hi": 5.0,
+     "pv_h_lo": 2.0,
+     "pv_min_n": 8,
+     "pv_random_bits": 5,
+     "pv_random_cv": 0.15,
+     "pv_random_share": 0.7,
+     "pv_react_min": 4,
+     "pv_struct_share": 0.6,
+     "pv_sweep_share": 0.5,
+     "pv_template_top": 0.6,
+     "rare_max_entities": 1,
+     "rare_route_min_requests": 3,
+     "rate_deque_cap": 4096,
+     "rca_dep_min": 0.3,
+     "rca_min": 5,
+     "react_apim_validation": [
+      "validate-parameters",
+      "validate-content",
+      "validate-headers"
+     ],
+     "react_backoff_hi": 2.4,
+     "react_backoff_lo": 1.6,
+     "react_contrast": 2.0,
+     "react_cv_max": 0.9,
+     "react_cv_min": 0.15,
+     "react_fast_gap": 0.3,
+     "react_follow_min": 2,
+     "react_follow_new_max": 3,
+     "react_follow_share": 0.3,
+     "react_follow_window_s": 120.0,
+     "react_lat_ambig_s": 0.5,
+     "react_llm_max_s": 10.0,
+     "react_llm_share": 0.6,
+     "react_min_n": 6,
+     "react_mining_min": 10,
+     "react_ok_fast_share": 0.5,
+     "react_ok_min": 5,
+     "react_rephrase_min": 4,
+     "react_rephrase_share": 0.4,
+     "react_rephrase_window_s": 120.0,
+     "react_script_s": 1.0,
+     "react_slow_delta": 0.5,
+     "react_slow_share": 0.2,
+     "recover_k": 5,
+     "report_max_anomalies": 20000,
+     "resume_gap": 86400.0,
+     "rotate_s": 300.0,
+     "route_motif_n": 2,
+     "seed": 7,
+     "segment_rows": 262144,
+     "sensitive_probe_routes": 3,
+     "sensitive_routes": [],
+     "shared_subscriptions": [
+      "unlimited",
+      "master"
+     ],
+     "signin_fail_burst": 20,
+     "signin_window": 300.0,
+     "site_identities": {},
+     "stable_max_networks": 8,
+     "stage_slack": 60.0,
+     "stage_window": 3600.0,
+     "stop_df": 0.5,
+     "stop_min_sessions": 200,
+     "stuffing_fail_ratio": 0.7,
+     "stuffing_min": 10,
+     "stuffing_small_body": 2048,
+     "thr_conc": 4,
+     "thr_disc": 20,
+     "thr_r60": 120,
+     "threat_ips": [],
+     "tilde_min": 5,
+     "trusted_proxies": [],
+     "tune_max_queries": 5000,
+     "ua_kmv_k": 128,
+     "ua_rot_med_max": 3,
+     "ua_rot_min_distinct": 5,
+     "ua_rot_min_req": 10,
+     "ua_rot_min_window": 4,
+     "ua_rot_switch_share": 0.3,
+     "ua_spike_hist": 24,
+     "ua_spike_min": 50,
+     "ua_spike_min_hist": 6,
+     "ua_spike_ratio": 4.0,
+     "ua_window_s": 300.0,
+     "upload_ratio": 10.0,
+     "vanished_min_days": 5,
+     "vanished_min_sessions": 20,
+     "volume_factor": 5.0,
+     "volume_min": 200,
+     "waf_family_rules": 5,
+     "waf_success_window": 3600.0,
+     "warmup_days": 2.0,
+     "web_server_procs": [
+      "w3wp.exe",
+      "node",
+      "node.exe",
+      "java",
+      "java.exe",
+      "python",
+      "python.exe",
+      "python3",
+      "dotnet",
+      "dotnet.exe",
+      "php-cgi.exe",
+      "httpd",
+      "tomcat*"
+     ],
+     "window": 0.0,
+     "worker_excl_extra": [],
+     "worker_first_within_s": 86400.0,
+     "worker_lifetime_s": 86400.0,
+     "worker_multi_host_s": 600.0,
+     "worker_near": 50,
+     "worker_ns_max_ids": 200,
+     "worker_ns_min_ips": 5,
+     "worker_show_min": 2,
+     "worker_strong_min": 2,
+     "xff_rotate": 3
+    },
+    "join_shards": 8,
+    "key": "c1-c8dafcd26da225f0d6fb03aae5667e56a62866b7",
+    "pad": 120,
+    "partitions": 16,
+    "src": {
+     "kind": "files",
+     "marks": true
+    }
+   },
+   {
+    "J": 1260,
+    "cell": {
+     "s0": 1796432400,
+     "s1": 1796450400
+    },
+    "cfg": {
+     "afd_backend": [
+      "147.243.0.0/16"
+     ],
+     "agent_uas": [
+      "artex",
+      "norma/",
+      "antifox"
+     ],
+     "agentic_routes": 100,
+     "agentic_static_max": 0.05,
+     "agentic_think_s": 1.0,
+     "agentic_window": 300.0,
+     "agw_subnets": [],
+     "ai_reaction_mode": "raise",
+     "allow_cidrs": [],
+     "apim_behind_afd": false,
+     "apim_vips": [],
+     "archetype_batch": 4096,
+     "archetype_init": 20000,
+     "archetype_iters": 100,
+     "archetype_k": 48,
+     "archetype_merge_sim": 0.95,
+     "archetype_min_sim": 0.5,
+     "archetype_sample": 200000,
+     "aspnet_min_routes": 3,
+     "assets_enabled": true,
+     "backend_error_min": 3,
+     "backend_error_ratio": 0.3,
+     "beacon_cv": 0.1,
+     "beacon_min": 6,
+     "beacon_min_iv": 5.0,
+     "burst_gap": 1.0,
+     "burst_min": 5,
+     "burst_window": 10.0,
+     "cache_bust_min": 50,
+     "cache_bust_qkey_ratio": 0.5,
+     "cache_bust_ratio": 0.9,
+     "campaign_day_detail": 14,
+     "campaign_ips": 256,
+     "campaign_max": 50000,
+     "campaign_max_sessions": 1000000,
+     "campaign_min_keys": 2,
+     "campaign_min_score": 0.6,
+     "campaign_ttl_days": 90.0,
+     "categories": [
+      "afd",
+      "waf",
+      "apim",
+      "app",
+      "agw",
+      "agwf"
+     ],
+     "cisa_authorized": [],
+     "cisa_rules": [
+      "c261455"
+     ],
+     "cisa_suppress": [],
+     "cluster_max_candidates": 200000,
+     "cluster_max_nn": 0.98,
+     "cluster_min_entities": 3,
+     "cluster_require_signals": true,
+     "cluster_threshold": 0.97,
+     "conc_cap": 64,
+     "crawl_routes": 20,
+     "crawl_window_routes": 100,
+     "cv_human": 1.0,
+     "cv_machine": 0.3,
+     "cv_min_gaps": 10,
+     "dedup_bucket": 60.0,
+     "dedup_bucket_cap": 2000000,
+     "dedup_horizon": 1800.0,
+     "device_map": {},
+     "distributed_max_targets": 3,
+     "distributed_networks": 6,
+     "distributed_window": 86400.0,
+     "drift_min_sessions": 20,
+     "drift_z": 4.0,
+     "edge_cap": 2048,
+     "emerging_link": 0.9,
+     "emerging_max_base_days": 1,
+     "emerging_min_entities": 5,
+     "emerging_residual_max": 200000,
+     "emerging_weak_sim": 0.6,
+     "entity_mode": "ip",
+     "enum_404_ratio": 0.5,
+     "enum_404_routes": 15,
+     "enum_min_requests": 20,
+     "exec_min_req": 10,
+     "extra_categories": [
+      "mde_proc",
+      "kv",
+      "aad_audit",
+      "aad_signin",
+      "graph",
+      "aks_audit",
+      "dns"
+     ],
+     "extras_hash_names": false,
+     "extras_max_events": 100000,
+     "failure_burst": 10,
+     "failure_window": 60.0,
+     "flag_campaigns": true,
+     "flood_429_ratio": 0.3,
+     "flood_min_requests": 50,
+     "flood_requests": 200,
+     "fronted_min_requests": 50,
+     "fronted_share": 0.95,
+     "fronted_sites": [],
+     "good_bot_cidrs": [
+      "66.249.64.0/19",
+      "157.55.39.0/24",
+      "207.46.13.0/24",
+      "40.77.167.0/24",
+      "2001:4860:4801::/48"
+     ],
+     "graph_burst_ops": 50,
+     "hifi_in_report": false,
+     "hifi_min_families": 2,
+     "hifi_web_min_signals": 2,
+     "host_sweep_hosts": 5,
+     "hset_rare_max_entities": 2,
+     "hset_rare_min_pop": 20,
+     "hset_rare_share": 0.01,
+     "id_enum_ids": 25,
+     "idle_gap": 900.0,
+     "idle_s": 300.0,
+     "join_buffer_max": 1000000,
+     "join_ttl": 1200.0,
+     "key_guess_min": 5,
+     "key_ip_churn": 6,
+     "killchain_lead": 600.0,
+     "killchain_min_stages": 4,
+     "killchain_slack": 600.0,
+     "killchain_window": 10800.0,
+     "kinds": "all",
+     "known_scanners": [],
+     "kv_burst": 20,
+     "kv_distinct": 10,
+     "kv_window": 300.0,
+     "large_response_bytes": 50000000,
+     "large_response_factor": 10.0,
+     "large_upload_bytes": 20000000,
+     "lateness": 600.0,
+     "login_routes": [],
+     "marks_enabled": true,
+     "marks_extra_max": 20000,
+     "marks_ids_max": 64,
+     "marks_report_max": 500,
+     "max_open_sessions": 2000000,
+     "max_segments": 16,
+     "max_session": 14400.0,
+     "min_events": 1,
+     "min_events_ip": 3,
+     "min_history": 3,
+     "mmdb_asn": "",
+     "mmdb_city": "",
+     "motif_capacity": 65536,
+     "motif_common_share": 0.01,
+     "motif_n": 3,
+     "motif_rare_max": 2,
+     "motif_session_cap": 32,
+     "motif_shared_entities": 5,
+     "motif_top_k": 8,
+     "mutation_min_routes": 2,
+     "mutation_retries": 3,
+     "mutation_variants": 4,
+     "net_prefix_v4": 24,
+     "net_prefix_v6": 64,
+     "net_view": true,
+     "outlier_threshold": 0.9,
+     "pattern_file": "",
+     "pattern_flag_score": 0.8,
+     "pattern_min_score": 0.5,
+     "pattern_top_k": 3,
+     "patterns": "library,motifs,archetypes,campaigns,extras",
+     "pause_s": 30.0,
+     "period_max_jitter": 0.15,
+     "period_min_share": 0.6,
+     "pop_min_entities": 3,
+     "popular_route_entities": 5,
+     "popularity_cap": 64,
+     "popularity_keys": 1000000,
+     "proc_velocity": 10,
+     "proc_window": 300.0,
+     "profile_max_entities": 5000000,
+     "profile_set_cap": 512,
+     "profile_ttl_days": 30.0,
+     "proto_min_members": 20,
+     "pv_distinct_lo": 0.2,
+     "pv_distinct_min": 0.5,
+     "pv_focus_share": 0.6,
+     "pv_h_hi": 5.0,
+     "pv_h_lo": 2.0,
+     "pv_min_n": 8,
+     "pv_random_bits": 5,
+     "pv_random_cv": 0.15,
+     "pv_random_share": 0.7,
+     "pv_react_min": 4,
+     "pv_struct_share": 0.6,
+     "pv_sweep_share": 0.5,
+     "pv_template_top": 0.6,
+     "rare_max_entities": 1,
+     "rare_route_min_requests": 3,
+     "rate_deque_cap": 4096,
+     "rca_dep_min": 0.3,
+     "rca_min": 5,
+     "react_apim_validation": [
+      "validate-parameters",
+      "validate-content",
+      "validate-headers"
+     ],
+     "react_backoff_hi": 2.4,
+     "react_backoff_lo": 1.6,
+     "react_contrast": 2.0,
+     "react_cv_max": 0.9,
+     "react_cv_min": 0.15,
+     "react_fast_gap": 0.3,
+     "react_follow_min": 2,
+     "react_follow_new_max": 3,
+     "react_follow_share": 0.3,
+     "react_follow_window_s": 120.0,
+     "react_lat_ambig_s": 0.5,
+     "react_llm_max_s": 10.0,
+     "react_llm_share": 0.6,
+     "react_min_n": 6,
+     "react_mining_min": 10,
+     "react_ok_fast_share": 0.5,
+     "react_ok_min": 5,
+     "react_rephrase_min": 4,
+     "react_rephrase_share": 0.4,
+     "react_rephrase_window_s": 120.0,
+     "react_script_s": 1.0,
+     "react_slow_delta": 0.5,
+     "react_slow_share": 0.2,
+     "recover_k": 5,
+     "report_max_anomalies": 20000,
+     "resume_gap": 86400.0,
+     "rotate_s": 300.0,
+     "route_motif_n": 2,
+     "seed": 7,
+     "segment_rows": 262144,
+     "sensitive_probe_routes": 3,
+     "sensitive_routes": [],
+     "shared_subscriptions": [
+      "unlimited",
+      "master"
+     ],
+     "signin_fail_burst": 20,
+     "signin_window": 300.0,
+     "site_identities": {},
+     "stable_max_networks": 8,
+     "stage_slack": 60.0,
+     "stage_window": 3600.0,
+     "stop_df": 0.5,
+     "stop_min_sessions": 200,
+     "stuffing_fail_ratio": 0.7,
+     "stuffing_min": 10,
+     "stuffing_small_body": 2048,
+     "thr_conc": 4,
+     "thr_disc": 20,
+     "thr_r60": 120,
+     "threat_ips": [],
+     "tilde_min": 5,
+     "trusted_proxies": [],
+     "tune_max_queries": 5000,
+     "ua_kmv_k": 128,
+     "ua_rot_med_max": 3,
+     "ua_rot_min_distinct": 5,
+     "ua_rot_min_req": 10,
+     "ua_rot_min_window": 4,
+     "ua_rot_switch_share": 0.3,
+     "ua_spike_hist": 24,
+     "ua_spike_min": 50,
+     "ua_spike_min_hist": 6,
+     "ua_spike_ratio": 4.0,
+     "ua_window_s": 300.0,
+     "upload_ratio": 10.0,
+     "vanished_min_days": 5,
+     "vanished_min_sessions": 20,
+     "volume_factor": 5.0,
+     "volume_min": 200,
+     "waf_family_rules": 5,
+     "waf_success_window": 3600.0,
+     "warmup_days": 2.0,
+     "web_server_procs": [
+      "w3wp.exe",
+      "node",
+      "node.exe",
+      "java",
+      "java.exe",
+      "python",
+      "python.exe",
+      "python3",
+      "dotnet",
+      "dotnet.exe",
+      "php-cgi.exe",
+      "httpd",
+      "tomcat*"
+     ],
+     "window": 0.0,
+     "worker_excl_extra": [],
+     "worker_first_within_s": 86400.0,
+     "worker_lifetime_s": 86400.0,
+     "worker_multi_host_s": 600.0,
+     "worker_near": 50,
+     "worker_ns_max_ids": 200,
+     "worker_ns_min_ips": 5,
+     "worker_show_min": 2,
+     "worker_strong_min": 2,
+     "xff_rotate": 3
+    },
+    "join_shards": 8,
+    "key": "c1-ecb7a7d9feae8ff17a4844c1fb554a4768471a13",
+    "pad": 120,
+    "partitions": 16,
+    "src": {
+     "kind": "files",
+     "marks": true
+    }
+   },
+   {
+    "J": 1260,
+    "cell": {
+     "pieces": [
+      [
+       1796428800,
+       1796436000
+      ],
+      [
+       1796443200,
+       1796450400
+      ]
+     ],
+     "s0": 1796428800,
+     "s1": 1796450400
+    },
+    "cfg": {
+     "afd_backend": [
+      "147.243.0.0/16"
+     ],
+     "agent_uas": [
+      "artex",
+      "norma/",
+      "antifox"
+     ],
+     "agentic_routes": 100,
+     "agentic_static_max": 0.05,
+     "agentic_think_s": 1.0,
+     "agentic_window": 300.0,
+     "agw_subnets": [],
+     "ai_reaction_mode": "raise",
+     "allow_cidrs": [],
+     "apim_behind_afd": false,
+     "apim_vips": [],
+     "archetype_batch": 4096,
+     "archetype_init": 20000,
+     "archetype_iters": 100,
+     "archetype_k": 48,
+     "archetype_merge_sim": 0.95,
+     "archetype_min_sim": 0.5,
+     "archetype_sample": 200000,
+     "aspnet_min_routes": 3,
+     "assets_enabled": true,
+     "backend_error_min": 3,
+     "backend_error_ratio": 0.3,
+     "beacon_cv": 0.1,
+     "beacon_min": 6,
+     "beacon_min_iv": 5.0,
+     "burst_gap": 1.0,
+     "burst_min": 5,
+     "burst_window": 10.0,
+     "cache_bust_min": 50,
+     "cache_bust_qkey_ratio": 0.5,
+     "cache_bust_ratio": 0.9,
+     "campaign_day_detail": 14,
+     "campaign_ips": 256,
+     "campaign_max": 50000,
+     "campaign_max_sessions": 1000000,
+     "campaign_min_keys": 2,
+     "campaign_min_score": 0.6,
+     "campaign_ttl_days": 90.0,
+     "categories": [
+      "afd",
+      "waf",
+      "apim",
+      "app",
+      "agw",
+      "agwf"
+     ],
+     "cisa_authorized": [],
+     "cisa_rules": [
+      "c261455"
+     ],
+     "cisa_suppress": [],
+     "cluster_max_candidates": 200000,
+     "cluster_max_nn": 0.98,
+     "cluster_min_entities": 3,
+     "cluster_require_signals": true,
+     "cluster_threshold": 0.97,
+     "conc_cap": 64,
+     "crawl_routes": 20,
+     "crawl_window_routes": 100,
+     "cv_human": 1.0,
+     "cv_machine": 0.3,
+     "cv_min_gaps": 10,
+     "dedup_bucket": 60.0,
+     "dedup_bucket_cap": 2000000,
+     "dedup_horizon": 1800.0,
+     "device_map": {},
+     "distributed_max_targets": 3,
+     "distributed_networks": 6,
+     "distributed_window": 86400.0,
+     "drift_min_sessions": 20,
+     "drift_z": 4.0,
+     "edge_cap": 2048,
+     "emerging_link": 0.9,
+     "emerging_max_base_days": 1,
+     "emerging_min_entities": 5,
+     "emerging_residual_max": 200000,
+     "emerging_weak_sim": 0.6,
+     "entity_mode": "ip",
+     "enum_404_ratio": 0.5,
+     "enum_404_routes": 15,
+     "enum_min_requests": 20,
+     "exec_min_req": 10,
+     "extra_categories": [
+      "mde_proc",
+      "kv",
+      "aad_audit",
+      "aad_signin",
+      "graph",
+      "aks_audit",
+      "dns"
+     ],
+     "extras_hash_names": false,
+     "extras_max_events": 100000,
+     "failure_burst": 10,
+     "failure_window": 60.0,
+     "flag_campaigns": true,
+     "flood_429_ratio": 0.3,
+     "flood_min_requests": 50,
+     "flood_requests": 200,
+     "fronted_min_requests": 50,
+     "fronted_share": 0.95,
+     "fronted_sites": [],
+     "good_bot_cidrs": [
+      "66.249.64.0/19",
+      "157.55.39.0/24",
+      "207.46.13.0/24",
+      "40.77.167.0/24",
+      "2001:4860:4801::/48"
+     ],
+     "graph_burst_ops": 50,
+     "hifi_in_report": false,
+     "hifi_min_families": 2,
+     "hifi_web_min_signals": 2,
+     "host_sweep_hosts": 5,
+     "hset_rare_max_entities": 2,
+     "hset_rare_min_pop": 20,
+     "hset_rare_share": 0.01,
+     "id_enum_ids": 25,
+     "idle_gap": 900.0,
+     "idle_s": 300.0,
+     "join_buffer_max": 1000000,
+     "join_ttl": 1200.0,
+     "key_guess_min": 5,
+     "key_ip_churn": 6,
+     "killchain_lead": 600.0,
+     "killchain_min_stages": 4,
+     "killchain_slack": 600.0,
+     "killchain_window": 10800.0,
+     "kinds": "all",
+     "known_scanners": [],
+     "kv_burst": 20,
+     "kv_distinct": 10,
+     "kv_window": 300.0,
+     "large_response_bytes": 50000000,
+     "large_response_factor": 10.0,
+     "large_upload_bytes": 20000000,
+     "lateness": 600.0,
+     "login_routes": [],
+     "marks_enabled": true,
+     "marks_extra_max": 20000,
+     "marks_ids_max": 64,
+     "marks_report_max": 500,
+     "max_open_sessions": 2000000,
+     "max_segments": 16,
+     "max_session": 14400.0,
+     "min_events": 1,
+     "min_events_ip": 3,
+     "min_history": 3,
+     "mmdb_asn": "",
+     "mmdb_city": "",
+     "motif_capacity": 65536,
+     "motif_common_share": 0.01,
+     "motif_n": 3,
+     "motif_rare_max": 2,
+     "motif_session_cap": 32,
+     "motif_shared_entities": 5,
+     "motif_top_k": 8,
+     "mutation_min_routes": 2,
+     "mutation_retries": 3,
+     "mutation_variants": 4,
+     "net_prefix_v4": 24,
+     "net_prefix_v6": 64,
+     "net_view": true,
+     "outlier_threshold": 0.9,
+     "pattern_file": "",
+     "pattern_flag_score": 0.8,
+     "pattern_min_score": 0.5,
+     "pattern_top_k": 3,
+     "patterns": "library,motifs,archetypes,campaigns,extras",
+     "pause_s": 30.0,
+     "period_max_jitter": 0.15,
+     "period_min_share": 0.6,
+     "pop_min_entities": 3,
+     "popular_route_entities": 5,
+     "popularity_cap": 64,
+     "popularity_keys": 1000000,
+     "proc_velocity": 10,
+     "proc_window": 300.0,
+     "profile_max_entities": 5000000,
+     "profile_set_cap": 512,
+     "profile_ttl_days": 30.0,
+     "proto_min_members": 20,
+     "pv_distinct_lo": 0.2,
+     "pv_distinct_min": 0.5,
+     "pv_focus_share": 0.6,
+     "pv_h_hi": 5.0,
+     "pv_h_lo": 2.0,
+     "pv_min_n": 8,
+     "pv_random_bits": 5,
+     "pv_random_cv": 0.15,
+     "pv_random_share": 0.7,
+     "pv_react_min": 4,
+     "pv_struct_share": 0.6,
+     "pv_sweep_share": 0.5,
+     "pv_template_top": 0.6,
+     "rare_max_entities": 1,
+     "rare_route_min_requests": 3,
+     "rate_deque_cap": 4096,
+     "rca_dep_min": 0.3,
+     "rca_min": 5,
+     "react_apim_validation": [
+      "validate-parameters",
+      "validate-content",
+      "validate-headers"
+     ],
+     "react_backoff_hi": 2.4,
+     "react_backoff_lo": 1.6,
+     "react_contrast": 2.0,
+     "react_cv_max": 0.9,
+     "react_cv_min": 0.15,
+     "react_fast_gap": 0.3,
+     "react_follow_min": 2,
+     "react_follow_new_max": 3,
+     "react_follow_share": 0.3,
+     "react_follow_window_s": 120.0,
+     "react_lat_ambig_s": 0.5,
+     "react_llm_max_s": 10.0,
+     "react_llm_share": 0.6,
+     "react_min_n": 6,
+     "react_mining_min": 10,
+     "react_ok_fast_share": 0.5,
+     "react_ok_min": 5,
+     "react_rephrase_min": 4,
+     "react_rephrase_share": 0.4,
+     "react_rephrase_window_s": 120.0,
+     "react_script_s": 1.0,
+     "react_slow_delta": 0.5,
+     "react_slow_share": 0.2,
+     "recover_k": 5,
+     "report_max_anomalies": 20000,
+     "resume_gap": 86400.0,
+     "rotate_s": 300.0,
+     "route_motif_n": 2,
+     "seed": 7,
+     "segment_rows": 262144,
+     "sensitive_probe_routes": 3,
+     "sensitive_routes": [],
+     "shared_subscriptions": [
+      "unlimited",
+      "master"
+     ],
+     "signin_fail_burst": 20,
+     "signin_window": 300.0,
+     "site_identities": {},
+     "stable_max_networks": 8,
+     "stage_slack": 60.0,
+     "stage_window": 3600.0,
+     "stop_df": 0.5,
+     "stop_min_sessions": 200,
+     "stuffing_fail_ratio": 0.7,
+     "stuffing_min": 10,
+     "stuffing_small_body": 2048,
+     "thr_conc": 4,
+     "thr_disc": 20,
+     "thr_r60": 120,
+     "threat_ips": [],
+     "tilde_min": 5,
+     "trusted_proxies": [],
+     "tune_max_queries": 5000,
+     "ua_kmv_k": 128,
+     "ua_rot_med_max": 3,
+     "ua_rot_min_distinct": 5,
+     "ua_rot_min_req": 10,
+     "ua_rot_min_window": 4,
+     "ua_rot_switch_share": 0.3,
+     "ua_spike_hist": 24,
+     "ua_spike_min": 50,
+     "ua_spike_min_hist": 6,
+     "ua_spike_ratio": 4.0,
+     "ua_window_s": 300.0,
+     "upload_ratio": 10.0,
+     "vanished_min_days": 5,
+     "vanished_min_sessions": 20,
+     "volume_factor": 5.0,
+     "volume_min": 200,
+     "waf_family_rules": 5,
+     "waf_success_window": 3600.0,
+     "warmup_days": 2.0,
+     "web_server_procs": [
+      "w3wp.exe",
+      "node",
+      "node.exe",
+      "java",
+      "java.exe",
+      "python",
+      "python.exe",
+      "python3",
+      "dotnet",
+      "dotnet.exe",
+      "php-cgi.exe",
+      "httpd",
+      "tomcat*"
+     ],
+     "window": 0.0,
+     "worker_excl_extra": [],
+     "worker_first_within_s": 86400.0,
+     "worker_lifetime_s": 86400.0,
+     "worker_multi_host_s": 600.0,
+     "worker_near": 50,
+     "worker_ns_max_ids": 200,
+     "worker_ns_min_ips": 5,
+     "worker_show_min": 2,
+     "worker_strong_min": 2,
+     "xff_rotate": 3
+    },
+    "join_shards": 8,
+    "key": "c1-c7d9967bb130e2e28b35e8c411e1f1cd2f5fa845",
+    "pad": 120,
+    "partitions": 16,
+    "src": {
+     "kind": "files",
+     "marks": true
+    }
+   }
+  ],
+  "seq0": [
+   [
+    1577836800,
+    0
+   ],
+   [
+    1577837699,
+    0
+   ],
+   [
+    1577837700,
+    1073741824
+   ],
+   [
+    1796428800,
+    260790414213120
+   ],
+   [
+    1796434200,
+    260796856664064
+   ],
+   [
+    1827964800,
+    298414327726080
+   ]
+  ]
+ },
  "string_order": [
   0,
   2,

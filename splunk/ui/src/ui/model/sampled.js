@@ -161,12 +161,14 @@ export function refusalOf(x) {
 }
 
 /** The CLI text of a sampled baseline (design 8.2): the same state and report with Python.
+ * 0.1.9 (design 15, R26): each block fetched in the browser's 6 h cells (`ir fetch --cells`)
+ * and built in cells (`--baseline-days`), which holds the browser's records exactly.
  * Copyable text only; nothing is sent anywhere. */
 export function baselineCliText(s) {
   if (!s || !Array.isArray(s.blocks) || !s.blocks.length) return "";
   const win = s.blocks.map(([a, b]) => `${a},${b}`).join(";");
   const arg = sampledArg(s);
   return ["# on a machine permitted to export this data from Splunk (it stays under your organisation's control)",
-    ...s.blocks.map(([a, b], i) => `python -m webprint.ir fetch --url https://SPLUNKD_HOST:8089 --earliest ${a} --latest ${b} --edge-pad --window-pushdown --out baseline/block${i + 1}`),
-    `python -m webprint.ir run --config config.json --baseline baseline/*/*.wpir.csv* --baseline-window "${win}" --baseline-sampled "${arg}" --live live/*.wpir.csv* --live-window LIVE_EARLIEST,LIVE_LATEST --report report.json`].join("\n");
+    ...s.blocks.map(([a, b], i) => `python -m webprint.ir fetch --url https://SPLUNKD_HOST:8089 --earliest ${a} --latest ${b} --cells --out baseline/block${i + 1}`),
+    `python -m webprint.ir run --config config.json --baseline baseline/*/*.wpir.csv* --baseline-days --baseline-window "${win}" --baseline-sampled "${arg}" --live live/*.wpir.csv* --live-window LIVE_EARLIEST,LIVE_LATEST --report report.json`].join("\n");
 }

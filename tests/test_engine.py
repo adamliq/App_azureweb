@@ -429,6 +429,23 @@ def test_shared_key_leaves_per_client_signals_to_the_ip_sessions():
     assert "id_enumeration" in _signals(agg("key:apim/partner", T0 + 13 * DAY, enum), ps2, cfg)
 
 
+def test_profile_merge_keeps_the_members_of_a_full_set():
+    """ProfileStore.merge (the partitions of a baseline into one store): a set that reached
+    profile_set_cap keeps its members and its full bit (0.1.9: the merge copied the full bit
+    first, so _merge skipped the set and the merged profile lost every member of it; the JS
+    engine, which builds one store, kept them: the 1M fixture's state digests differed)."""
+    cfg = cfg_small(profile_set_cap=4)
+    part = ProfileStore(cfg)
+    for d in range(6):
+        part.update(agg("key:apim/mobile", T0 + d * DAY, ok_nets=[f"198.18.{d}.0/24"]))
+    p = part.profiles["key:apim/mobile"]
+    assert p.is_full("nets") and p.size("nets") == 4
+    merged = ProfileStore(cfg)
+    merged.merge(part)
+    q = merged.profiles["key:apim/mobile"]
+    assert q.is_full("nets") and q.set("nets") == p.set("nets") and q.full == p.full
+
+
 def test_fingerprint_is_pure_and_deterministic():
     cfg = cfg_small()
     a = scan("ip:192.0.2.1", T0)

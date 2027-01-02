@@ -7394,3 +7394,25 @@ refusals) runs only in the browser; Python takes its blocks and block as inputs,
 sampled baseline is reproducible from the CLI byte for byte. Sampling never changes a score
 rule, and execution labels never change scores. Known gap: a time-block sample of 1-3 % has not
 been measured against an exact baseline (the quality gate of 0.1.10, with the entity sample).
+
+## 33. 0.1.9: the sliced baseline build in Python (pointer)
+
+The browser builds a Splunk baseline in 6 h UTC cells (splunk/DESIGN.md "Sliced baseline
+build"); Python has the twin, for the CLI and for parity:
+
+* `webprint/sliced.py`: the cell plan (`cells_of`, the twin of `cellPlan`), the partition of IR
+  or log records into cell files, `CellBuilder` (MAP with `parallel.map_item`, the T join with
+  its carry and the join-span guard, the B join as a resumable `correlate.JoinBSweep`, REDUCE
+  with the session carry), `flush_carry`, `finalize_days` (the one-shot's AggRun), the stored
+  cells (`PartialStore`: this engine's own format, not the browser's) with reuse, fresh day-start
+  variants, rebase through the heads, resume and expiry. `webprint/treecodec.py` is the
+  order-preserving encoding of partials and carries.
+* `ir run --baseline-days [--cell-s S] [--partials DIR] [--partials-ttl-h H]` and
+  `webprint baseline --baseline-days ...`: the same state and report as without the flag.
+  `--partials` files hold entity IP addresses; the directory is never defaulted under the
+  repository (`.gitignore`: `partials/`, `*.wpy`, `*.wpc`, `*.wpp`, `*.wpk`).
+* `ir fetch --cells`: the browser's cell plan of a baseline window (per cell, its window clause
+  and edge-padded slices), so a browser baseline = `ir fetch --cells` + `--baseline-days`.
+
+The Python one-shot stays the reference; the sliced build equals it (merged run, parse counters,
+state digest) and the browser's (splunk/PARITY.md "The Python sliced baseline twin").

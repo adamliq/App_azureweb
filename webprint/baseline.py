@@ -513,6 +513,7 @@ class ProfileStore:
                 lo, hi = q.offsets[i], q.offsets[i + 1]
                 adds.append(sorted(maps[n][x] for x in q.ids[lo:hi]))
             full = p.full
+            p.full = 0              # _merge skips a full set: its members are copied all the same
             p._merge(adds, 1 << 30)
             p.full = full
             self.profiles[e] = p

@@ -10,3 +10,9 @@ web/
 reports/*.json
 *.report.json
 *.cypher
+# sliced baseline partials (0.1.9): they hold entity IP addresses
+*.wpp
+*.wpk
+*.wpy
+*.wpc
+partials/

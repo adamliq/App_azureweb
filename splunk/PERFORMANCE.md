@@ -1379,6 +1379,37 @@ another order (a distributed Splunk) has another carry out: the cells after it n
 and are fetched again (still exact). The TTL is enforced only while the app runs (R16): a user who never reopens the app
 keeps the partials until the browser evicts the origin; Clear my data removes them at once.
 
+## The Python sliced baseline twin (0.1.9 stage D)
+
+`webprint/sliced.py` builds the baseline in the browser's cells (`ir run --baseline-days`,
+`webprint baseline --baseline-days`); the state is the one-shot's and the browser's. Measured
+on the 1M fixture (`webprint synth --scale --records 1142857 --days 8`, projected to IR: 1 006 907
+baseline records over 7 days, 28 cells, 535 MB of IR; the demo config), one process each,
+Python 3, workers 1, 4 vCPU, peak RSS from `getrusage`; the time is to the AggRun, then the
+state (`build_baseline`):
+
+| 1M fixture | Records read | To the AggRun | Total | Peak RSS | Stored | State digest |
+|---|---|---|---|---|---|---|
+| one-shot (`parallel.run_plan`, spills to disk) | 1 006 907 | 179 s | 210 s | 533 MB | | `b64b6b0203940369` |
+| sliced, cells in memory (`PartialStore()`) | 1 006 907 | 252 s | 282 s | 1 382 MB | | the same |
+| sliced, cells on disk (the CLI's default: its temporary directory, or `--partials`) | 1 006 907 | 267 s | 294 s | 649 MB | 237 MB | the same |
+| the same window again (`--partials`, 28 of 28 cells reused) | 0 | 49 s | 75 s | 501 MB | 237 MB | the same |
+| stopped after 10 cells, then resumed (10 reused, 18 built) | 344 830 + 662 077 | 69 s + 161 s | | 652 MB | 237 MB | the same |
+| the browser's sliced build (Node, `tools/sliced_dump.mjs --no-oneshot`) | 1 006 907 | | 118 s | | | the same |
+
+The partition of the IR into cell files takes 36-41 s of each sliced run (it reads and writes
+every record once). The sliced build is 1.4x the one-shot (the per-cell JOIN and sessionizer,
+the encode and decode of the partials); the carry peaks at 31 116 records (36 MB encoded), with
+20 735 join groups carried over the run. A resume rebuilds only the cells not stored: 662 077
+records re-read, the 18 cells after the stop (a stopped cell is never stored half built). The
+stored cells take about 235 bytes a record (zlib level 1 of the tagged JSON, where the browser
+gzips its own encoding: about 100 bytes a record). Without `--partials` the CLI keeps the cells
+in its temporary directory (as the one-shot's spills), so the peak is the open cell plus the
+carry plus the finalize's partitions, not every partial. The 1M parity case is
+`tests/test_sliced.py::test_the_1m_fixture_sliced_equals_one_shot_and_the_browser` (marked
+slow, 11 min: it generates the fixture, builds the one-shot, the sliced build and the Node build,
+and deletes the fixture).
+
 ## Other checks
 
 * **JIT probe** (16 passes over 64K):

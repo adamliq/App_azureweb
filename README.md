@@ -1007,9 +1007,11 @@ and fetches it in a way Splunk's limits and slow networks cannot break.
   the searches, the quota, waits and retries. Progress, toasts and errors carry numbers and
   fixed words only, never an address (Splunk's own messages are scrubbed).
 * **The same baseline in Python.** The Data card's *Python* disclosure gives the commands:
-  `ir fetch --edge-pad --window-pushdown` for each block and `ir run --baseline-window "a,b;..."
-  --baseline-sampled "method=tiles;tile_s=900;..."`, which gives the browser's report byte for
-  byte.
+  `ir fetch --cells` for each block (the browser's 6 h cells, 0.1.9) and `ir run --baseline-days
+  --baseline-window "a,b;..." --baseline-sampled "method=tiles;tile_s=900;..."`, which gives the
+  browser's report byte for byte. `--baseline-days` builds the baseline in cells, as the browser
+  does (the same state as without it); `--partials DIR` keeps the cells for the next run, which
+  reuses them (the files hold entity IP addresses: keep DIR outside any shared folder).
 
 What is measured (mock Splunk and docker Splunk 10.6) is in
 [splunk/PERFORMANCE.md](splunk/PERFORMANCE.md) "The Splunk job path" and "The guarded baseline

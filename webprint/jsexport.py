@@ -202,7 +202,12 @@ def vectors(seed: int = 11) -> dict:
             "floats_in": [[s, v] for s, v in zip(flts, flt_out)], "random": rand,
             "sums": _sum_vectors(random.Random(seed + 1)),
             "progress": progress_vectors(), "sampling": _sampling_vectors(),
-            "window_spl": _window_spl_vectors()}
+            "window_spl": _window_spl_vectors(), "sliced": _sliced_vectors()}
+
+
+def _sliced_vectors() -> dict:
+    from . import sliced
+    return sliced.vectors()
 
 
 def progress_vectors(seed: int = 31) -> dict:

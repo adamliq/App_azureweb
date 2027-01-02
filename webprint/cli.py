@@ -219,6 +219,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("logs", nargs="+")
     p.add_argument("--state", required=True)
     p.add_argument("--append", action="store_true")
+    p.add_argument("--baseline-days", action="store_true",
+                   help="build in 6 h cells and merge them (0.1.9): the same state as without it")
+    p.add_argument("--cell-s", type=int, default=None, metavar="S",
+                   help="with --baseline-days: the cell length in seconds (default 21600)")
+    p.add_argument("--partials", metavar="DIR",
+                   help="with --baseline-days: keep the built cells in DIR so a later run reuses "
+                        "the unchanged ones. The files hold entity IP addresses: choose a private "
+                        "directory outside any repository")
+    p.add_argument("--partials-ttl-h", type=float, default=None, metavar="H",
+                   help="stored cells no run used for H hours are deleted (default 48)")
     _exec_flags(p)
     _config_flags(p)
     _pattern_flags(p)
@@ -713,7 +723,18 @@ def cmd_baseline(args) -> int:
         print(f"extended baseline: {n} sessions added, {len(st.store)} in store (v{v:04d})")
         return EXIT_OK
     cfg = make_config(args)
-    with aggs_from_paths(args.logs, cfg, purpose="baseline", prog=prog) as run:
+    sliced_flags = args.cell_s is not None or args.partials or args.partials_ttl_h is not None
+    if sliced_flags and not args.baseline_days:
+        print("error: --cell-s, --partials and --partials-ttl-h need --baseline-days", file=sys.stderr)
+        return EXIT_USAGE
+    if args.cell_s is not None and (args.cell_s < 900 or 21600 % args.cell_s or args.cell_s % 900):
+        print("error: --cell-s must divide 21600 and be a multiple of 900", file=sys.stderr)
+        return EXIT_USAGE
+    if args.baseline_days:
+        run_cm = _sliced_run(args, cfg)
+    else:
+        run_cm = aggs_from_paths(args.logs, cfg, purpose="baseline", prog=prog)
+    with run_cm as run:
         if run.sessions == 0:
             raise RuntimeError("no sessions to build a baseline from")
         st = build_baseline(run, cfg, prog)
@@ -728,6 +749,29 @@ def cmd_baseline(args) -> int:
           f"{len(st.profiles.profiles)} profiles, {len(st.stop_tokens)} stop tokens (v{v:04d})")
     print("parse: " + ", ".join(f"{k}={v}" for k, v in stats.items()))
     return EXIT_OK
+
+
+def _sliced_run(args, cfg):
+    """`baseline --baseline-days`: the log records partitioned into 6 h cells (webprint/sliced.py),
+    built cell by cell with the carry and merged into the one-shot's AggRun."""
+    import shutil
+    import tempfile
+    from . import sliced
+    tmp = Path(tempfile.mkdtemp(prefix="webprint-cells-"))
+    try:
+        part = sliced.partition_records(args.logs, tmp, cfg, cell_s=int(args.cell_s or sliced.CELL_S))
+        ttl = None if args.partials_ttl_h is None else float(args.partials_ttl_h) * 3600
+        # without --partials the cells go to the temporary directory, not to memory
+        store = sliced.PartialStore(args.partials or tmp / "store", ttl_s=ttl)
+        cache = sliced.cache_inputs(cfg, part, ttl_s=store.ttl_s) if args.partials else None
+        run, build, fallback, built = sliced.build_sliced(cfg, part, store=store, cache=cache)
+        st = build.stats
+        print(f"cells: {st['cells']}, built {len(built)}, reused {st['reused']}, rebased "
+              f"{st['rebased']}, restarts {st['restarts']}"
+              + (f", built in one piece ({fallback})" if fallback else ""))
+        return run
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def cmd_tune(args) -> int:

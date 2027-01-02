@@ -821,6 +821,47 @@ before. What this adds to parity:
 | Local time: the same cells and digest with TZ = UTC, America/New_York, Asia/Kolkata, Australia/Lord_Howe | `sliced.test.mjs` | pass |
 | The mock Splunk path: the sliced engine build = the one-shot over the same plan, with lost jobs and resets, and with a sampled tile plan | `sliced_mock.test.mjs` | pass |
 
+## The Python sliced baseline twin (0.1.9 stage D)
+
+`webprint/sliced.py` builds a baseline the way the browser does (`engine/sliced.js`): UTC 6 h
+cells, each MAPped, T-JOINed with the carry and the join-span guard (sticky restarts, the
+one-shot on `join_pinned`), B-JOINed by a resumable sweep (`correlate.py` `JoinBSweep`, the
+one-shot's `join_b_group` is its `run`) and sessionized with the session carry, then the
+partials finalized in one place (NetGroupFilter, the sort, the projections, the extras). It
+reuses the one-shot's functions (`parallel.map_item`, `join_t_group`, `Sessionizer`), so the
+merged run is the one-shot's aggregate by aggregate. Keys (`h64`, `partialKey`), seq0, J and the
+cell plan are shared vectors (`vectors.json` "sliced", `test/sliced_vectors.test.mjs`).
+
+* `python -m webprint.ir run ... --baseline-days [--cell-s S] [--partials DIR] [--partials-ttl-h H]`
+  and `webprint baseline ... --baseline-days` build the baseline in cells; the report and the
+  state are those without the flag. `--partials` keeps the cells on disk (own format `WPY1`,
+  per-block zlib and sha256; the files hold entity IP addresses, so the directory is never
+  under the repository or docs/ by default and `.gitignore` excludes `partials/`, `*.wpy`,
+  `*.wpc`): a second run reuses every cell, the next day's window reuses or rebases the stored
+  cells and builds the new ones, a stopped run resumes at the first cell not stored (the
+  manifest is saved per cell), a corrupt block rebuilds its cell, entries idle 48 h expire.
+* **A Python fix found at 1M: the merge of a full profile set.** `ProfileStore.merge` (the
+  partitions of a Python baseline into one store) copied a profile's `full` bits before merging
+  its sets, so `_merge` skipped every set that had reached `profile_set_cap` and the merged
+  profile kept the full bit but none of the set's members. The JS engine builds one store and
+  kept them. It shows only where a set reaches the cap (512): on the 1M fixture one shared APIM
+  key's `nets` (the profiles digest differed, everything else agreed); the demo, agw and the
+  synth cases have no full set, so no golden, vector or demo output changes. Now the members
+  are kept (`tests/test_engine.py::test_profile_merge_keeps_the_members_of_a_full_set`).
+* **A browser baseline = `ir fetch --cells` + `--baseline-days` (review R26).** `ir fetch
+  --cells` fetches each 6 h cell with its own window clause, in the browser's slices, every
+  file keeping its cell's window; plain `ir fetch` is unchanged. The Data card's Python
+  disclosure of a sampled baseline now prints that form.
+
+| Check | Where | Result |
+|---|---|---|
+| Python sliced = Python one-shot (merged run, parse counters, state digest) = the browser's sliced build (Node, `tools/sliced_dump.mjs`, state digest): demo and agw at 6 h and 1 h (agw also 15 min); the golden tune and detect reports via `ir run --baseline-days` | `tests/test_sliced.py` | pass |
+| The edge cases of `sliced.test.mjs` as IR edits of the demo (joins across a line, R1 to R3, long sessions, a never-resyncing entity, untimed rows, an ip in two groups, max_session 1 h); a sticky restart; the pinned fallback (numbers only); a partial window, a gap, one cell | `tests/test_sliced.py` | pass |
+| The synth variants; a DST window with TZ = UTC, America/New_York, Asia/Kolkata, Australia/Lord_Howe | `tests/test_sliced.py` | pass |
+| `JoinBSweep` resumed at any cut = `join_b_group`; treecodec round trips | `tests/test_sliced.py` | pass |
+| `--partials`: resume after a stop, reuse, a corrupt block, expiry, a rolling window; `ir fetch --cells` slices | `tests/test_sliced.py` | pass |
+| The 1M fixture (`synth --scale`, 8 days): Python sliced = one-shot = Node sliced | `tests/test_sliced.py` (slow) | pass |
+
 ## How to re-run
 
 ```
@@ -835,4 +876,5 @@ node tools/parity_dump.mjs --dir ../../docs/demo/data --out OUT --stages   # sta
 node tools/state_digest.mjs --dir ../../docs/demo/data   # the canonical state digests (Node)
 pytest tests/test_js_parity.py -q -k state_digest        # the state itself, JS against Python
 pytest tests/test_budget.py -q                           # the sampling block and the sampled baseline
+pytest tests/test_sliced.py -q                           # the Python sliced twin against the one-shot and Node
 ```

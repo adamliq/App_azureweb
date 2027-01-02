@@ -822,6 +822,19 @@ def read_ir(paths: Iterable[str | Path], *,
     rows read, rows outside a window and unknown row codes. `slices`: after each complete file
     one {"category": "webprint:slice", "webprintCisa": <its ~end f29>} record, from which the
     engine derives report.cisa.status (parse_record counts cisa_slices_*)."""
+    for rec, _t in read_ir_timed(paths, window=window, stats=stats, files=files, slices=slices,
+                                 timed=False):
+        yield rec
+
+
+def read_ir_timed(paths: Iterable[str | Path], *,
+                  window: tuple[float, float] | Sequence[tuple[float, float]] | None = None,
+                  stats: Counter | None = None, files: list[IrFile] | None = None,
+                  slices: bool = False, timed: bool = True) -> Iterator[tuple[dict, float | None]]:
+    """read_ir's records with the record time its window check reads (row_time; None when it
+    does not parse, and for a slice record): the sliced baseline build partitions by it
+    (webprint/sliced.py partition_ir, 0.1.9). `timed=False` computes the time only where a
+    window needs it (read_ir)."""
     wins = _windows(window)
     for p in paths:
         seen: list[IrFile] = []
@@ -832,20 +845,23 @@ def read_ir(paths: Iterable[str | Path], *,
                 own = _windows(w) if w else []
             if stats is not None:
                 stats["ir_rows"] += 1
+            t = None
             if wins or own:
                 t = row_time(row)
                 if not in_windows(t, wins) or not in_windows(t, own):
                     if stats is not None:
                         stats["ir_outside_window"] += 1
                     continue
+            elif timed:
+                t = row_time(row)
             rec = row_to_record(row)
             if rec is None:
                 if stats is not None:
                     stats["ir_unknown_rows"] += 1
                 continue
-            yield rec
+            yield rec, t
         if slices and seen and seen[0].complete:
-            yield {"category": SLICE_CATEGORY, cisa.KEY: seen[0].cisa}
+            yield {"category": SLICE_CATEGORY, cisa.KEY: seen[0].cisa}, None
         if files is not None:
             files.extend(seen)
 
@@ -2294,7 +2310,9 @@ def run(*, cfg, baseline: Sequence[str | Path], live: Sequence[str | Path],
         workers: int = 1, results_out: str | Path | None = None, prog=None,
         target=None, context_input: dict | None = None, use_baseline: bool = True,
         live_budget_rows: int | None = None, allowlist: Sequence[dict] | None = None,
-        baseline_sampled: dict | None = None) -> dict:
+        baseline_sampled: dict | None = None, baseline_days: bool = False,
+        cell_s: int | None = None, partials: str | Path | None = None,
+        partials_ttl_h: float | None = None, sliced_out: dict | None = None) -> dict:
     """The browser's default flow in Python, exactly as the CLI runs it: `webprint baseline`
     on the baseline IR, `webprint tune --apply` (or tune only), `webprint detect --detail`
     with the heuristic analyst on the live IR. Returns {"report", "tune", "ir": counters}.
@@ -2324,7 +2342,14 @@ def run(*, cfg, baseline: Sequence[str | Path], live: Sequence[str | Path],
 
     `baseline_sampled` (0.1.8, budget.parse_sampled's block): the baseline window was sampled by
     the browser's planner (its blocks are `baseline_window`). The state records it (state.json
-    "sampling", format 3) and every detect on that state writes report.sampling.baseline."""
+    "sampling", format 3) and every detect on that state writes report.sampling.baseline.
+
+    `baseline_days` (0.1.9, design 6 and 15): the baseline is built in 6 h cells (`cell_s`) as the
+    browser builds a Splunk baseline, and merged (webprint/sliced.py): the state and the report
+    are the one-shot's. `partials` (a directory, never defaulted: its files hold entity IPs)
+    keeps the cells so a later run reuses those whose records and carry in are the same; without
+    it the cells live in memory for this run. `sliced_out`, when given, receives the build's
+    execution facts (numbers only)."""
     from .config import Config
     from .engine import State, aggs_from_paths, build_baseline, tune
     from .target import Target
@@ -2386,7 +2411,12 @@ def run(*, cfg, baseline: Sequence[str | Path], live: Sequence[str | Path],
         # webprint baseline --config C (execution flags only change speed)
         bcfg = Config.from_dict(cfg.to_dict())
         bcfg.workers = workers
-        with aggs_from_paths([bfile], bcfg, purpose="baseline", prog=prog) as r:
+        if baseline_days:
+            r = _sliced_baseline(baseline, baseline_window, bcfg, tmp, cell_s, partials,
+                                 partials_ttl_h, sliced_out)
+        else:
+            r = aggs_from_paths([bfile], bcfg, purpose="baseline", prog=prog)
+        with r:
             if r.sessions == 0:
                 raise RuntimeError("no sessions to build a baseline from")
             st = build_baseline(r, bcfg, prog)
@@ -2411,6 +2441,27 @@ def run(*, cfg, baseline: Sequence[str | Path], live: Sequence[str | Path],
                         blocks, live_budget_rows)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _sliced_baseline(baseline, baseline_window, cfg, tmp: Path, cell_s, partials, ttl_h, out):
+    """run(baseline_days=True): the baseline IR partitioned into the cells of the window (or of
+    the data's range), built cell by cell and merged: the one-shot's AggRun."""
+    from . import sliced
+    cs = int(cell_s or sliced.CELL_S)
+    wins = _windows(baseline_window)
+    cells = sliced.cells_of(wins, cell_s=cs) if wins else None
+    part = sliced.partition_ir(baseline, tmp / "cells", cells=cells, window=baseline_window,
+                               cell_s=cs)
+    # without --partials the cells go to this run's temporary directory (as the one-shot's
+    # spills do), not to memory: at 1M records 0.65 GB peak against 1.4 GB
+    store = sliced.PartialStore(partials if partials else tmp / "cells-store",
+                                ttl_s=None if ttl_h is None else float(ttl_h) * 3600)
+    cache = sliced.cache_inputs(cfg, part, ttl_s=store.ttl_s) if partials else None
+    run, build, fallback, built = sliced.build_sliced(cfg, part, store=store, cache=cache)
+    if out is not None:
+        out.update({"cells": len(part.cells), "built": len(built), "fallback": fallback,
+                    **{k: v for k, v in build.stats.items() if isinstance(v, (int, float))}})
+    return run
 
 
 def _sampled(res: dict, blocks, budget_rows: int | None) -> dict:
@@ -2622,7 +2673,8 @@ def export_search(url: str, search: str, earliest, latest, *, auth: str,
 def fetch(url: str, earliest: float, latest: float, out: str | Path, *, auth: str,
           verify: bool = True, slice_s: float = 3600.0, pad: float = 3600.0,
           extras: bool = True, tries: int = 3, macros: dict | None = None,
-          target=None, edge_pad: bool = False, window_pushdown: bool = False) -> dict:
+          target=None, edge_pad: bool = False, window_pushdown: bool = False,
+          cells: bool = False) -> dict:
     """Pull the IR of [earliest, latest) through the REST export, one slice at a time (each
     padded by `pad` seconds of _time, the record-time window applied by the readers), with the
     sentinel checked and an incomplete slice retried. Writes <out>/web-<i>.wpir.csv(.gz) and
@@ -2640,7 +2692,15 @@ def fetch(url: str, earliest: float, latest: float, out: str | Path, *, auth: st
 
     `window_pushdown` (0.1.8, D3): every web search carries the record-time clause of its window
     (window_where), so pad rows are dropped in Splunk; the files hold a superset of the rows
-    the readers keep and the same records after the readers' window."""
+    the readers keep and the same records after the readers' window.
+
+    `cells` (0.1.9, design 6.2): the browser's sliced baseline plan. The window is cut at the
+    UTC grid of 6 h (sliced.cells_of); each cell's web events of [p0 - pad, p1 + pad) are fetched
+    in consecutive, disjoint _time slices with the cell's record-time clause (window_where, D2:
+    only the cell's rows leave Splunk unless `target`), and its extras over the same padded
+    range in slices of at most a day; every file of a cell keeps the cell's window [p0, p1). The
+    files are c<cell>-web-<n>.wpir.csv and c<cell>-extras-<n>.wpir.csv, in plan order: the
+    same records, cell by cell, as the browser's build (`ir run --baseline-days`)."""
     from .target import Target
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
@@ -2651,6 +2711,30 @@ def fetch(url: str, earliest: float, latest: float, out: str | Path, *, auth: st
         cidrs = list(target.cidrs)
     kinds = [("web", "webprint_ir_web")] + ([("extras", "webprint_ir_extras")] if extras else [])
     written = []
+    if cells:
+        from . import sliced
+        for c in sliced.cells_of([(float(earliest), float(latest))]):
+            for p0, p1 in c["pieces"]:
+                web = (target_web_search(cidrs, window=window_args(p0, p1)) if cidrs is not None
+                       else window_web_search(p0, p1))
+                if macros is not None:
+                    web = expand_macros(web, macros)
+                xs = "`webprint_ir_extras`"
+                if macros is not None:
+                    xs = expand_macros(xs, macros)
+                for kind, search, step in (("web", web, slice_s),
+                                           ("extras", xs, 86400.0)):
+                    if kind == "extras" and not extras:
+                        continue
+                    t, n = p0 - pad, 0
+                    while t < p1 + pad:
+                        hi = min(p1 + pad, t + step)
+                        written.append(_fetch_one(
+                            url, search, t, hi, (p0, p1), out / f"c{c['i']:05d}-{kind}-{n:05d}.wpir.csv",
+                            kind=kind, macro=f"webprint_ir_{kind}", auth=auth, verify=verify,
+                            tries=tries, cidrs=cidrs if kind == "web" else None))
+                        t, n = hi, n + 1
+        return {"files": written, "cells": True}
     if edge_pad:
         # the web slices first, over the padded window in disjoint _time ranges
         lo, hi_all = float(earliest) - pad, float(latest) + pad
@@ -2805,6 +2889,17 @@ def main(argv: Sequence[str] | None = None) -> int:
                         "method=tiles;tile_s=..;budget_rows=..;est_rows=..;total_rows=..;"
                         "fraction_bp=..;min_bp=..;strata=C/P (the blocks are "
                         "--baseline-window); the state and report.sampling.baseline record it")
+    p.add_argument("--baseline-days", action="store_true",
+                   help="build the baseline in 6 h cells and merge them, as the browser builds a "
+                        "Splunk baseline (0.1.9): the same state and report as the one-shot")
+    p.add_argument("--cell-s", type=int, default=None, metavar="S",
+                   help="with --baseline-days: the cell length in seconds (default 21600)")
+    p.add_argument("--partials", metavar="DIR",
+                   help="with --baseline-days: keep the built cells in DIR so a later run reuses "
+                        "the unchanged ones (resume, the next day). The files hold entity IP "
+                        "addresses: choose a private directory outside the repository")
+    p.add_argument("--partials-ttl-h", type=float, default=None, metavar="H",
+                   help="stored cells no run used for H hours are deleted (default 48)")
     p.add_argument("--live-window", help="a,b or several blocks a,b;c,d (epoch seconds or ISO "
                                          "times): live rows whose time is in any block")
     p.add_argument("--live-budget-rows", type=int, metavar="N",
@@ -2861,6 +2956,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--edge-pad", action="store_true",
                    help="pad only the window's edges: disjoint _time slices of [earliest - pad, latest + pad), "
                         "each keeping the whole window (the browser's job path, 0.1.8)")
+    p.add_argument("--cells", action="store_true",
+                   help="the browser's sliced baseline plan (0.1.9): the window in UTC 6 h cells, "
+                        "each fetched with its own window clause; build with ir run --baseline-days")
     p.add_argument("--window-pushdown", action="store_true",
                    help="the web searches drop rows outside their window in Splunk (the SPL "
                         "window clause, 0.1.8): a superset of the rows kept, less transfer")
@@ -2905,6 +3003,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return 2
         elif not a.baseline:
             print("--baseline is required unless --no-baseline", file=sys.stderr)
+            return 2
+        if (a.cell_s is not None or a.partials or a.partials_ttl_h is not None) \
+                and not a.baseline_days:
+            print("--cell-s, --partials and --partials-ttl-h need --baseline-days", file=sys.stderr)
+            return 2
+        if a.cell_s is not None and (a.cell_s < 900 or 21600 % a.cell_s or a.cell_s % 900):
+            print("--cell-s must divide 21600 and be a multiple of 900", file=sys.stderr)
             return 2
         bsampled = None
         if a.baseline_sampled is not None:
@@ -2955,7 +3060,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                       detail=not a.no_detail,
                       workers=a.workers, results_out=a.results, target=tgt,
                       use_baseline=not a.no_baseline, allowlist=allow,
-                      baseline_sampled=bsampled)
+                      baseline_sampled=bsampled, baseline_days=a.baseline_days,
+                      cell_s=a.cell_s, partials=a.partials, partials_ttl_h=a.partials_ttl_h)
         except ValueError as e:
             if ctx_in is None:
                 raise
@@ -3014,6 +3120,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         res = fetch(a.url, _ts(a.earliest), _ts(a.latest), a.out, auth=auth,
                     verify=not a.insecure, slice_s=a.slice, pad=a.pad, extras=not a.no_extras,
                     macros=spl() if a.inline_macros else None, target=tgt, edge_pad=a.edge_pad,
+                    cells=a.cells,
                     window_pushdown=a.window_pushdown)
         print(json.dumps(res, sort_keys=True))
         return 0

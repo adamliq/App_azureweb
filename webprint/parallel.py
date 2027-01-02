@@ -397,30 +397,35 @@ def map_task(args) -> Counter:
         it = parse_record(rec, cfg, stats)
         if it is None:
             continue
-        seq = (chunk.no, line_no, item_no)
-        if type(it) is WafHit:
-            sp.add("t", crc(join_key(it)) % shards,
-                   (join_key(it), it.ts, it.id, seq, 0, wire(it)))
-            continue
-        if type(it) is not WebRequest:
-            # extra sources (section 13.9): shuffled by episode key to the X-REDUCE tasks
-            stats["extras_" + it.source] += 1
-            k = _episode_key(it)
-            sp.add("x", crc(k) % cfg.partitions, (k, it.ts, it.id, seq, wire(it)))
-            continue
-        r = apply(premark(it, cfg))
-        k = join_key(r)
-        if k:
-            stage = "b" if k[0] == "b" else "t"
-            sp.add(stage, crc(k) % shards, (k, r.ts, r.id, seq, 0, wire(r)))
-        else:
-            vs = views(r, cfg)
-            _emit_views(sp, r, seq, cfg, vs, tgt, stats)
-            if r.category == "apim":
-                _emit_fact(sp, r, cfg, seq, vs)
+        map_item(sp, it, (chunk.no, line_no, item_no), cfg, apply, shards, tgt, stats)
     sp.close()
     enr.close()
     return stats
+
+
+def map_item(sp, it, seq: tuple, cfg: Config, apply, shards: int, tgt, stats: Counter) -> None:
+    """MAP of one parsed item with its seq: the one-shot's map_task and a cell of the sliced
+    baseline build (webprint/sliced.py) run this one function."""
+    if type(it) is WafHit:
+        k = join_key(it)
+        sp.add("t", crc(k) % shards, (k, it.ts, it.id, seq, 0, wire(it)))
+        return
+    if type(it) is not WebRequest:
+        # extra sources (section 13.9): shuffled by episode key to the X-REDUCE tasks
+        stats["extras_" + it.source] += 1
+        k = _episode_key(it)
+        sp.add("x", crc(k) % cfg.partitions, (k, it.ts, it.id, seq, wire(it)))
+        return
+    r = apply(premark(it, cfg))
+    k = join_key(r)
+    if k:
+        stage = "b" if k[0] == "b" else "t"
+        sp.add(stage, crc(k) % shards, (k, r.ts, r.id, seq, 0, wire(r)))
+    else:
+        vs = views(r, cfg)
+        _emit_views(sp, r, seq, cfg, vs, tgt, stats)
+        if r.category == "apim":
+            _emit_fact(sp, r, cfg, seq, vs)
 
 
 def _episode_key(ev) -> str:
